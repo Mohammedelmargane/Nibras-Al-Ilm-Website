@@ -3,11 +3,18 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+.coverage
+coverage/
 
 # Node
 node_modules/
 .next/
 out/
+next-env.d.ts
 
 # Env & secrets
 .env
@@ -22,6 +29,7 @@ production_files/
 # OS / editor
 .DS_Store
 .idea/
+*:Zone.Identifier
 
 # Claude Code local overrides
 .claude/settings.local.json

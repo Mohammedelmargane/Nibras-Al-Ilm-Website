@@ -1,12 +1,23 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 1 — Foundation and Catalogue (planned; see docs/phases/phase-1.md)
-Last completed task: none
-Next task: T1 — repo scaffolding, tooling, Makefile, env, SETUP skeleton
+Phase: 1 — Foundation and Catalogue (in progress; see docs/phases/phase-1.md)
+Last completed task: T1 — repo scaffolding, tooling, Makefile, env, SETUP skeleton
+Next task: T2 — backend app skeleton, settings, logging, health
 
 ## Completed tasks
-(none yet)
+- **T1 — Repo scaffolding, tooling, Makefile, env, SETUP skeleton** (2026-08-13).
+  Added the dev-environment harness: `Makefile` (install/dev-api/dev-web/migrate/seed/
+  test/lint/format/clean + best-effort `lint-changed` for the editor hook), `.env.example`
+  (every key documented, incl. `CURRENCY_MINOR_UNIT_SCALE=1000`), `SETUP.md` (clean-machine,
+  no-Docker), `README.md`, `.editorconfig`, `.nvmrc`, extended `.gitignore`.
+  `backend/pyproject.toml` (runtime + `[dev]` deps, ruff + pytest config, empty package set
+  so `pip install -e ".[dev]"` works before any app code) and `backend/.python-version`.
+  `frontend/package.json` (Next 15 / React 19 / next-intl / TanStack Query / Zod / Tailwind
+  3.4; Fabric v6 pinned exact `6.5.4`, unused until Phase 3), `tsconfig.json` (strict),
+  minimal flat `eslint.config.mjs`, `.prettierrc.json`. Deleted the four tracked
+  `:Zone.Identifier` cruft files. No application, model, component, or migration code — those
+  belong to T2/T3/T8. Verified: `make install`, `make lint`, `make test` all green.
 
 ## Decisions made
 - No Docker. Native dev setup; systemd + Caddy in production.
@@ -56,6 +67,13 @@ Next task: T1 — repo scaffolding, tooling, Makefile, env, SETUP skeleton
   and user-agent banner it prints. Detail in `docs/decisions/ADR-001-arabic-text.md`.
 - Server shaping stack not yet chosen (harfbuzzjs in Node vs `uharfbuzz` +
   `fontTools` in Python). Decided in Phase 4.
+- `npm install` reports advisories from transitive/pinned deps of the fresh frontend
+  (as of 2026-08-13: 1 critical node-tar, high in postcss/sharp/fabric, moderate next-intl).
+  Not fixed in T1 because `npm audit fix --force` would break the SPEC-required exact Fabric
+  v6 pin and the framework majors. Fabric advisories are dormant (unused until Phase 3);
+  revisit dep bumps during Phase 7 hardening and re-check Fabric before Phase 3.
+- Local dev Python is 3.14; the project targets 3.12+ (`.python-version` pins `3.12`). All
+  deps incl. `asyncpg` built cleanly on 3.14 here — no action needed, just noting the drift.
 
 ## Deviations from spec
 (none yet)

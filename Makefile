@@ -1,0 +1,90 @@
+# Nibras Al-Ilm — developer commands (no Docker; native dev per SPEC §1).
+# See SETUP.md for a clean-machine install.
+
+BACKEND_DIR  := backend
+FRONTEND_DIR := frontend
+VENV         := $(BACKEND_DIR)/.venv
+PY           := $(VENV)/bin/python
+PIP          := $(VENV)/bin/pip
+RUFF         := $(VENV)/bin/ruff
+
+API_HOST ?= 127.0.0.1
+API_PORT ?= 8000
+
+.DEFAULT_GOAL := help
+.PHONY: help install install-api install-web dev-api dev-web migrate seed \
+        test test-api lint lint-api lint-web lint-changed format clean
+
+help: ## Show this help
+	@echo "Nibras Al-Ilm — make targets:"
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
+	  | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
+
+## --- Setup -------------------------------------------------------------------
+
+install: install-api install-web ## Install backend + frontend dependencies
+
+install-api: ## Create the backend venv and install Python deps
+	python3 -m venv $(VENV)
+	$(PIP) install --upgrade pip
+	cd $(BACKEND_DIR) && .venv/bin/pip install -e ".[dev]"
+
+install-web: ## Install frontend Node deps
+	cd $(FRONTEND_DIR) && npm install
+
+## --- Run ---------------------------------------------------------------------
+
+dev-api: ## Run the FastAPI dev server (auto-reload)
+	cd $(BACKEND_DIR) && .venv/bin/uvicorn app.main:app --reload --host $(API_HOST) --port $(API_PORT)
+
+dev-web: ## Run the Next.js dev server
+	cd $(FRONTEND_DIR) && npm run dev
+
+## --- Database ----------------------------------------------------------------
+
+migrate: ## Apply Alembic migrations to head
+	cd $(BACKEND_DIR) && .venv/bin/alembic upgrade head
+
+seed: ## Load demo catalogue data
+	cd $(BACKEND_DIR) && .venv/bin/python scripts/seed.py
+
+## --- Quality -----------------------------------------------------------------
+
+test: test-api ## Run all tests
+
+test-api: ## Run the backend test suite
+	@cd $(BACKEND_DIR) && .venv/bin/python -m pytest; code=$$?; \
+	if [ $$code -eq 5 ]; then \
+	  echo "No tests collected yet — Phase 1 tests land with auth and migrations."; \
+	  exit 0; \
+	fi; exit $$code
+
+lint: lint-api lint-web ## Lint backend + frontend
+
+lint-api: ## Lint Python (ruff check + format check)
+	cd $(BACKEND_DIR) && .venv/bin/ruff check . && .venv/bin/ruff format --check .
+
+lint-web: ## Lint the frontend (eslint)
+	cd $(FRONTEND_DIR) && npm run lint
+
+# Best-effort lint of changed files; used by the editor PostToolUse hook.
+# Never hard-fails so it cannot block an edit.
+lint-changed: ## Lint only files changed vs HEAD (best effort)
+	@py=$$(git diff --name-only --diff-filter=ACM HEAD -- 'backend/*.py' 'backend/**/*.py'); \
+	if [ -n "$$py" ] && [ -x $(RUFF) ]; then $(RUFF) check $$py || true; fi; \
+	web=$$(git diff --name-only --diff-filter=ACM HEAD -- 'frontend/**/*.ts' 'frontend/**/*.tsx'); \
+	if [ -n "$$web" ] && [ -d $(FRONTEND_DIR)/node_modules ]; then \
+	  rel=$$(echo "$$web" | sed 's#^frontend/##'); \
+	  (cd $(FRONTEND_DIR) && npx --no-install eslint $$rel) || true; \
+	fi
+
+format: ## Auto-format backend + frontend
+	cd $(BACKEND_DIR) && .venv/bin/ruff format . && .venv/bin/ruff check --fix .
+	cd $(FRONTEND_DIR) && npm run format
+
+## --- Housekeeping ------------------------------------------------------------
+
+clean: ## Remove build/venv/cache artefacts
+	rm -rf $(VENV) $(BACKEND_DIR)/*.egg-info $(BACKEND_DIR)/.ruff_cache \
+	       $(BACKEND_DIR)/.mypy_cache $(BACKEND_DIR)/.pytest_cache
+	rm -rf $(FRONTEND_DIR)/node_modules $(FRONTEND_DIR)/.next
