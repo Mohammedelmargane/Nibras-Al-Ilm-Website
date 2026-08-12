@@ -104,9 +104,34 @@ If any browser fails the first criterion, escalate to `HarfbuzzShaper` in the ed
 
 ## Open items
 
-- [ ] Cross-browser verification (blocks Phase 3 acceptance)
+- [ ] **Cross-browser verification — 2 of 4 engines done (2026-08-13). Still blocks Phase 3 acceptance.** Chromium and Firefox both pass; Safari desktop and Safari on iOS remain untested. Results below.
 - [ ] Confirm with the shop whether customers actually request curved Arabic text on stoles, or whether rotated flat text covers real demand. If curved Arabic turns out to be a genuine requirement rather than a nice-to-have, this ADR is revisited before Phase 5, not after.
 - [ ] Choose the server shaping stack in Phase 4: harfbuzzjs in a small Node renderer, or `uharfbuzz` + `fontTools` in Python alongside the existing worker. Prefer whichever keeps the pipeline in one language.
+
+### Cross-browser results — 2026-08-13
+
+Method: open `spike/arabic-canvas.html` in the browser under test and read the results table at the top. The file is now self-contained — Fabric 6.9.1 and the Cairo subset are both embedded, so it runs straight off the filesystem with no server and no network — and it prints `navigator.userAgent` alongside every metric, measured live in whatever browser opened it and flagged against the Chromium baseline.
+
+| Engine | Version | Flat Arabic | §5.8 breakages reproduce | Notes |
+|---|---|---|---|---|
+| Chromium | 151.0.7922.34 headless · Linux | **pass** — 5/5 | all four | matches the recorded baseline exactly |
+| Firefox | 153.0 · Linux | **pass** — 5/5 | all four | metrics run 0–3px narrower than Chromium |
+| Safari desktop | — | **not tested** | — | needs macOS |
+| Safari on iOS | — | **not tested** | — | needs a physical device |
+
+Firefox detail:
+
+- Ink parity with native `fillText` on all four test strings: Δ ≤ 1px, blob counts identical.
+- lam-alef collapses — 28.33px shaped against 41.13px for `ل` + `ا` measured separately.
+- `الله` mis-measures by **+8.07%** (62.92 vs 58.22 true shaped). Chromium records +8.67%. Guardrail 5 is a Fabric defect, not a Chromium quirk.
+- Per-character styling, `charSpacing`, justify and `path` each destroy shaping exactly as they do in Chromium. **The §5.8 guardrails are engine-independent, not Chromium workarounds.**
+- Absolute metrics run 0–3px narrower than the Chromium baseline (bidi string 608/607 against 611/610). Expected: different rasteriser, same shaper. The table marks it `≠` and still passes the row, which is the intended behaviour.
+
+**WebKit was attempted and abandoned.** Playwright's Linux WebKit build needs roughly twenty system libraries this machine does not have, and installing them needs root. It would not have answered the question in any case: WebKit-GTK shapes with HarfBuzz and FreeType — the same stack Chromium and Firefox use — so it yields a third HarfBuzz data point rather than evidence about Apple's CoreText. Safari has to be tested on Apple hardware.
+
+**A spike defect was found and fixed during this run.** The blob-count metric counted connected ink at alpha > 24, which sits on a knife-edge: Firefox's slightly heavier antialiasing fuses two nearly-touching glyphs into one blob, which produced two false `FAIL` badges on strings that in fact render correctly. Threshold raised to 64, where both engines agree with native on every string and Chromium's recorded baseline is unchanged. Blob counts captured before 2026-08-13 should be re-run rather than trusted.
+
+**Effect on the decision: none.** Two independent engines agreeing strengthens Tier 1. The escalation rule under "Required before Phase 3 is accepted" stays live and now points only at Safari and iOS.
 
 ---
 
