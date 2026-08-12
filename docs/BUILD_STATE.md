@@ -22,8 +22,15 @@ Next task: environment scaffolding
 
 ## Known gaps / deferred
 - No curved/arc Arabic text at launch (text-on-path breaks shaping in Fabric.js).
-- Cross-browser verification of Arabic shaping outstanding — only Chromium on Linux
-  tested. Blocks Phase 3 acceptance.
+- Cross-browser verification of Arabic shaping incomplete — 2 of 4 engines done as of
+  2026-08-13. Chromium 151 and Firefox 153 pass every check, and the §5.8 guardrail
+  breakages (per-char styles, charSpacing, justify, path) reproduce identically in both,
+  so those guardrails are engine-independent rather than Chromium workarounds. Safari
+  desktop and Safari on iOS are still untested and need Apple hardware — WebKit on Linux
+  is not a substitute, it shapes with HarfBuzz like the other two rather than CoreText.
+  Still blocks Phase 3 acceptance. To run it: open `spike/arabic-canvas.html` in the
+  browser under test (self-contained, no server or network) and read the results table
+  and user-agent banner it prints. Detail in `docs/decisions/ADR-001-arabic-text.md`.
 - Server shaping stack not yet chosen (harfbuzzjs in Node vs `uharfbuzz` +
   `fontTools` in Python). Decided in Phase 4.
 
