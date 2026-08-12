@@ -1,9 +1,9 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 0 — setup
+Phase: 1 — Foundation and Catalogue (planned; see docs/phases/phase-1.md)
 Last completed task: none
-Next task: environment scaffolding
+Next task: T1 — repo scaffolding, tooling, Makefile, env, SETUP skeleton
 
 ## Completed tasks
 (none yet)
@@ -19,6 +19,29 @@ Next task: environment scaffolding
   interface is defined in the frontend from the start, with `NativeShaper` as the
   only implementation, so `HarfbuzzShaper` can drop in if needed.
   Detail, guardrails and Phase 3 acceptance criteria: `docs/decisions/ADR-001-arabic-text.md`.
+
+### Phase 1 decisions (2026-08-13, resolving docs/phases/phase-1.md §4)
+- **Auth (Q1):** httpOnly, SameSite session cookies backed by a Redis session store,
+  with CSRF tokens on session-cookie routes (SPEC §13.7). No JWT.
+- **Schema scope (Q2):** the initial migration creates only the Phase-1 subset —
+  Category, Product, ProductVariant, ProductImage, PriceTier, User, Address, Setting.
+  Configurator/design/order/cart tables are added via additive Alembic migrations in
+  their own phases. No placeholder tables for future phases.
+- **Currency precision (Q3):** money stored as integers in dirham = 1/1000 LYD (scale
+  factor 1000, 3 decimal places). Scale factor documented in a `Setting` row and in
+  `.env.example`. No floats or Decimal-as-currency columns.
+- **Guest scope (Q4):** Phase 1 delivers guest sessions (proceed without an account) and
+  the User/Address plumbing only. Guest order lookup (order# + phone, §13.8) lands in
+  Phase 2 with orders.
+- **Variants/tiers (Q5):** ProductVariant and PriceTier tables and admin CRUD for their
+  stored fields ship in Phase 1, but no pricing math — that is Phase 2 (Rule 2 / §4).
+  Product pages display `base_price` as a hint only.
+- **Product images (Q6):** build the `StorageBackend` interface + local-FS impl now;
+  admin image upload persists the URL only, never base64 (§13.3).
+- **Deploy artefacts (Q7):** systemd units, Caddyfile and backup script are deferred to
+  Phase 7 hardening. Phase 1 ships a working dev environment + `SETUP.md` only.
+- **SEO depth (Q8):** minimal per-page title/OG metadata in Phase 1; sitemap.xml,
+  robots.txt and JSON-LD `Product` schema deferred to Phase 7.
 
 ## Known gaps / deferred
 - No curved/arc Arabic text at launch (text-on-path breaks shaping in Fabric.js).
