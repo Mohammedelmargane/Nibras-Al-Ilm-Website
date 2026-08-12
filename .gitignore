@@ -1,0 +1,27 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+.next/
+out/
+
+# Env & secrets
+.env
+.env.local
+*.pem
+
+# Storage & build artefacts
+uploads/
+storage/
+production_files/
+
+# OS / editor
+.DS_Store
+.idea/
+
+# Claude Code local overrides
+.claude/settings.local.json
