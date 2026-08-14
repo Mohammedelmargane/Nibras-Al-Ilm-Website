@@ -39,6 +39,10 @@ include = ["app*"]
 line-length = 100
 target-version = "py312"
 src = ["app", "scripts", "tests"]
+# Alembic writes the version files; their column definitions exceed the line length and
+# are regenerated on every autogenerate, so linting them is noise. env.py and the template
+# are hand-maintained and stay linted.
+extend-exclude = ["migrations/versions"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]

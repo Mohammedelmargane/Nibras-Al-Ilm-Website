@@ -10,14 +10,13 @@ from __future__ import annotations
 import asyncio
 from logging.config import fileConfig
 
+# Import models so their tables register on target_metadata before autogenerate runs.
+import app.models  # noqa: F401, E402
 from alembic import context
 from app.core.config import settings
 from app.db.base import target_metadata
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
-
-# Import models here so their tables register on target_metadata before autogenerate.
-# (No models exist yet in T2; T3 adds them.)
 
 config = context.config
 config.set_main_option("sqlalchemy.url", settings.database_url)
