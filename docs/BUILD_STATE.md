@@ -2,10 +2,57 @@
 
 ## Current position
 Phase: 1 — Foundation and Catalogue (in progress; see docs/phases/phase-1.md)
-Last completed task: T9 — storefront pages
-Next task: T10 — admin frontend: login + product CRUD UI (depends on T4 + T6 + T8)
+Last completed task: T10 — admin frontend: login + product CRUD UI
+Next task: T11 — clean-checkout verification + docs + BUILD_STATE (depends on all)
 
 ## Completed tasks
+- **T10 — Admin frontend: login + product CRUD UI** (2026-08-15). Closes the core Phase-1
+  §15 acceptance loop — an admin logs in, creates a product, and it appears on the T9
+  storefront (SPEC §11, §12; deps T4 + T6 + T8). Frontend-only; no backend change (T4 auth +
+  T6 admin CRUD already shipped). **Data layer** (`lib/api/`): `auth.ts` (Zod
+  `meResponse`/`authResponse` mirroring `schemas/auth`, `getMe`/`login`/`logout`; exports
+  `CSRF_HEADER="X-CSRF-Token"` — a wire constant matching `settings.csrf_header_name`);
+  `admin.ts` (Zod mirror of `schemas/admin_catalogue` incl. `productTypeSchema` enum, bilingual
+  passthrough with `is_active`+stock; `listAdminProducts`/`getAdminProduct`/`createProduct`/
+  `updateProduct`/`deactivateProduct`/`replacePriceTiers`/`uploadImage`/`deleteImage` — every
+  mutation replays the CSRF token via `jsonInit`; upload sends `FormData` with **no**
+  Content-Type so the browser sets the multipart boundary); `queries.ts` gained `meQuery`
+  (`retry:false`), `adminProductsQuery`, `adminProductQuery(id)`. All mutations reuse the T8
+  `apiFetch` (`credentials:"include"` → httpOnly cookie); 204 routes parse with `z.unknown()`.
+  **Auth is client-side, not SSR prefetch** (admin is interactive + gated): `lib/hooks/useAuth`
+  wraps `meQuery` → `{me,isAdmin,isPending,csrfToken}` (`isAdmin = role==="admin" && !is_guest`);
+  `csrf_token` from the single `["me"]` query is the one source every mutation reads.
+  `lib/hooks/useApiErrorMessage` maps a backend `ApiError.code` → `Admin.errors.<code
+  dots→underscores>` with a `generic` fallback (no user-facing literals). **Money**: added
+  `minorUnitsToMajor`/`majorToMinorUnits` to `lib/format/numerals` — form fields show LYD
+  (major), the wire stays integer dirham; commented as view-layer parsing, **not** pricing math
+  (Rule 2 — no formulas/tiers/totals client-side). **Components** (`components/admin/`, logical
+  Tailwind only — T8 lint ban holds): `RequireAdmin` (client guard → redirects non-admins to
+  `/admin/login`; UX only, API is the real authority), `AdminNav` (logout mutation →
+  invalidate `["me"]` → login), `LoginForm` (login → invalidate `["me"]` → `/admin`; already-admin
+  skips), `ProductTable` (`adminProductsQuery`; all products incl. inactive, name by active
+  locale, price via `formatMoney`, active/inactive badge), `ProductForm` (create/edit; inner
+  `ProductFields` initializes state from the loaded row; bilingual pairs with per-field `dir`,
+  category `<select>` from the **public** `getCategories` tree flattened — no new admin category
+  endpoint, type `<select>` from `productTypeSchema.options`, base_price in LYD; create → POST →
+  redirect to edit route so tiers+images have an id), `PriceTierEditor` (editable ladder →
+  `replacePriceTiers` PUT-whole-set; ladder validity is the server's job → 422
+  `admin.price_tier_invalid` localized), `ProductImageManager` (multipart upload + delete,
+  URL-only never base64). **Pages** (`app/[locale]/admin/`): `login/page`, `page` (list),
+  `products/new/page`, `products/[id]/page` — thin server components (`setRequestLocale` +
+  locale guard) wrapping the client components; guarded ones wrap `RequireAdmin`+`AdminNav`.
+  Messages `ar.json`/`en.json` gained an `Admin` namespace (Arabic authored primary): login,
+  nav, list, form labels, `type.*`, tiers/images sections, and `errors.*` mapping every relevant
+  code. **Variant CRUD UI deferred** (the T10 file list names bilingual fields + price tiers +
+  image upload, not variants; T6 API stays ready). Verified: `make lint` green (ruff + eslint
+  incl. Rule-5 ban), `npm run typecheck` clean, `next build` compiles (admin list/login/new SSG
+  per-locale, `products/[id]` dynamic ƒ), `make test` **69 green** (unchanged — no backend
+  code); **live** (seeded `nibras_dev`, running API): `POST /auth/login` as the seeded admin →
+  session cookie + csrf; `POST /admin/products` with `X-CSRF-Token` → 201 and the product
+  appears in the public active-only category list; the same POST **without** the header → 403
+  `auth.csrf_invalid` (the §15 loop + the CSRF guard the UI depends on). No variant UI, no
+  category CRUD, no orders/cart (Phase 2), no configurator (Phase 3).
+
 - **T9 — Storefront pages: category, product list, product detail, language switch**
   (2026-08-15). The first user-visible slice and the core Phase-1 acceptance loop (SPEC §15;
   deps T5 + T8). **Backend (small, for the currency guard):** new public `GET /meta`
@@ -474,6 +521,37 @@ Next task: T10 — admin frontend: login + product CRUD UI (depends on T4 + T6 +
   frontend-only, but the user-requested currency-drift guard needs the backend to publish its
   code+scale; `/meta` is the minimal, reusable surface for it (also a future home for
   locales/currency if this goes API-driven).
+
+### Phase 1 decisions (2026-08-15, during T10)
+- **The admin surface is client-side TanStack Query, not SSR prefetch.** Unlike the storefront
+  (T9: server `fetchQuery`+`HydrationBoundary`+`useSuspenseQuery`), admin pages are `'use client'`
+  components that fetch/mutate on the client with `apiFetch`'s `credentials:"include"` (the httpOnly
+  session cookie). Rationale: the surface is interactive and auth-gated, and SSR prefetch would need
+  to forward the request cookie into the server query client — avoidable complexity for zero SEO
+  benefit (admin is non-indexed). The single `["me"]` query is the source of both the role (guard)
+  and the CSRF token (mutations), so they can't drift.
+- **Client-side role guard (`RequireAdmin`) is UX, not security.** It redirects non-admins to
+  `/admin/login`; the real authority is the server — every `/admin/*` route is
+  `require_role(admin)`+`require_csrf` (T6). Never treat the client guard as an access control.
+- **Category options for the product form reuse the public `/catalogue/categories` tree**
+  (flattened to id+name), rather than adding an admin category-list endpoint. Category CRUD is not
+  in Phase 1; the public read is sufficient to pick a `category_id`. Revisit when admin category
+  management lands.
+- **Money is entered in major units (LYD) and converted view-side.** `lib/format/numerals` gained
+  `majorToMinorUnits`/`minorUnitsToMajor` (inverse of `formatMoney`); the form shows LYD, the API
+  contract stays integer dirham. This is presentation parsing, **not** pricing math (Rule 2) — no
+  formulas, tier math or totals exist on the client. `formatMoney`/these helpers remain the only
+  place the minor-unit scale is read.
+- **`ProductType` is mirrored as a frontend Zod enum** (`z.enum(["standard","upload",
+  "configurable"])`), consistent with how `lib/api/catalogue` mirrors the Pydantic contract. It is a
+  structural domain enum, not the colour/method/price *business data* Rule 4 governs (which must come
+  from DB rows).
+- **Variant CRUD UI deferred (task-scope decision).** The T10 file list names bilingual fields +
+  price tiers + image upload, not variants; the §15 acceptance loop needs only product fields. The
+  T6 variant admin API is unused by the UI for now — a later task (or Phase 2) can add the editor.
+- **CSRF token is replayed in `X-CSRF-Token`** (a `CSRF_HEADER` constant in `lib/api/auth`, matching
+  the backend `settings.csrf_header_name` default). Image upload sends `FormData` **without** a
+  Content-Type header so the browser sets the multipart boundary; only the CSRF header is added.
 
 ### Phase 1 decisions (2026-08-14, during T2)
 - **`.env` location:** ~~a single `.env` at the repo root~~ **superseded (2026-08-14, after

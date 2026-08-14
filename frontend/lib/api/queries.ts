@@ -1,5 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
+import { getAdminProduct, listAdminProducts } from "./admin";
+import { getMe } from "./auth";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
 import type { Locale } from "../../i18n/routing";
 
@@ -24,5 +26,31 @@ export function productQuery(slug: string, locale: Locale) {
   return queryOptions({
     queryKey: ["product", slug, locale] as const,
     queryFn: () => getProduct(slug, locale),
+  });
+}
+
+// --- Admin (client-side; auth-gated, not locale-scoped) ---------------------
+// The current session — its csrf_token is the single source for mutation headers. Not retried
+// (a 401 means "no session", not a transient error); useAuth reads this.
+export function meQuery() {
+  return queryOptions({
+    queryKey: ["me"] as const,
+    queryFn: getMe,
+    retry: false,
+  });
+}
+
+// The admin product list is bilingual passthrough (both locales), so the key is locale-agnostic.
+export function adminProductsQuery() {
+  return queryOptions({
+    queryKey: ["admin-products"] as const,
+    queryFn: listAdminProducts,
+  });
+}
+
+export function adminProductQuery(id: number) {
+  return queryOptions({
+    queryKey: ["admin-product", id] as const,
+    queryFn: () => getAdminProduct(id),
   });
 }

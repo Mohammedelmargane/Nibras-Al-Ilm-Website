@@ -44,3 +44,14 @@ export function formatMoney(
     numberingSystem: numeralSystem,
   }).format(major);
 }
+
+// Major-unit <-> minor-unit conversion for form fields that display prices in whole LYD while the
+// API contract is integer dirham. This is presentation parsing (the inverse of `formatMoney`),
+// NOT pricing math — the server owns every real price (Rule 2). No formulas, tiers or totals here.
+export function minorUnitsToMajor(minorUnits: number): number {
+  return minorUnits / currencyMinorUnitScale;
+}
+
+export function majorToMinorUnits(major: number): number {
+  return Math.round(major * currencyMinorUnitScale);
+}
