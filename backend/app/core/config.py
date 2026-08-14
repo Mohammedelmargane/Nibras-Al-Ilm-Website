@@ -8,12 +8,20 @@ checkout instantiate ``Settings()`` without a populated ``.env``.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The single `.env` lives at the repo root (see SETUP.md / .env.example), shared by the
+# backend and frontend. Anchor to an absolute path so it loads regardless of the working
+# directory — `make dev-api` runs uvicorn from `backend/`, tests run from `backend/`, and
+# a developer may launch from the repo root.
+_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=_ENV_FILE,
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
