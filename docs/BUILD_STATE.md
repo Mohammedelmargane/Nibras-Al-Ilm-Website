@@ -78,6 +78,18 @@ Next task: T3 — catalogue + commerce-support models and initial migration
 - **SEO depth (Q8):** minimal per-page title/OG metadata in Phase 1; sitemap.xml,
   robots.txt and JSON-LD `Product` schema deferred to Phase 7.
 
+### Phase 1 decisions (2026-08-14, during T2)
+- **`.env` location:** a single `.env` at the repo root (per SETUP.md / `.env.example`),
+  shared by backend and frontend. `app/core/config.py` anchors `env_file` to an absolute
+  path so it loads regardless of cwd (`make dev-api` runs uvicorn from `backend/`).
+- **`/health` criticality model:** dependencies are classified **critical** vs
+  **non-critical** — database is critical; Redis and storage are non-critical. Overall
+  status: any critical down → `"unhealthy"`/HTTP 503; only non-critical down →
+  `"degraded"`/HTTP 200; all up → `"healthy"`/HTTP 200. Each dependency reports its own
+  `critical` flag. **Supersedes T2's original "503 if any dependency is down" behaviour.**
+  New dependencies default to non-critical unless the app cannot serve without them.
+  Recorded in `docs/CONVENTIONS.md` §3.
+
 ## Known gaps / deferred
 - No curved/arc Arabic text at launch (text-on-path breaks shaping in Fabric.js).
 - Cross-browser verification of Arabic shaping incomplete — 2 of 4 engines done as of
