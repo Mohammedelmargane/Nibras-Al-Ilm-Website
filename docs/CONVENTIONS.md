@@ -63,6 +63,15 @@ Fabric, Zustand, or design validation before then.
   - Schema grows additively per phase. Do not create tables for future phases (Q2 decision);
     the Phase 1 subset is Category, Product, ProductVariant, ProductImage, PriceTier, User,
     Address, Setting.
+- **Local databases + acceptance walkthroughs.** Three local Postgres databases, each with one
+  job: `nibras_dev` (your working data), `nibras_test` (owned by the test suite — migrated and
+  rolled back automatically), and `nibras_scratch` (a disposable target for manual acceptance
+  checks). **Any task acceptance step that mutates data over HTTP** — creating/updating/deleting
+  through the API during a walkthrough — **runs against the scratch API (`make dev-api-scratch`),
+  never the dev API.** Read-only steps may use either server. This keeps demo cruft out of
+  `nibras_dev`; reset the scratch DB to a clean seeded state any time with `make scratch-reset`.
+  (Automated tests never touch `nibras_dev`/`nibras_scratch`: they use ASGI transport in-process
+  against `nibras_test`, and a fixture aborts the session if the test DB name is not `*_test`.)
 - **Storage:** all file persistence goes through the `StorageBackend` interface (local-FS in
   dev, S3-compatible in prod). Never write upload paths into business logic. Persist the
   stored URL; never store base64 in the DB or return it in an API response (SPEC §13.3).

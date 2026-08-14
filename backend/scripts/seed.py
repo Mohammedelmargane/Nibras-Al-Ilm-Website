@@ -436,23 +436,23 @@ def _resolve_target_url(args_url: str | None) -> str:
 def _confirm_target(url: str, *, assume_yes: bool) -> None:
     """Guard against seeding an unexpected database.
 
-    ``*_dev`` and ``*_test`` are the known throwaway targets and pass without prompting. Any other
-    name (a staging/prod-looking database) requires explicit confirmation: ``--yes``, or typing
-    the database name at an interactive prompt. Non-interactive without ``--yes`` refuses rather
-    than guess.
+    ``*_dev``, ``*_test`` and ``*_scratch`` are the known throwaway targets and pass without
+    prompting. Any other name (a staging/prod-looking database) requires explicit confirmation:
+    ``--yes``, or typing the database name at an interactive prompt. Non-interactive without
+    ``--yes`` refuses rather than guess.
     """
     name = _database_name(url)
-    if name.endswith("_dev") or name.endswith("_test") or assume_yes:
+    if name.endswith(("_dev", "_test", "_scratch")) or assume_yes:
         return
     if not sys.stdin.isatty():
         print(
-            f"seed: refusing to seed database {name!r} (does not end in '_dev'/'_test') "
+            f"seed: refusing to seed database {name!r} (does not end in '_dev'/'_test'/'_scratch') "
             f"non-interactively. Re-run with --yes to override.",
             file=sys.stderr,
         )
         raise SystemExit(1)
     reply = input(
-        f"About to seed database {name!r}, which is not a '_dev'/'_test' database.\n"
+        f"About to seed database {name!r}, which is not a '_dev'/'_test'/'_scratch' database.\n"
         f"Type the database name to confirm: "
     )
     if reply.strip() != name:

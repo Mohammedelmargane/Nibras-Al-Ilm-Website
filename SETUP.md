@@ -23,11 +23,21 @@ Ensure the PostgreSQL client build headers are present so the async driver insta
 Postgres role `nibras` and database `nibras_dev` (matches `DATABASE_URL` in `backend/.env.example`):
 
 ```bash
-sudo -u postgres psql -c "CREATE ROLE nibras LOGIN PASSWORD 'nibras';"
+# CREATEDB lets `make scratch-reset` drop and recreate nibras_scratch as this role.
+sudo -u postgres psql -c "CREATE ROLE nibras LOGIN CREATEDB PASSWORD 'nibras';"
 sudo -u postgres psql -c "CREATE DATABASE nibras_dev OWNER nibras;"
 # Separate throwaway database for the test suite (rolled back after every test):
 sudo -u postgres psql -c "CREATE DATABASE nibras_test OWNER nibras;"
+# Throwaway database for live acceptance walkthroughs (data-mutating manual checks run
+# here, never against nibras_dev). Reset any time with `make scratch-reset`:
+sudo -u postgres psql -c "CREATE DATABASE nibras_scratch OWNER nibras;"
 ```
+
+The three databases have distinct jobs: **`nibras_dev`** is your working data, **`nibras_test`**
+is owned by the test suite (created/migrated/rolled back automatically), and **`nibras_scratch`**
+is a disposable target for acceptance walkthroughs — anything that writes data over HTTP during a
+manual check (see CONVENTIONS §3) runs against the scratch API (`make dev-api-scratch`) so a
+demo never leaves cruft in `nibras_dev`.
 
 Make sure Redis is running (`redis-cli ping` returns `PONG`). The test suite fakes Redis,
 so it is not needed for `make test`.

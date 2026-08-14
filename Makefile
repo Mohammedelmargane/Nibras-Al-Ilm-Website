@@ -11,9 +11,13 @@ RUFF         := $(VENV)/bin/ruff
 API_HOST ?= 127.0.0.1
 API_PORT ?= 8000
 
+# Throwaway database for live acceptance walkthroughs (see CONVENTIONS §3). Its name is fixed
+# here (never taken from input) so the destructive scratch-reset can only ever hit this DB.
+SCRATCH_DB_NAME ?= nibras_scratch
+
 .DEFAULT_GOAL := help
-.PHONY: help install install-api install-web dev-api dev-web migrate seed \
-        test test-api test-fast lint lint-api lint-web lint-changed format clean
+.PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
+        scratch-reset test test-api test-fast lint lint-api lint-web lint-changed format clean
 
 help: ## Show this help
 	@echo "Nibras Al-Ilm — make targets:"
@@ -37,6 +41,16 @@ install-web: ## Install frontend Node deps
 dev-api: ## Run the FastAPI dev server (auto-reload)
 	cd $(BACKEND_DIR) && .venv/bin/uvicorn app.main:app --reload --host $(API_HOST) --port $(API_PORT)
 
+dev-api-scratch: ## Run the API bound to the throwaway scratch DB (use for data-mutating acceptance walkthroughs)
+	@cd $(BACKEND_DIR) && \
+	  base="$$(sed -n 's/^DATABASE_URL=//p' .env 2>/dev/null | head -n1)"; \
+	  url="$${SCRATCH_DATABASE_URL:-$$(printf '%s' "$$base" | sed 's|/[^/]*$$|/$(SCRATCH_DB_NAME)|')}"; \
+	  if [ -z "$$url" ]; then \
+	    echo "make dev-api-scratch: no DATABASE_URL in backend/.env and no SCRATCH_DATABASE_URL set" >&2; exit 2; \
+	  fi; \
+	  echo "dev-api-scratch: binding API to $$url (same host/port as dev-api — stop dev-api first)"; \
+	  DATABASE_URL="$$url" .venv/bin/uvicorn app.main:app --reload --host $(API_HOST) --port $(API_PORT)
+
 dev-web: ## Run the Next.js dev server
 	cd $(FRONTEND_DIR) && npm run dev
 
@@ -52,6 +66,21 @@ seed: ## Load demo catalogue data into an explicit target (SEED_DATABASE_URL, or
 	    echo "make seed: no target database. Set SEED_DATABASE_URL=... or DATABASE_URL in backend/.env" >&2; \
 	    exit 2; \
 	  fi; \
+	  .venv/bin/python scripts/seed.py --database-url "$$url"
+
+scratch-reset: ## Drop, recreate, migrate and seed the throwaway scratch DB (fresh state for a walkthrough)
+	@cd $(BACKEND_DIR) && \
+	  base="$$(sed -n 's/^DATABASE_URL=//p' .env 2>/dev/null | head -n1)"; \
+	  url="$${SCRATCH_DATABASE_URL:-$$(printf '%s' "$$base" | sed 's|/[^/]*$$|/$(SCRATCH_DB_NAME)|')}"; \
+	  if [ -z "$$url" ]; then \
+	    echo "make scratch-reset: no DATABASE_URL in backend/.env and no SCRATCH_DATABASE_URL set" >&2; exit 2; \
+	  fi; \
+	  maint="$$(printf '%s' "$$url" | sed -e 's|+asyncpg||' -e 's|/[^/]*$$|/postgres|')"; \
+	  echo "scratch-reset: resetting $$url"; \
+	  psql "$$maint" -v ON_ERROR_STOP=1 \
+	    -c "DROP DATABASE IF EXISTS $(SCRATCH_DB_NAME) WITH (FORCE);" \
+	    -c "CREATE DATABASE $(SCRATCH_DB_NAME);"; \
+	  DATABASE_URL="$$url" .venv/bin/alembic upgrade head; \
 	  .venv/bin/python scripts/seed.py --database-url "$$url"
 
 ## --- Quality -----------------------------------------------------------------
