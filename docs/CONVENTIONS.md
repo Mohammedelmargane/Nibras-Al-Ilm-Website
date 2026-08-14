@@ -74,6 +74,15 @@ Fabric, Zustand, or design validation before then.
   correct (SPEC §13.1). Validation messages are keys resolved to message files, not literals.
 - **Logging:** structured JSON logs with PII redaction (SPEC §13.7). `/health` covers
   database, Redis, and storage (SPEC §14).
+- **Health criticality:** `/health` classifies each dependency as **critical** or
+  **non-critical** and reports the flag per dependency. Database is critical; Redis and
+  storage are non-critical. Overall status derives from that:
+  - any **critical** dependency down → `"unhealthy"`, HTTP **503**;
+  - only **non-critical** down → `"degraded"`, HTTP **200**;
+  - all up → `"healthy"`, HTTP **200**.
+  A probe failure is reported (`{"status": "down", "detail": …}`), never raised. When a new
+  dependency is added, classify it here and in `app/api/health.py` — non-critical by default
+  unless the app genuinely cannot serve requests without it.
 - **Tests:** pytest. The pricing engine, rule engine, and production pipeline are
   non-negotiable to test when they exist (SPEC §14). Test the auth flow and migrations in
   Phase 1.
