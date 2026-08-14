@@ -45,8 +45,14 @@ dev-web: ## Run the Next.js dev server
 migrate: ## Apply Alembic migrations to head
 	cd $(BACKEND_DIR) && .venv/bin/alembic upgrade head
 
-seed: ## Load demo catalogue data
-	cd $(BACKEND_DIR) && .venv/bin/python scripts/seed.py
+seed: ## Load demo catalogue data into an explicit target (SEED_DATABASE_URL, or DATABASE_URL in backend/.env)
+	@cd $(BACKEND_DIR) && \
+	  url="$${SEED_DATABASE_URL:-$$(sed -n 's/^DATABASE_URL=//p' .env 2>/dev/null | head -n1)}"; \
+	  if [ -z "$$url" ]; then \
+	    echo "make seed: no target database. Set SEED_DATABASE_URL=... or DATABASE_URL in backend/.env" >&2; \
+	    exit 2; \
+	  fi; \
+	  .venv/bin/python scripts/seed.py --database-url "$$url"
 
 ## --- Quality -----------------------------------------------------------------
 

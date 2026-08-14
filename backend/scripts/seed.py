@@ -26,15 +26,16 @@ run repeatedly without duplicating rows or tripping a unique constraint.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import os
+import sys
 from dataclasses import dataclass
 from decimal import Decimal
 
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.core.security import hash_password
-from app.db.session import SessionLocal, engine
 from app.models.catalogue import (
     Category,
     PriceTier,
@@ -46,7 +47,8 @@ from app.models.catalogue import (
 from app.models.setting import Setting
 from app.models.user import User, UserRole
 from sqlalchemy import delete, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 log = get_logger("seed")
 
@@ -407,15 +409,88 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
     )
 
 
-async def main() -> None:
-    configure_logging(settings.log_level)
-    async with SessionLocal() as db:
-        summary = await seed_all(db)
-        await db.commit()
-    await engine.dispose()
+def _database_name(url: str) -> str:
+    """The database name from a SQLAlchemy URL (empty string if none)."""
+    return make_url(url).database or ""
+
+
+def _resolve_target_url(args_url: str | None) -> str:
+    """Resolve the seed target — which must be **explicit**.
+
+    Precedence: ``--database-url`` then ``SEED_DATABASE_URL``. There is deliberately **no**
+    fallback to the app's runtime ``DATABASE_URL``: a bare ``python scripts/seed.py`` must never
+    silently write to whatever database the app happens to be configured for. Absent both,
+    refuse.
+    """
+    url = args_url or os.environ.get("SEED_DATABASE_URL")
+    if not url:
+        print(
+            "seed: no target database. Pass --database-url ... or set SEED_DATABASE_URL.\n"
+            "Refusing to fall back to the application's DATABASE_URL implicitly.",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+    return url
+
+
+def _confirm_target(url: str, *, assume_yes: bool) -> None:
+    """Guard against seeding an unexpected database.
+
+    ``*_dev`` and ``*_test`` are the known throwaway targets and pass without prompting. Any other
+    name (a staging/prod-looking database) requires explicit confirmation: ``--yes``, or typing
+    the database name at an interactive prompt. Non-interactive without ``--yes`` refuses rather
+    than guess.
+    """
+    name = _database_name(url)
+    if name.endswith("_dev") or name.endswith("_test") or assume_yes:
+        return
+    if not sys.stdin.isatty():
+        print(
+            f"seed: refusing to seed database {name!r} (does not end in '_dev'/'_test') "
+            f"non-interactively. Re-run with --yes to override.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
+    reply = input(
+        f"About to seed database {name!r}, which is not a '_dev'/'_test' database.\n"
+        f"Type the database name to confirm: "
+    )
+    if reply.strip() != name:
+        print("seed: confirmation did not match; aborting.", file=sys.stderr)
+        raise SystemExit(1)
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Seed the Nibras Al-Ilm demo catalogue.")
+    parser.add_argument(
+        "--database-url",
+        help=(
+            "Explicit target database URL (or set SEED_DATABASE_URL). Required — the script never "
+            "falls back to the app's DATABASE_URL."
+        ),
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Skip confirmation when the target does not end in '_dev'/'_test'.",
+    )
+    return parser.parse_args(argv)
+
+
+async def _seed(url: str) -> None:
+    """Seed ``url`` in its own engine (not the app's module-level engine bound to settings)."""
+    seed_engine = create_async_engine(url)
+    session_factory = async_sessionmaker(seed_engine, class_=AsyncSession, expire_on_commit=False)
+    try:
+        async with session_factory() as db:
+            summary = await seed_all(db)
+            await db.commit()
+    finally:
+        await seed_engine.dispose()
 
     log.info(
         "seed.complete",
+        database=_database_name(url),
         categories=summary.categories,
         products=summary.products,
         variants=summary.variants,
@@ -425,10 +500,18 @@ async def main() -> None:
     )
     # Printed (not logged) so the reminder text never routes through the redacting logger.
     print(
-        f"Seed complete. Admin login: {summary.admin_email} "
+        f"Seed complete on database {_database_name(url)!r}. Admin login: {summary.admin_email} "
         f"(password from SEED_ADMIN_PASSWORD, dev default 'changeme-admin')."
     )
 
 
+def main(argv: list[str] | None = None) -> None:
+    args = _parse_args(argv)
+    configure_logging(settings.log_level)
+    url = _resolve_target_url(args.database_url)
+    _confirm_target(url, assume_yes=args.yes)
+    asyncio.run(_seed(url))
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

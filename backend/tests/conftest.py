@@ -29,9 +29,46 @@ from app.db.session import get_session
 from app.main import app
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+def _database_name(url: str) -> str:
+    """The database name from a SQLAlchemy URL (empty string if none)."""
+    return make_url(url).database or ""
+
+
+def _require_test_database(url: str) -> str:
+    """Fail loudly unless ``url`` names a throwaway ``*_test`` database.
+
+    A hard stop against the whole class of "tests wrote to nibras_dev" mistakes: if
+    ``TEST_DATABASE_URL`` is ever mis-set to the dev (or prod) database, we abort instead of
+    migrating and mutating real data. Returns the url unchanged when it is safe.
+    """
+    name = _database_name(url)
+    if not name.endswith("_test"):
+        pytest.fail(
+            f"Refusing to run DB tests: the test database is {name!r}, which does not end in "
+            f"'_test'. TEST_DATABASE_URL must point at a throwaway '*_test' database, never the "
+            f"dev/prod database.",
+            pytrace=False,
+        )
+    return url
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _guard_test_database() -> None:
+    """At session start, refuse to proceed if a configured test DB is not a ``*_test`` database.
+
+    Runs for every session (autouse). When ``TEST_DATABASE_URL`` is unset the DB-free run
+    (``make test-fast``) is fine — the DB fixtures themselves fail loudly if a DB test then needs
+    one. When it *is* set, it must be a ``*_test`` database or the whole session aborts here.
+    """
+    url = settings.test_database_url
+    if url:
+        _require_test_database(url)
 
 
 @pytest.fixture
@@ -57,6 +94,9 @@ def _migrated_test_db() -> Iterator[str]:
             "  TEST_DATABASE_URL=postgresql+asyncpg://nibras:...@localhost:5432/nibras_test",
             pytrace=False,
         )
+    # Never migrate/connect a database that is not a throwaway *_test (independent of the
+    # autouse guard, so this holds even if that fixture is ever removed).
+    _require_test_database(test_url)
 
     cfg = Config(str(_BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(_BACKEND_DIR / "migrations"))
