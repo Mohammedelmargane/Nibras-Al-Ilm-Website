@@ -176,9 +176,11 @@ Next task: T5 — catalogue read API (depends on T3)
   extend-immutable-calls`) so FastAPI's dependency-injection idiom does not trip B008.
 
 ### Phase 1 decisions (2026-08-14, during T2)
-- **`.env` location:** a single `.env` at the repo root (per SETUP.md / `.env.example`),
-  shared by backend and frontend. `app/core/config.py` anchors `env_file` to an absolute
-  path so it loads regardless of cwd (`make dev-api` runs uvicorn from `backend/`).
+- **`.env` location:** ~~a single `.env` at the repo root~~ **superseded (2026-08-14, after
+  T4): `.env` and `.env.example` now live in `backend/`.** `app/core/config.py` anchors
+  `env_file` to `parents[2]/".env"` (= `backend/.env`) as an absolute path so it loads
+  regardless of cwd. The frontend gets its own env config when it is wired up (T8); Next.js
+  reads env from `frontend/`, so it never depended on the root file.
 - **`/health` criticality model:** dependencies are classified **critical** vs
   **non-critical** — database is critical; Redis and storage are non-critical. Overall
   status: any critical down → `"unhealthy"`/HTTP 503; only non-critical down →

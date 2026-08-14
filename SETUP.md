@@ -20,7 +20,7 @@ Ensure the PostgreSQL client build headers are present so the async driver insta
 
 ## 2. Create the database and role
 
-Postgres role `nibras` and database `nibras_dev` (matches `DATABASE_URL` in `.env.example`):
+Postgres role `nibras` and database `nibras_dev` (matches `DATABASE_URL` in `backend/.env.example`):
 
 ```bash
 sudo -u postgres psql -c "CREATE ROLE nibras LOGIN PASSWORD 'nibras';"
@@ -34,16 +34,18 @@ so it is not needed for `make test`.
 
 ## 3. Configure environment
 
+The backend `.env` lives in `backend/`:
+
 ```bash
-cp .env.example .env
+cp backend/.env.example backend/.env
 ```
 
-Edit `.env`: set a real `SECRET_KEY`
+Edit `backend/.env`: set a real `SECRET_KEY`
 (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`) and adjust
 `DATABASE_URL` / `TEST_DATABASE_URL` / `REDIS_URL` if your local credentials differ.
 `TEST_DATABASE_URL` must point at `nibras_test` for `make test` to run the DB tests
 (they fail with a clear message if it is unset). Every key is documented inline in
-`.env.example`.
+`backend/.env.example`.
 
 ## 4. Install dependencies
 

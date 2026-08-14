@@ -12,11 +12,11 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# The single `.env` lives at the repo root (see SETUP.md / .env.example), shared by the
-# backend and frontend. Anchor to an absolute path so it loads regardless of the working
-# directory — `make dev-api` runs uvicorn from `backend/`, tests run from `backend/`, and
-# a developer may launch from the repo root.
-_ENV_FILE = Path(__file__).resolve().parents[3] / ".env"
+# The backend `.env` lives at `backend/.env` (see SETUP.md / backend/.env.example). Anchor
+# to an absolute path so it loads regardless of the working directory — `make dev-api` runs
+# uvicorn from `backend/`, tests run from `backend/`, and a developer may launch from the
+# repo root. (config.py is backend/app/core/config.py → parents[2] is `backend/`.)
+_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 class Settings(BaseSettings):
