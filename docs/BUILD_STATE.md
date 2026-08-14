@@ -2,10 +2,39 @@
 
 ## Current position
 Phase: 1 — Foundation and Catalogue (in progress; see docs/phases/phase-1.md)
-Last completed task: T4 — auth: register / login / guest, roles, hashing
-Next task: T5 — catalogue read API (depends on T3)
+Last completed task: T5 — catalogue read API
+Next task: T6 — admin product CRUD API (depends on T3, T4)
 
 ## Completed tasks
+- **T5 — Catalogue read API** (2026-08-14). Public, unauthenticated read surface the
+  storefront (T9) consumes (SPEC §3, §12, §14; deps T3+T2). Three files + one wire:
+  `schemas/catalogue.py` (Pydantic v2 response contract), `services/catalogue.py`
+  (web-agnostic queries + locale resolution), `api/catalogue.py` (thin router), router
+  included in `main.py`. Endpoints (`prefix="/catalogue"`): `GET /categories` → nested
+  `CategoryNode` tree (one flat query ordered by `sort_order,id`, assembled in Python — no
+  recursive CTE); `GET /categories/{slug}/products` → `ProductListResponse` (category ref +
+  **active-only** `ProductSummary` cards with ordered images); `GET /products/{slug}` →
+  `ProductDetail` (active-only; ordered images + price tiers + variants + category ref).
+  **Responses are locale-resolved, not bilingual passthrough** — a `locale` query param
+  (`ar`|`en`, default `ar`) and `_pick(ar,en,locale)` resolve each `*_ar`/`*_en` pair with
+  fallback to the other locale (SPEC §12; fallback lives in the read layer per the T3 model
+  docstring). Money (`base_price`/`price_delta`/`unit_price`) passed straight through as
+  integer dirham — no pricing math (Rule 2). **Inventory is never exposed raw:**
+  `PublicVariantOut` (a *separate* schema, not a field-exclusion) carries a derived
+  `availability` ∈ {`in_stock`,`low_stock`,`out_of_stock`} and has no `stock_qty`; the band is
+  computed against `Setting["inventory.low_stock_threshold"]` (a DB row, Rule 4 — not a code
+  constant), which defaults to 0 (low band collapses to in/out) when unset/unparseable.
+  Not-found → machine `{"code": "catalogue.category_not_found"|"catalogue.product_not_found"}`
+  (no user-facing literals). No explicit `Cache-Control` (these are pure cookie-free GETs,
+  inherently cacheable; header + invalidation deferred to Phase 7). Eager-loaded via
+  `selectinload` (no N+1). Tests (`tests/test_catalogue_api.py`, 7, all db-marked): tree
+  nesting + `sort_order`; active-only list + 404 code; detail images/tiers/variants ordering +
+  404 for unknown/inactive; missing-translation fallback (name resolves, description falls
+  back, no 500); default-locale-is-Arabic; availability banding **and** `stock_qty` absent from
+  every payload; low-band collapse without the Setting. No admin/write routes (T6), no seed
+  (T7), no frontend (T8+). Verified: `make lint` clean, `make test` 51 green (7 new),
+  `make test-fast` 35 green with the 16 db tests deselected.
+
 - **T4 — Auth: register / login / guest, roles, hashing** (2026-08-14).
   Added the auth layer (SPEC §13.7 "standard set", §11 RBAC, decisions Q1/Q4). Model:
   `UserRole` StrEnum (`admin`/`production_staff`/`viewer`/`customer`) + `password_hash`
@@ -174,6 +203,29 @@ Next task: T5 — catalogue read API (depends on T3)
   without changing the wire shape.
 - **ruff: `Depends`/`Query`/`Path`/`Header` marked immutable** (`flake8-bugbear.
   extend-immutable-calls`) so FastAPI's dependency-injection idiom does not trip B008.
+
+### Phase 1 decisions (2026-08-14, during T5)
+- **Catalogue read responses are locale-resolved, not bilingual passthrough.** Endpoints take
+  `locale` (`ar`|`en`, default `ar`); the read layer resolves each `*_ar`/`*_en` pair with
+  fallback to the other locale, so the client displays a single value. Honours "the fallback
+  lives in the read layer, not the DB/client" (CONVENTIONS §3, T3 model docstring). Each
+  response echoes the `locale` it was resolved for.
+- **Variant inventory is exposed only as a derived `availability` band, never a raw count.**
+  `PublicVariantOut` is a *separate* public schema (not a field-exclusion on an admin model —
+  exclusion lists rot silently when a column is later added) with `availability` ∈
+  {`in_stock`,`low_stock`,`out_of_stock`} and **no** `stock_qty`. The band is computed
+  server-side against `Setting["inventory.low_stock_threshold"]` — a DB row (Rule 4), not a
+  code constant — defaulting to `0` (low band collapses to in/out of stock) when the row is
+  absent or unparseable. The threshold `Setting` is seeded in T7.
+- **Public product routes serve active products only** (`is_active = true`); an inactive or
+  unknown slug returns `404 {"code": "catalogue.product_not_found"}`. Admin preview of inactive
+  products is a T6/T10 concern on a separate, role-guarded surface.
+- **No `Cache-Control` header yet.** The read routes are pure, cookie-free GETs (inherently
+  CDN/SSR-cacheable, §14); explicit cache headers + an invalidation story that survives admin
+  edits (T6) are deferred to Phase 7 hardening.
+- **Category tree built in Python from one flat, `sort_order`-ordered query** rather than a
+  recursive CTE — adequate for Phase-1 catalogue sizes and dialect-agnostic. Revisit if the
+  tree grows large.
 
 ### Phase 1 decisions (2026-08-14, during T2)
 - **`.env` location:** ~~a single `.env` at the repo root~~ **superseded (2026-08-14, after
