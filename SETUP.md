@@ -57,6 +57,19 @@ Edit `backend/.env`: set a real `SECRET_KEY`
 (they fail with a clear message if it is unset). Every key is documented inline in
 `backend/.env.example`.
 
+The frontend reads its own env from `frontend/` (Next.js convention):
+
+```bash
+cp frontend/.env.example frontend/.env.local
+```
+
+This step is **optional for a default local setup** — `NEXT_PUBLIC_API_BASE_URL` and the
+`NEXT_PUBLIC_CURRENCY_*` values fall back to the local-dev defaults (API on
+`http://localhost:8000`, LYD with a 1000 scale). Copy and edit it only when the API runs on a
+different host/port or the currency differs; the values must match the backend's `CURRENCY_*`
+(a dev-only check logs a loud error if they drift). Every key is documented inline in
+`frontend/.env.example`.
+
 ## 4. Install dependencies
 
 ```bash
@@ -82,6 +95,18 @@ make dev-api   # FastAPI on http://127.0.0.1:8000  (available from T2)
 make dev-web   # Next.js  on http://localhost:3000  (available from T8)
 ```
 
+The API's OpenAPI schema is served at `http://127.0.0.1:8000/openapi.json`, with interactive
+docs at `/docs`.
+
+For a data-mutating acceptance walkthrough (creating/updating through the admin UI or API),
+point the API at the throwaway scratch database instead — reset it, then run the scratch API in
+place of `make dev-api` (CONVENTIONS §3):
+
+```bash
+make scratch-reset     # drop + recreate + migrate + seed nibras_scratch
+make dev-api-scratch   # same host/port as dev-api — stop dev-api first
+```
+
 ## 7. Quality checks
 
 ```bash
@@ -92,7 +117,9 @@ make test      # pytest
 ## Make targets
 
 Run `make help` for the full list: `install`, `dev-api`, `dev-web`, `migrate`, `seed`,
-`test`, `lint`, `format`, `clean`.
+`build`, `test`, `lint`, `format`, `clean` (plus `dev-api-scratch` / `scratch-reset` for
+acceptance walkthroughs).
 
-> **Phase note:** this is a Phase-1 checkout. Targets marked "available from Tn" become
-> functional as those tasks land; the toolchain targets (`install`, `lint`, `test`) work now.
+> **Phase note:** Phase 1 (Foundation and Catalogue) is complete — every target above is
+> functional and the SPEC §15 Phase-1 acceptance walkthrough passes end to end on a clean
+> checkout following this file. See `docs/BUILD_STATE.md` for what is built and what comes next.

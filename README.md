@@ -16,11 +16,12 @@ Arabic (RTL) is the primary language; English is secondary.
 See **[SETUP.md](SETUP.md)** for the full clean-machine install. In short:
 
 ```bash
-cp .env.example .env      # then set SECRET_KEY and check DATABASE_URL / REDIS_URL
-make install              # backend venv + frontend node_modules
-make migrate && make seed # database schema + demo data
-make dev-api              # API  → http://127.0.0.1:8000
-make dev-web              # web  → http://localhost:3000
+cp backend/.env.example backend/.env        # then set SECRET_KEY, check DATABASE_URL / REDIS_URL
+cp frontend/.env.example frontend/.env.local # optional — defaults match local dev
+make install                                # backend venv + frontend node_modules
+make migrate && make seed                   # database schema + demo data
+make dev-api                                # API  → http://127.0.0.1:8000
+make dev-web                                # web  → http://localhost:3000
 ```
 
 Run `make help` for all developer commands.

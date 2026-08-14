@@ -1,11 +1,43 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 1 — Foundation and Catalogue (in progress; see docs/phases/phase-1.md)
-Last completed task: T10 — admin frontend: login + product CRUD UI
-Next task: T11 — clean-checkout verification + docs + BUILD_STATE (depends on all)
+Phase: 1 — Foundation and Catalogue (**complete** — all 11 tasks done; SPEC §15 Phase-1
+acceptance verified end to end on a clean checkout).
+Last completed task: T11 — clean-checkout verification + docs + BUILD_STATE
+Next task: Phase 2 — Cart, Pricing and Checkout (plan the phase first via `/phase`;
+see SPEC §15 Phase 2). No Phase-2 code until the phase is planned.
 
 ## Completed tasks
+- **T11 — Clean-checkout verification + docs + BUILD_STATE** (2026-08-15). The Phase-1
+  closing task (SPEC §15 Phase-1 acceptance + §16 deliverables; deps: all of T1–T10). **No
+  application/model/migration code** — docs + one Makefile target + full end-to-end
+  verification. **Makefile:** added a `build` target (`build → build-web → cd frontend &&
+  npm run build`) closing §16's "build" deliverable (`next build` compiles without the API up
+  — Phase-1 pages are dynamic/SSG); added to `.PHONY` + `make help`. Backend has no compile
+  step. **Docs finalised:** `README.md` quickstart fixed (`cp .env.example .env` →
+  `cp backend/.env.example backend/.env` — the template moved to `backend/` in T2/T4; a root
+  `.env.example` never existed — plus the optional `frontend/.env.example` → `.env.local`
+  line). `SETUP.md` gained a frontend-env step (optional: `NEXT_PUBLIC_*` fall back to
+  localhost:8000/LYD/1000 via `lib/config.ts` + `lib/api/client.ts`, required only when the
+  API host/currency differ), an OpenAPI note (`/openapi.json` + `/docs`), a scratch-walkthrough
+  pointer (`scratch-reset` + `dev-api-scratch`, CONVENTIONS §3), `build` in the targets list,
+  and a rewritten "Phase note" (Phase 1 complete — every target functional, acceptance passes).
+  `.env.example` (backend + frontend) reviewed — every key already documented, no change.
+  **Verified — static:** `make lint` green (ruff + eslint incl. the Rule-5 physical-class
+  ban), `make test` **69 green** (unchanged — no backend code), `make build` compiles (11
+  routes; `/ar`+`/en` SSG, category/product/admin-edit dynamic ƒ). OpenAPI exposed:
+  `/openapi.json` → 200 (openapi 3.1.0, 17 paths), `/docs` → 200. **Verified — live §15
+  acceptance walkthrough** on a freshly `scratch-reset` `nibras_scratch` (5 cat / 4 prod),
+  **all mutations against the scratch API** (`dev-api-scratch`; a pre-existing dev-api held
+  :8000, so scratch ran on :8001 and `dev-web` was pointed at it — dev-api left untouched,
+  CONVENTIONS §3): `/ar` renders `<html dir="rtl">` + the Arabic category tree; admin logs in
+  (`role=admin`, csrf minted); `POST /admin/products` **without** `X-CSRF-Token` → **403**,
+  **with** it → **201**; the new product appears in the public active category list (1→2) and
+  on `/ar/category/…`; its page switches to `/en/product/…` as `<html dir="ltr">` with the
+  English name and `LYD 90.000` (Western numerals, display-only — Rule 2). Closes the
+  admin→storefront §15 loop through the real SSR render. No new deferrals introduced; the
+  Bruno/Postman collection and `ARCHITECTURE.md` (§16) stay deferred (see Known gaps).
+
 - **T10 — Admin frontend: login + product CRUD UI** (2026-08-15). Closes the core Phase-1
   §15 acceptance loop — an admin logs in, creates a product, and it appears on the T9
   storefront (SPEC §11, §12; deps T4 + T6 + T8). Frontend-only; no backend change (T4 auth +
@@ -568,6 +600,13 @@ Next task: T11 — clean-checkout verification + docs + BUILD_STATE (depends on 
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **§16 deliverables not needed for Phase-1 acceptance are deferred** (T11, user-confirmed).
+  The **Bruno/Postman API collection** is deferred (the API surface grows substantially in
+  Phase 2, so a collection authored now would go stale immediately; OpenAPI is already
+  auto-exposed at `/openapi.json` + `/docs`). **`ARCHITECTURE.md`** (the Fabric/Zustand
+  boundary + production pipeline) is deferred until those systems exist (Phase 3/4) — writing
+  it now would document code that isn't built. **systemd units + `Caddyfile` +
+  `scripts/backup_db.sh`** remain deferred to Phase 7 (decision Q7).
 - **Currency code + scale are build-time config (frontend env), not DB-driven** (T9). The
   storefront formats prices from `NEXT_PUBLIC_CURRENCY_*`, asserted in dev against the backend
   `GET /meta`. Revisit if multi-currency is ever needed; `lib/format/numerals.formatMoney` is

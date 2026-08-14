@@ -17,7 +17,8 @@ SCRATCH_DB_NAME ?= nibras_scratch
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
-        scratch-reset test test-api test-fast lint lint-api lint-web lint-changed format clean
+        scratch-reset build build-web test test-api test-fast lint lint-api lint-web \
+        lint-changed format clean
 
 help: ## Show this help
 	@echo "Nibras Al-Ilm — make targets:"
@@ -82,6 +83,13 @@ scratch-reset: ## Drop, recreate, migrate and seed the throwaway scratch DB (fre
 	    -c "CREATE DATABASE $(SCRATCH_DB_NAME);"; \
 	  DATABASE_URL="$$url" .venv/bin/alembic upgrade head; \
 	  .venv/bin/python scripts/seed.py --database-url "$$url"
+
+## --- Build -------------------------------------------------------------------
+
+build: build-web ## Build production artefacts (frontend). Backend is not compiled.
+
+build-web: ## Production build of the Next.js frontend (next build)
+	cd $(FRONTEND_DIR) && npm run build
 
 ## --- Quality -----------------------------------------------------------------
 
