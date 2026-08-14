@@ -2,10 +2,46 @@
 
 ## Current position
 Phase: 1 — Foundation and Catalogue (in progress; see docs/phases/phase-1.md)
-Last completed task: T5 — catalogue read API
-Next task: T6 — admin product CRUD API (depends on T3, T4)
+Last completed task: T6 — admin product CRUD API
+Next task: T7 — seed script (depends on T3, T4)
 
 ## Completed tasks
+- **T6 — Admin product CRUD API** (2026-08-14). The admin write surface the storefront and
+  admin UI (T10) build on (SPEC §11 catalogue CRUD incl. price tiers; deps T3+T4). Four new
+  files + one wire: `schemas/admin_catalogue.py`, `services/admin_catalogue.py`,
+  `api/admin/products.py` (router under `api/admin/`), `core/imagetype.py`; router included in
+  `main.py`. **Every route is admin-guarded at the router level** —
+  `dependencies=[Depends(require_role(UserRole.admin)), Depends(require_csrf)]` (reuses T4's
+  `deps.py`; `require_csrf` early-returns on the safe GETs). Endpoints (`prefix="/admin/products"`):
+  products `GET ""` (list all, **active + inactive**), `POST ""` (201), `GET /{id}`,
+  `PATCH /{id}` (partial, `model_dump(exclude_unset=True)` so untouched columns survive),
+  `DELETE /{id}` (**deactivate** — soft `is_active=False`, returns the product; never a hard
+  delete, since Phase-2 orders snapshot catalogue rows); images `POST /{id}/images` (multipart)
+  + `DELETE /{id}/images/{image_id}` (204); `PUT /{id}/price-tiers` (replace whole ladder);
+  variants `POST /{id}/variants` + `PATCH`/`DELETE /{id}/variants/{variant_id}`.
+  **Admin representation is a separate schema from the public one** (`schemas/catalogue`):
+  bilingual passthrough (both `*_ar`/`*_en`, not locale-resolved), exposes `is_active` and
+  variant `stock_qty`, includes inactive rows — the storefront view is unfit for an edit form.
+  **Image upload never stores base64 (§13.3) and validates by magic bytes, not extension
+  (§13.6):** `core/imagetype.sniff_image` inspects leading bytes (PNG/JPEG/WebP/GIF) → unknown
+  content = 415 `admin.unsupported_image_type`; bytes are saved via the T2 `StorageBackend`
+  (`get_storage()`) under `products/{id}/{uuid}.{ext}` and only the returned URL is persisted;
+  >10 MiB = 413. Money passed straight through as integer dirham — **no pricing math (Rule 2)**;
+  `base_price`/`unit_price` validated `>= 0`, `price_delta` signed. Price-tier `PUT` validates a
+  coherent, non-overlapping ladder (only the top tier open-ended; gaps allowed) — data integrity,
+  not pricing → 422 `admin.price_tier_invalid`. All errors are machine `{"code": "admin.…"}`
+  (slug/sku uniqueness double-guarded: explicit pre-check + `IntegrityError` fallback). Services
+  stay web-agnostic (storage/multipart live in the router; the service handles DB rows and
+  returns the image URL for the router to drop from storage on delete). Tests
+  (`tests/test_admin_products.py`, 12, all db-marked): guard trio (401 unauth / 403 wrong-role /
+  403 missing-CSRF); **create→appears in the T5 public list** (the §15 loop) + duplicate-slug 409
+  + unknown-category 400; PATCH preserves untouched fields, DELETE drops from the public
+  active-only list but stays in the admin list; image upload persists a URL (asserted not base64)
+  to a temp storage root + non-image → 415 with nothing written; tier ladder replaced/ordered +
+  overlap → 422; variant create/duplicate-sku-409/patch/delete/404. Verified: `make lint` clean,
+  `make test` 63 green (12 new), `make test-fast` 35 green with the db tests deselected. No seed
+  (T7), no configurator-inventory CRUD, no category CRUD, no frontend (T8+).
+
 - **T5 — Catalogue read API** (2026-08-14). Public, unauthenticated read surface the
   storefront (T9) consumes (SPEC §3, §12, §14; deps T3+T2). Three files + one wire:
   `schemas/catalogue.py` (Pydantic v2 response contract), `services/catalogue.py`
@@ -226,6 +262,31 @@ Next task: T6 — admin product CRUD API (depends on T3, T4)
 - **Category tree built in Python from one flat, `sort_order`-ordered query** rather than a
   recursive CTE — adequate for Phase-1 catalogue sizes and dialect-agnostic. Revisit if the
   tree grows large.
+
+### Phase 1 decisions (2026-08-14, during T6)
+- **Variant CRUD and admin read endpoints are part of T6** (user-confirmed this session). The
+  T6 task-file file list named only Product + ProductImage + PriceTier, but decision Q5 says
+  ProductVariant admin CRUD ships in Phase 1 and T6 is the *only* admin catalogue-CRUD task, so
+  variant CRUD lands here. Admin `GET` list/detail were added too: the public T5 API is
+  locale-resolved, active-only and hides `stock_qty`, so it cannot back the T10 edit form — the
+  admin surface returns the raw bilingual rows incl. inactive + stock.
+- **Deactivate, not delete.** `DELETE /admin/products/{id}` sets `is_active=False` and returns
+  the row; catalogue rows are never hard-deleted because Phase-2 orders snapshot them. Variants
+  and image rows *are* hard-deletable (not order-referenced in Phase 1).
+- **Price tiers are replaced as a whole set** (`PUT /price-tiers`) rather than per-row CRUD —
+  matches how the T10 admin form edits a tier table, and lets the ladder be validated as a unit
+  (non-overlapping, ascending; only the top tier open-ended; gaps allowed). This is data
+  integrity, not pricing math (Rule 2 stays Phase 2) → invalid ladder is 422
+  `admin.price_tier_invalid`.
+- **Uploads validated by magic bytes, not extension (§13.6), at the point bytes are accepted.**
+  `core/imagetype.sniff_image` accepts PNG/JPEG/WebP/GIF by signature; the client-supplied
+  filename/`Content-Type` is ignored. Only the storage URL is persisted (§13.3); a 10 MiB cap
+  guards the read. Signed/expiring URLs + virus scan remain Phase 7.
+- **Storage stays behind the interface; the service is web-agnostic.** The router owns
+  `UploadFile`/`Form` and `get_storage()`; the service takes/returns plain values (incl. the
+  image URL, so the router can drop the stored object on delete). Deleting the object recovers
+  the key by stripping the local backend's base URL (best-effort; a non-matching prefix skips
+  the object delete but still removes the row).
 
 ### Phase 1 decisions (2026-08-14, during T2)
 - **`.env` location:** ~~a single `.env` at the repo root~~ **superseded (2026-08-14, after
