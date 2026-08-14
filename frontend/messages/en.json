@@ -1,0 +1,17 @@
+{
+  "Metadata": {
+    "title": "Nibras Al-Ilm",
+    "description": "Print shop and graduation stole configurator"
+  },
+  "Common": {
+    "siteName": "Nibras Al-Ilm",
+    "switchToArabic": "العربية",
+    "switchToEnglish": "English"
+  },
+  "Home": {
+    "activeLocale": "Active locale",
+    "textDirection": "Text direction",
+    "arabicSample": "مرحبًا بكم في نبراس العلم",
+    "latinSample": "Welcome to Nibras Al-Ilm"
+  }
+}

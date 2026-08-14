@@ -1,0 +1,17 @@
+{
+  "Metadata": {
+    "title": "نبراس العلم",
+    "description": "متجر الطباعة ومصمم أوشحة التخرج"
+  },
+  "Common": {
+    "siteName": "نبراس العلم",
+    "switchToArabic": "العربية",
+    "switchToEnglish": "English"
+  },
+  "Home": {
+    "activeLocale": "اللغة الحالية",
+    "textDirection": "اتجاه النص",
+    "arabicSample": "مرحبًا بكم في نبراس العلم",
+    "latinSample": "Welcome to Nibras Al-Ilm"
+  }
+}

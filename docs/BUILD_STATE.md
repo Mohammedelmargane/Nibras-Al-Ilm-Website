@@ -2,10 +2,61 @@
 
 ## Current position
 Phase: 1 — Foundation and Catalogue (in progress; see docs/phases/phase-1.md)
-Last completed task: T7 — seed script
-Next task: T8 — frontend foundation: i18n, RTL, Tailwind, providers, API client (depends on T1)
+Last completed task: T8 — frontend foundation
+Next task: T9 — storefront pages: category, product list, product detail, language switch
+  (depends on T5 + T8)
 
 ## Completed tasks
+- **T8 — Frontend foundation: i18n, RTL, Tailwind, providers, API client** (2026-08-14).
+  Stood up the Next.js frontend the storefront (T9) and admin UI (T10) build on (SPEC §1,
+  §12, §14; deps T1). Verified stack: next 15.5.23, next-intl 3.26.5, @tanstack/react-query
+  5.101.4, tailwindcss 3.4.19, zod 3.25.76 — **no new npm deps** (T1's pins intact).
+  **i18n/routing** (`frontend/i18n/`): `routing.ts` is the single source of truth —
+  `defineRouting({locales:['ar','en'], defaultLocale:'ar', localePrefix:'always'})` +
+  `isValidLocale` type guard (next-intl 3.x has **no** `hasLocale` — that's v4; validate
+  against the routing list) + `localeDirection` (ar→rtl else ltr — one map, not scattered
+  conditionals); `request.ts` (`getRequestConfig` loads `messages/${locale}.json`, unknown
+  locale falls back to Arabic — SPEC §12); `navigation.ts` (`createNavigation` Link/redirect/
+  usePathname/useRouter for T9's route-preserving language switch); `middleware.ts`
+  (`createMiddleware(routing)` — `/` **307-redirects by `Accept-Language`**, matcher excludes
+  api/_next/static). **Config**: `next.config.mjs` wraps `createNextIntlPlugin('./i18n/
+  request.ts')`; `tailwind.config.ts` (content globs + font-variable stacks — logical
+  utilities `ms-/me-/ps-/pe-/start-/end-` are Tailwind core, no plugin); `postcss.config.mjs`;
+  `app/globals.css` (@tailwind layers). **Fonts** (`app/fonts.ts`): **Cairo** (Arabic) +
+  **Inter** (Latin) via `next/font/google` — self-hosted at build, never CDN at runtime
+  (§5.8-6); these are UI chrome only, distinct from the Phase-3 `DesignFont` canvas binaries.
+  **Layout** (`app/[locale]/layout.tsx`): `generateStaticParams` (both locales SSG), awaits
+  Next-15 async `params`, `notFound()` on bad locale, `setRequestLocale`, `<html lang dir>`
+  per locale with font vars, wraps `NextIntlClientProvider` + `Providers`; `generateMetadata`
+  pulls title/description from messages (minimal SEO — Q8). **Providers** (`app/providers.tsx`,
+  `'use client'`): one lazily-created `QueryClient` — all server data via TanStack Query, never
+  duplicated elsewhere (CONVENTIONS §4). **Typed API client** (`lib/api/`): `client.ts`
+  `apiFetch<S extends ZodTypeAny>(path, schema) → z.output<S>` sends `credentials:'include'`
+  (httpOnly session, §13.7), validates against Zod, throws `ApiError(status, code)` surfacing
+  the backend's machine `{detail:{code}}` (client localizes — no literals); `catalogue.ts` Zod
+  schemas mirror the T5 Pydantic contract (recursive `CategoryNode` via `z.lazy`;
+  `publicVariant` carries `availability`, **no** stock — §13; prices plain integer dirham,
+  display-only, Rule 2) + fetchers `getCategories`/`getCategoryProducts`/`getProduct`
+  (locale-parameterised; API mounts routes with **no** `/api` prefix). **Rule 5 enforced by
+  lint, not convention**: `eslint.config.mjs` adds `no-restricted-syntax` banning physical
+  Tailwind classes (`ml-/mr-/pl-/pr-/left-/right-/text-left/text-right`) in `className` —
+  **string and template literals** (variant/`!`/negative prefixes handled; `text-red-*` etc.
+  not tripped) with a Rule-5 message. **Foundation probe** `app/[locale]/page.tsx` (commented
+  "replaced by T9"): renders only site name + active locale + resolved `dir` + one Arabic/one
+  Latin sample line — no nav/layout/data. Messages `ar.json`/`en.json` (Metadata/Common/Home,
+  Arabic authored primary, no orphan keys). `frontend/.env.example` documents
+  `NEXT_PUBLIC_API_BASE_URL` (Next reads env from `frontend/`, per the T2 decision; copy to
+  `.env.local`); `.gitignore` gains `*.tsbuildinfo`. Verified: `make lint` green (ruff + new
+  eslint), `npm run typecheck` clean, the Rule-5 ban **fires** on a deliberate `ml-4`/
+  `text-right` then clean after revert, `make test` 67 green (unchanged — no backend code),
+  `next build` compiles + prerenders `/ar`+`/en` static, and live (`next start` + curl): `/`
+  **307→/en** for `Accept-Language: en` / **→/ar** for `ar`, `/ar`→`dir="rtl"`, `/en`→
+  `dir="ltr"`, Arabic site name renders from the message file. Storefront/admin pages (T9/T10),
+  Zustand (Phase 3), sitemap/robots/JSON-LD (Phase 7) out of scope. **Known nit:** `next build`
+  warns the Next ESLint plugin isn't in the flat config (we ship our own rules and don't pull
+  `eslint-config-next`, to keep T1's dep set) — benign.
+
+
 - **T7 — Seed script** (2026-08-14). A browsable Arabic-first demo shop (SPEC §16; deps
   T3 + T4 for the admin user). One new file `backend/scripts/seed.py` (the `make seed`
   target already pointed here) + `tests/test_seed.py` (4 db-marked). Structured as a
@@ -318,6 +369,36 @@ Next task: T8 — frontend foundation: i18n, RTL, Tailwind, providers, API clien
   image URL, so the router can drop the stored object on delete). Deleting the object recovers
   the key by stripping the local backend's base URL (best-effort; a non-matching prefix skips
   the object delete but still removes the row).
+
+### Phase 1 decisions (2026-08-14, during T8)
+- **Locale validation is a local `isValidLocale` type guard, not next-intl's `hasLocale`.**
+  `hasLocale` was added in next-intl **4.0**; the installed line is **3.26.5**, so it isn't
+  exported. `routing.ts` provides `isValidLocale(value): value is Locale` against
+  `routing.locales`. Swap to `hasLocale` if/when the project moves to next-intl v4.
+- **Hard Rule 5 is enforced with an ESLint `no-restricted-syntax` rule, not a Tailwind ESLint
+  plugin and not `eslint-config-next`.** Two selectors match physical classes
+  (`ml-/mr-/pl-/pr-/left-/right-/text-left/text-right`) in `className` string **and** template
+  literals; the regex tolerates variant/`!`/negative prefixes and does not trip `text-red-*`.
+  Chosen to keep T1's pinned dependency set unchanged (no new devDeps). Trade-off: it does not
+  catch physical classes built in `clsx()`/helper variables — acceptable for Phase 1; revisit
+  if class composition grows. `next build` warns the Next ESLint plugin is absent (benign — we
+  run our own `eslint .`).
+- **`pl-`/`pr-` are banned too, beyond CONVENTIONS §5's literal list.** §5 spells out
+  `ml-/mr-/left-/right-/text-left/text-right`; physical padding has the same RTL hazard and
+  logical equivalents (`ps-`/`pe-`), so the lint rule bans it as well. (CONVENTIONS §5 could be
+  updated to match; not done this task.)
+- **A minimal `app/[locale]/page.tsx` ships in T8 even though T9 owns storefront pages.** The
+  T8 acceptance criteria require `/ar`→`dir=rtl` and `/en`→`dir=ltr` to actually render, which
+  needs a page for the route to resolve. It is a commented verification probe (site name +
+  locale + `dir` + one Arabic/one Latin line, no data/nav) that T9 replaces — not future-phase
+  scaffolding.
+- **UI-chrome fonts: Cairo (Arabic) + Inter (Latin) via `next/font/google`**, self-hosted at
+  build (satisfies §5.8-6 "never CDN at runtime"). These are separate from the Phase-3
+  `DesignFont` canvas/print binaries (which must be byte-identical frontend↔server); the UI
+  font choice does not constrain that later decision.
+- **API client targets un-prefixed backend routes** (`/catalogue/...`, not `/api/catalogue/
+  ...`) — main.py mounts routers without an `/api` prefix. `NEXT_PUBLIC_API_BASE_URL` carries
+  only the origin.
 
 ### Phase 1 decisions (2026-08-14, during T2)
 - **`.env` location:** ~~a single `.env` at the repo root~~ **superseded (2026-08-14, after
