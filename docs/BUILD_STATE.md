@@ -2,10 +2,34 @@
 
 ## Current position
 Phase: 1 — Foundation and Catalogue (in progress; see docs/phases/phase-1.md)
-Last completed task: T1 — repo scaffolding, tooling, Makefile, env, SETUP skeleton
-Next task: T2 — backend app skeleton, settings, logging, health
+Last completed task: T2 — backend app skeleton, settings, logging, health
+Next task: T3 — catalogue + commerce-support models and initial migration
 
 ## Completed tasks
+- **T2 — Backend app skeleton, settings, logging, health** (2026-08-14).
+  Stood up the FastAPI backend under `backend/app/`: `main.py` (app + lifespan that
+  configures logging, CORS from settings, health router included), `core/config.py`
+  (Pydantic-settings `Settings` mapping every `.env.example` key — the sole `os.environ`
+  boundary; dev defaults so `Settings()` loads without a `.env`; `cors_origins` property
+  splits the comma list), `core/logging.py` (structlog JSON renderer + `redact_pii`
+  processor masking password/secret/token/csrf/auth/cookie/session/email/phone keys,
+  recursively — SPEC §13.7), `core/storage.py` (`StorageBackend` ABC +
+  `LocalStorageBackend`; synchronous FS IO, URL-only returns never base64 §13.3, key
+  traversal rejected, `get_storage()` factory errors on unknown backend), `db/base.py`
+  (`Base` declarative + `target_metadata` anchor — no tables yet), `db/session.py` (async
+  engine + `async_sessionmaker` + `get_session` dependency), `db/redis.py` (`get_redis`
+  async client factory), `api/health.py` (`GET /health` probing DB/Redis/storage in
+  isolation; each failure reported as `{status: down, detail}` rather than raised; 200/ok
+  when all up, 503/degraded otherwise — SPEC §14). Alembic infra: `alembic.ini` (url blank,
+  injected from settings), async `migrations/env.py` (offline + online via `run_sync`,
+  `target_metadata` from `db/base`), `script.py.mako`, empty `versions/`. Tests (9, all
+  green): config defaults/cors split, storage roundtrip + traversal guard + URL-not-base64,
+  logging redaction incl. nested, and `/health` structure + status/summary agreement.
+  `pyproject.toml` now discovers the `app` package via `packages.find`. No models, no auth,
+  no upload endpoint, no pricing — those are T3/T4/T6. Verified: `make lint` and `make test`
+  green; `alembic upgrade head --sql` runs; live `/health` returns 503 degraded when local
+  Postgres is absent (Redis + storage up), demonstrating clean per-dependency failure.
+
 - **T1 — Repo scaffolding, tooling, Makefile, env, SETUP skeleton** (2026-08-13).
   Added the dev-environment harness: `Makefile` (install/dev-api/dev-web/migrate/seed/
   test/lint/format/clean + best-effort `lint-changed` for the editor hook), `.env.example`

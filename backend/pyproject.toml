@@ -31,10 +31,9 @@ dev = [
     "mypy>=1.10",
 ]
 
-# No application package exists yet in T1 (app modules arrive in T2/T3). An empty
-# package set lets `pip install -e ".[dev]"` install dependencies without a build target.
-[tool.setuptools]
-packages = []
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
 
 [tool.ruff]
 line-length = 100
