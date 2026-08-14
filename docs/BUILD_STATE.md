@@ -62,7 +62,8 @@ Next task: T2 — backend app skeleton, settings, logging, health
   so those guardrails are engine-independent rather than Chromium workarounds. Safari
   desktop and Safari on iOS are still untested and need Apple hardware — WebKit on Linux
   is not a substitute, it shapes with HarfBuzz like the other two rather than CoreText.
-  Still blocks Phase 3 acceptance. To run it: open `spike/arabic-canvas.html` in the
+  Blocks Phase 3 acceptance only — not Phase 1 or Phase 2, neither of which touches the
+  canvas editor. To run it: open `spike/arabic-canvas.html` in the
   browser under test (self-contained, no server or network) and read the results table
   and user-agent banner it prints. Detail in `docs/decisions/ADR-001-arabic-text.md`.
 - Server shaping stack not yet chosen (harfbuzzjs in Node vs `uharfbuzz` +

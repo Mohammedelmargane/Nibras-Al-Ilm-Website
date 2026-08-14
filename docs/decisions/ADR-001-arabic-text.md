@@ -104,7 +104,7 @@ If any browser fails the first criterion, escalate to `HarfbuzzShaper` in the ed
 
 ## Open items
 
-- [ ] **Cross-browser verification — 2 of 4 engines done (2026-08-13). Still blocks Phase 3 acceptance.** Chromium and Firefox both pass; Safari desktop and Safari on iOS remain untested. Results below.
+- [ ] **Cross-browser verification — 2 of 4 engines done (2026-08-13).** Chromium 151.0.7922.34 (Linux) and Firefox 153.0 (Linux) both pass 5/5 and reproduce all four §5.8 breakages; Safari desktop and Safari on iOS remain untested — no Apple hardware available, and WebKit on Linux is not a substitute (it shapes with HarfBuzz, not CoreText). Results below. **This blocks Phase 3 acceptance only.** It does not block any Phase 1 or Phase 2 work: neither phase touches the canvas editor, and the two engines already verified cover the dev environment those phases run in. The gate is live purely for the Phase 3 editor.
 - [ ] Confirm with the shop whether customers actually request curved Arabic text on stoles, or whether rotated flat text covers real demand. If curved Arabic turns out to be a genuine requirement rather than a nice-to-have, this ADR is revisited before Phase 5, not after.
 - [ ] Choose the server shaping stack in Phase 4: harfbuzzjs in a small Node renderer, or `uharfbuzz` + `fontTools` in Python alongside the existing worker. Prefer whichever keeps the pipeline in one language.
 
