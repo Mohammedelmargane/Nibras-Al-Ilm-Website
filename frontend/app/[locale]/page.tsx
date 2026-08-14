@@ -1,12 +1,17 @@
-// Placeholder for T8 verification — replaced by the real storefront in T9.
-// Renders only what proves the i18n/RTL/font foundation works: the localized site name,
-// the active locale and resolved text direction, and one Arabic + one Latin sample line
-// (confirming both next/font families load). No navigation, layout, data, or styling
-// beyond what demonstrates direction is applied.
+import { HydrationBoundary, dehydrate } from "@tanstack/react-query";
 import { getTranslations, setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 
-import { isValidLocale, localeDirection } from "../../i18n/routing";
+import { CategoryBrowser } from "../../components/CategoryBrowser";
+import { categoriesQuery } from "../../lib/api/queries";
+import { getServerQueryClient } from "../../lib/api/server-query";
+import { isValidLocale } from "../../i18n/routing";
+
+// Rendered on demand (SSR): the category tree comes from the API, which need not be reachable
+// at build time. Static/CDN caching of catalogue pages is deferred to Phase 7 (matches T5's
+// "no Cache-Control yet" decision), where an invalidation story lands alongside admin edits.
+export const dynamic = "force-dynamic";
 
 export default async function HomePage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
@@ -15,21 +20,22 @@ export default async function HomePage({ params }: { params: Promise<{ locale: s
   }
   setRequestLocale(locale);
 
-  const tCommon = await getTranslations({ locale, namespace: "Common" });
-  const tHome = await getTranslations({ locale, namespace: "Home" });
-  const dir = localeDirection(locale);
+  const t = await getTranslations("Home");
+  const tCommon = await getTranslations("Common");
+
+  // Prefetch the category tree so the client component hydrates without a loading flash.
+  const queryClient = getServerQueryClient();
+  await queryClient.prefetchQuery(categoriesQuery(locale));
 
   return (
-    <main className="p-8">
-      <h1>{tCommon("siteName")}</h1>
-      <p>
-        {tHome("activeLocale")}: {locale}
-      </p>
-      <p>
-        {tHome("textDirection")}: {dir}
-      </p>
-      <p className="font-arabic">{tHome("arabicSample")}</p>
-      <p className="font-latin">{tHome("latinSample")}</p>
+    <main className="p-6">
+      <h1 className="mb-2 text-2xl font-bold">{t("title")}</h1>
+      <p className="mb-6">{t("intro")}</p>
+      <HydrationBoundary state={dehydrate(queryClient)}>
+        <Suspense fallback={<p>{tCommon("loading")}</p>}>
+          <CategoryBrowser />
+        </Suspense>
+      </HydrationBoundary>
     </main>
   );
 }

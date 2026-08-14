@@ -2,11 +2,54 @@
 
 ## Current position
 Phase: 1 — Foundation and Catalogue (in progress; see docs/phases/phase-1.md)
-Last completed task: T8 — frontend foundation
-Next task: T9 — storefront pages: category, product list, product detail, language switch
-  (depends on T5 + T8)
+Last completed task: T9 — storefront pages
+Next task: T10 — admin frontend: login + product CRUD UI (depends on T4 + T6 + T8)
 
 ## Completed tasks
+- **T9 — Storefront pages: category, product list, product detail, language switch**
+  (2026-08-15). The first user-visible slice and the core Phase-1 acceptance loop (SPEC §15;
+  deps T5 + T8). **Backend (small, for the currency guard):** new public `GET /meta`
+  (`api/meta.py`, wired in `main.py`) exposing `{currency:{code,minor_unit_scale},
+  default_locale, locales}` from **config** (build-time, not DB Setting rows — currency is
+  build-time config for now); `tests/test_meta.py` (2, non-db). No config/env change needed —
+  `currency_code`/`currency_minor_unit_scale` + `CURRENCY_CODE`/`CURRENCY_MINOR_UNIT_SCALE`
+  already existed. **Frontend data layer:** `lib/api/query-client.ts`
+  (`makeQueryClient`/`getQueryClient` — browser singleton) + `lib/api/server-query.ts`
+  (`getServerQueryClient = cache(makeQueryClient)`, per-request so a page and its
+  `generateMetadata` share one fetch); `providers.tsx` refactored onto it; `lib/api/queries.ts`
+  (`queryOptions` factories reusing the T8 fetchers, locale-scoped keys); `lib/api/meta.ts`
+  (Zod + `getMeta`); `lib/api/guard.ts` (`fetchOrNotFound` → Next `notFound()` on `ApiError`
+  404). **SSR pattern:** each page `getServerQueryClient()` → `fetchQuery`
+  (throws → not-found) / `prefetchQuery` → `<HydrationBoundary state={dehydrate}>` → a client
+  view in `<Suspense>` using `useSuspenseQuery` (all server data via TanStack Query,
+  CONVENTIONS §4). **Formatting:** `lib/config.ts` (single reader of `NEXT_PUBLIC_CURRENCY_*`)
+  + `lib/format/numerals.ts` — `formatMoney(minorUnits, {locale, numeralSystem})` /
+  `formatNumber` via `Intl.NumberFormat('ar-LY'|'en-LY', {numberingSystem})`; **no component
+  reads the scale or calls Intl directly**; the core takes an **explicit `numeralSystem`** so a
+  future preference toggle is an addition, not a refactor (Phase-1 caller derives it from
+  locale). **Pages** (`app/[locale]/`): `page.tsx` (**replaces the T8 probe** → home category
+  tree; `dynamic="force-dynamic"` so the build doesn't need the API — static/CDN caching is
+  Phase 7, matching T5), `category/[slug]/page.tsx`, `product/[slug]/page.tsx`
+  (+`generateMetadata` from `meta_title`/`name`), `not-found.tsx` (localized). **Components**
+  (`components/`, logical props only — T8's ESLint ban enforces it): `SiteHeader` (site name →
+  home + `LanguageSwitch`), `LanguageSwitch` (next-intl `usePathname` locale-stripped + `Link`
+  with the other locale → preserves route), `CategoryBrowser`/`ProductList`/`ProductCard`/
+  `ProductDetailView` (`useSuspenseQuery`; price as **display-only** hint via `formatMoney`,
+  Rule 2; variants show the derived `availability` band label, never stock; price-tier table),
+  `CurrencyEnvCheck` (**dev-only**, mounted only when `NODE_ENV!=='production'`: fetches `/meta`
+  once, `console.error` on code/scale drift). Messages `ar.json`/`en.json` gained
+  `Common`/`Home`/`Category`/`Product`(incl. `availability.*`)/`NotFound` (Arabic primary; T8
+  probe keys dropped); `frontend/.env.example` gained the two `NEXT_PUBLIC_CURRENCY_*` keys.
+  Verified: `make lint` green (ruff + eslint incl. the physical-class ban), `npm run typecheck`
+  clean, `next build` compiles (home dynamic, category/product `ƒ`), `make test` **69 green**
+  (+2 meta); **live** (`make seed` on `nibras_dev`, uvicorn + `next start`): `/ar` home renders
+  `dir="rtl"` + the Arabic category tree; a category lists a product card with an Arabic-Indic
+  LYD price; the product page shows metadata title + availability bands; switching to `/en/
+  product/<slug>` keeps the same product with `dir="ltr"`, English content, Western numerals
+  (`LYD 75.000`) and price tiers; unknown slug → 404 + localized "الصفحة غير موجودة"; the
+  `/ar` product page's switch link targets `/en/product/<slug>`. No pricing math (Phase 2), no
+  cart (Phase 2), no admin UI (T10).
+
 - **T8 — Frontend foundation: i18n, RTL, Tailwind, providers, API client** (2026-08-14).
   Stood up the Next.js frontend the storefront (T9) and admin UI (T10) build on (SPEC §1,
   §12, §14; deps T1). Verified stack: next 15.5.23, next-intl 3.26.5, @tanstack/react-query
@@ -400,6 +443,38 @@ Next task: T9 — storefront pages: category, product list, product detail, lang
   ...`) — main.py mounts routers without an `/api` prefix. `NEXT_PUBLIC_API_BASE_URL` carries
   only the origin.
 
+### Phase 1 decisions (2026-08-15, during T9)
+- **Currency code + minor-unit scale are build-time config on the frontend**
+  (`NEXT_PUBLIC_CURRENCY_CODE`/`NEXT_PUBLIC_CURRENCY_MINOR_UNIT_SCALE`), mirroring the backend
+  `.env.example` (§2), **not** fetched from a DB Setting row. One `formatMoney` utility
+  (`lib/format/numerals.ts`) is the sole reader of the scale; no component reads it or calls
+  `Intl` directly. A DB-driven `/settings` currency source is deferred; `formatMoney` is the
+  single seam to move it behind. **Guard against drift:** the backend exposes its code+scale at
+  public `GET /meta`, and a **dev-only** `CurrencyEnvCheck` `console.error`s if the frontend env
+  disagrees (a silent scale mismatch would ×/÷ every displayed price by ten).
+- **Numeral system is locale-derived for now**, via `ar-LY`/`en-LY` + `Intl`
+  `numberingSystem`. The core formatter takes an **explicit `numeralSystem`** param so the §12
+  *independent user preference* (deferred) plugs in there as an addition, not a refactor; the
+  Phase-1 caller derives it from the active locale (`numeralSystemForLocale`).
+- **SSR is done with TanStack Query prefetch + `HydrationBoundary` + `useSuspenseQuery`**, not
+  bare server-component fetching, to honour CONVENTIONS §4 ("all server data flows through
+  TanStack Query") and set the pattern for T10 / Phase-2 client data. A per-request
+  `getServerQueryClient = cache(makeQueryClient)` lets a page and its `generateMetadata` share
+  one fetch. `server-only` is **not** imported (package absent; not added to keep T1's deps) —
+  the cached client module is imported by server components exclusively.
+- **The home page is `dynamic="force-dynamic"`**; category/product pages are already dynamic
+  (dynamic `[slug]`, no `generateStaticParams`). Storefront pages render on demand so a clean
+  `next build` / `make dev-web` doesn't require the API to be up. Static/CDN caching +
+  invalidation-on-admin-edit is Phase 7 (consistent with T5's "no Cache-Control yet").
+- **`/meta` sources currency from `core.config`, not the DB Setting rows** T7 seeds
+  (`currency.code`/`currency.minor_unit_scale`). Two sources exist; the config one is the
+  build-time truth the frontend mirrors. Reconcile (one authoritative source) if/when currency
+  becomes DB-driven.
+- **A backend endpoint (`/meta`) shipped inside a frontend-focused task.** T9's file list is
+  frontend-only, but the user-requested currency-drift guard needs the backend to publish its
+  code+scale; `/meta` is the minimal, reusable surface for it (also a future home for
+  locales/currency if this goes API-driven).
+
 ### Phase 1 decisions (2026-08-14, during T2)
 - **`.env` location:** ~~a single `.env` at the repo root~~ **superseded (2026-08-14, after
   T4): `.env` and `.env.example` now live in `backend/`.** `app/core/config.py` anchors
@@ -415,6 +490,17 @@ Next task: T9 — storefront pages: category, product list, product detail, lang
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **Currency code + scale are build-time config (frontend env), not DB-driven** (T9). The
+  storefront formats prices from `NEXT_PUBLIC_CURRENCY_*`, asserted in dev against the backend
+  `GET /meta`. Revisit if multi-currency is ever needed; `lib/format/numerals.formatMoney` is
+  the single insertion point to make it API/DB-driven. Also reconcile the two backend sources
+  (`core.config` vs the T7-seeded `currency.*` Setting rows) at that time.
+- **Numeral system is locale-derived** (ar→Arabic-Indic, en→Western) (T9). The §12 *independent
+  user preference* is deferred; the formatter already takes an explicit `numeralSystem`, so the
+  toggle plugs into `lib/format/numerals.ts` without a refactor.
+- **Storefront pages render dynamically (SSR on demand); no static/CDN caching yet** (T9). §14
+  "statically cacheable" — cache headers + invalidation on admin edits — is Phase 7, alongside
+  T5's deferred `Cache-Control`.
 - No curved/arc Arabic text at launch (text-on-path breaks shaping in Fabric.js).
 - Cross-browser verification of Arabic shaping incomplete — 2 of 4 engines done as of
   2026-08-13. Chromium 151 and Firefox 153 pass every check, and the §5.8 guardrail

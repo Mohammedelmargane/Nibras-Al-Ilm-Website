@@ -6,12 +6,34 @@
   "Common": {
     "siteName": "نبراس العلم",
     "switchToArabic": "العربية",
-    "switchToEnglish": "English"
+    "switchToEnglish": "English",
+    "languageSwitch": "تبديل اللغة",
+    "loading": "جارٍ التحميل…"
   },
   "Home": {
-    "activeLocale": "اللغة الحالية",
-    "textDirection": "اتجاه النص",
-    "arabicSample": "مرحبًا بكم في نبراس العلم",
-    "latinSample": "Welcome to Nibras Al-Ilm"
+    "title": "تسوق حسب الفئة",
+    "intro": "تصفّح فئات المنتجات لدى نبراس العلم."
+  },
+  "Category": {
+    "empty": "لا توجد منتجات في هذه الفئة."
+  },
+  "Product": {
+    "priceHint": "السعر",
+    "variantsHeading": "الخيارات",
+    "availability": {
+      "in_stock": "متوفر",
+      "low_stock": "كمية محدودة",
+      "out_of_stock": "غير متوفر"
+    },
+    "priceTiersHeading": "أسعار الكمية",
+    "minQty": "الحد الأدنى للكمية",
+    "maxQty": "الحد الأقصى للكمية",
+    "unitPrice": "سعر الوحدة",
+    "openEnded": "فأكثر"
+  },
+  "NotFound": {
+    "title": "الصفحة غير موجودة",
+    "message": "تعذّر العثور على ما تبحث عنه.",
+    "backHome": "العودة إلى الرئيسية"
   }
 }

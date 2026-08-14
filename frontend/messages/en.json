@@ -6,12 +6,34 @@
   "Common": {
     "siteName": "Nibras Al-Ilm",
     "switchToArabic": "العربية",
-    "switchToEnglish": "English"
+    "switchToEnglish": "English",
+    "languageSwitch": "Switch language",
+    "loading": "Loading…"
   },
   "Home": {
-    "activeLocale": "Active locale",
-    "textDirection": "Text direction",
-    "arabicSample": "مرحبًا بكم في نبراس العلم",
-    "latinSample": "Welcome to Nibras Al-Ilm"
+    "title": "Shop by category",
+    "intro": "Browse the product categories at Nibras Al-Ilm."
+  },
+  "Category": {
+    "empty": "No products in this category."
+  },
+  "Product": {
+    "priceHint": "Price",
+    "variantsHeading": "Options",
+    "availability": {
+      "in_stock": "In stock",
+      "low_stock": "Low stock",
+      "out_of_stock": "Out of stock"
+    },
+    "priceTiersHeading": "Quantity pricing",
+    "minQty": "Min qty",
+    "maxQty": "Max qty",
+    "unitPrice": "Unit price",
+    "openEnded": "and up"
+  },
+  "NotFound": {
+    "title": "Page not found",
+    "message": "We couldn't find what you're looking for.",
+    "backHome": "Back to home"
   }
 }

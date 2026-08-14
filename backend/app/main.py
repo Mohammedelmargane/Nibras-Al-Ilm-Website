@@ -1,7 +1,7 @@
 """FastAPI application entrypoint.
 
-Wires up structured logging, CORS from settings, and the health + auth + catalogue + admin
-product routers.
+Wires up structured logging, CORS from settings, and the health + meta + auth + catalogue +
+admin product routers.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, catalogue, health
+from app.api import auth, catalogue, health, meta
 from app.api.admin import products as admin_products
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
@@ -41,6 +41,7 @@ app.add_middleware(
 )
 
 app.include_router(health.router)
+app.include_router(meta.router)
 app.include_router(auth.router)
 app.include_router(catalogue.router)
 app.include_router(admin_products.router)

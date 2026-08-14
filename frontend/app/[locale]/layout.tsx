@@ -6,8 +6,12 @@ import type { ReactNode } from "react";
 
 import { arabicFont, latinFont } from "../fonts";
 import { Providers } from "../providers";
+import { CurrencyEnvCheck } from "../../components/CurrencyEnvCheck";
+import { SiteHeader } from "../../components/SiteHeader";
 import { isValidLocale, localeDirection, routing } from "../../i18n/routing";
 import "../globals.css";
+
+const isDev = process.env.NODE_ENV !== "production";
 
 type LocaleParams = { locale: string };
 
@@ -55,7 +59,11 @@ export default async function LocaleLayout({
     >
       <body className="font-sans">
         <NextIntlClientProvider messages={messages}>
-          <Providers>{children}</Providers>
+          <Providers>
+            {isDev && <CurrencyEnvCheck />}
+            <SiteHeader />
+            {children}
+          </Providers>
         </NextIntlClientProvider>
       </body>
     </html>
