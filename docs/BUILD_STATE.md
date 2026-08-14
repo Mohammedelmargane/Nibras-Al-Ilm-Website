@@ -2,10 +2,41 @@
 
 ## Current position
 Phase: 1 — Foundation and Catalogue (in progress; see docs/phases/phase-1.md)
-Last completed task: T6 — admin product CRUD API
-Next task: T7 — seed script (depends on T3, T4)
+Last completed task: T7 — seed script
+Next task: T8 — frontend foundation: i18n, RTL, Tailwind, providers, API client (depends on T1)
 
 ## Completed tasks
+- **T7 — Seed script** (2026-08-14). A browsable Arabic-first demo shop (SPEC §16; deps
+  T3 + T4 for the admin user). One new file `backend/scripts/seed.py` (the `make seed`
+  target already pointed here) + `tests/test_seed.py` (4 db-marked). Structured as a
+  testable core + CLI wrapper: **`seed_all(db)` runs in the caller's transaction and is
+  idempotent** — parents get-or-created by natural key (`Category`/`Product` by `slug`,
+  `User` by `email`, `Setting` by `key`, fields refreshed on re-run), each product's
+  children (images/tiers/variants) **replaced wholesale** (delete-by-`product_id` then
+  insert), so `make seed` re-runs without duplicating rows or tripping a unique constraint;
+  `main()` wraps it with `SessionLocal` + commit + `engine.dispose()`. **Money never floats
+  (§2):** prices declared in whole LYD and converted by `_dirham()` using
+  `settings.currency_minor_unit_scale` (single source of truth — no literal `1000`, Decimal
+  arithmetic). **Business values are data, not code (Rule 4):** seeds six `Setting` rows
+  (`currency.code`, `currency.minor_unit_scale`, `tax.rate_percent`, `tax.vat_number`,
+  `shop.hours`, and **`inventory.low_stock_threshold`** — the exact key T5's
+  `services/catalogue.py` reads to band availability). Content is Arabic-primary (Rule 5):
+  5 categories (nested `أوشحة التخرج` root → configurable/ready-made, plus printing +
+  accessories) and 4 products spanning **every `ProductType`** — `configurable`
+  (وشاح قابل للتصميم), `upload` (طباعة تصميم جاهز), and two `standard` (كلاسيكي stole +
+  cap). The classic stole carries 2 images, a 3-tier ladder, and 3 colour variants whose
+  `stock_qty` spans 40/3/0 so T5 resolves in/low/out banding. **Image URLs are plain
+  strings under `storage_local_base_url`, never base64 (§13.3)**; no pricing math (Rule 2 —
+  tiers are stored data only). Admin user is `hash_password`d argon2, `role=admin`, email/
+  password from env (`SEED_ADMIN_EMAIL`/`SEED_ADMIN_PASSWORD`, dev defaults echoed via
+  `print`, not the redacting logger). Tests assert the nested tree, one product per type,
+  images/tiers/variants + a coherent ladder, admin with a `verify_password`-checkable hash,
+  the settings incl. the threshold, integer money, and **idempotency** (run twice → stable
+  counts, single admin row). Verified: `make lint` clean, `make test` 67 green (4 new);
+  live `make seed` on `nibras_dev` ran twice with identical counts (5/4/4/5/8/6) and the T5
+  read service resolves the Arabic tree + banded variants (كحلي→in, ذهبي→low, عنابي→out).
+  No frontend (T8+), no configurator-inventory seed, no orders.
+
 - **T6 — Admin product CRUD API** (2026-08-14). The admin write surface the storefront and
   admin UI (T10) build on (SPEC §11 catalogue CRUD incl. price tiers; deps T3+T4). Four new
   files + one wire: `schemas/admin_catalogue.py`, `services/admin_catalogue.py`,

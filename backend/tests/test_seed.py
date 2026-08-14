@@ -1,0 +1,134 @@
+"""Seed script against the throwaway ``nibras_test`` database (task T7).
+
+Exercises ``seed_all`` end to end on a rolled-back session: it produces a browsable,
+Arabic-first catalogue (nested category tree; a product of every ``ProductType`` with images,
+a valid price-tier ladder and variants), an ``admin`` user with a verifiable argon2 hash, and
+the operational ``Setting`` rows — including ``inventory.low_stock_threshold``, which the T5
+read layer bands availability against. Re-running the seed is idempotent (no duplicates).
+"""
+
+from __future__ import annotations
+
+import pytest
+from app.core.security import verify_password
+from app.models.catalogue import (
+    Category,
+    PriceTier,
+    Product,
+    ProductImage,
+    ProductType,
+    ProductVariant,
+)
+from app.models.setting import Setting
+from app.models.user import User, UserRole
+from app.services.catalogue import LOW_STOCK_THRESHOLD_SETTING
+from scripts.seed import ADMIN_EMAIL, ADMIN_PASSWORD, seed_all
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+pytestmark = pytest.mark.db
+
+
+async def _count(db: AsyncSession, model) -> int:
+    return await db.scalar(select(func.count()).select_from(model))
+
+
+async def test_seed_builds_browsable_catalogue(db_session: AsyncSession) -> None:
+    summary = await seed_all(db_session)
+    assert (summary.categories, summary.products) == (5, 4)
+
+    # Category tree nests: the root has children ordered by sort_order.
+    root = await db_session.scalar(select(Category).where(Category.slug == "graduation-stoles"))
+    assert root is not None and root.parent_id is None
+    children = (
+        await db_session.scalars(
+            select(Category).where(Category.parent_id == root.id).order_by(Category.sort_order)
+        )
+    ).all()
+    assert [c.slug for c in children] == ["configurable-stoles", "ready-made-stoles"]
+
+    # One product of every ProductType, all active.
+    products = (await db_session.scalars(select(Product))).all()
+    assert {p.type for p in products} == set(ProductType)
+    assert all(p.is_active for p in products)
+
+    # Money columns are integers in minor units (never floats/None).
+    for p in products:
+        assert isinstance(p.base_price, int) and p.base_price > 0
+
+
+async def test_seed_product_has_images_tiers_and_variants(db_session: AsyncSession) -> None:
+    await seed_all(db_session)
+
+    stole = await db_session.scalar(
+        select(Product).where(Product.slug == "classic-graduation-stole")
+    )
+    assert stole is not None
+
+    images = (
+        await db_session.scalars(
+            select(ProductImage)
+            .where(ProductImage.product_id == stole.id)
+            .order_by(ProductImage.sort_order)
+        )
+    ).all()
+    assert len(images) == 2
+    # URLs are plain strings, never base64 (§13.3).
+    assert all(img.url.startswith("http") and "base64" not in img.url for img in images)
+
+    tiers = (
+        await db_session.scalars(
+            select(PriceTier).where(PriceTier.product_id == stole.id).order_by(PriceTier.min_qty)
+        )
+    ).all()
+    assert len(tiers) == 3
+    # Coherent ladder: ascending, non-overlapping, only the top tier open-ended.
+    assert tiers[-1].max_qty is None
+    assert all(isinstance(t.unit_price, int) for t in tiers)
+    for lower, upper in zip(tiers, tiers[1:], strict=False):
+        assert lower.max_qty is not None and lower.max_qty < upper.min_qty
+
+    variants = (
+        await db_session.scalars(
+            select(ProductVariant).where(ProductVariant.product_id == stole.id)
+        )
+    ).all()
+    # stock_qty spans in-stock / low / zero so T5 banding has all three cases to resolve.
+    stocks = sorted(v.stock_qty for v in variants)
+    assert stocks == [0, 3, 40]
+
+
+async def test_seed_creates_admin_and_settings(db_session: AsyncSession) -> None:
+    await seed_all(db_session)
+
+    admin = await db_session.scalar(select(User).where(User.email == ADMIN_EMAIL))
+    assert admin is not None
+    assert admin.role == UserRole.admin
+    assert admin.is_active
+    # argon2 hash, not the plaintext — and it verifies.
+    assert admin.password_hash != ADMIN_PASSWORD
+    assert verify_password(admin.password_hash, ADMIN_PASSWORD)
+
+    threshold = await db_session.scalar(
+        select(Setting.value).where(Setting.key == LOW_STOCK_THRESHOLD_SETTING)
+    )
+    assert threshold is not None and int(threshold) >= 0
+
+
+async def test_seed_is_idempotent(db_session: AsyncSession) -> None:
+    first = await seed_all(db_session)
+    counts_after_first = {
+        model: await _count(db_session, model)
+        for model in (Category, Product, ProductVariant, ProductImage, PriceTier, Setting)
+    }
+
+    second = await seed_all(db_session)
+    counts_after_second = {
+        model: await _count(db_session, model)
+        for model in (Category, Product, ProductVariant, ProductImage, PriceTier, Setting)
+    }
+
+    assert counts_after_first == counts_after_second
+    assert (first.categories, first.products) == (second.categories, second.products)
+    # Exactly one admin row, not a duplicate per run.
+    assert await _count(db_session, User) == 1
