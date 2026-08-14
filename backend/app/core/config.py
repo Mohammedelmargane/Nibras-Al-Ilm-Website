@@ -43,6 +43,9 @@ class Settings(BaseSettings):
 
     # --- Database (PostgreSQL 16) -------------------------------------------
     database_url: str = "postgresql+asyncpg://nibras:nibras@localhost:5432/nibras_dev"
+    # Separate database for the test suite (rollback-per-test). Unset in production; the
+    # DB-touching tests fail loudly rather than silently skip when this is missing.
+    test_database_url: str | None = None
 
     # --- Redis --------------------------------------------------------------
     redis_url: str = "redis://localhost:6379/0"

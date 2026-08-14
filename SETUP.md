@@ -25,9 +25,12 @@ Postgres role `nibras` and database `nibras_dev` (matches `DATABASE_URL` in `.en
 ```bash
 sudo -u postgres psql -c "CREATE ROLE nibras LOGIN PASSWORD 'nibras';"
 sudo -u postgres psql -c "CREATE DATABASE nibras_dev OWNER nibras;"
+# Separate throwaway database for the test suite (rolled back after every test):
+sudo -u postgres psql -c "CREATE DATABASE nibras_test OWNER nibras;"
 ```
 
-Make sure Redis is running (`redis-cli ping` returns `PONG`).
+Make sure Redis is running (`redis-cli ping` returns `PONG`). The test suite fakes Redis,
+so it is not needed for `make test`.
 
 ## 3. Configure environment
 
@@ -37,8 +40,10 @@ cp .env.example .env
 
 Edit `.env`: set a real `SECRET_KEY`
 (`python3 -c "import secrets; print(secrets.token_urlsafe(48))"`) and adjust
-`DATABASE_URL` / `REDIS_URL` if your local credentials differ. Every key is documented
-inline in `.env.example`.
+`DATABASE_URL` / `TEST_DATABASE_URL` / `REDIS_URL` if your local credentials differ.
+`TEST_DATABASE_URL` must point at `nibras_test` for `make test` to run the DB tests
+(they fail with a clear message if it is unset). Every key is documented inline in
+`.env.example`.
 
 ## 4. Install dependencies
 

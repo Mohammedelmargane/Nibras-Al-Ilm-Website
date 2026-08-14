@@ -1,21 +1,33 @@
 """User and Address (SPEC §3 "Commerce support").
 
-Customer-facing rows → UUID primary keys (CONVENTIONS §3). Phase 1 delivers the identity
-and address *plumbing* only (Q4): a guest is simply a session without a ``User`` row. The
-``password_hash`` and ``role`` columns belong to T4 (auth) and are added by an additive
-migration then — not modelled here, to keep the task boundary clean.
+Customer-facing rows → UUID primary keys (CONVENTIONS §3). A guest is simply a session
+without a ``User`` row (Q4); registered accounts carry a ``password_hash`` (argon2, §13.7)
+and a ``role`` for RBAC (§11). The auth columns were deferred out of T3 and are added here
+(T4) by an additive migration.
 """
 
 from __future__ import annotations
 
+import enum
 import uuid
 
-from sqlalchemy import Boolean, ForeignKey, String
+from sqlalchemy import Boolean, Enum, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
 from app.models.base import TimestampMixin, UUIDPKMixin
+
+
+class UserRole(enum.StrEnum):
+    """RBAC roles (SPEC §11). A structural enum, not a data-driven business rule — so it
+    lives in code like ``ProductType``, unlike colours/methods/prices which are DB rows
+    (Rule 4)."""
+
+    admin = "admin"
+    production_staff = "production_staff"
+    viewer = "viewer"
+    customer = "customer"
 
 
 class User(UUIDPKMixin, TimestampMixin, Base):
@@ -25,6 +37,21 @@ class User(UUIDPKMixin, TimestampMixin, Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # argon2 hash (§13.7); never a plaintext password. Length covers argon2id encoded form.
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    # VARCHAR + CHECK (non-native enum), matching the T3 product_type pattern — value is
+    # enforced at the DB and downgrade drops cleanly with the column (no orphan PG type).
+    role: Mapped[UserRole] = mapped_column(
+        Enum(
+            UserRole,
+            native_enum=False,
+            create_constraint=True,
+            name="user_role",
+            length=32,
+        ),
+        server_default=UserRole.customer.value,
+        nullable=False,
+    )
 
     addresses: Mapped[list[Address]] = relationship(
         "Address",

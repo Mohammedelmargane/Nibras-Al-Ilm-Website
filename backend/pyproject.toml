@@ -29,6 +29,8 @@ dev = [
     "pytest-asyncio>=0.23",
     "httpx>=0.27",
     "mypy>=1.10",
+    # In-memory Redis for the session-store tests — keeps a live Redis out of `make test`.
+    "fakeredis>=2.21",
 ]
 
 [tool.setuptools.packages.find]
@@ -47,6 +49,14 @@ extend-exclude = ["migrations/versions"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
 
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency-injection idiom puts callables (Depends/Query/...) in argument
+# defaults by design; these are not the mutable-default footgun B008 targets.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Header"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "db: test requires the live nibras_test database (skipped by `make test-fast`).",
+]

@@ -16,7 +16,7 @@ from app.models.catalogue import (
     ProductVariant,
 )
 from app.models.setting import Setting
-from app.models.user import Address, User
+from app.models.user import Address, User, UserRole
 
 __all__ = [
     "Address",
@@ -28,4 +28,5 @@ __all__ = [
     "ProductVariant",
     "Setting",
     "User",
+    "UserRole",
 ]

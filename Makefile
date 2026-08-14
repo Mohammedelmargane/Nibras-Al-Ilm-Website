@@ -13,7 +13,7 @@ API_PORT ?= 8000
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev-api dev-web migrate seed \
-        test test-api lint lint-api lint-web lint-changed format clean
+        test test-api test-fast lint lint-api lint-web lint-changed format clean
 
 help: ## Show this help
 	@echo "Nibras Al-Ilm — make targets:"
@@ -52,12 +52,15 @@ seed: ## Load demo catalogue data
 
 test: test-api ## Run all tests
 
-test-api: ## Run the backend test suite
+test-api: ## Run the backend test suite (incl. DB tests; needs nibras_test)
 	@cd $(BACKEND_DIR) && .venv/bin/python -m pytest; code=$$?; \
 	if [ $$code -eq 5 ]; then \
 	  echo "No tests collected yet — Phase 1 tests land with auth and migrations."; \
 	  exit 0; \
 	fi; exit $$code
+
+test-fast: ## Run only the DB-free unit tests (no Postgres required)
+	cd $(BACKEND_DIR) && .venv/bin/python -m pytest -m "not db"
 
 lint: lint-api lint-web ## Lint backend + frontend
 

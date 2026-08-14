@@ -86,6 +86,18 @@ Fabric, Zustand, or design validation before then.
 - **Tests:** pytest. The pricing engine, rule engine, and production pipeline are
   non-negotiable to test when they exist (SPEC §14). Test the auth flow and migrations in
   Phase 1.
+  - **Database tests run against a real `nibras_test` database** (Postgres is a confirmed
+    local prerequisite — SETUP.md). This **supersedes T3's "DB round-trips are manual"
+    assumption.** A session-scoped fixture runs `alembic upgrade head` against
+    `TEST_DATABASE_URL` (exercising the migration chain); each test runs inside a
+    transaction rolled back on teardown (`AsyncSession(join_transaction_mode=
+    "create_savepoint")`), so no data leaks and no truncation is needed.
+  - Mark DB-touching tests `@pytest.mark.db`. `make test` runs everything; `make test-fast`
+    runs `-m "not db"` (the pure units — security, session store, guards — need neither
+    Postgres nor Redis). Redis is faked in-process with `fakeredis`.
+  - If `TEST_DATABASE_URL` is unset or unreachable, the DB tests **fail with a clear
+    message** rather than skipping — a green suite that silently ran nothing is worse than
+    a red one.
 
 ---
 
