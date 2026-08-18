@@ -1,0 +1,162 @@
+"""Cart routes (SPEC §3, §4, §13).
+
+Session-scoped cart for guests and registered users. The router is CSRF-guarded — ``require_csrf``
+requires a session on every method and enforces the CSRF token on the state-changing ones (the
+safe ``GET`` passes through), mirroring ``api/admin/products.py``. Business logic lives in
+``services/cart``; this layer resolves the cart owner, maps domain errors to machine ``{"code": …}``
+keys the client localizes, and returns the freshly re-priced cart (Rule 2 — prices are never taken
+from the request).
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Awaitable
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import get_current_session_required, get_redis_client, require_csrf
+from app.core.config import settings
+from app.core.session import SessionData
+from app.db.session import get_session
+from app.models.cart import Cart
+from app.schemas.cart import AddItemRequest, ApplyCouponRequest, CartOut, UpdateItemRequest
+from app.schemas.catalogue import Locale
+from app.services import cart as cart_service
+from app.services import pricing
+from app.services.cart import CartOwner
+
+router = APIRouter(prefix="/cart", tags=["cart"], dependencies=[Depends(require_csrf)])
+
+
+async def get_cart_owner(
+    request: Request,
+    session: SessionData = Depends(get_current_session_required),
+) -> CartOwner:
+    """Resolve the cart owner: a registered ``user_id`` or the guest ``session_id`` (Q12)."""
+    if session.user_id is not None and not session.is_guest:
+        return CartOwner(user_id=uuid.UUID(session.user_id), session_id=None)
+    session_id = request.cookies.get(settings.session_cookie_name)
+    return CartOwner(user_id=None, session_id=session_id)
+
+
+async def _respond(
+    db: AsyncSession,
+    redis: Redis,
+    locale: Locale,
+    load_cart: Awaitable[Cart],
+) -> CartOut:
+    """Await a cart-producing coroutine, re-price it, and map domain errors to HTTP codes.
+
+    Commits once per request — a single transaction covering the mutation (if any) and the
+    persisted per-line price caches. On a mapped error nothing is committed (the request-scoped
+    session rolls back at close), so a rejected add leaves no partial cart behind.
+    """
+    try:
+        cart = await load_cart
+        result = await cart_service.price_cart(db, redis, cart, locale=locale)
+        await db.commit()
+        return result
+    except (cart_service.VariantUnavailable, pricing.VariantNotFound) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "cart.variant_unavailable"},
+        ) from exc
+    except (cart_service.ItemNotPurchasable, pricing.ItemNotPurchasable) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "cart.item_not_purchasable"},
+        ) from exc
+    except cart_service.InsufficientStock as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "cart.insufficient_stock"},
+        ) from exc
+    except cart_service.CartItemNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "cart.item_not_found"},
+        ) from exc
+    except cart_service.EmptyCart as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "cart.empty"},
+        ) from exc
+    except pricing.CouponError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
+
+
+@router.get("")
+async def get_cart(
+    locale: Locale = Query("ar"),
+    owner: CartOwner = Depends(get_cart_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> CartOut:
+    return await _respond(db, redis, locale, cart_service.get_or_create_cart(db, owner))
+
+
+@router.post("/items", status_code=status.HTTP_201_CREATED)
+async def add_item(
+    payload: AddItemRequest,
+    locale: Locale = Query("ar"),
+    owner: CartOwner = Depends(get_cart_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> CartOut:
+    return await _respond(
+        db, redis, locale, cart_service.add_item(db, owner, payload.variant_id, payload.quantity)
+    )
+
+
+@router.patch("/items/{item_id}")
+async def update_item(
+    item_id: uuid.UUID,
+    payload: UpdateItemRequest,
+    locale: Locale = Query("ar"),
+    owner: CartOwner = Depends(get_cart_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> CartOut:
+    return await _respond(
+        db, redis, locale, cart_service.update_item(db, owner, item_id, payload.quantity)
+    )
+
+
+@router.delete("/items/{item_id}")
+async def remove_item(
+    item_id: uuid.UUID,
+    locale: Locale = Query("ar"),
+    owner: CartOwner = Depends(get_cart_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> CartOut:
+    return await _respond(db, redis, locale, cart_service.remove_item(db, owner, item_id))
+
+
+@router.post("/coupon")
+async def apply_coupon(
+    payload: ApplyCouponRequest,
+    locale: Locale = Query("ar"),
+    owner: CartOwner = Depends(get_cart_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> CartOut:
+    return await _respond(
+        db, redis, locale, cart_service.apply_coupon(db, redis, owner, payload.code)
+    )
+
+
+@router.delete("/coupon")
+async def remove_coupon(
+    locale: Locale = Query("ar"),
+    owner: CartOwner = Depends(get_cart_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> CartOut:
+    return await _respond(db, redis, locale, cart_service.remove_coupon(db, owner))

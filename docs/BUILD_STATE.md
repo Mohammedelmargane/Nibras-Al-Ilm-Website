@@ -4,10 +4,73 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T3 — PricingService + `POST /pricing/quote`.
-Next task: T4 — Cart API (deps: T3). Do not start it unprompted.
+Last completed task: T4 — Cart API.
+Next task: T5 — Shipping service + options API + seed data (deps: T1). Do not start it unprompted.
 
 ## Completed tasks
+- **T4 (Phase 2) — Cart API** (2026-08-18). The session-scoped cart HTTP surface a shopper uses
+  before checkout (T8), turning the dormant T1 cart models + the T3 pricing formula into working
+  add/read/mutate endpoints (SPEC §3 Cart/CartItem, §4 re-price, §13.1 re-validate, §13.2 never
+  trust price, §12 locale; deps: T3). Backend-only (cart UI is T11). Three new files + one wire +
+  one test file. **`schemas/cart.py`**: `AddItemRequest` (`variant_id`≥1, `quantity`≥1 default 1),
+  `UpdateItemRequest` (`quantity`≥1 — removal is `DELETE`), `ApplyCouponRequest` (`code`), and the
+  read model `CartItemOut` (id, variant/product ids, `product_slug`, locale-resolved
+  `product_name`, `variant_sku`/`variant_attributes`, `quantity`, `unit_price`/`line_total`,
+  itemised `components`) + `CartOut` (id, items, and the `PriceBreakdown` fields flattened:
+  subtotal/discount/coupon_code/tax/shipping/grand_total/currency). Reuses `PriceComponent`/
+  `CurrencyOut` from `schemas.pricing`. **`services/cart.py`** (web-agnostic; router owns HTTP):
+  a `CartOwner` dataclass (`user_id` **or** `session_id`); domain errors `CartItemNotFound`/
+  `VariantUnavailable`/`ItemNotPurchasable`/`InsufficientStock`/`EmptyCart` (coupon errors reuse
+  `pricing.CouponError`). `get_or_create_cart` selects the owner's cart (keyed by `user_id`, else
+  guest `session_id` with `user_id IS NULL`) with `items→variant→product` + `coupon`
+  eager-loaded **and `populate_existing=True`** so a post-mutation reload refreshes the
+  identity-mapped instance's collections (a default query does not overwrite already-loaded
+  attrs — the bug that first returned stale/empty items); creates + re-selects when absent (a
+  freshly-constructed object's relationships would lazy-load under async → `MissingGreenlet`).
+  **Every mutation re-validates server-side (Rule 3 precursor, §13.1):** `_validate_variant`
+  rejects a missing/inactive-product variant (`VariantUnavailable`), a non-`standard` product
+  (`ItemNotPurchasable`, Q7), and `stock_qty < requested_qty` (`InsufficientStock`) — never
+  silently corrected. `add_item` **merges** a repeat variant into one line and validates the
+  *merged* quantity against stock (can't step past stock by re-adding). **Money is never taken
+  from the client (Rule 2, §13.2):** `price_cart` rebuilds a `QuoteRequest` from the cart's
+  variant lines (+ the stored coupon code) and re-prices through the sole `PricingService`
+  (`pricing.quote`, `use_cache=False` so validation stock + priced money see the same fresh DB
+  state), maps priced lines back to `CartItem`s by `variant_id`, and persists `unit_price`/
+  `line_total` as **display caches only** (checkout re-prices). An empty cart short-circuits to
+  zeroed totals + currency from the `currency.*` Settings (the quote endpoint needs ≥1 line).
+  Coupon apply validates entirely through a full re-price (Rule 4) — an inapplicable code raises
+  the specific `CouponError` and is **not** stored; on success the resolved `Coupon.id` is saved.
+  Product names are locale-resolved via the catalogue `_pick(ar, en, locale)`. **`api/cart.py`**:
+  `APIRouter(prefix="/cart", dependencies=[Depends(require_csrf)])` — `require_csrf` requires a
+  session on every method and enforces the CSRF token on the unsafe ones (safe `GET` passes
+  through), mirroring `api/admin/products.py`; a `get_cart_owner` dep derives `CartOwner` from
+  `get_current_session_required` + the raw session cookie (authenticated → `user_id`, guest →
+  `session_id`, Q12). Routes: `GET ""`, `POST /items` (201), `PATCH /items/{id}`,
+  `DELETE /items/{id}`, `POST /coupon`, `DELETE /coupon` (each takes a `locale` query, default
+  `ar`, returns `CartOut`). `_respond` maps domain errors to machine `{"code": …}`
+  (`cart.variant_unavailable` 404 / `cart.item_not_purchasable` 422 / `cart.insufficient_stock`
+  409 / `cart.item_not_found` 404 / `cart.empty` 422 / `pricing.CouponError`→`{code}` 422) **and
+  commits once per request** — a single transaction covering the mutation + the persisted price
+  caches; a mapped error commits nothing (the request-scoped `get_session` never commits on its
+  own, so a rejected add leaves no partial cart). Router wired in `main.py`. **Deferred:**
+  login-time guest→user cart **merge** (Q12's merge half — touches `api/auth.py`, outside T4's
+  file list); coupon `used_count` increment (checkout commit, T8); `design_id` lines / configured
+  pricing (Phase 3); shipping resolution (T5). Verified: `make lint` green (ruff + eslint);
+  `make test` **125 green** (+15: totals-from-PricingService-not-request incl. `currency` echo,
+  qty-merge, PATCH re-quotes across a tier boundary, remove, out-of-stock + merge-past-stock 409,
+  non-standard 422, unknown 404, missing-item 404, coupon apply/remove reflected in
+  discount/grand_total, invalid coupon 422 + not-stored, guest-cart persistence across requests,
+  ar/en name resolution, missing-CSRF 403, no-session 401); `make test-fast` 50 green (cart tests
+  are `@pytest.mark.db`). **Live walkthrough** on a freshly `scratch-reset` `nibras_scratch`
+  (mutations via `dev-api-scratch`): guest session → `POST /cart/items {variant 1, qty 10}` →
+  `unit 68000`/`line 680000`/`grand 680000`/`LYD` (server-computed tier); `GET /cart` returns the
+  persisted line (commit works across requests — the bug the ASGI savepoint suite hid); PATCH
+  qty→1 re-quotes to `75000`; variant 3 (stock 0) → 409 `cart.insufficient_stock`; variant
+  999999 → 404 `cart.variant_unavailable`; a bogus coupon → 422 `pricing.coupon_not_found`; a
+  POST without `X-CSRF-Token` → 403 `auth.csrf_invalid`; `GET /cart` with no cookie → 401
+  `auth.not_authenticated`; `?locale=en` → "Classic Graduation Stole", `?locale=ar` →
+  "وشاح تخرج كلاسيكي". No shipping (T5), checkout/order writes (T8), or cart UI (T11).
+
 - **T3 (Phase 2) — PricingService + `POST /pricing/quote`** (2026-08-18). The sole server-side
   pricing formula (Rule 2 — the defining rule of Phase 2), which T4 (cart) and T8 (checkout) both
   call (SPEC §4 whole section, §2 integer money, §13.4 rate-limit, §14 pricing tests
