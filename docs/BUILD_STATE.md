@@ -402,6 +402,58 @@ see SPEC §15 Phase 2). No Phase-2 code until the phase is planned.
 - **SEO depth (Q8):** minimal per-page title/OG metadata in Phase 1; sitemap.xml,
   robots.txt and JSON-LD `Product` schema deferred to Phase 7.
 
+### Phase 2 decisions (2026-08-18, resolving docs/phases/phase-2.md §4 Q1–Q4)
+- **Cart lines are always variant-based (Q1).** Every purchasable `standard` product must have
+  at least one (default) `ProductVariant`; `CartItem` references `product_variant_id` (or the
+  Phase-3 `design_id`) faithfully to SPEC §3 — **no** `product_id` column is added. The T7 seed
+  is extended so all standard products (the classic stole already has 3 variants; the cap gets
+  ≥1) are purchasable. Adding an `upload`/`configurable` product to the cart is rejected with a
+  specific code until its phase lands (ties to Q7).
+- **Tax is on the discounted goods subtotal; shipping is not taxed (Q2).** `tax =
+  round_half_even(rate_percent × (subtotal − discount))`, with `rate_percent` read from the
+  `tax.rate_percent` **Setting** row (Rule 4), not a constant. The `PricingService` also reads
+  the **minor-unit scale from the `currency.minor_unit_scale` Setting** — this makes the DB
+  Setting the single authoritative backend money-scale source and **resolves the Phase-1
+  "two backend currency sources" gap** (`core.config` stays the frontend-mirror/build-time
+  value; pricing math reads the Setting). All arithmetic integer dirham, banker's rounding once
+  at the end.
+- **The §8 order state machine is kept whole, but a standard order skips proof + production
+  (Q3).** Standard path: `draft → awaiting_payment → payment_confirmed → ready_for_pickup |
+  shipped → completed` (+ `cancelled`/`refunded`). `proof_sent`/`proof_approved`/`in_production`/
+  `quality_check` remain in the enum, dormant until configured/upload orders (Phase 3/4). The
+  T10 transition validator encodes which transitions are legal per order composition, so the
+  proof gate activates automatically when design line items exist.
+- **Backend notification templates live in a backend-owned bilingual registry (Q4).**
+  `services/notifications/templates/` holds `ar`/`en` template sets keyed by template name,
+  selected by the order's language with graceful fallback — mirroring the frontend "no literals,
+  strings in message files" rule on the server side. **Not** shared with next-intl (different
+  runtime). Recipient phone/email stay covered by the §13.7 PII log redaction.
+
+### Phase 2 decisions (2026-08-18, resolving docs/phases/phase-2.md §4 Q5/Q6/Q8)
+- **Payment state: `payment_method`/`payment_status` on `Order` (per §3) plus a dedicated
+  `Payment` table (Q5).** The `Payment` row holds provider metadata, the bank-transfer
+  **receipt URL** (via `StorageBackend`, never base64 §13.3), `verified_by`, and `verified_at` —
+  a cleaner audit trail than columns on `Order`, and it gives the card-gateway stub a home. This
+  is a **modelling addition beyond §3's explicit table list** (§3 names no `Payment` table);
+  recorded under "Deviations from spec". One `Payment` per order in Phase 2 (COD/pickup rows
+  carry method+status with no receipt).
+- **Coupon fields + canonical value units (Q6):** `code` (unique, upper-cased on save),
+  `discount_type` (`percent` | `fixed_amount`, non-native enum + CHECK), `value` (integer),
+  `min_order_total` (nullable, dirham), `max_uses` / `used_count`, `starts_at` / `expires_at`
+  (nullable), `is_active`. **Value units are canonical by type:** `percent` → a whole integer
+  percent 0–100 (discount = `round_half_even(value × taxable_base / 100)`); `fixed_amount` →
+  integer **dirham**. Fractional-percent coupons are out of scope (revisit with basis points if
+  ever needed). All coupon validation (window, min-order, uses, active) is server-side in the
+  `PricingService` (Rule 4) — no coupon logic on the client.
+- **Order number `NB-{YYYY}-{seq:04d}`, per-year sequence via a row-locked counter (Q8).**
+  Prefix `NB`, four-digit zero-pad that **widens** past 9999 rather than truncating
+  (`NB-2026-0417`, matching the §3 example). The per-year counter lives in a dedicated
+  `order_sequence(year PK, last_value)` table incremented with `SELECT … FOR UPDATE` inside the
+  checkout transaction — **not** `COUNT(*)+1` (which races under concurrent checkout) and not a
+  global Postgres sequence (those don't reset per year). The counter advances in the same
+  transaction that inserts the `Order`, so a rolled-back checkout doesn't burn a number's row
+  but may leave a gap — gaps are acceptable, uniqueness + monotonicity within a year are not.
+
 ### Phase 1 decisions (2026-08-14, during T3)
 - **User auth columns deferred to T4.** T3's `User` carries identity/contact fields only
   (`email`, `full_name`, `phone`, `is_active`). `password_hash` and the `role` enum are
@@ -640,4 +692,11 @@ see SPEC §15 Phase 2). No Phase-2 code until the phase is planned.
   deps incl. `asyncpg` built cleanly on 3.14 here — no action needed, just noting the drift.
 
 ## Deviations from spec
-(none yet)
+- **A `Payment` table is added beyond §3's explicit domain-model list** (Phase 2, Q5 decision,
+  planned — not yet built). §3 models payment only as `payment_method`/`payment_status` columns
+  on `Order` and names no `Payment` table. Phase 2 adds one `Payment` row per order to hold
+  provider metadata, the bank-transfer receipt URL, and verifier/verified-at, because §10's
+  bank-transfer flow (receipt upload → admin verify) and the card-gateway stub need an auditable
+  home that column-stuffing on `Order` would not give. `Order` keeps its §3 columns. **Reason:**
+  §10 requires a first-class bank-transfer verify flow; the table is the minimal faithful way to
+  model it.
