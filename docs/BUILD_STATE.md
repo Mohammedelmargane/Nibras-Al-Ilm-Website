@@ -4,10 +4,52 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T1 — Cart, Coupon and Shipping models + migration.
-Next task: T2 — Order models + migration (deps: T1). Do not start it unprompted.
+Last completed task: T2 — Order models + migration.
+Next task: T3 — PricingService + `POST /pricing/quote` (deps: T1). Do not start it unprompted.
 
 ## Completed tasks
+- **T2 (Phase 2) — Order models + migration** (2026-08-18). The order-domain models T8 checkout
+  freezes into, T9 tracking reads (guest lookup order_number + phone), and T10 admin
+  filters/transitions (SPEC §3 Order/OrderItem/OrderEvent, §8 status machine, §2 integer money,
+  §13.8 phone, §10 waybill; deps: T1). **Models + additive migration + metadata tests only** — no
+  checkout service, number generation or transition validator (T8/T10). One new file + one wire +
+  one migration + tests. **`models/order.py`**: `Order` (UUID PK; nullable `user_id` FK→user
+  `SET NULL` for guests; unique `order_number` [NB-YYYY-NNNN generated in T8, model only uniques
+  it]; frozen customer snapshot `customer_name`/`customer_email`/`customer_phone` [§13.8 lookup];
+  `language` for template/numeral selection [§12/Q4]; `shipping_address` **JSONB frozen snapshot**
+  [null for pickup — never dereferences the live `address` table]; frozen `shipping_method` string
+  [data-driven rate label, not an enum — Rule 4]; `waybill_number` [§10]; totals `subtotal`/
+  `shipping_total`/`tax`/`discount`/`grand_total` integer dirham [`shipping_total` names §3's
+  "shipping" money col distinct from `shipping_method`]; `status`/`payment_method`/`payment_status`
+  non-native enums), `OrderItem` (UUID PK; `order_id` FK CASCADE; `product_variant_id`/`design_id`
+  **no-FK reporting refs** so order history survives a variant hard-delete [T6]; **frozen JSONB
+  snapshots** `product_snapshot` + `design_json` [null in Phase 2, §6] + `price_breakdown` [§4] so
+  orders never dereference live catalogue [§3]; `quantity` CHECK >0, frozen `unit_price`/
+  `line_total`), `OrderEvent` (**integer PK** — append-only audit log reached via its parent;
+  `order_id` FK CASCADE; nullable `from_status` + `to_status` OrderStatus enums with **distinct
+  enum names** [`order_event_from_status`/`_to_status`] so the two CHECKs don't collide in one
+  table; `actor`, nullable `note` [mandatory-on-cancel enforced by the T10 service, not the DB]).
+  Enums (`OrderStatus` = **the whole §8 machine**, Q3 — standard orders skip proof/production but
+  the states stay dormant in the enum; `PaymentMethod` bank_transfer/cash_on_delivery/
+  cash_on_pickup/card [T6 stub]; `PaymentStatus` awaiting_verification/pending/paid/failed/refunded)
+  are structural VARCHAR+CHECK like `ProductType`/`UserRole`. **Payment stays the two §3 columns on
+  Order — the dedicated `Payment` table (Q5) is T6, not here.** Migration `d5e2f3a4b6c7`
+  (down_revision `c4d1e2f3a5b6`), hand-written additive: creates order → order_item → order_event,
+  drops in reverse; `status`/`payment_status` carry `server_default` `'draft'`/`'pending'` matching
+  the models (the reserved word `order` is auto-quoted, like the existing `user` table). Verified:
+  `make lint` green; `make test` **80 green** (+6: table set incl. the 3 new tables, money columns
+  integer incl. order totals, UUID PKs on Order/OrderItem + integer PK on OrderEvent, OrderItem
+  snapshot columns are JSONB, order_number unique, quantity CHECK, status/payment enums constrained
+  non-native with full value sets incl. the §8 list); the session `alembic upgrade head` fixture
+  applies the migration to `nibras_test` with **no order_event CHECK collision**. **Live migration
+  round-trip:** on `nibras_dev`, `downgrade -1` drops exactly order/order_item/order_event with T1
+  + Phase-1 data intact (4 products) then `upgrade head` re-applies; the full `downgrade base` →
+  `upgrade head` 4-migration chain round-trips clean on the scratch DB. **CHECK spot-check**
+  (per-savepoint raw inserts on scratch): omitting status/payment_status fills the `draft`/`pending`
+  server defaults; a bogus `status`/`payment_status`/`to_status` or `order_item.quantity=0` →
+  `CheckViolationError`; a valid order_item and an `order_event` (draft→awaiting_payment, exercising
+  both status CHECKs) are accepted. No checkout/pricing/API (T3+), no Payment table (T6).
+
 - **T1 (Phase 2) — Cart, Coupon and Shipping models + migration** (2026-08-18). First Phase-2
   task: the ORM subset every later Phase-2 task builds on (SPEC §3 Cart/CartItem/Coupon/
   ShippingZone/ShippingRate, §2 integer money, §10 shipping/COD, §13 guest carts; deps: Phase-1

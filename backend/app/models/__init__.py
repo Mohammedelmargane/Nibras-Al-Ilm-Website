@@ -23,6 +23,14 @@ from app.models.commerce import (
     ShippingRateType,
     ShippingZone,
 )
+from app.models.order import (
+    Order,
+    OrderEvent,
+    OrderItem,
+    OrderStatus,
+    PaymentMethod,
+    PaymentStatus,
+)
 from app.models.setting import Setting
 from app.models.user import Address, User, UserRole
 
@@ -33,6 +41,12 @@ __all__ = [
     "Category",
     "Coupon",
     "DiscountType",
+    "Order",
+    "OrderEvent",
+    "OrderItem",
+    "OrderStatus",
+    "PaymentMethod",
+    "PaymentStatus",
     "PriceTier",
     "Product",
     "ProductImage",
