@@ -1,13 +1,60 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 1 — Foundation and Catalogue (**complete** — all 11 tasks done; SPEC §15 Phase-1
-acceptance verified end to end on a clean checkout).
-Last completed task: T11 — clean-checkout verification + docs + BUILD_STATE
-Next task: Phase 2 — Cart, Pricing and Checkout (plan the phase first via `/phase`;
-see SPEC §15 Phase 2). No Phase-2 code until the phase is planned.
+Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
+Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
+checkout).
+Last completed task: T1 — Cart, Coupon and Shipping models + migration.
+Next task: T2 — Order models + migration (deps: T1). Do not start it unprompted.
 
 ## Completed tasks
+- **T1 (Phase 2) — Cart, Coupon and Shipping models + migration** (2026-08-18). First Phase-2
+  task: the ORM subset every later Phase-2 task builds on (SPEC §3 Cart/CartItem/Coupon/
+  ShippingZone/ShippingRate, §2 integer money, §10 shipping/COD, §13 guest carts; deps: Phase-1
+  T3 models). **Models only — no pricing math, API or seed** (Rule 2 dormant; columns store
+  values). Two new files + one wire + one migration + tests. **`models/cart.py`** (customer-facing
+  → UUID PKs): `Cart` (nullable `user_id` FK→user, nullable `session_id` = Redis session id for
+  guests, nullable `coupon_id` FK→coupon `SET NULL`; CHECK `ck_cart_owner_present` = a cart always
+  has a user **or** a session — Q12) and `CartItem` (`cart_id` FK CASCADE; nullable
+  `product_variant_id` FK→product_variant CASCADE so a hard-deleted variant (T6) removes the line
+  and never leaves both XOR sides null; `design_id` + `personalization_set_id` **dormant nullable
+  UUIDs, no FK** — Design is Phase 3, PersonalizationSet is Phase 6; `quantity` default 1;
+  nullable `unit_price`/`line_total` integer-dirham **server-computed display caches**, never
+  trusted — Rule 2). CartItem CHECKs: `ck_cart_item_variant_xor_design`
+  (variant XOR design, written whole so it stays correct when design lines arrive) +
+  `ck_cart_item_quantity_positive`. **`models/commerce.py`** (admin-configured rule tables →
+  integer PKs like the catalogue): `Coupon` (Q6 fields — `code` unique, `discount_type`
+  non-native enum `percent|fixed_amount`, `value` BigInteger canonical-by-type [percent = whole
+  int 0–100; fixed = dirham], `min_order_total`/`max_uses`/`used_count`/`starts_at`/`expires_at`/
+  `is_active`; CHECK `value >= 0` — window/uses/percent-range validation is the T3 PricingService's
+  job, Rule 4), `ShippingZone` (`code` unique natural key for idempotent T5 seed; bilingual
+  `name_ar/en`; `regions` JSONB list the T5 service matches an address against — Rule 4;
+  `is_default` fallback/national zone — Q9; per-zone `cod_surcharge`+`cod_max_total` dirham,
+  nullable → global-Setting fallback — Q10; `is_active`), `ShippingRate` (`shipping_zone_id` FK
+  CASCADE; bilingual method name; `rate_type` non-native enum `flat|free_above_threshold|pickup`
+  — Q9, weight-based deferred; `price` dirham default 0 [pickup=0]; nullable `free_above_threshold`;
+  `sort_order`; `is_active`). Both new enums are structural (VARCHAR+CHECK, like `ProductType`/
+  `UserRole`), not the colour/method/price business data Rule 4 governs. **`models/__init__.py`**
+  registers all five models + the two enums. **Migration** `c4d1e2f3a5b6` (down_revision
+  `f3a9c2e17b04`), hand-written additive: creates coupon → shipping_zone → shipping_rate → cart →
+  cart_item (parents first), drops in reverse; CHECK constraints mirror the model `__table_args__`.
+  **Resolved Phase-2 ambiguities this session:** Q9 (rate types = flat/free_above_threshold/pickup;
+  defer weight_based), Q10 (COD surcharge/cap columns on ShippingZone), Q12 (add `Cart.session_id`).
+  Additions beyond §3's bare column lists (`Cart.coupon_id`/`session_id`, `ShippingZone.regions`/
+  `is_default`/COD cols) **realise §10/§13** — not spec deviations. Verified: `make lint` green
+  (ruff + eslint); `make test` **74 green** (+5 model tests: table set exact incl. the 5 new
+  tables, money columns integer, UUID PKs on Cart/CartItem, integer PKs on the rule tables, the
+  XOR/quantity/owner CHECKs present by name, discount/rate types are constrained non-native enums,
+  shipping bilingual pairs); the session-scoped `alembic upgrade head` fixture applies the migration
+  to `nibras_test`. **Live migration round-trip:** on `nibras_dev`, `alembic downgrade -1` drops
+  exactly the 5 tables with Phase-1 data intact (4 products preserved) then `upgrade head`
+  re-applies; on the disposable scratch DB the full `downgrade base` → `upgrade head` 3-migration
+  chain round-trips clean (0 tables at base, rebuilt to head). **CHECK spot-check** (per-savepoint
+  raw inserts on scratch): a cart_item with neither/both of variant+design → `CheckViolationError`,
+  `quantity=0` → rejected, a cart with no owner → rejected, `coupon.value < 0` → rejected, and a
+  valid design-branch line (quantity=2) is accepted. No API/service/seed (T3/T4/T5), no order models
+  (T2).
+
 - **T11 — Clean-checkout verification + docs + BUILD_STATE** (2026-08-15). The Phase-1
   closing task (SPEC §15 Phase-1 acceptance + §16 deliverables; deps: all of T1–T10). **No
   application/model/migration code** — docs + one Makefile target + full end-to-end

@@ -1,0 +1,111 @@
+"""Cart and CartItem (SPEC §3 "Designs and orders" — Cart/CartItem).
+
+Customer-facing rows → UUID primary keys (CONVENTIONS §3). A cart belongs to a registered
+``user_id`` **or** a guest ``session_id`` (Redis session id) — never neither (§13 guest carts;
+Phase-2 decision Q12). A ``CartItem`` references a ``product_variant_id`` **or** a ``design_id``
+(SPEC §3; Phase-2 decision Q1 — no ``product_id`` column). ``design_id`` and
+``personalization_set_id`` are dormant nullable columns with **no** foreign key yet — the
+``Design`` (Phase 3) and ``PersonalizationSet`` (Phase 6, §7) tables do not exist; the FKs are
+added by additive migrations in those phases.
+
+Money columns (``unit_price``, ``line_total``) are integer minor units — dirham, 1/1000 LYD —
+never floats (SPEC §2). They are **server-computed display caches**, recomputed from scratch by
+the pricing path (T3/T4) on every mutation and never trusted from the client (Rule 2). No
+pricing math lives here.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    ForeignKey,
+    Integer,
+    String,
+)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+from app.models.base import TimestampMixin, UUIDPKMixin
+from app.models.catalogue import ProductVariant
+from app.models.commerce import Coupon
+from app.models.user import User
+
+
+class Cart(UUIDPKMixin, TimestampMixin, Base):
+    __tablename__ = "cart"
+    __table_args__ = (
+        # A cart always has an owner: a registered user or a guest session (§13, Q12).
+        CheckConstraint(
+            "user_id IS NOT NULL OR session_id IS NOT NULL",
+            name="ck_cart_owner_present",
+        ),
+    )
+
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("user.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    # Guest owner: the opaque Redis session id (Phase-1 §13.7 session store).
+    session_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    # The applied coupon, if any (validated server-side by the T3 PricingService, Rule 4).
+    coupon_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("coupon.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
+    items: Mapped[list[CartItem]] = relationship(
+        "CartItem",
+        back_populates="cart",
+        cascade="all, delete-orphan",
+    )
+    coupon: Mapped[Coupon | None] = relationship("Coupon")
+    user: Mapped[User | None] = relationship("User")
+
+
+class CartItem(UUIDPKMixin, TimestampMixin, Base):
+    __tablename__ = "cart_item"
+    __table_args__ = (
+        # Exactly one of variant / design per line (SPEC §3). In Phase 2 only the variant
+        # branch is ever satisfied (no Design table yet); the constraint is written whole so
+        # it stays correct once design lines arrive in Phase 3.
+        CheckConstraint(
+            "(product_variant_id IS NOT NULL AND design_id IS NULL) "
+            "OR (product_variant_id IS NULL AND design_id IS NOT NULL)",
+            name="ck_cart_item_variant_xor_design",
+        ),
+        CheckConstraint("quantity > 0", name="ck_cart_item_quantity_positive"),
+    )
+
+    cart_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("cart.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # CASCADE: a hard-deleted variant (T6) removes the line, never leaving both XOR sides null.
+    product_variant_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("product_variant.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    # No FK yet — Design is Phase 3; unused in Phase 2.
+    design_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # No FK yet — PersonalizationSet is Phase 6 (§7); unused in Phase 2.
+    personalization_set_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True
+    )
+    quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    # Integer minor units (dirham); nullable = "not yet priced". Server-computed cache only.
+    unit_price: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    line_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    cart: Mapped[Cart] = relationship("Cart", back_populates="items")
+    variant: Mapped[ProductVariant | None] = relationship("ProductVariant")

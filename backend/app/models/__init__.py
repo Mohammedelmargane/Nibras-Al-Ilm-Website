@@ -7,6 +7,7 @@ code that needs the model classes.
 
 from __future__ import annotations
 
+from app.models.cart import Cart, CartItem
 from app.models.catalogue import (
     Category,
     PriceTier,
@@ -15,17 +16,31 @@ from app.models.catalogue import (
     ProductType,
     ProductVariant,
 )
+from app.models.commerce import (
+    Coupon,
+    DiscountType,
+    ShippingRate,
+    ShippingRateType,
+    ShippingZone,
+)
 from app.models.setting import Setting
 from app.models.user import Address, User, UserRole
 
 __all__ = [
     "Address",
+    "Cart",
+    "CartItem",
     "Category",
+    "Coupon",
+    "DiscountType",
     "PriceTier",
     "Product",
     "ProductImage",
     "ProductType",
     "ProductVariant",
+    "ShippingRate",
+    "ShippingRateType",
+    "ShippingZone",
     "Setting",
     "User",
     "UserRole",
