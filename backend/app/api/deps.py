@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 from fastapi import Depends, HTTPException, Request, status
+from redis.asyncio import Redis
 
 from app.core.config import settings
 from app.core.session import SessionData, SessionStore
@@ -19,6 +20,19 @@ from app.db.redis import get_redis
 
 # HTTP methods that mutate state and therefore require a CSRF token (SPEC §13.7).
 _UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+async def get_redis_client() -> AsyncIterator[Redis]:
+    """Yield a per-request Redis client and close it afterwards.
+
+    A single injection point for handlers that talk to Redis directly (e.g. the pricing cache
+    and quote rate-limiter). Tests override this once to route both through ``fakeredis``.
+    """
+    client = get_redis()
+    try:
+        yield client
+    finally:
+        await client.aclose()
 
 
 async def get_session_store() -> AsyncIterator[SessionStore]:

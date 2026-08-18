@@ -4,10 +4,70 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T2 — Order models + migration.
-Next task: T3 — PricingService + `POST /pricing/quote` (deps: T1). Do not start it unprompted.
+Last completed task: T3 — PricingService + `POST /pricing/quote`.
+Next task: T4 — Cart API (deps: T3). Do not start it unprompted.
 
 ## Completed tasks
+- **T3 (Phase 2) — PricingService + `POST /pricing/quote`** (2026-08-18). The sole server-side
+  pricing formula (Rule 2 — the defining rule of Phase 2), which T4 (cart) and T8 (checkout) both
+  call (SPEC §4 whole section, §2 integer money, §13.4 rate-limit, §14 pricing tests
+  non-negotiable; deps: T1). Four new files + three wires + one test file. **`services/pricing.py`**:
+  `quote(db, redis, request, *, use_cache=True, shipping_total=0) → PriceBreakdown` — per line
+  loads a `VariantPricing` snapshot, rejects unknown/inactive product (`VariantNotFound`) and
+  non-`standard` product (`ItemNotPurchasable`, Q7), computes `unit_price = tiered_unit_base +
+  variant.price_delta` and `line_total = unit_price × quantity`; `subtotal = Σ line_total`; coupon
+  discount; `tax = round_half_even(rate% × (subtotal − discount) / 100)` (shipping **not** taxed,
+  Q2); `grand_total = subtotal − discount + tax + shipping_total`. **Tier semantics:**
+  `_resolve_unit_base` returns the matching `PriceTier.unit_price` for the quantity band (Rule 4),
+  falling back to `product.base_price` when a product has no tiers or the quantity lands in a gap
+  (the seed's tier-less cap uses base; the classic stole's 75/68/60 ladder resolves by band). All
+  arithmetic integer dirham; `_round_half_even(Decimal)` is the single rounding point (banker's,
+  `ROUND_HALF_EVEN`), applied only at the fractional steps (percent discount, tax). **Coupon
+  validation is entirely server-side (Rule 4, Q6)** in `_apply_coupon`: upper-cased code lookup,
+  then existence / `is_active` / window (`starts_at`/`expires_at`) / usage cap
+  (`used_count`≥`max_uses`) / `min_order_total` gate, each rejected with a distinct machine code
+  (`pricing.coupon_not_found`/`_inactive`/`_not_yet_valid`/`_expired`/`_usage_exceeded`/
+  `_min_order_not_met`) — never silently dropped (§13.1); percent = `round_half_even(value ×
+  subtotal / 100)`, fixed = `value` dirham, both capped at subtotal (no negative goods). **Itemised
+  breakdown (§4):** each `QuoteLineOut` carries per-unit `components` (message keys
+  `pricing.component.base` + `pricing.component.variant` when the delta ≠ 0) summing to
+  `unit_price`, architected so the §4 configured-stole surcharges join as extra components in
+  Phase 3 without a rewrite; the order-level `subtotal/discount/tax/shipping/grand_total` are the
+  second itemisation tier. **Resolves the Phase-1 "two backend currency sources" gap (Q2):**
+  `_minor_unit_scale`/`_currency_code`/`_tax_rate_percent` read the `currency.minor_unit_scale`/
+  `currency.code`/`tax.rate_percent` **Setting** rows (Rule 4), falling back to `core.config` only
+  when a row is absent — the Setting is now the authoritative backend money source, `core.config`
+  the build-time frontend mirror; the response echoes `currency {code, minor_unit_scale}`.
+  **Redis read-through cache (§4 "cache inventory lookups"):** `load_variant_pricing` caches the
+  per-variant snapshot at `pricing:variant:{id}` (TTL `pricing_cache_ttl_seconds`, default 60s);
+  misses aren't cached; **checkout (T8) passes `use_cache=False`** so the money-committing step
+  always re-prices from the authoritative DB (the cache serves only the cheap, idempotent display
+  quote). **`schemas/pricing.py`**: `QuoteLineRequest` (`variant_id`≥1, `quantity`≥1, `item_type`
+  Literal `"standard"` mirroring §4 — Phase 3 adds `"design"`; the product's DB `type` is the
+  authoritative check), `QuoteRequest` (`lines` min_length 1 + optional `coupon_code`),
+  `PriceComponent`/`QuoteLineOut`/`CurrencyOut`/`PriceBreakdown`. **`core/ratelimit.py`**: minimal
+  reusable `RateLimiter.hit(key, *, limit, window_seconds)` — a **fixed-window** counter (`INCR` +
+  first-hit `EXPIRE`, atomic, no Lua so it runs under `fakeredis`); a smoother token-bucket is
+  deferred to Phase-7 hardening. **`api/pricing.py`**: `POST /pricing/quote` (public,
+  unauthenticated, idempotent, **no CSRF** — writes no DB state), rate-limited by client IP first
+  (429 `pricing.rate_limited`), then maps `VariantNotFound`→404, `ItemNotPurchasable`→422,
+  `CouponError`→422 `{code}`. **Wires:** `deps.get_redis_client` (per-request Redis client, single
+  test-override point for both cache + limiter), router included in `main.py`, config keys
+  `pricing_cache_ttl_seconds`/`quote_rate_limit_max`/`quote_rate_limit_window_seconds` (+ `.env.example`).
+  No cart persistence (T4), shipping resolution (T5), checkout/order writes (T8) or configured-stole
+  surcharges (Phase 3). Verified: `make lint` green; `make test` **110 green** (+30: `_round_half_even`
+  half-even cases incl. 0.5→0/1.5→2/2.5→2, fixed-window `RateLimiter`, tier boundaries at each
+  `min_qty`/`max_qty` edge + open-ended top + tier-less base fallback, variant-delta folding +
+  component sum, all six coupon rejections + percent/fixed/min-order apply, tax half-even + tax on
+  discounted-base-not-shipping invariant, currency from Settings, cache-hit-serves-stale-until-
+  `use_cache=False`, and the endpoint 200/404/422/429 paths); `make test-fast` runs the two pure
+  units DB-free. **Live walkthrough** on a freshly `scratch-reset` `nibras_scratch` (read-only
+  quotes, `dev-api-scratch`): the classic stole (variant ids 1/2/3) prices at qty 1/10/50 →
+  unit 75000/68000/60000 following the ladder, gold (delta 5000) qty 1 → 80000 with `base`+`variant`
+  components, tax 0 (seeded rate 0), breakdown sums to grand_total; a bogus `coupon_code` → 422
+  `pricing.coupon_not_found`, unknown `variant_id` → 404 `pricing.variant_not_found`, and 62 rapid
+  quotes trip 429 `pricing.rate_limited` (fixed window shared across the IP's requests).
+
 - **T2 (Phase 2) — Order models + migration** (2026-08-18). The order-domain models T8 checkout
   freezes into, T9 tracking reads (guest lookup order_number + phone), and T10 admin
   filters/transitions (SPEC §3 Order/OrderItem/OrderEvent, §8 status machine, §2 integer money,

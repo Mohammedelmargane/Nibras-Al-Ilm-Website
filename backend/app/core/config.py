@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     # --- Redis --------------------------------------------------------------
     redis_url: str = "redis://localhost:6379/0"
 
+    # --- Pricing (SPEC §4, §13.4) -------------------------------------------
+    # Read-through cache TTL for per-variant pricing lookups on the quote endpoint.
+    pricing_cache_ttl_seconds: int = 60
+    # Fixed-window rate limit for the public POST /pricing/quote (per client IP).
+    quote_rate_limit_max: int = 60
+    quote_rate_limit_window_seconds: int = 60
+
     # --- Storage (StorageBackend abstraction, SPEC §1/§13.3) ----------------
     storage_backend: str = "local"
     storage_local_root: str = "./storage"
