@@ -90,8 +90,11 @@ Next task: T5 — Shipping service + options API + seed data (deps: T1). Do not 
   then existence / `is_active` / window (`starts_at`/`expires_at`) / usage cap
   (`used_count`≥`max_uses`) / `min_order_total` gate, each rejected with a distinct machine code
   (`pricing.coupon_not_found`/`_inactive`/`_not_yet_valid`/`_expired`/`_usage_exceeded`/
-  `_min_order_not_met`) — never silently dropped (§13.1); percent = `round_half_even(value ×
-  subtotal / 100)`, fixed = `value` dirham, both capped at subtotal (no negative goods). **Itemised
+  `_min_order_not_met`/`_invalid_value`) — never silently dropped (§13.1); percent =
+  `round_half_even(value × subtotal / 100)` with the 0–100 range validated here (a `value > 100`
+  percent is rejected as `pricing.coupon_invalid_value`, not silently capped — the DB only guards
+  the sign, per the `Coupon` model note; range is the PricingService's job, Rule 4), fixed =
+  `value` dirham, both capped at subtotal (no negative goods). **Itemised
   breakdown (§4):** each `QuoteLineOut` carries per-unit `components` (message keys
   `pricing.component.base` + `pricing.component.variant` when the delta ≠ 0) summing to
   `unit_price`, architected so the §4 configured-stole surcharges join as extra components in

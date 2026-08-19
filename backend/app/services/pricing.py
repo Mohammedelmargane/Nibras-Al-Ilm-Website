@@ -211,9 +211,10 @@ async def _apply_coupon(
 ) -> tuple[int, str | None]:
     """Validate a coupon and return ``(discount_dirham, normalised_code)``; ``(0, None)`` if none.
 
-    All coupon rules live here (Rule 4): existence, active flag, validity window, usage cap and
-    minimum-order gate. An inapplicable coupon is rejected with a specific ``CouponError`` code —
-    never silently dropped (§13.1). The discount never exceeds the goods subtotal.
+    All coupon rules live here (Rule 4): existence, active flag, validity window, usage cap,
+    minimum-order gate and the 0–100 percent range. An inapplicable coupon is rejected with a
+    specific ``CouponError`` code — never silently dropped (§13.1). The discount never exceeds the
+    goods subtotal.
     """
     if not code or not code.strip():
         return 0, None
@@ -234,6 +235,10 @@ async def _apply_coupon(
         raise CouponError("pricing.coupon_min_order_not_met")
 
     if coupon.discount_type == DiscountType.percent:
+        # The DB only guards value >= 0; the 0–100 percent range is validated here (Rule 4).
+        # A malformed percent is rejected outright, never silently capped at the subtotal (§13.1).
+        if coupon.value > 100:
+            raise CouponError("pricing.coupon_invalid_value")
         discount = _round_half_even(Decimal(coupon.value * subtotal) / Decimal(100))
     else:  # fixed_amount — canonical dirham (Q6)
         discount = coupon.value

@@ -239,6 +239,33 @@ async def test_coupon_percent(db_session, redis, seed):
 
 
 @pytest.mark.db
+async def test_coupon_percent_100_applies(db_session, redis, seed):
+    """A 100% coupon is the accepted upper bound — it zeroes the goods subtotal."""
+    await _add_coupon(
+        db_session, code="ALL", discount_type=DiscountType.percent, value=100, is_active=True
+    )
+    breakdown = await pricing_service.quote(
+        db_session, redis, _one(seed.navy_variant_id, 2, coupon="ALL")
+    )
+    assert breakdown.subtotal == 150_000
+    assert breakdown.discount == 150_000
+    assert breakdown.grand_total == 0
+
+
+@pytest.mark.db
+async def test_coupon_percent_over_100_rejected(db_session, redis, seed):
+    """A percent value above 100 is rejected outright, never silently capped at the subtotal."""
+    await _add_coupon(
+        db_session, code="TOOBIG", discount_type=DiscountType.percent, value=150, is_active=True
+    )
+    with pytest.raises(pricing_service.CouponError) as exc:
+        await pricing_service.quote(
+            db_session, redis, _one(seed.navy_variant_id, 1, coupon="TOOBIG")
+        )
+    assert exc.value.code == "pricing.coupon_invalid_value"
+
+
+@pytest.mark.db
 async def test_coupon_fixed_amount_capped_at_subtotal(db_session, redis, seed):
     await _add_coupon(
         db_session,
