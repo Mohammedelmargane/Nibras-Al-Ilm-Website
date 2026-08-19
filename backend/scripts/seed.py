@@ -44,6 +44,13 @@ from app.models.catalogue import (
     ProductType,
     ProductVariant,
 )
+from app.models.commerce import (
+    Coupon,
+    DiscountType,
+    ShippingRate,
+    ShippingRateType,
+    ShippingZone,
+)
 from app.models.setting import Setting
 from app.models.user import User, UserRole
 from sqlalchemy import delete, select
@@ -77,6 +84,9 @@ class SeedSummary:
     images: int
     price_tiers: int
     settings: int
+    shipping_zones: int
+    shipping_rates: int
+    coupons: int
     admin_email: str
 
 
@@ -100,6 +110,16 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "inventory.low_stock_threshold",
         "5",
         "At or below this stock_qty a variant is banded 'low_stock' (0 = only in/out).",
+    ),
+    (
+        "shipping.cod_surcharge",
+        str(_dirham(5)),
+        "Global cash-on-delivery surcharge (dirham); a zone's own value overrides it.",
+    ),
+    (
+        "shipping.cod_max_total",
+        str(_dirham(2000)),
+        "Global cash-on-delivery order cap (dirham); a zone's own value overrides it.",
     ),
 ]
 
@@ -236,6 +256,116 @@ async def _upsert_admin(db: AsyncSession) -> None:
     row.password_hash = hash_password(ADMIN_PASSWORD)
     row.role = UserRole.admin
     await db.flush()
+
+
+async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
+    """Replace the demo shipping zones + rates wholesale; return ``(zones, rates)``.
+
+    Idempotent like the product children: rates cascade-delete with their zone, and zones are
+    deleted by natural ``code`` then re-inserted. Demonstrates all three Phase-2 rate types
+    (Q9) and a regional zone plus a national default fallback. Money is dirham via ``_dirham``.
+    """
+    # ``zones`` = (code, name_ar, name_en, regions, is_default, cod_surcharge_lyd|None,
+    #              rates), where each rate = (name_ar, name_en, rate_type, price_lyd,
+    #              free_above_lyd|None, sort_order).
+    zones: list[tuple] = [
+        (
+            "tripoli",
+            "طرابلس",
+            "Tripoli",
+            ["Tripoli", "طرابلس", "tripoli"],
+            False,
+            3,  # per-zone COD surcharge overrides the global Setting default.
+            [
+                ("الاستلام من المتجر", "In-store pickup", ShippingRateType.pickup, 0, None, 0),
+                (
+                    "توصيل داخل طرابلس",
+                    "Delivery within Tripoli",
+                    ShippingRateType.flat,
+                    15,
+                    None,
+                    1,
+                ),
+                (
+                    "توصيل مجاني فوق ٥٠٠ د.ل",
+                    "Free over 500 LYD",
+                    ShippingRateType.free_above_threshold,
+                    15,
+                    500,
+                    2,
+                ),
+            ],
+        ),
+        (
+            "national",
+            "شحن وطني",
+            "National Shipping",
+            [],
+            True,  # default/national fallback when no zone matches the address (Q9).
+            None,  # falls back to the global COD surcharge Setting.
+            [
+                ("شحن وطني", "National courier", ShippingRateType.flat, 25, None, 0),
+                (
+                    "شحن مجاني فوق ٨٠٠ د.ل",
+                    "Free over 800 LYD",
+                    ShippingRateType.free_above_threshold,
+                    25,
+                    800,
+                    1,
+                ),
+            ],
+        ),
+    ]
+
+    n_rates = 0
+    for code, name_ar, name_en, regions, is_default, cod_surcharge_lyd, rates in zones:
+        existing = await db.scalar(select(ShippingZone).where(ShippingZone.code == code))
+        if existing is not None:
+            await db.delete(existing)
+            await db.flush()
+        zone = ShippingZone(
+            code=code,
+            name_ar=name_ar,
+            name_en=name_en,
+            regions=regions,
+            is_default=is_default,
+            cod_surcharge=None if cod_surcharge_lyd is None else _dirham(cod_surcharge_lyd),
+            is_active=True,
+        )
+        db.add(zone)
+        await db.flush()
+        for r_name_ar, r_name_en, rate_type, price_lyd, free_above_lyd, sort_order in rates:
+            db.add(
+                ShippingRate(
+                    shipping_zone_id=zone.id,
+                    name_ar=r_name_ar,
+                    name_en=r_name_en,
+                    rate_type=rate_type,
+                    price=_dirham(price_lyd),
+                    free_above_threshold=(
+                        None if free_above_lyd is None else _dirham(free_above_lyd)
+                    ),
+                    sort_order=sort_order,
+                )
+            )
+            n_rates += 1
+
+    return len(zones), n_rates
+
+
+async def _upsert_coupon(db: AsyncSession) -> int:
+    """Get-or-create one demo coupon (by ``code``); return the coupon count. Idempotent."""
+    code = "WELCOME10"
+    row = await db.scalar(select(Coupon).where(Coupon.code == code))
+    if row is None:
+        row = Coupon(code=code)
+        db.add(row)
+    row.discount_type = DiscountType.percent
+    row.value = 10  # whole-integer percent (Q6)
+    row.min_order_total = None
+    row.is_active = True
+    await db.flush()
+    return 1
 
 
 async def seed_all(db: AsyncSession) -> SeedSummary:
@@ -396,6 +526,10 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
         [("CAP-STD-BLACK", {"color_ar": "أسود", "color_en": "Black"}, 0, 60)],
     )
 
+    # --- Shipping zones/rates + a demo coupon (T5) ---------------------------------------
+    n_zones, n_rates = await _replace_shipping(db)
+    n_coupons = await _upsert_coupon(db)
+
     await db.flush()
 
     return SeedSummary(
@@ -405,6 +539,9 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
         images=n_images,
         price_tiers=n_tiers,
         settings=len(_SETTINGS),
+        shipping_zones=n_zones,
+        shipping_rates=n_rates,
+        coupons=n_coupons,
         admin_email=ADMIN_EMAIL,
     )
 
@@ -497,6 +634,9 @@ async def _seed(url: str) -> None:
         images=summary.images,
         price_tiers=summary.price_tiers,
         settings=summary.settings,
+        shipping_zones=summary.shipping_zones,
+        shipping_rates=summary.shipping_rates,
+        coupons=summary.coupons,
     )
     # Printed (not logged) so the reminder text never routes through the redacting logger.
     print(

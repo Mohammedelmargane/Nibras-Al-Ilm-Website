@@ -19,6 +19,13 @@ from app.models.catalogue import (
     ProductType,
     ProductVariant,
 )
+from app.models.commerce import (
+    Coupon,
+    DiscountType,
+    ShippingRate,
+    ShippingRateType,
+    ShippingZone,
+)
 from app.models.setting import Setting
 from app.models.user import User, UserRole
 from app.services.catalogue import LOW_STOCK_THRESHOLD_SETTING
@@ -115,18 +122,54 @@ async def test_seed_creates_admin_and_settings(db_session: AsyncSession) -> None
     assert threshold is not None and int(threshold) >= 0
 
 
+async def test_seed_creates_shipping_and_coupon(db_session: AsyncSession) -> None:
+    summary = await seed_all(db_session)
+    assert (summary.shipping_zones, summary.shipping_rates, summary.coupons) == (2, 5, 1)
+
+    zones = (await db_session.scalars(select(ShippingZone))).all()
+    # Exactly one national/default fallback zone (Q9); at least one regional zone besides it.
+    assert sum(z.is_default for z in zones) == 1
+    tripoli = next(z for z in zones if z.code == "tripoli")
+    assert not tripoli.is_default and tripoli.regions  # matched by city/region
+    # Per-zone COD surcharge overrides the global Setting (Q10).
+    assert tripoli.cod_surcharge is not None
+
+    rates = (
+        await db_session.scalars(
+            select(ShippingRate).where(ShippingRate.shipping_zone_id == tripoli.id)
+        )
+    ).all()
+    types = {r.rate_type for r in rates}
+    assert ShippingRateType.pickup in types  # in-store pickup, zero cost (§10)
+    pickup = next(r for r in rates if r.rate_type == ShippingRateType.pickup)
+    assert pickup.price == 0
+    free = next(r for r in rates if r.rate_type == ShippingRateType.free_above_threshold)
+    assert free.free_above_threshold is not None and free.free_above_threshold > 0
+    # Money columns are integer minor units (never floats).
+    assert all(isinstance(r.price, int) for r in rates)
+
+    coupon = await db_session.scalar(select(Coupon).where(Coupon.code == "WELCOME10"))
+    assert coupon is not None
+    assert coupon.discount_type == DiscountType.percent and coupon.value == 10 and coupon.is_active
+
+
 async def test_seed_is_idempotent(db_session: AsyncSession) -> None:
+    idempotent_models = (
+        Category,
+        Product,
+        ProductVariant,
+        ProductImage,
+        PriceTier,
+        Setting,
+        ShippingZone,
+        ShippingRate,
+        Coupon,
+    )
     first = await seed_all(db_session)
-    counts_after_first = {
-        model: await _count(db_session, model)
-        for model in (Category, Product, ProductVariant, ProductImage, PriceTier, Setting)
-    }
+    counts_after_first = {model: await _count(db_session, model) for model in idempotent_models}
 
     second = await seed_all(db_session)
-    counts_after_second = {
-        model: await _count(db_session, model)
-        for model in (Category, Product, ProductVariant, ProductImage, PriceTier, Setting)
-    }
+    counts_after_second = {model: await _count(db_session, model) for model in idempotent_models}
 
     assert counts_after_first == counts_after_second
     assert (first.categories, first.products) == (second.categories, second.products)

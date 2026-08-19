@@ -4,10 +4,64 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T4 — Cart API.
-Next task: T5 — Shipping service + options API + seed data (deps: T1). Do not start it unprompted.
+Last completed task: T5 — Shipping service + options API + seed data.
+Next task: T6 — Payment providers (interface + bank transfer / COD / pickup + card stub)
+(deps: T2). Do not start it unprompted.
 
 ## Completed tasks
+- **T5 (Phase 2) — Shipping service + options API + seed data** (2026-08-19). Activates the
+  dormant T1 shipping rows: turns an address + the session cart into concrete shipping choices and
+  their costs, so checkout (T8) can add shipping and offer COD (SPEC §10 zones × rates + pickup +
+  COD, §11 admin-configured shipping data, §16 seed; deps: T1). Backend-only (checkout/shipping UI
+  is T12). Three new files + one wire + a seed extension + one test file (+ seed-test updates).
+  **`schemas/shipping.py`**: `ShippingOptionsRequest` (`city`/`region`, min_length 1),
+  `ShippingOptionOut` (`rate_id`, locale-resolved `method`, `rate_type` string, `cost`,
+  `free_above_threshold`), `CodInfoOut` (`surcharge`, `max_total`), `ZoneRefOut`
+  (`id`/`code`/locale-resolved `name`), `ShippingOptionsResponse` (`zone`, `options`, `cod`,
+  `subtotal`, `currency`) — reuses `CurrencyOut` from `schemas.pricing`. **`services/shipping.py`**
+  (web-agnostic; router owns HTTP): `resolve_zone(db, *, city, region)` normalises (strip +
+  casefold) the address and returns the first active zone whose `regions` JSONB list contains the
+  city or region; **with no match it falls back to the active `is_default` zone (Q9)**, and with
+  neither raises `NoShippingZone` (§13.1 — never silently returns nothing). `_rate_cost` computes
+  the effective per-rate cost against the caller-supplied `subtotal`: **pickup → 0** (§10),
+  **free_above_threshold → 0 once `subtotal >= free_above_threshold` else `price`**, **flat →
+  `price`**. `_resolve_cod` resolves COD surcharge/cap with **per-zone column value winning, else
+  the global `shipping.cod_surcharge`/`shipping.cod_max_total` Setting, else 0/None (Rule 4, Q10)**.
+  `shipping_options(...)` assembles the response — active rates only, ordered by `(sort_order, id)`,
+  names via the catalogue `_pick(ar, en, locale)`, currency via `pricing.resolve_currency`. **Every
+  value comes from DB rows (Rule 4)** — no method name, price or threshold is hardcoded in the
+  service. **`api/shipping.py`**: `APIRouter(prefix="/shipping", dependencies=[Depends(require_csrf)])`
+  — `POST /options` (session-scoped, CSRF-guarded like the cart router; reuses `get_cart_owner` from
+  `api/cart.py` + `get_redis_client`). **The goods `subtotal` is recomputed server-side from the
+  session cart via `cart_service.price_cart` (Rule 2 — the free-above-threshold decision never
+  trusts a client price);** an empty cart prices to 0. Read-only (no `db.commit()`; price_cart's
+  flush is discarded at session close). Maps `NoShippingZone` → 404 `{"code": "shipping.no_zone"}`.
+  Router wired in `main.py`. **Seed extension (`scripts/seed.py`):** two global COD Settings
+  (`shipping.cod_surcharge` = 5 LYD, `shipping.cod_max_total` = 2000 LYD; settings count 6→8), an
+  idempotent `_replace_shipping` (delete-by-`code` then insert) seeding **2 zones / 5 rates** — a
+  regional **`tripoli`** zone (regions Tripoli/طرابلس, per-zone `cod_surcharge` 3 LYD overriding the
+  global default) with **pickup (0) + flat (15 LYD) + free_above_threshold (15 LYD, free above 500
+  LYD)**, and a **`national` default** zone (empty regions, `is_default=True`) with flat (25 LYD) +
+  free_above_threshold (25 LYD, free above 800 LYD) — plus an idempotent `_upsert_coupon` (demo
+  `WELCOME10`, percent 10, active). `SeedSummary` + the completion log gained
+  `shipping_zones`/`shipping_rates`/`coupons`. **Design decisions** (following T1's resolved
+  Q9/Q10): free-above-threshold basis = goods `subtotal` (pre-discount, matching the model comment
+  and `PriceBreakdown.subtotal`); COD cap-vs-total *rejection* stays with T6/T8 — T5 only surfaces
+  the surcharge/cap. **Deferred:** checkout re-price with the chosen shipping + COD cap enforcement
+  (T6/T8); shipping/coupon admin CRUD UI (Q13); weight-based rates (Q9). Verified: `make lint` green
+  (ruff + eslint); `make test` **139 green** (+14: service — zone match by region incl.
+  case-insensitivity, national fallback, `NoShippingZone` when no default, pickup 0 + flat charge,
+  free-above **boundary** at threshold−1/threshold/threshold+1, active-only + sort order, COD
+  per-zone-over-global precedence, ar/en name resolution; API — options price the session cart with
+  server-computed subtotal + currency, missing-CSRF 403; seed — 2 zones/5 rates/1 coupon incl. a
+  pickup + a free_above rate + the coupon, idempotency set extended with the 3 tables). **Live
+  walkthrough** on a freshly `scratch-reset` `nibras_scratch` (mutations via `dev-api-scratch`):
+  guest session → add navy stole ×10 (subtotal 680.000 server-computed) → `POST /shipping/options
+  {Tripoli}` → zone `tripoli`, **pickup cost 0**, **flat 15.000**, **free_above_threshold cost 0**
+  (680.000 ≥ 500.000), `cod.surcharge 3.000` (per-zone) / `max_total 2000.000`, `currency LYD/1000`;
+  `{Sabha}` (unmatched) → `national` default zone, `cod.surcharge 5.000` (global Setting fallback);
+  a POST without `X-CSRF-Token` → 403. No checkout/order writes (T8), no shipping/checkout UI (T12).
+
 - **T4 (Phase 2) — Cart API** (2026-08-18). The session-scoped cart HTTP surface a shopper uses
   before checkout (T8), turning the dormant T1 cart models + the T3 pricing formula into working
   add/read/mutate endpoints (SPEC §3 Cart/CartItem, §4 re-price, §13.1 re-validate, §13.2 never
