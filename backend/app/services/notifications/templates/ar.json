@@ -1,0 +1,30 @@
+{
+  "order_confirmation": {
+    "subject": "تأكيد الطلب {order_number}",
+    "body": "مرحباً {customer_name}، شكراً لطلبك من نبراس العلم. رقم طلبك هو {order_number}. سنُعلمك بأي تحديث على حالة الطلب."
+  },
+  "payment_confirmed": {
+    "subject": "تم تأكيد الدفع للطلب {order_number}",
+    "body": "تم استلام دفعتك للطلب {order_number} بنجاح، ويجري الآن تجهيز طلبك."
+  },
+  "order_ready_for_pickup": {
+    "subject": "طلبك {order_number} جاهز للاستلام",
+    "body": "أصبح طلبك {order_number} جاهزاً للاستلام من المتجر."
+  },
+  "order_shipped": {
+    "subject": "تم شحن طلبك {order_number}",
+    "body": "تم شحن طلبك {order_number}. رقم بوليصة الشحن: {waybill_number}."
+  },
+  "order_completed": {
+    "subject": "اكتمل طلبك {order_number}",
+    "body": "اكتمل طلبك {order_number}. نشكرك على تسوقك مع نبراس العلم."
+  },
+  "order_cancelled": {
+    "subject": "تم إلغاء طلبك {order_number}",
+    "body": "نأسف لإبلاغك بأن طلبك {order_number} قد أُلغي. السبب: {note}."
+  },
+  "order_refunded": {
+    "subject": "تم استرداد مبلغ طلبك {order_number}",
+    "body": "تمت معالجة استرداد المبلغ الخاص بطلبك {order_number}."
+  }
+}

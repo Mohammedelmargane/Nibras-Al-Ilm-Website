@@ -4,12 +4,61 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T6 — Payment providers (interface + bank transfer / COD / pickup + card
-stub) + the `Payment` table.
-Next task: T7 — Notification channel interface + WhatsApp/SMS/Email stubs + bilingual templates
-(deps: Phase-1). Do not start it unprompted.
+Last completed task: T7 — Notification channel interface + WhatsApp/SMS/Email stubs + bilingual
+templates.
+Next task: T8 — Checkout & order creation (deps: T2, T3, T5, T6, T7). Do not start it unprompted.
 
 ## Completed tasks
+- **T7 (Phase 2) — Notification channel interface + WhatsApp/SMS/Email stubs + bilingual
+  templates** (2026-08-19). The outbound-notification seam T8 checkout and T10 admin transitions
+  call to tell a customer their order was placed/paid/shipped (SPEC §10 `NotificationChannel` +
+  three channels + bilingual-by-preference, §12 Arabic-default graceful fallback, §13.7 PII
+  redaction; deps: Phase-1 config/logging). **Backend-only, web-agnostic — no HTTP router, no DB,
+  no model, no migration; pure service + template data** (channel selection/policy + wiring into
+  checkout is T8/T10). New `services/notifications/` package + one one-word logging edit + one test
+  file. **`base.py`**: `NotificationChannelKind` (`StrEnum` whatsapp/sms/email — structural like
+  `PaymentMethod`, the registry keys on it), `NotificationMessage` (slots dataclass — the rendered,
+  enqueue-ready record: channel/recipient/locale/template/subject/body, returned by `send` for the
+  caller + tests to inspect), `NotificationError`, and the `NotificationChannel` ABC. **The ABC's
+  `send(template, recipient, context, *, locale=settings.default_locale)` is concrete
+  (template-method): it renders once via the template registry (bilingual selection in one place,
+  never duplicated per channel), builds the `NotificationMessage`, calls the abstract
+  `_deliver(message)`, returns it** — honours §10's `send(template, recipient, context)` shape with
+  `locale` a keyword refinement selecting the bilingual template (§10/§12/Q4). **`templates/`
+  package (Q4 — backend-owned, not next-intl):** `render(template, locale, context) →
+  (subject, body)` reads Arabic-primary `ar.json` + English `en.json` (loaded once at import,
+  `json.loads` like `pricing.py`), keyed by template name; **resolves the requested locale then
+  falls back to `settings.default_locale` (ar) when the template is absent there (§12), raising
+  `UnknownTemplate` only when absent in every locale**; interpolates with a `_SafeFormatDict`
+  (`dict.__missing__ → ""`) so an absent optional placeholder (e.g. `{waybill_number}`) degrades to
+  empty instead of `KeyError`. **Template set = the Phase-2 standard-order lifecycle (§8 per Q3) +
+  checkout:** `order_confirmation`, `payment_confirmed`, `order_ready_for_pickup`, `order_shipped`,
+  `order_completed`, `order_cancelled`, `order_refunded` — every user-facing string is data, no
+  literal in code (Rule 4/5). **`whatsapp.py`/`sms.py`/`email.py`:** three `NotificationChannel`
+  subclasses whose `_deliver` is a **Phase-2 stub** — a structured `get_logger().info("notification
+  enqueued", channel=…, template=…, locale=…, recipient=…)` with **no network call** and **no body
+  logged** (keeps customer content out of the sink); email additionally logs the rendered `subject`.
+  A real integration later touches only `_deliver` (§10 — order logic untouched). **`__init__.py`:**
+  the `get_notification_channel(kind)` registry (one stateless singleton per kind) + public
+  re-exports, mirroring `services/payments`. **Logging edit (`core/logging.py`):** added
+  `"recipient"` to `_SENSITIVE_KEY_PARTS` so the logged recipient (a phone **or** email, PII) is
+  redacted whatever the channel (§13.7) — additive, existing redaction tests unaffected. **Design
+  decisions:** channels web-agnostic (no `Request`/`HTTPException`); bilingual template source is
+  backend-owned + separate from the frontend next-intl files (different runtime, Q4); rendering
+  centralised in the ABC so channels never duplicate locale logic; recipient redaction via a shared
+  key convention rather than per-channel masking. **Deferred:** channel-selection policy per order
+  and the checkout/admin wiring (T8/T10); live WhatsApp/SMS/email integrations. Verified: `make
+  lint` green (ruff + eslint); `make test` **164 green** (+12, all non-db so `make test-fast`
+  includes them, 61 green: registry returns the right channel per kind + unknown kind → `KeyError`;
+  `send` dispatches to `_deliver` and returns the rendered `NotificationMessage`; ar/en render
+  distinctly with `{order_number}` interpolated; missing locale (`fr`) falls back to ar; unknown
+  template → `UnknownTemplate`; missing `{waybill_number}` renders empty not `KeyError`; email
+  carries the subject; all three stubs deliver with no network; `recipient` phone **and** email →
+  `REDACTED`). **Manual verification** (pure service, no server): `whatsapp.send('order_confirmation',
+  …, locale='ar')` renders the Arabic body with `NB-2026-0001`, `locale='en'` the English body;
+  `email.send('order_shipped', …)` carries `subject='Your order NB-2026-0009 has shipped'`; with
+  `configure_logging()` installed (as `main.py` does at startup) the emitted `notification enqueued`
+  line shows `"recipient": "***redacted***"` (§13.7). No HTTP surface, no DB writes, no live send.
 - **T6 (Phase 2) — Payment providers + `Payment` table** (2026-08-19). The last backend building
   block before checkout (T8): the four §10 payment methods behind a common interface, plus the
   Q5 `Payment` persistence row (SPEC §10 all methods + card stub, §3 Q5 Payment addition, §13.3

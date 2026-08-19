@@ -1,0 +1,30 @@
+{
+  "order_confirmation": {
+    "subject": "Order confirmation {order_number}",
+    "body": "Hi {customer_name}, thank you for your order with Nibras Al-Ilm. Your order number is {order_number}. We will keep you posted on its status."
+  },
+  "payment_confirmed": {
+    "subject": "Payment confirmed for order {order_number}",
+    "body": "We have received your payment for order {order_number}. Your order is now being prepared."
+  },
+  "order_ready_for_pickup": {
+    "subject": "Your order {order_number} is ready for pickup",
+    "body": "Your order {order_number} is now ready for pickup from the store."
+  },
+  "order_shipped": {
+    "subject": "Your order {order_number} has shipped",
+    "body": "Your order {order_number} has shipped. Waybill number: {waybill_number}."
+  },
+  "order_completed": {
+    "subject": "Your order {order_number} is complete",
+    "body": "Your order {order_number} is complete. Thank you for shopping with Nibras Al-Ilm."
+  },
+  "order_cancelled": {
+    "subject": "Your order {order_number} was cancelled",
+    "body": "We are sorry to let you know that your order {order_number} has been cancelled. Reason: {note}."
+  },
+  "order_refunded": {
+    "subject": "Your order {order_number} has been refunded",
+    "body": "A refund for your order {order_number} has been processed."
+  }
+}

@@ -30,6 +30,8 @@ _SENSITIVE_KEY_PARTS: tuple[str, ...] = (
     "apikey",
     "email",
     "phone",
+    # Notification recipients are a phone or email (PII) whatever the channel (§10, §13.7).
+    "recipient",
 )
 
 
