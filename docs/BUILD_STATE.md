@@ -305,7 +305,11 @@ Next task: T5 — Shipping service + options API + seed data (deps: T1). Do not 
   deps T5 + T8). **Backend (small, for the currency guard):** new public `GET /meta`
   (`api/meta.py`, wired in `main.py`) exposing `{currency:{code,minor_unit_scale},
   default_locale, locales}` from **config** (build-time, not DB Setting rows — currency is
-  build-time config for now); `tests/test_meta.py` (2, non-db). No config/env change needed —
+  build-time config for now); `tests/test_meta.py` (2, non-db). **[Audit follow-up, 2026-08-19:**
+  `/meta` now resolves currency through `pricing.resolve_currency` — the `currency.*` **Setting**
+  rows with a `core.config` fallback, the same precedence `PricingService` uses — so `/meta` and
+  every priced quote can never disagree on the scale. `test_meta.py` is now db-backed (3 tests:
+  config fallback, Setting precedence, unauthenticated).**] No config/env change needed —
   `currency_code`/`currency_minor_unit_scale` + `CURRENCY_CODE`/`CURRENCY_MINOR_UNIT_SCALE`
   already existed. **Frontend data layer:** `lib/api/query-client.ts`
   (`makeQueryClient`/`getQueryClient` — browser singleton) + `lib/api/server-query.ts`

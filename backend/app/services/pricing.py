@@ -126,6 +126,16 @@ async def _currency_code(db: AsyncSession) -> str:
     return await _setting(db, CURRENCY_CODE_SETTING) or settings.currency_code
 
 
+async def resolve_currency(db: AsyncSession) -> CurrencyOut:
+    """The active currency (code + minor-unit scale) from the ``currency.*`` Setting rows, with a
+    ``core.config`` fallback (Rule 4, Q2). The single authoritative reader shared by the quote
+    breakdown and ``GET /meta`` so the two surfaces can never disagree on the money scale."""
+    return CurrencyOut(
+        code=await _currency_code(db),
+        minor_unit_scale=await _minor_unit_scale(db),
+    )
+
+
 async def _tax_rate_percent(db: AsyncSession) -> Decimal:
     """The tax rate as a percentage from the ``tax.rate_percent`` Setting; 0 when unset (Rule 4)."""
     raw = await _setting(db, TAX_RATE_SETTING)
@@ -309,8 +319,5 @@ async def quote(
         tax=tax,
         shipping=shipping_total,
         grand_total=grand_total,
-        currency=CurrencyOut(
-            code=await _currency_code(db),
-            minor_unit_scale=await _minor_unit_scale(db),
-        ),
+        currency=await resolve_currency(db),
     )
