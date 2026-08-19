@@ -4,11 +4,73 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T5 — Shipping service + options API + seed data.
-Next task: T6 — Payment providers (interface + bank transfer / COD / pickup + card stub)
-(deps: T2). Do not start it unprompted.
+Last completed task: T6 — Payment providers (interface + bank transfer / COD / pickup + card
+stub) + the `Payment` table.
+Next task: T7 — Notification channel interface + WhatsApp/SMS/Email stubs + bilingual templates
+(deps: Phase-1). Do not start it unprompted.
 
 ## Completed tasks
+- **T6 (Phase 2) — Payment providers + `Payment` table** (2026-08-19). The last backend building
+  block before checkout (T8): the four §10 payment methods behind a common interface, plus the
+  Q5 `Payment` persistence row (SPEC §10 all methods + card stub, §3 Q5 Payment addition, §13.3
+  no base64, §13.6 magic bytes, §2 integer money; deps: T2). **Backend-only, web-agnostic — no
+  HTTP router** (receipt-upload / admin-verify routes are T8/T10/T12). One new model + one wire +
+  one migration + a new `services/payments/` package + a seed extension + two test files touched.
+  **`models/payment.py`**: `Payment` (UUID PK, customer-facing money row) — `order_id` FK→order
+  CASCADE **unique** (one row per order); `method` (`PaymentMethod` non-native enum, distinct
+  CHECK name `payment_record_method` so it never collides with `order`'s `payment_method`);
+  integer-dirham `amount` + `surcharge` (COD); nullable `provider_reference` (gateway/bank ref —
+  the card stub's home), `receipt_url` (bank-transfer proof — **URL only**, §13.3), `verified_by`,
+  `verified_at`. **It is a metadata sidecar (Q5): `Order.payment_status` stays the authoritative
+  status column (§3)** — providers transition it, the sidecar carries the rest. Logged as a
+  **modelling addition beyond §3's explicit column list** (see Deviations). `Order` gained a
+  `payment` relationship (uselist=False, delete-orphan); registered in `models/__init__.py`.
+  **Migration `e6f3a4b5c7d8`** (down_revision `d5e2f3a4b6c7`), hand-written additive: creates
+  `payment` with a unique `order_id` index; drops in reverse. **`services/payments/` package**
+  (every provider web-agnostic — mutates domain objects, raises domain errors; **the eventual
+  HTTP surface maps them to 413/415**): `base.py` — `PaymentProvider` ABC (`method` attr; async
+  `initiate(db, ctx)` / `verify(db, ctx, *, actor, reference=None)` / `refund(db, ctx, *, actor)`),
+  dataclasses `PaymentContext` (bundles the already-loaded `order`+`payment` + resolved COD
+  `cod_surcharge`/`cod_max_total` so no async relationship lazy-loads → `MissingGreenlet`) and
+  `PaymentInitiation` (`status` + data-driven `instructions`), errors `PaymentError`/
+  `OrderCapExceeded`/`UnsupportedReceiptType`/`ReceiptTooLarge`/`CardGatewayNotConfigured`/
+  `InvalidPaymentState`, and a shared `stamp_status(ctx, status, *, actor)` (the paid/refunded
+  bookkeeping in one place). `bank_transfer.py` — `initiate` reads the `payment.bank_transfer.*`
+  **Setting** rows into `instructions` (Rule 4 — account details are data, never hardcoded) and
+  sets `awaiting_verification`; **`save_receipt(storage, payment, *, data)`** size-guards
+  (`_MAX_RECEIPT_BYTES` 10 MiB → `ReceiptTooLarge`), **sniffs magic bytes via the T6
+  `core.imagetype.sniff_image`** (§13.6 → `UnsupportedReceiptType`), saves through the
+  `StorageBackend` under `receipts/{order_id}/{uuid}.{ext}` and persists **only the URL** (§13.3);
+  `verify` → `paid` + verifier/`provider_reference`, `refund` → `refunded`. `cod.py` — `initiate`
+  rejects `grand_total > cod_max_total` (`OrderCapExceeded`, cap `None` = no cap) and applies the
+  per-zone `cod_surcharge` handed in via the context (Q10 — resolved by the T5 shipping service,
+  not read here). `pickup.py` — cash on pickup, surcharge-free, pending until collection.
+  `card_stub.py` — inert seam: every op raises `CardGatewayNotConfigured`, but it is registered
+  and selectable (§10 — a real gateway later touches only this file). `__init__.py` — the
+  `get_payment_provider(method)` registry (one stateless singleton per method) + public re-exports.
+  **Seed extension (`scripts/seed.py`):** four `payment.bank_transfer.*` Setting rows (bank name /
+  account name / account number / IBAN — demo values; settings count 8→12; `SeedSummary.settings`
+  derives from `len(_SETTINGS)`, no counter edit). **Design decisions:** providers web-agnostic
+  (415/413 is the HTTP surface's job, asserted here as the raised domain error); Payment sidecar
+  vs status-on-Order per Q5; COD terms passed in via context (decoupled from shipping internals).
+  **Deferred:** receipt-upload + admin-verify HTTP routes and checkout wiring (T8/T10/T12);
+  `Order.payment_status` ↔ `Payment` sync at those integration points; live card gateway; notifications
+  (T7). Verified: `make lint` green (ruff + eslint); `make test` **152 green** (+13: registry
+  returns the right impl per method; bank `initiate` surfaces Setting details + omits missing ones +
+  sets awaiting_verification; `save_receipt` persists a **URL asserted not base64** + writes to a
+  temp storage root, non-image → `UnsupportedReceiptType` with nothing written, oversize →
+  `ReceiptTooLarge`; verify/refund transition `order.payment_status` + stamp verifier/ref; COD
+  surcharge under cap / `OrderCapExceeded` over cap / no-cap allowed; pickup pending + zero
+  surcharge; card stub present but `CardGatewayNotConfigured`; plus a model test — `payment` in the
+  table set, UUID PK + unique `order_id`, integer money columns). **Migration round-trip:** the full
+  5-migration chain applies to `nibras_scratch` (seed reports `settings: 12`), and `downgrade -1`
+  drops `payment` then `upgrade head` re-adds it clean. **Live walkthrough** on the seeded scratch
+  DB (read-only, rolled back): bank `initiate` returns the four Arabic/English account details from
+  the Settings and sets `awaiting_verification`; `save_receipt` yields an `http://…/media/receipts/…`
+  URL (not base64); `verify` → `paid` with `verified_by`/`TXN-42`; COD 1 000 000 under the 2 000 000
+  cap applies a 5 000 surcharge / 3 000 000 over the cap raises `OrderCapExceeded`; pickup → pending
+  surcharge 0; card → `CardGatewayNotConfigured`. No HTTP routes, no checkout writes (T8).
+
 - **T5 (Phase 2) — Shipping service + options API + seed data** (2026-08-19). Activates the
   dormant T1 shipping rows: turns an address + the session cart into concrete shipping choices and
   their costs, so checkout (T8) can add shipping and offer COD (SPEC §10 zones × rates + pickup +
@@ -972,13 +1034,15 @@ Next task: T6 — Payment providers (interface + bank transfer / COD / pickup + 
 
 ## Deviations from spec
 - **A `Payment` table is added beyond §3's explicit domain-model list** (Phase 2, Q5 decision,
-  planned — not yet built). §3 models payment only as `payment_method`/`payment_status` columns
-  on `Order` and names no `Payment` table. Phase 2 adds one `Payment` row per order to hold
-  provider metadata, the bank-transfer receipt URL, and verifier/verified-at, because §10's
-  bank-transfer flow (receipt upload → admin verify) and the card-gateway stub need an auditable
-  home that column-stuffing on `Order` would not give. `Order` keeps its §3 columns. **Reason:**
-  §10 requires a first-class bank-transfer verify flow; the table is the minimal faithful way to
-  model it.
+  **built in T6** — `models/payment.py`, migration `e6f3a4b5c7d8`). §3 models payment only as
+  `payment_method`/`payment_status` columns on `Order` and names no `Payment` table. T6 adds one
+  `Payment` row per order (unique `order_id`) to hold provider metadata, the bank-transfer receipt
+  URL, the applied COD surcharge, and verifier/verified-at, because §10's bank-transfer flow
+  (receipt upload → admin verify) and the card-gateway stub need an auditable home that
+  column-stuffing on `Order` would not give. **`Order.payment_status` stays the authoritative
+  status column (§3); the `Payment` row is a metadata sidecar** (providers transition
+  `Order.payment_status`, no status column on `Payment`). **Reason:** §10 requires a first-class
+  bank-transfer verify flow; the table is the minimal faithful way to model it.
 - **Pricing rounds at each fractional step, not "once, at the end"** (Phase 2, T3). §4 says "Round
   once, at the end", but `PricingService.quote` quantizes twice: the percent-coupon discount
   (`services/pricing.py`, `_apply_coupon`) and the tax on the discounted subtotal are each

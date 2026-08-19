@@ -31,6 +31,7 @@ from app.models.order import (
     PaymentMethod,
     PaymentStatus,
 )
+from app.models.payment import Payment
 from app.models.setting import Setting
 from app.models.user import Address, User, UserRole
 
@@ -45,6 +46,7 @@ __all__ = [
     "OrderEvent",
     "OrderItem",
     "OrderStatus",
+    "Payment",
     "PaymentMethod",
     "PaymentStatus",
     "PriceTier",

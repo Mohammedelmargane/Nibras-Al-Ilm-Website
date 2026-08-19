@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import enum
 import uuid
+from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
@@ -35,6 +36,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base
 from app.models.base import IntPKMixin, TimestampMixin, UUIDPKMixin
 from app.models.user import User
+
+if TYPE_CHECKING:
+    from app.models.payment import Payment
 
 
 class OrderStatus(enum.StrEnum):
@@ -154,6 +158,14 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
         order_by="OrderEvent.id",
     )
     user: Mapped[User | None] = relationship("User")
+    # Payment metadata sidecar (Q5): one row holding the receipt URL / surcharge / verifier.
+    # payment_status above stays the authoritative status column (§3).
+    payment: Mapped[Payment | None] = relationship(
+        "Payment",
+        back_populates="order",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
 
 
 class OrderItem(UUIDPKMixin, TimestampMixin, Base):

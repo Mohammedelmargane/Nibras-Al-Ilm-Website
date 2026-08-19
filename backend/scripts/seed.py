@@ -121,6 +121,28 @@ _SETTINGS: list[tuple[str, str, str]] = [
         str(_dirham(2000)),
         "Global cash-on-delivery order cap (dirham); a zone's own value overrides it.",
     ),
+    # Bank-transfer account details shown to the customer (Rule 4 — data, not code). Demo values;
+    # the shop replaces these with its real account before going live.
+    (
+        "payment.bank_transfer.bank_name",
+        "مصرف الجمهورية / Bank of Commerce & Development",
+        "Bank name for customer bank transfers.",
+    ),
+    (
+        "payment.bank_transfer.account_name",
+        "نبراس العلم / Nibras Al-Ilm",
+        "Account holder name for bank transfers.",
+    ),
+    (
+        "payment.bank_transfer.account_number",
+        "0011-2233-4455",
+        "Account number for bank transfers.",
+    ),
+    (
+        "payment.bank_transfer.iban",
+        "LY83002001000000123456789",
+        "IBAN for bank transfers.",
+    ),
 ]
 
 

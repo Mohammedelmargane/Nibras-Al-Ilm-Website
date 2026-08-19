@@ -21,6 +21,7 @@ from app.models import (
     Order,
     OrderEvent,
     OrderItem,
+    Payment,
     PriceTier,
     Product,
     ProductImage,
@@ -61,10 +62,17 @@ PHASE_2_T2_TABLES = {
     "order_event",
 }
 
+# Phase-2 T6 additive subset (SPEC §3 Q5 Payment sidecar).
+PHASE_2_T6_TABLES = {
+    "payment",
+}
+
 
 def test_table_set_exact() -> None:
-    # Exactly the Phase-1 subset plus the T1/T2 additive tables — no placeholders for later phases.
-    assert set(Base.metadata.tables) == PHASE_1_TABLES | PHASE_2_T1_TABLES | PHASE_2_T2_TABLES
+    # Exactly the Phase-1 subset plus the T1/T2/T6 additive tables — no placeholders for later.
+    assert set(Base.metadata.tables) == (
+        PHASE_1_TABLES | PHASE_2_T1_TABLES | PHASE_2_T2_TABLES | PHASE_2_T6_TABLES
+    )
 
 
 def test_money_columns_are_integers() -> None:
@@ -88,6 +96,8 @@ def test_money_columns_are_integers() -> None:
         Order.__table__.c.grand_total,
         OrderItem.__table__.c.unit_price,
         OrderItem.__table__.c.line_total,
+        Payment.__table__.c.amount,
+        Payment.__table__.c.surcharge,
     ]
     for column in money_columns:
         assert isinstance(column.type, sa.Integer), column
@@ -131,6 +141,14 @@ def test_order_item_snapshot_columns_are_jsonb() -> None:
 
 def test_order_number_is_unique() -> None:
     assert Order.__table__.c.order_number.unique
+
+
+def test_payment_is_one_per_order_with_uuid_pk() -> None:
+    # Metadata sidecar (Q5): UUID PK (customer-facing money row) and a unique order_id so an
+    # order has at most one payment record.
+    assert isinstance(Payment.__table__.c.id.type, sa.Uuid)
+    assert Payment.__table__.c.id.primary_key
+    assert Payment.__table__.c.order_id.unique
 
 
 def test_order_item_quantity_constraint_present() -> None:
