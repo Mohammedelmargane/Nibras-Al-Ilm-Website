@@ -198,6 +198,23 @@ class OrderItem(UUIDPKMixin, TimestampMixin, Base):
     order: Mapped[Order] = relationship("Order", back_populates="items")
 
 
+class OrderNumberCounter(Base):
+    """Per-year sequence backing the ``NB-YYYY-NNNN`` order number (Q8).
+
+    A structural support table (not business data): one row per year, ``next_value`` the last
+    sequence handed out. Checkout allocates the next number with a single atomic upsert-increment
+    (``INSERT … ON CONFLICT (year) DO UPDATE SET next_value = next_value + 1``), so concurrent
+    checkouts serialise on the year row-lock rather than racing a ``COUNT(*)+1`` (Q8 — a modelling
+    addition beyond §3's explicit column list, logged in BUILD_STATE).
+    """
+
+    __tablename__ = "order_number_counter"
+
+    year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    # The last sequence number handed out for ``year`` (dirham-unrelated — a plain counter).
+    next_value: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+
+
 class OrderEvent(IntPKMixin, TimestampMixin, Base):
     __tablename__ = "order_event"
 

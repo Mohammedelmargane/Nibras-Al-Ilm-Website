@@ -4,11 +4,88 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T7 — Notification channel interface + WhatsApp/SMS/Email stubs + bilingual
-templates.
-Next task: T8 — Checkout & order creation (deps: T2, T3, T5, T6, T7). Do not start it unprompted.
+Last completed task: T8 — Checkout & order creation (the §15 acceptance loop closes end to end).
+Next task: T9 — Order tracking + guest lookup API (deps: T2). Do not start it unprompted.
 
 ## Completed tasks
+- **T8 (Phase 2) — Checkout & order creation** (2026-08-19). Phase 2's keystone: turns a session
+  cart into a persisted `Order`, closing the §15 acceptance loop (a guest completes a purchase of a
+  standard product and receives an order number) (SPEC §4 re-price + 409, §3 frozen snapshots, §8
+  initial transition + OrderEvent, §10 payment initiation + confirmation, §13.2 never trust price,
+  §13.8 store phone; deps T2/T3/T5/T6/T7). **Backend-only** (checkout UI is T12). One model edit +
+  one migration + three new files + one wire + one test file. **Orchestration only — no new
+  pricing/shipping/payment logic;** it reuses every prior service. **`models/order.py`
+  `OrderNumberCounter`** (Q8): a per-year counter table (`year` PK, `next_value`) — allocated
+  race-free by `services/checkout._next_order_number` via a single atomic Postgres upsert-increment
+  (`pg_insert(...).on_conflict_do_update(set_={next_value: next_value + 1}).returning(next_value)`),
+  formatted `NB-{year}-{seq:04d}`; concurrent checkouts serialise on the year row-lock rather than
+  racing a `COUNT(*)+1`. Registered in `models/__init__.py`; **modelling addition beyond §3** (see
+  Deviations). **Migration `a7b8c9d0e1f2`** (down_revision `e6f3a4b5c7d8`), hand-written additive.
+  **`schemas/checkout.py`**: `CheckoutAddress` (recipient/phone/line1/line2/city/region/notes —
+  city/region drive zone resolution + the frozen snapshot), `CheckoutRequest` (customer name/email
+  [plain `str`, lightly validated — no `EmailStr`/email-validator dep, mirroring `schemas.auth`]/
+  **phone [§13.8 lookup]**/`language`, `shipping_address`, `shipping_rate_id`, `payment_method`,
+  `expected_grand_total` [client display hint for the 409 check, never stored money]; the coupon
+  comes from the **cart**, not the request), `CheckoutResponse` (order_number, status,
+  payment_status, payment_method, subtotal/discount/tax/shipping_total/grand_total, `cod_surcharge`,
+  `amount_due` = grand_total + surcharge = `Payment.amount`, currency, `payment_instructions`), and
+  `PriceChangedResponse` (the 409 body: fresh `PriceBreakdown` + grand_total). **`services/checkout.py`**
+  (web-agnostic; router owns HTTP): `place_order(db, redis, owner, request)` — (1) load the cart
+  (`cart_service.get_or_create_cart`), empty → `EmptyCart`; (2) **re-validate every line** against
+  fresh DB state via the reused `cart_service._validate_variant` (active/`standard`/stock — pricing
+  doesn't check stock, §13.1); (3) resolve the zone (`shipping.resolve_zone`) + select the active
+  chosen rate (`InvalidShippingRate` if absent); (4) **re-price from scratch** (Rule 2, §4) —
+  `pricing.quote(use_cache=False)` for the cart's lines + the cart's coupon, then
+  `shipping._rate_cost(rate, subtotal)` and `grand_total = breakdown.grand_total + shipping_cost`
+  (the only checkout arithmetic — integer add); (5) **§4 409:** `expected_grand_total != grand_total`
+  → `PriceChanged` carrying the recomputed breakdown; (6) resolve COD terms (`shipping._resolve_cod`);
+  (7) allocate the order number; (8) build the `Order` (status `awaiting_payment`; frozen customer
+  snapshot incl. phone; `shipping_address` snapshot dict — **None for pickup**, §3;
+  `shipping_method` = `_pick(name_ar, name_en, language)` label; totals from the re-price), each
+  `OrderItem` a **frozen snapshot** (`product_variant_id` ref, bilingual `product_snapshot`,
+  `design_json=None`, `price_breakdown` = the line's itemised dict, frozen qty/unit/line); the
+  initial `OrderEvent(draft→awaiting_payment, actor="customer")` **appended before** the payment
+  step (so the collection isn't lazy-loaded post-flush → `MissingGreenlet`); (9) `Payment(method,
+  amount=grand_total, surcharge=0)` + `get_payment_provider(method).initiate(...)` (sets
+  `payment_status`: bank→awaiting_verification, COD→pending + surcharge, pickup→pending; card stub →
+  `CardGatewayNotConfigured`; COD over cap → `OrderCapExceeded`), then `payment.amount = grand_total
+  + surcharge`; (10) increment the coupon's `used_count` (the increment T4 deferred to checkout);
+  (11) **consume the cart** (delete items + clear coupon); (12) `db.flush()`; (13) send the T7
+  confirmation over WhatsApp (`get_notification_channel(...).send("order_confirmation", phone,
+  {order_number, customer_name}, locale=language)` — post-flush/pre-commit so no post-commit ORM
+  refresh; real delivery via a post-commit outbox is a Phase-7 concern). **`api/checkout.py`**:
+  `APIRouter(prefix="/checkout", dependencies=[Depends(require_csrf)])` reusing `get_cart_owner`;
+  `POST ""` (201) → `place_order` then **commit-once**; error map — `EmptyCart`→422 `checkout.empty`,
+  variant/purchasable/stock→404/422/409, `NoShippingZone`→404, `InvalidShippingRate`→422,
+  `CouponError`→422 `{code}`, `OrderCapExceeded`→422 `checkout.cod_over_cap`,
+  `CardGatewayNotConfigured`→422 `checkout.card_unavailable`, **`PriceChanged`→409**
+  `{"code":"checkout.price_changed","breakdown":{…},"grand_total":…}`. Wired in `main.py`.
+  **Design decisions:** `Order.grand_total` = goods − discount + tax + shipping (the PricingService
+  output); the COD surcharge lives on the `Payment` sidecar and is added only to `amount_due`
+  (consistent with T6 — grand_total unchanged, the cap is checked against grand_total); the 409
+  tamper-check compares `expected_grand_total` to the recomputed goods+shipping total (COD surcharge
+  is deterministic, not part of the check); a full address is always required (city/region resolve
+  the zone) and simply not frozen for pickup. **Deferred:** login-time guest-cart merge (still T4's
+  half); stock decrement (§11 — at `in_production`, T10+); waybill entry + status transitions +
+  admin verify (T10); tracking/guest-lookup read API (T9); checkout UI (T12); post-commit
+  notification outbox (Phase 7). Verified: `make lint` green (ruff + eslint); `make test` **175
+  green** (+11: happy path freezes Order + OrderItem snapshots + OrderEvent(draft→awaiting_payment)
+  with an `NB-YYYY-NNNN` number and **totals == PricingService output**, phone stored §13.8, cart
+  emptied; **tampered price → 409** with the fresh breakdown + no order written; out-of-stock at
+  checkout → 409; COD over cap → 422; COD surcharge folded into amount_due only; pickup → null
+  address + zero shipping; order numbers increment uniquely; card stub → 422; missing-CSRF → 403;
+  confirmation notification fired via a spy). **Migration round-trip** on `nibras_scratch`: the
+  6-migration chain applies (`… → a7b8c9d0e1f2`, seed reports 12 settings / 2 zones / 5 rates), and
+  `downgrade -1` drops `order_number_counter` (→ `to_regclass` null) then `upgrade head` re-adds it.
+  **Live §15 walkthrough** on a freshly `scratch-reset` `nibras_scratch` (mutations via
+  `dev-api-scratch`): guest → add navy stole (variant 1) ×10 (subtotal 680 000) → `POST
+  /shipping/options {Tripoli}` → zone tripoli, flat rate id 2 cost 15 000, COD surcharge 3 000 →
+  `POST /checkout {bank_transfer, expected 695 000}` → **201** `NB-2026-0001`,
+  `awaiting_verification`, grand 695 000, bank `payment_instructions` from Setting rows (Arabic/
+  English, Rule 4); a **wrong** `expected_grand_total: 1` → **409** `checkout.price_changed` with the
+  recomputed breakdown; a **COD** order → `NB-2026-0002` (increment), `pending`, `cod_surcharge`
+  3 000 / `amount_due` 698 000; a checkout **without** `X-CSRF-Token` → **403** `auth.csrf_invalid`;
+  `GET /cart` after a successful order → empty. No stock decrement, no tracking read API (T9), no UI.
 - **T7 (Phase 2) — Notification channel interface + WhatsApp/SMS/Email stubs + bilingual
   templates** (2026-08-19). The outbound-notification seam T8 checkout and T10 admin transitions
   call to tell a customer their order was placed/paid/shipped (SPEC §10 `NotificationChannel` +
@@ -1082,6 +1159,15 @@ Next task: T8 — Checkout & order creation (deps: T2, T3, T5, T6, T7). Do not s
   deps incl. `asyncpg` built cleanly on 3.14 here — no action needed, just noting the drift.
 
 ## Deviations from spec
+- **An `order_number_counter` table is added beyond §3's explicit domain-model list** (Phase 2, Q8
+  decision, **built in T8** — `models/order.py` `OrderNumberCounter`, migration `a7b8c9d0e1f2`). §3
+  names no counter/sequence table. T8 adds a one-row-per-year counter (`year` PK, `next_value`) so
+  the `NB-YYYY-NNNN` order number (Q8) is allocated race-free with a single atomic upsert-increment
+  (`INSERT … ON CONFLICT (year) DO UPDATE SET next_value = next_value + 1 RETURNING next_value`),
+  rather than a `COUNT(*)+1` that races under concurrent checkout. **Reason:** Q8's recommended
+  (adopted) answer is exactly "a Postgres sequence or a row-locked counter"; a per-year *reset*
+  needs a counter row (a plain sequence doesn't reset per year), so this is the minimal faithful
+  realisation. Structural support data, not business data (Rule 4 untouched).
 - **A `Payment` table is added beyond §3's explicit domain-model list** (Phase 2, Q5 decision,
   **built in T6** — `models/payment.py`, migration `e6f3a4b5c7d8`). §3 models payment only as
   `payment_method`/`payment_status` columns on `Order` and names no `Payment` table. T6 adds one

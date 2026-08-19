@@ -67,11 +67,20 @@ PHASE_2_T6_TABLES = {
     "payment",
 }
 
+# Phase-2 T8 additive subset (Q8 per-year order-number counter).
+PHASE_2_T8_TABLES = {
+    "order_number_counter",
+}
+
 
 def test_table_set_exact() -> None:
-    # Exactly the Phase-1 subset plus the T1/T2/T6 additive tables — no placeholders for later.
+    # Exactly the Phase-1 subset plus the T1/T2/T6/T8 additive tables — no placeholders for later.
     assert set(Base.metadata.tables) == (
-        PHASE_1_TABLES | PHASE_2_T1_TABLES | PHASE_2_T2_TABLES | PHASE_2_T6_TABLES
+        PHASE_1_TABLES
+        | PHASE_2_T1_TABLES
+        | PHASE_2_T2_TABLES
+        | PHASE_2_T6_TABLES
+        | PHASE_2_T8_TABLES
     )
 
 
