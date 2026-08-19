@@ -48,7 +48,7 @@ export function PriceTierEditor({
       const payload: PriceTierInput[] = rows.map((row) => ({
         min_qty: Number(row.min_qty),
         max_qty: row.max_qty.trim() === "" ? null : Number(row.max_qty),
-        unit_price: majorToMinorUnits(Number(row.unit_price)),
+        unit_price: majorToMinorUnits(row.unit_price),
       }));
       return replacePriceTiers(productId, payload, csrfToken ?? "");
     },

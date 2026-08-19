@@ -521,6 +521,12 @@ Next task: T5 — Shipping service + options API + seed data (deps: T1). Do not 
   rejection). Verified: `make lint` clean, `make test` 44 green, `make test-fast` 35 green
   with no Postgres, migration up/-1/up round-trips on `nibras_dev`. No admin routes (T6),
   no catalogue read (T5), no frontend (T8+).
+  **[Audit follow-up, 2026-08-19 — scope of "auth" UI:** the register/login/guest **API** is
+  complete and tested here; the only auth **UI** built so far is the admin `/admin/login` page
+  (T10). A customer-facing register/login UI is intentionally deferred to the phase that first
+  needs an account-bound session — i.e. the guest→user cart **merge** (Q12's merge half, still
+  outstanding). Phase-1 acceptance (§15) does not require customer auth pages, so this is a
+  deferral, not a gap; guests transact via the anonymous session cookie until then.**]
 
 - **T3 — Catalogue + commerce-support models and initial migration** (2026-08-14).
   Added the Phase-1 ORM subset under `backend/app/models/` (SQLAlchemy 2.0 typed

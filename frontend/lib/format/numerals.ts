@@ -52,6 +52,20 @@ export function minorUnitsToMajor(minorUnits: number): number {
   return minorUnits / currencyMinorUnitScale;
 }
 
-export function majorToMinorUnits(major: number): number {
-  return Math.round(major * currencyMinorUnitScale);
+// Fractional digits the money scale carries (1000 → 3); the scale is always a power of ten.
+const minorUnitDigits = String(currencyMinorUnitScale).length - 1;
+
+// Parses a major-unit price *string* — the raw value of a number input, e.g. "45.5" — straight
+// into integer minor units, reading the fractional digits as integer dirham so no fractional
+// float is ever multiplied (money stays integer, §2/CONVENTIONS §2). Excess precision beyond the
+// scale is truncated; a value that is not a well-formed non-negative decimal yields `NaN`, which
+// the (required, min=0, step=0.001) input already excludes for a submitted form.
+export function majorToMinorUnits(major: string): number {
+  const match = major.trim().match(/^(\d*)(?:\.(\d*))?$/);
+  if (!match || (match[1] === "" && (match[2] ?? "") === "")) {
+    return NaN;
+  }
+  const whole = match[1] === "" ? 0 : Number(match[1]);
+  const fraction = Number((match[2] ?? "").slice(0, minorUnitDigits).padEnd(minorUnitDigits, "0"));
+  return whole * currencyMinorUnitScale + fraction;
 }

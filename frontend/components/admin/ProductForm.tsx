@@ -80,7 +80,7 @@ function toPayload(state: FormState): ProductCreateInput {
     description_en: orEmpty(state.description_en),
     type: productTypeSchema.parse(state.type),
     // Major → minor is view-layer parsing, not pricing math (Rule 2).
-    base_price: majorToMinorUnits(Number(state.base_price)),
+    base_price: majorToMinorUnits(state.base_price),
     is_active: state.is_active,
     meta_title_ar: orEmpty(state.meta_title_ar),
     meta_title_en: orEmpty(state.meta_title_en),
