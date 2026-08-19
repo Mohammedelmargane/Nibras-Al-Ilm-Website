@@ -915,3 +915,17 @@ Next task: T5 — Shipping service + options API + seed data (deps: T1). Do not 
   home that column-stuffing on `Order` would not give. `Order` keeps its §3 columns. **Reason:**
   §10 requires a first-class bank-transfer verify flow; the table is the minimal faithful way to
   model it.
+- **Pricing rounds at each fractional step, not "once, at the end"** (Phase 2, T3). §4 says "Round
+  once, at the end", but `PricingService.quote` quantizes twice: the percent-coupon discount
+  (`services/pricing.py`, `_apply_coupon`) and the tax on the discounted subtotal are each
+  `round_half_even`-ed to a whole minor unit before `grand_total` is summed. **Reason:** the §4
+  itemised breakdown requires each order-level field (`subtotal`/`discount`/`tax`/`shipping`/
+  `grand_total`, all `int` in `schemas/pricing.py`) to be a standalone displayable integer *and*
+  to satisfy the invariant `subtotal − discount + tax + shipping == grand_total` (asserted in
+  `test_tax_on_discounted_base_not_shipping`). Carrying `Decimal` internally and quantizing only
+  `grand_total` would make the displayed integer `discount`/`tax` fields no longer sum to the
+  total, breaking that invariant. Rounding each fractional step is the standard way an itemised
+  total stays self-consistent; the max divergence from a single-rounding total is ≤ 1 dirham.
+  Each step still uses banker's rounding (`ROUND_HALF_EVEN`), and all fixed/integer inputs
+  (tier prices, `price_delta`, fixed-amount coupons) are exact — only the two genuinely fractional
+  operations round.
