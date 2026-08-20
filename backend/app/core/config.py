@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     # Fixed-window rate limit for the public POST /pricing/quote (per client IP).
     quote_rate_limit_max: int = 60
     quote_rate_limit_window_seconds: int = 60
+    # Fixed-window rate limit for POST /orders/lookup (per client IP) — blunts phone brute-forcing
+    # a known order number (§13.8).
+    order_lookup_rate_limit_max: int = 10
+    order_lookup_rate_limit_window_seconds: int = 60
 
     # --- Storage (StorageBackend abstraction, SPEC §1/§13.3) ----------------
     storage_backend: str = "local"

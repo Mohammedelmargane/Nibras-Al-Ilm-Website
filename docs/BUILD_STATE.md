@@ -4,10 +4,67 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T8 — Checkout & order creation (the §15 acceptance loop closes end to end).
-Next task: T9 — Order tracking + guest lookup API (deps: T2). Do not start it unprompted.
+Last completed task: T9 — Order tracking + guest lookup API (the customer read surface over T8's
+orders).
+Next task: T10 — Admin order management API (deps: T2, T6). Do not start it unprompted.
 
 ## Completed tasks
+- **T9 (Phase 2) — Order tracking + guest lookup API** (2026-08-20). The read counterpart to the
+  T8 checkout write: lets a customer read their order back (SPEC §13.8 guest lookup = order number
+  **plus** phone, §8 status timeline, §11 tracking/detail, §13.7 no-PII / §13.3 no-base64;
+  deps: T2). **Backend-only** (tracking UI is T13). **Pure read over T2's models — no new
+  pricing/order/state logic (Rule 2: totals are the frozen PricingService results already on the
+  order, never recomputed).** Three new files + one wire + two config keys (+ `.env.example`) + one
+  test file. **`schemas/order.py`**: `OrderLookupRequest` (`order_number` + `phone`, both
+  min_length 1 — §13.8), `OrderItemOut` (locale-resolved `product_name`, slug, `variant_sku`/
+  `variant_attributes`, frozen qty/unit/line, itemised `components` reusing `schemas.pricing`
+  `PriceComponent`), `OrderEventOut` (`from_status`/`to_status`/`actor`/`note`/`created_at` — the §8
+  timeline entry with actor + timestamp), `OrderDetailOut` (identity + `payment_status` +
+  `customer_name`/`language`/`shipping_method`/`shipping_address`/`waybill_number` + the frozen
+  totals + `currency` + `created_at` + `items` + `events`). **Deliberately omits the top-level
+  stored `customer_phone`/`customer_email`** (§13.7 — the lookup credential is never echoed as a
+  field); `design_json` is null in Phase 2 so no base64 is ever present (§13.3). **`services/orders.py`**
+  (web-agnostic; router owns HTTP): a single `OrderNotFound` domain error driving the anti-enumeration
+  404; `load_order(db, order_number)` (`selectinload` items + events — events already `order_by` id
+  in the model → ordered timeline); `lookup_order(db, *, order_number, phone)` → `load_order` then
+  **raises `OrderNotFound` when the order is absent OR the stripped phone mismatches** (identical for
+  both, §13.8); `grant_lookup_access`/`has_lookup_access` (SET-with-TTL / EXISTS over
+  `order:lookup:{session_id}:{order_number}`, TTL = `session_ttl_seconds`); `build_detail(order, *,
+  locale, currency)` assembles the response (product names via the catalogue `_pick(name_ar, name_en,
+  locale)`, components read out of the frozen `price_breakdown["components"]`). **`api/orders.py`**:
+  `APIRouter(prefix="/orders")` — **no router-level CSRF** (read-only; the Redis grant it writes is
+  scoped to the caller's own session, so CSRF adds no protection), both routes require a session
+  (`get_current_session_required`, like cart/checkout). `POST /orders/lookup` — rate-limited by
+  client IP via the reused `core.ratelimit.RateLimiter` (fixed window; → 429 `orders.rate_limited`),
+  then `lookup_order` (→ 404 `orders.not_found` on `OrderNotFound`), `grant_lookup_access`,
+  `resolve_currency`, return `build_detail`. `GET /orders/{order_number}` — **gated**: authorized if
+  the authenticated non-guest session **owns** the order (`uuid(session.user_id) == order.user_id`)
+  **or** a lookup grant exists; a missing order **or** an unauthorized caller returns the **same**
+  generic 404 `orders.not_found` (never reveals existence). **Config:** `order_lookup_rate_limit_max`
+  (default 10) / `order_lookup_rate_limit_window_seconds` (default 60) next to the quote limiter (+
+  `.env.example`). **Currency** is resolved at read time via `pricing.resolve_currency` (the
+  `currency.*` Setting rows, Rule 4 — display metadata, not recomputed money). **Design decisions:**
+  gating reuses the existing server-side session + Redis (a per-session lookup grant) rather than a
+  new signed token; the anti-enumeration guarantee is a single `OrderNotFound` → one 404 code for
+  wrong-phone / unknown-number / unauthorized-GET alike; the response returns the customer's own
+  delivery snapshot (incl. the frozen recipient phone inside `shipping_address` — their own data,
+  authorized access only) but never the top-level account phone/email. **Deferred:** the
+  confirmation/tracking UI (T13); admin order queue/detail/transitions (T10). Verified: `make lint`
+  green (ruff + eslint); `make test` **184 green** (+9: correct number+phone returns the order with
+  itemised `components` + the `draft→awaiting_payment` timeline; **wrong phone AND unknown number →
+  the same generic `orders.not_found` 404** — no enumeration leak; a lookup grants the session GET
+  access while a **fresh** session is denied 404; GET without a session → 401; a **registered**
+  customer reads their own order without a prior lookup; the response omits `customer_phone`/
+  `customer_email` and any base64; the lookup trips **429 `orders.rate_limited`** past the window).
+  **Live walkthrough** on a freshly `scratch-reset` `nibras_scratch` (mutations via
+  `dev-api-scratch`): guest → add navy stole ×10 → `POST /shipping/options {Tripoli}` → `POST
+  /checkout {bank_transfer, 695 000}` → **`NB-2026-0001`**; `POST /orders/lookup {NB-2026-0001,
+  0910000000}` → **200** with the frozen totals (680 000 / 15 000 / 695 000), the itemised line
+  (`وشاح تخرج كلاسيكي`, unit 68 000, `pricing.component.base`), and the `draft→awaiting_payment`
+  event; `GET /orders/NB-2026-0001` in the same session → **200**; a **wrong phone** and an
+  **unknown number** both → **404** `orders.not_found` (identical); a **fresh** guest session's GET →
+  **404**; no session → **401** `auth.not_authenticated`; hammering the lookup trips **429**
+  `orders.rate_limited`. No tracking UI (T13), no admin order API (T10).
 - **T8 (Phase 2) — Checkout & order creation** (2026-08-19). Phase 2's keystone: turns a session
   cart into a persisted `Order`, closing the §15 acceptance loop (a guest completes a purchase of a
   standard product and receives an order number) (SPEC §4 re-price + 409, §3 frozen snapshots, §8
