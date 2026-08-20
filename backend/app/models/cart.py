@@ -3,10 +3,10 @@
 Customer-facing rows → UUID primary keys (CONVENTIONS §3). A cart belongs to a registered
 ``user_id`` **or** a guest ``session_id`` (Redis session id) — never neither (§13 guest carts;
 Phase-2 decision Q12). A ``CartItem`` references a ``product_variant_id`` **or** a ``design_id``
-(SPEC §3; Phase-2 decision Q1 — no ``product_id`` column). ``design_id`` and
-``personalization_set_id`` are dormant nullable columns with **no** foreign key yet — the
-``Design`` (Phase 3) and ``PersonalizationSet`` (Phase 6, §7) tables do not exist; the FKs are
-added by additive migrations in those phases.
+(SPEC §3; Phase-2 decision Q1 — no ``product_id`` column). ``design_id`` now carries its foreign
+key to ``design.id`` (Phase-3 T2 — the ``Design`` table exists). ``personalization_set_id`` stays a
+dormant nullable column with **no** foreign key yet — ``PersonalizationSet`` (Phase 6, §7) does not
+exist; its FK is added by an additive migration in that phase.
 
 Money columns (``unit_price``, ``line_total``) are integer minor units — dirham, 1/1000 LYD —
 never floats (SPEC §2). They are **server-computed display caches**, recomputed from scratch by
@@ -32,6 +32,7 @@ from app.db.base import Base
 from app.models.base import TimestampMixin, UUIDPKMixin
 from app.models.catalogue import ProductVariant
 from app.models.commerce import Coupon
+from app.models.design import Design
 from app.models.user import User
 
 
@@ -96,8 +97,14 @@ class CartItem(UUIDPKMixin, TimestampMixin, Base):
         nullable=True,
         index=True,
     )
-    # No FK yet — Design is Phase 3; unused in Phase 2.
-    design_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # CASCADE: a hard-deleted design (T6) removes the line, never leaving both XOR sides null —
+    # mirroring the product_variant_id reasoning above.
+    design_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("design.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     # No FK yet — PersonalizationSet is Phase 6 (§7); unused in Phase 2.
     personalization_set_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
@@ -109,3 +116,4 @@ class CartItem(UUIDPKMixin, TimestampMixin, Base):
 
     cart: Mapped[Cart] = relationship("Cart", back_populates="items")
     variant: Mapped[ProductVariant | None] = relationship("ProductVariant")
+    design: Mapped[Design | None] = relationship("Design")

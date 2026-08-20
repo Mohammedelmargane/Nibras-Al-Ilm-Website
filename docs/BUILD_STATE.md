@@ -6,14 +6,66 @@ all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 �
 Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
 is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
 (`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T1 (Phase 3) — Configurator inventory models + migration (`StoleBase`,
-`VinylColor`, `DesignFont`; migration `b8d1f2a3c4e5`; models-only, no API/seed; `make lint`/
-`make test` [205] green + a clean upgrade→downgrade→upgrade round-trip on `nibras_dev`; deps: the
-Phase-2 head migration).
-Next task: Phase 3 — T2 (Design model + migration + cart-item FK). Do not begin it unprompted. Read
-`docs/SPEC.md` §3/§5/§6 and the T2 section of `docs/phases/phase-3.md` before starting.
+Last completed task: T2 (Phase 3) — Design model + migration + cart-item FK (`Design` UUID row;
+migration `c9e2d3f4a5b6`; wires the dormant `cart_item.design_id → design.id` FK; models-only, no
+API/seed; `make lint`/`make test` [208] green + a clean upgrade→downgrade→upgrade round-trip on
+`nibras_dev`; deps: T1).
+Next task: Phase 3 — T3 (Configurator inventory public read API + seed data). Do not begin it
+unprompted. Read `docs/SPEC.md` §5.1/§5.7/§16/§15 and the T3 section of `docs/phases/phase-3.md`
+before starting.
 
 ## Completed tasks
+- **T2 (Phase 3) — Design model + migration + cart-item FK** (2026-08-20). The customer-facing
+  configurator record over T1's inventory: `Design` is a **first-class row, not a blob in a cart
+  item** (SPEC §3), which is what enables save/resume, shareable links and reorder; this task also
+  wires the `cart_item.design_id → design.id` FK that Phase-2 T1 deliberately left as a bare nullable
+  column. **Models + migration + DB-free metadata tests only — no API, no seed, no service/schema
+  code (those are T3/T5/T6); the suite grows 205 → 208.** deps: T1 (verified complete). One new model
+  module + one migration + three edits. **`backend/app/models/design.py`** (new): `Design`
+  (`UUIDPKMixin` + `TimestampMixin` — **customer-facing UUID PK**, like `Cart`/`Order`, unlike T1's
+  integer inventory PKs) — `user_id` (nullable FK `user.id` **SET NULL**, indexed — a deleted account
+  doesn't erase the design, matching `Order.user_id`), **`session_id`** (`String(255)`, indexed —
+  guest ownership **exactly like `Cart.session_id`**, Q6), `stole_base_id` (FK `stole_base.id`
+  **RESTRICT**, not null, indexed — stoles are soft-deleted via `is_active` [T4 never hard-deletes],
+  so a design always resolves its stole), **`method`** (the `PrintMethod` enum reused from
+  `models/configurator.py`, rendered **non-native** `Enum(native_enum=False, create_constraint=True,
+  name="print_method", length=32)` — VARCHAR + CHECK like `order_status`/`vinyl_finish`, clean
+  downgrade, no orphan PG type; the data-driven gate stays the stole's `allowed_methods`, Rule 4/Q10),
+  **`canvas_json`** (`JSONB`, not null — the `canvas.toJSON()` **re-editing record, never a print
+  file**, Rule 1; nothing in Phase 3 renders an artefact from it — Phase 4, §6), `thumbnail_url`
+  (`String(1024)`, nullable — a **stored URL, never base64**, §13.3, like `DesignFont.file_path`),
+  `share_token` (`String(64)`, **unique**, indexed, not null — the resume/share credential generated
+  app-side in T6), plus `stole_base`/`user` read-side relationships. **`Design` is imported by
+  `cart.py`** (no cycle: `design.py` imports only `configurator`/`user`, never `cart`). **Migration
+  `c9e2d3f4a5b6`** (down_revision `b8d1f2a3c4e5`), hand-written additive in the house style: creates
+  `design` (inline `ForeignKeyConstraint`s `user_id→user.id` SET NULL + `stole_base_id→stole_base.id`
+  RESTRICT, the `print_method` CHECK enum inline, `canvas_json` as `postgresql.JSONB`), four indexes
+  (`user_id`/`session_id`/`stole_base_id`, unique `share_token`), then **adds the FK + index on the
+  pre-existing `cart_item.design_id`** (`fk_cart_item_design_id_design`, **CASCADE** — a hard-deleted
+  design removes the line, never leaving both XOR sides null, mirroring `product_variant_id`);
+  `downgrade` drops the cart_item FK/index then the `design` indexes + table in reverse (the
+  non-native enum drops with its column). **Edits:** `models/cart.py` gives `design_id` its
+  `ForeignKey("design.id", ondelete="CASCADE")` + index + a `design` relationship (docstring updated —
+  the design FK is now live; `personalization_set_id` stays dormant → Phase 6); `models/__init__.py`
+  registers `Design` (alphabetical `__all__`); `tests/test_models.py` adds `PHASE_3_T2_TABLES`
+  (`{"design"}`, OR'd into the exact-table-set guard), `Design` into the UUID-PK assertion, and three
+  new assertions (`cart_item.design_id` now carries an FK to `design`; `Design.method` constrained
+  non-native over `PrintMethod`; `Design.stole_base_id` FK to `stole_base` + `share_token` unique +
+  `session_id` present). **Design decisions:** UUID PK (customer-facing, save/resume/share/reorder);
+  guest ownership via `session_id` like the guest cart (Q6); `stole_base_id` **RESTRICT** (stoles are
+  never hard-deleted) vs `cart_item.design_id` **CASCADE** (designs can be); `method` a structural
+  enum (Q10) while `allowed_methods` is the Rule-4 gate; `canvas_json` stored but **never rendered**
+  (Rule 1). **Deferred:** the public inventory read API + seed incl. the dark stole (T3); admin CRUD
+  (T4); the design validator + configured-stole pricing (T5); design save/resume/share API +
+  add-configured-item-to-cart (T6) — this task creates no `POST /designs`, no `share_token`
+  generation, no thumbnail; the `PersonalizationSet` FK on `cart_item` stays dormant (Phase 6, §7).
+  Verified: `make lint` green (ruff + `ruff format --check` [96 files] + eslint); `make test` **208
+  green** (+3 model assertions; existing 205 unchanged); **migration round-trip on `nibras_dev`** (DDL
+  only, no HTTP mutation) — `alembic upgrade head` creates `design` (`to_regclass` non-null) + the
+  `cart_item` FK while the `ck_cart_item_variant_xor_design` CHECK survives; `downgrade -1` drops
+  **exactly** the design table + its FK (`to_regclass('design')` → null, FK → null) leaving
+  `stole_base` and the XOR check intact; `upgrade head` re-adds them (head `c9e2d3f4a5b6`): additive +
+  clean-downgrade confirmed. No API, no seed.
 - **T1 (Phase 3) — Configurator inventory models + migration** (2026-08-20). The first Phase-3 task:
   the SPEC §3 configurator-inventory rows that drive the §5.1 rule engine, before any API/seed/
   validator/UI. **Models + migration only — no API, no seed, no `Design` table (T2), no `ClipArt`

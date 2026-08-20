@@ -30,6 +30,7 @@ from app.models.configurator import (
     VinylColor,
     VinylFinish,
 )
+from app.models.design import Design
 from app.models.order import (
     Order,
     OrderEvent,
@@ -49,6 +50,7 @@ __all__ = [
     "CartItem",
     "Category",
     "Coupon",
+    "Design",
     "DesignFont",
     "DiscountType",
     "Order",

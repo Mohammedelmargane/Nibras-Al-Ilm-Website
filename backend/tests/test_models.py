@@ -34,10 +34,12 @@ from app.models.catalogue import ProductType
 from app.models.commerce import DiscountType, ShippingRateType
 from app.models.configurator import (
     DesignFont,
+    PrintMethod,
     StoleBase,
     VinylColor,
     VinylFinish,
 )
+from app.models.design import Design
 from app.models.order import OrderStatus, PaymentMethod, PaymentStatus
 from sqlalchemy.dialects import postgresql
 
@@ -86,9 +88,14 @@ PHASE_3_T1_TABLES = {
     "design_font",
 }
 
+# Phase-3 T2 additive subset (SPEC §3 Design — the customer-facing configurator record).
+PHASE_3_T2_TABLES = {
+    "design",
+}
+
 
 def test_table_set_exact() -> None:
-    # Exactly the Phase-1 subset plus the additive tables through Phase-3 T1 — no placeholders.
+    # Exactly the Phase-1 subset plus the additive tables through Phase-3 T2 — no placeholders.
     assert set(Base.metadata.tables) == (
         PHASE_1_TABLES
         | PHASE_2_T1_TABLES
@@ -96,6 +103,7 @@ def test_table_set_exact() -> None:
         | PHASE_2_T6_TABLES
         | PHASE_2_T8_TABLES
         | PHASE_3_T1_TABLES
+        | PHASE_3_T2_TABLES
     )
 
 
@@ -131,8 +139,8 @@ def test_money_columns_are_integers() -> None:
 
 
 def test_customer_facing_pks_are_uuid() -> None:
-    # Cart/CartItem and Order/OrderItem are customer-facing rows → UUID PKs (CONVENTIONS §3).
-    for model in (User, Address, Cart, CartItem, Order, OrderItem):
+    # Cart/CartItem, Order/OrderItem, Design are customer-facing rows → UUID PKs (CONVENTIONS §3).
+    for model in (User, Address, Cart, CartItem, Order, OrderItem, Design):
         pk = model.__table__.c.id
         assert isinstance(pk.type, sa.Uuid), model
         assert pk.primary_key
@@ -309,3 +317,28 @@ def test_stole_print_area_columns_are_integer_mm() -> None:
         assert isinstance(column.type, sa.Integer), column
     assert "allowed_methods" in StoleBase.__table__.c.keys()
     assert isinstance(StoleBase.__table__.c.allowed_methods.type, postgresql.JSONB)
+
+
+def test_cart_item_design_id_has_foreign_key() -> None:
+    # Phase-3 T2 wires the FK the Phase-2 bare column left dormant (SPEC §3).
+    fks = CartItem.__table__.c.design_id.foreign_keys
+    assert fks, "cart_item.design_id must now carry a foreign key"
+    assert any(fk.column.table.name == "design" for fk in fks)
+
+
+def test_design_method_is_constrained_non_native_enum() -> None:
+    # Structural print method (Q10): VARCHAR + CHECK, not a native PG type (clean downgrade).
+    method_col = Design.__table__.c.method
+    assert isinstance(method_col.type, sa.Enum)
+    assert method_col.type.native_enum is False
+    assert method_col.type.create_constraint is True
+    assert set(method_col.type.enums) == {m.value for m in PrintMethod}
+
+
+def test_design_ownership_and_share_token() -> None:
+    # A design references its stole (RESTRICT FK); the share/resume credential is unique (§3, Q6).
+    stole_fks = Design.__table__.c.stole_base_id.foreign_keys
+    assert any(fk.column.table.name == "stole_base" for fk in stole_fks)
+    assert Design.__table__.c.share_token.unique
+    # Guest ownership mirrors the guest cart — a session_id column, no bilingual/content fields.
+    assert "session_id" in Design.__table__.c.keys()
