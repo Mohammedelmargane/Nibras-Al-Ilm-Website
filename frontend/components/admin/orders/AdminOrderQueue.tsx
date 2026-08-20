@@ -1,0 +1,139 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { useLocale, useTranslations } from "next-intl";
+import { useState } from "react";
+
+import {
+  ORDER_STATUSES,
+  PAYMENT_METHOD_FILTERS,
+  type AdminOrderFilters,
+} from "../../../lib/api/admin-orders";
+import { adminOrdersQuery } from "../../../lib/api/queries";
+import {
+  formatDateTime,
+  formatMoney,
+  numeralSystemForLocale,
+} from "../../../lib/format/numerals";
+import { Link } from "../../../i18n/navigation";
+import type { Locale } from "../../../i18n/routing";
+
+// The admin order queue (SPEC §11): every order, filterable by status **and** payment method, with
+// the per-status counts across the method-filtered set. Money is a frozen server integer only
+// divided for display (Rule 2); status/method labels come from message files (Rule 4). All strings
+// from message files (§12); logical Tailwind only (Rule 5).
+export function AdminOrderQueue() {
+  const t = useTranslations("AdminOrders");
+  const tStatus = useTranslations("Orders.status");
+  const locale = useLocale() as Locale;
+  const numeralSystem = numeralSystemForLocale(locale);
+  const money = (minor: number) => formatMoney(minor, { locale, numeralSystem });
+  const dateTime = (iso: string) => formatDateTime(iso, { locale, numeralSystem });
+
+  const [filters, setFilters] = useState<AdminOrderFilters>({});
+  const { data, isPending, isError } = useQuery(adminOrdersQuery(filters));
+
+  // Labels from the shared Orders bag; a dormant/unknown status degrades to the raw value.
+  const statusLabel = (value: string): string =>
+    tStatus.has(value) ? tStatus(value) : value;
+  const methodLabel = (value: string): string =>
+    t.has(`paymentMethod.${value}`) ? t(`paymentMethod.${value}`) : value;
+
+  return (
+    <main className="p-6">
+      <h1 className="mb-4 text-2xl font-bold">{t("queueTitle")}</h1>
+
+      <div className="mb-6 flex flex-wrap gap-4">
+        <label className="space-y-1">
+          <span className="block text-sm font-medium">{t("filters.status")}</span>
+          <select
+            value={filters.status ?? ""}
+            onChange={(event) =>
+              setFilters((prev) => ({ ...prev, status: event.target.value || undefined }))
+            }
+            className="rounded border px-3 py-2"
+          >
+            <option value="">{t("filters.all")}</option>
+            {ORDER_STATUSES.map((value) => (
+              <option key={value} value={value}>
+                {statusLabel(value)}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="space-y-1">
+          <span className="block text-sm font-medium">{t("filters.paymentMethod")}</span>
+          <select
+            value={filters.paymentMethod ?? ""}
+            onChange={(event) =>
+              setFilters((prev) => ({ ...prev, paymentMethod: event.target.value || undefined }))
+            }
+            className="rounded border px-3 py-2"
+          >
+            <option value="">{t("filters.all")}</option>
+            {PAYMENT_METHOD_FILTERS.map((value) => (
+              <option key={value} value={value}>
+                {methodLabel(value)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {isPending ? (
+        <p>{t("loading")}</p>
+      ) : isError ? (
+        <p className="text-red-600">{t("errors.generic")}</p>
+      ) : (
+        <>
+          {Object.keys(data.counts_by_status).length > 0 && (
+            <div className="mb-6 flex flex-wrap gap-2 text-sm">
+              {Object.entries(data.counts_by_status).map(([status, count]) => (
+                <span key={status} className="rounded bg-gray-100 px-2 py-1">
+                  {statusLabel(status)}: {count}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {data.orders.length === 0 ? (
+            <p>{t("noOrders")}</p>
+          ) : (
+            <table className="w-full text-start">
+              <thead>
+                <tr className="border-b">
+                  <th className="py-2 text-start">{t("columns.orderNumber")}</th>
+                  <th className="py-2 text-start">{t("columns.customer")}</th>
+                  <th className="py-2 text-start">{t("columns.status")}</th>
+                  <th className="py-2 text-start">{t("columns.method")}</th>
+                  <th className="py-2 text-start">{t("columns.total")}</th>
+                  <th className="py-2 text-start">{t("columns.createdAt")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.orders.map((order) => (
+                  <tr key={order.order_number} className="border-b">
+                    <td className="py-2">
+                      <Link
+                        href={`/admin/orders/${order.order_number}`}
+                        className="underline"
+                      >
+                        {order.order_number}
+                      </Link>
+                    </td>
+                    <td className="py-2">{order.customer_name}</td>
+                    <td className="py-2">{statusLabel(order.status)}</td>
+                    <td className="py-2">{methodLabel(order.payment_method)}</td>
+                    <td className="py-2">{money(order.grand_total)}</td>
+                    <td className="py-2">{dateTime(order.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </main>
+  );
+}

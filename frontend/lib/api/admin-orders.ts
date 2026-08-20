@@ -1,0 +1,158 @@
+import { z } from "zod";
+
+import { apiFetch, queryString } from "./client";
+import { CSRF_HEADER } from "./auth";
+import { currencySchema } from "./cart";
+import { orderEventSchema, orderItemSchema } from "./orders";
+import type { Locale } from "../../i18n/routing";
+
+// Zod mirrors of the T10 admin order contract (backend/app/schemas/admin_order.py). The staff
+// surface carries MORE than the §13.7-redacted customer view: the full customer contact and the
+// T6 Payment sidecar (receipt URL, surcharge, verifier). Every money field is integer minor units
+// (dirham) — a **frozen** PricingService result read off the order, never recomputed here (Rule 2).
+// Items/events reuse the T9 mirrors; currency the cart mirror.
+
+// Structural enum mirrors (like admin.ts productTypeSchema) — the fixed §8/§10 domains the API
+// validates. NOT business data: Rule 4 governs colours/methods/prices, not lifecycle enums. Used
+// only to populate the queue filters + the transition dropdown; labels come from message files.
+export const ORDER_STATUSES = [
+  "draft",
+  "awaiting_payment",
+  "payment_confirmed",
+  "proof_sent",
+  "proof_approved",
+  "in_production",
+  "quality_check",
+  "ready_for_pickup",
+  "shipped",
+  "completed",
+  "cancelled",
+  "refunded",
+] as const;
+
+export const PAYMENT_METHOD_FILTERS = [
+  "bank_transfer",
+  "cash_on_delivery",
+  "cash_on_pickup",
+  "card",
+] as const;
+
+export type OrderStatusValue = (typeof ORDER_STATUSES)[number];
+
+export const adminOrderListItemSchema = z.object({
+  order_number: z.string(),
+  status: z.string(),
+  payment_status: z.string(),
+  payment_method: z.string(),
+  customer_name: z.string(),
+  grand_total: z.number().int(),
+  created_at: z.string(),
+});
+
+export const adminOrderQueueSchema = z.object({
+  orders: z.array(adminOrderListItemSchema),
+  // Counts across the method-filtered set (independent of the status filter) — the full status
+  // breakdown alongside a narrowed list.
+  counts_by_status: z.record(z.string(), z.number().int()),
+  currency: currencySchema,
+});
+
+// The T6 Payment sidecar as the admin sees it — receipt_url is a URL only, never base64 (§13.3).
+export const adminPaymentSchema = z.object({
+  method: z.string(),
+  status: z.string(),
+  amount: z.number().int(),
+  surcharge: z.number().int(),
+  receipt_url: z.string().nullable(),
+  provider_reference: z.string().nullable(),
+  verified_by: z.string().nullable(),
+  verified_at: z.string().nullable(),
+});
+
+export const adminOrderDetailSchema = z.object({
+  order_number: z.string(),
+  status: z.string(),
+  payment_status: z.string(),
+  payment_method: z.string(),
+  // Contact details the §13.7 customer view redacts — admin is authorized to see them.
+  customer_name: z.string(),
+  customer_email: z.string().nullable(),
+  customer_phone: z.string(),
+  language: z.string(),
+  shipping_method: z.string().nullable(),
+  shipping_address: z.record(z.string(), z.unknown()).nullable(),
+  waybill_number: z.string().nullable(),
+  // Frozen totals — the PricingService output at checkout, read not recomputed (Rule 2).
+  subtotal: z.number().int(),
+  discount: z.number().int(),
+  tax: z.number().int(),
+  shipping_total: z.number().int(),
+  grand_total: z.number().int(),
+  currency: currencySchema,
+  payment: adminPaymentSchema.nullable(),
+  created_at: z.string(),
+  items: z.array(orderItemSchema),
+  events: z.array(orderEventSchema),
+});
+
+export type AdminOrderListItem = z.infer<typeof adminOrderListItemSchema>;
+export type AdminOrderQueue = z.infer<typeof adminOrderQueueSchema>;
+export type AdminPayment = z.infer<typeof adminPaymentSchema>;
+export type AdminOrderDetail = z.infer<typeof adminOrderDetailSchema>;
+
+export type AdminOrderFilters = {
+  status?: string;
+  paymentMethod?: string;
+};
+
+// JSON mutation with the CSRF token replayed in the configured header (§13.7), mirroring admin.ts.
+function jsonInit(method: string, csrfToken: string, body: unknown): RequestInit {
+  return {
+    method,
+    headers: { "Content-Type": "application/json", [CSRF_HEADER]: csrfToken },
+    body: JSON.stringify(body),
+  };
+}
+
+export function listAdminOrders(filters: AdminOrderFilters = {}): Promise<AdminOrderQueue> {
+  const query = queryString({ status: filters.status, payment_method: filters.paymentMethod });
+  return apiFetch(`/admin/orders${query}`, adminOrderQueueSchema);
+}
+
+export function getAdminOrder(orderNumber: string, locale: Locale): Promise<AdminOrderDetail> {
+  return apiFetch(
+    `/admin/orders/${encodeURIComponent(orderNumber)}${queryString({ locale })}`,
+    adminOrderDetailSchema,
+  );
+}
+
+// Mark a bank-transfer payment verified (§10) → payment_confirmed. The reference is optional; the
+// backend guards that the order is a bank transfer in awaiting_verification (else 409).
+export function verifyPayment(
+  orderNumber: string,
+  reference: string | null,
+  locale: Locale,
+  csrfToken: string,
+): Promise<AdminOrderDetail> {
+  return apiFetch(
+    `/admin/orders/${encodeURIComponent(orderNumber)}/verify-payment${queryString({ locale })}`,
+    adminOrderDetailSchema,
+    jsonInit("POST", csrfToken, { reference }),
+  );
+}
+
+// Drive a §8 status transition. The note is mandatory on cancellation (§11) — the server is the
+// authority (422), the UI gates it for UX. An illegal edge → 409 admin_orders.illegal_transition.
+export function transitionOrder(
+  orderNumber: string,
+  toStatus: string,
+  note: string | null,
+  locale: Locale,
+  csrfToken: string,
+): Promise<AdminOrderDetail> {
+  return apiFetch(
+    `/admin/orders/${encodeURIComponent(orderNumber)}/transition${queryString({ locale })}`,
+    adminOrderDetailSchema,
+    jsonInit("POST", csrfToken, { to_status: toStatus, note }),
+  );
+}

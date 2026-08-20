@@ -27,9 +27,17 @@ export function AdminNav() {
 
   return (
     <nav className="flex items-center justify-between border-b px-6 py-4">
-      <Link href="/admin" className="font-bold">
-        {t("title")}
-      </Link>
+      <div className="flex items-center gap-4">
+        <Link href="/admin" className="font-bold">
+          {t("title")}
+        </Link>
+        <Link href="/admin" className="text-sm underline">
+          {t("productsNav")}
+        </Link>
+        <Link href="/admin/orders" className="text-sm underline">
+          {t("ordersNav")}
+        </Link>
+      </div>
       <div className="flex items-center gap-4">
         {me?.email && <span className="text-sm">{me.email}</span>}
         <button

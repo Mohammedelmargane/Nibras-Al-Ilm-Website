@@ -294,6 +294,76 @@
       "admin_price_tier_invalid": "The price tiers overlap or are out of order.",
       "admin_unsupported_image_type": "Unsupported image type.",
       "admin_image_too_large": "The image is too large."
+    },
+    "productsNav": "Products",
+    "ordersNav": "Orders"
+  },
+  "AdminOrders": {
+    "queueTitle": "Orders",
+    "loading": "Loading…",
+    "noOrders": "No orders match these filters.",
+    "filters": {
+      "status": "Status",
+      "paymentMethod": "Payment method",
+      "all": "All"
+    },
+    "columns": {
+      "orderNumber": "Order number",
+      "customer": "Customer",
+      "status": "Status",
+      "method": "Payment method",
+      "total": "Total",
+      "createdAt": "Placed"
+    },
+    "detail": {
+      "status": "Status",
+      "paymentStatus": "Payment",
+      "method": "Payment method",
+      "customer": "Customer",
+      "shippingMethod": "Shipping method",
+      "waybill": "Waybill number",
+      "items": "Items",
+      "subtotal": "Subtotal",
+      "discount": "Discount",
+      "tax": "Tax",
+      "shipping": "Shipping",
+      "total": "Total",
+      "timeline": "Status history"
+    },
+    "payment": {
+      "title": "Payment",
+      "amount": "Amount due",
+      "surcharge": "Surcharge",
+      "reference": "Reference",
+      "viewReceipt": "View receipt",
+      "verifiedBy": "Verified by"
+    },
+    "actions": {
+      "verifyPayment": "Verify payment",
+      "verifyReference": "Bank transaction reference (optional)",
+      "confirmVerify": "Mark payment verified",
+      "transition": "Update status",
+      "newStatus": "New status",
+      "chooseStatus": "Choose a status…",
+      "transitionNote": "Note (optional)",
+      "transitionNoteRequired": "Note (required)",
+      "apply": "Apply"
+    },
+    "paymentMethod": {
+      "bank_transfer": "Bank transfer",
+      "cash_on_delivery": "Cash on delivery",
+      "cash_on_pickup": "Cash on pickup",
+      "card": "Card"
+    },
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "admin_orders_not_found": "Order not found.",
+      "admin_orders_illegal_transition": "That status change is not allowed for this order.",
+      "admin_orders_cancellation_note_required": "A note is required to cancel an order.",
+      "admin_orders_payment_not_verifiable": "This payment cannot be verified in its current state.",
+      "auth_forbidden": "You do not have permission to do that.",
+      "auth_not_authenticated": "Please sign in to continue.",
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again."
     }
   }
 }

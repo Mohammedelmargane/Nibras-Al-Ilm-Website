@@ -4,12 +4,90 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T13 — Order confirmation + tracking UI (frontend) (the storefront read surface
-over the T9 tracking API: guest lookup form [order# + phone], order-detail/status view with the §8
-timeline; deps: T9).
-Next task: T14 — Admin order UI (frontend) (deps: T10). Do not start it unprompted.
+Last completed task: T14 — Admin order UI (frontend) (the staff surface over the T10 admin order
+API: queue filterable by status/method with `counts_by_status`, order detail [customer contact +
+frozen breakdown + payment sidecar + §8 timeline], mark-payment-verified, and §8 status-transition
+controls with a mandatory cancellation note; deps: T10).
+Next task: T15 — Phase-2 verification + docs + BUILD_STATE (deps: all). Do not start it unprompted.
 
 ## Completed tasks
+- **T14 (Phase 2) — Admin order UI (frontend)** (2026-08-20). The staff surface over the T10 admin
+  order API: the order queue the shop runs the business through, order detail, verifying a
+  bank-transfer payment (§10) and driving the §8 status machine (SPEC §11 queue/detail/transitions/
+  RBAC, §8 transitions + events, §10 payment verify, §12 i18n/RTL; deps: T10). **Frontend-only — the
+  T10 backend is untouched; the 200-test suite is unchanged** (frontend has no unit harness, so
+  correctness is proven by `make lint` + `tsc`/`next build` + a live API walkthrough). Four new files
+  + three edits. **`lib/api/admin-orders.ts`** (new): Zod mirrors of the T10 contract
+  (`adminOrderListItemSchema`/`adminOrderQueueSchema`/`adminPaymentSchema`/`adminOrderDetailSchema`,
+  reusing `orderItemSchema`/`orderEventSchema` from `orders.ts` + `currencySchema` from `cart.ts` — all
+  money integer dirham passed straight through, Rule 2; `receipt_url` a URL only, §13.3) + structural
+  enum mirrors **`ORDER_STATUSES`** (all 12 §8 values) and **`PAYMENT_METHOD_FILTERS`** (all 4 §10
+  methods) used only to populate the queue filters + the transition dropdown (a fixed domain the API
+  validates — Rule 4 governs colours/methods/prices, not lifecycle enums, mirroring `admin.ts`
+  `productTypeSchema`). Fetchers: `listAdminOrders({status?, paymentMethod?})` (GET),
+  `getAdminOrder(orderNumber, locale)` (GET), `verifyPayment(orderNumber, reference, locale, csrf)`
+  (POST, CSRF), `transitionOrder(orderNumber, toStatus, note, locale, csrf)` (POST, CSRF) — CSRF via a
+  local `jsonInit` mirroring `admin.ts`; the order number is `encodeURIComponent`'d in the path.
+  **`lib/api/queries.ts`** gains `adminOrdersQuery(filters)` (key `["admin-orders", status, method]`)
+  and `adminOrderQuery(orderNumber, locale)` (key `["admin-order", orderNumber, locale]`).
+  **`components/admin/orders/`** (new): `AdminOrderQueue` (client — status + payment-method filter
+  `<select>`s driving `useQuery(adminOrdersQuery)`, the `counts_by_status` summary, a table of rows
+  each linking to `/admin/orders/{order_number}`; status labels reused from `Orders.status.*`, method
+  labels from `AdminOrders.paymentMethod.*`, money via `formatMoney`), `AdminOrderDetail` (client —
+  `useQuery(adminOrderQuery)`; renders customer contact [email/phone/language — **admin authorized**,
+  unlike the §13.7-redacted tracking view], shipping method/waybill, itemised lines + frozen totals
+  [line/unit **straight from the API** — no client math, Rule 2], the T6 `Payment` sidecar [amount/
+  surcharge/reference/**receipt as an `<a>` link, never bytes**, verifier], and the §8 event timeline;
+  **two staff actions** — a **Verify payment** control shown only when `payment_method ===
+  "bank_transfer"` && `payment_status === "awaiting_verification"` [optional reference], and a
+  **Transition** control [status `<select>` over `ORDER_STATUSES` minus current + note; note **required
+  client-side when target is `cancelled`** for UX, server the authority]; both `useMutation` replay
+  `csrfToken` from `useAuth`, `onSuccess` `setQueryData` the fresh detail + invalidate `["admin-orders"]`
+  and `["admin-order", orderNumber]`; errors localized via `useApiErrorMessage("AdminOrders.errors")`).
+  **`app/[locale]/admin/orders/page.tsx`** + **`app/[locale]/admin/orders/[orderNumber]/page.tsx`**
+  (new): server components validating the locale (`isValidLocale` → `notFound()`) + `setRequestLocale`,
+  framing `<RequireAdmin><AdminNav/>…</RequireAdmin>` (client role-guard like the existing admin pages;
+  the API is role-guarded server-side too). **Edits:** `AdminNav` gains Products + Orders nav links
+  (`Admin.productsNav`/`Admin.ordersNav`, logical `gap`); **messages (both `ar.json`/`en.json`):** a
+  full **`AdminOrders`** namespace — `queueTitle`/`loading`/`noOrders`, `filters.*`, `columns.*`,
+  `detail.*`, `payment.*` (title/amount/surcharge/reference/viewReceipt/verifiedBy), `actions.*`
+  (verifyPayment/verifyReference/confirmVerify/transition/newStatus/chooseStatus/transitionNote[+
+  Required]/apply), **`paymentMethod.*` (all 4 §10 methods)**, `errors.{generic, admin_orders_*,
+  auth_forbidden, auth_not_authenticated, auth_csrf_invalid}` + the two `Admin.*Nav` labels — every
+  user-facing string in message files (§12); status/payment-status labels **reused from the existing
+  `Orders.status.*`/`Orders.paymentStatus.*` bags** (no duplication, keyed off the raw enum value,
+  Rule 4); logical Tailwind only (Rule 5, incl. `border-s-2 ps-4` on the timeline). **Design
+  decisions:** the transition dropdown offers every lifecycle status except the current one and
+  **legality stays server-authoritative** (an illegal edge → localized 409
+  `admin_orders.illegal_transition`) rather than duplicating T10's `_STANDARD_TRANSITIONS` graph on
+  the client — one home for the policy (Rule 4 spirit); the cancellation-note requirement is gated
+  client-side for UX **and** enforced server-side (422); the admin detail surfaces the customer
+  contact the §13.7 tracking view redacts; each mutation seeds the fresh detail into the cache (instant
+  UI) **and** invalidates so the queue re-reads the new status. **Deferred:** shipping-zone / coupon
+  admin CRUD UI (Q13 — seed + API suffice); admin reports (§11 — Phase 7); finer per-role scoping
+  (verify = admin-only — Phase-7 hardening); signed/expiring receipt URLs (Phase 7). Verified: `make
+  lint` green (ruff + eslint); `make test` **200 green** (unchanged — frontend-only); `tsc --noEmit`
+  clean; `next build` compiles the new static `/[locale]/admin/orders` route + the dynamic
+  `/[locale]/admin/orders/[orderNumber]` route. **Live API walkthrough** on a freshly `scratch-reset`
+  `nibras_scratch` (mutations via `dev-api-scratch`, driving the exact requests the UI issues): two
+  guest checkouts → **`NB-2026-0001`** (bank_transfer, `awaiting_verification`) + **`NB-2026-0002`**
+  (cash_on_delivery, `pending`); admin login → `GET /admin/orders` → both rows +
+  `counts {awaiting_payment: 2}` + currency LYD; `?status=awaiting_payment` lists both,
+  `?status=completed` empty, `?payment_method=cash_on_delivery` → only `NB-2026-0002` with
+  `counts {awaiting_payment: 1}` (method-scoped, status-filter-independent); `GET …/NB-2026-0001?locale=en`
+  → customer contact + `Classic Graduation Stole ×10` line (`pricing.component.base`, line 680 000) +
+  frozen totals (680 000 / 0 / 0 / 15 000 / 695 000) + the payment sidecar + `draft→awaiting_payment`
+  timeline; an illegal `awaiting_payment→shipped` → **409** `admin_orders.illegal_transition`;
+  `verify-payment {TXN-42}` → `payment_confirmed`/`paid` + `provider_reference`/`verified_by` + a 2nd
+  event, re-verify → **409** `admin_orders.payment_not_verifiable`; legal `payment_confirmed→shipped`
+  → **200**; cancel `NB-2026-0002` **without** a note → **422** `admin_orders.cancellation_note_required`,
+  **with** a note → **200** (note recorded on the event); unknown order → **404**
+  `admin_orders.not_found`; verify **without** `X-CSRF-Token` → **403** `auth.csrf_invalid`; a guest
+  hitting the queue → **403** `auth.forbidden` — every machine code maps to an `AdminOrders.errors.*`
+  key. **Cross-surface acceptance:** the guest storefront lookup of `NB-2026-0001` then reads back
+  `status: shipped`, `payment: paid` and the `awaiting_payment→payment_confirmed→shipped` timeline —
+  the admin advance is reflected on the customer tracking view (T14 Verify clause). No shipping/coupon
+  admin CRUD, no admin reports.
 - **T13 (Phase 2) — Order confirmation + tracking UI (frontend)** (2026-08-20). The storefront read
   surface over the T9 tracking API: a guest looks up their order by **order number + phone** (§13.8)
   and reads back the frozen totals, itemised lines and the §8 `OrderEvent` status timeline (SPEC

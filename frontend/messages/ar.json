@@ -294,6 +294,76 @@
       "admin_price_tier_invalid": "شرائح الأسعار متداخلة أو غير مرتبة.",
       "admin_unsupported_image_type": "نوع الصورة غير مدعوم.",
       "admin_image_too_large": "حجم الصورة كبير جدًا."
+    },
+    "productsNav": "المنتجات",
+    "ordersNav": "الطلبات"
+  },
+  "AdminOrders": {
+    "queueTitle": "الطلبات",
+    "loading": "جارٍ التحميل…",
+    "noOrders": "لا توجد طلبات مطابقة لهذه المرشحات.",
+    "filters": {
+      "status": "الحالة",
+      "paymentMethod": "طريقة الدفع",
+      "all": "الكل"
+    },
+    "columns": {
+      "orderNumber": "رقم الطلب",
+      "customer": "العميل",
+      "status": "الحالة",
+      "method": "طريقة الدفع",
+      "total": "الإجمالي",
+      "createdAt": "تاريخ الطلب"
+    },
+    "detail": {
+      "status": "الحالة",
+      "paymentStatus": "الدفع",
+      "method": "طريقة الدفع",
+      "customer": "العميل",
+      "shippingMethod": "طريقة الشحن",
+      "waybill": "رقم بوليصة الشحن",
+      "items": "العناصر",
+      "subtotal": "المجموع الفرعي",
+      "discount": "الخصم",
+      "tax": "الضريبة",
+      "shipping": "الشحن",
+      "total": "الإجمالي",
+      "timeline": "سجل الحالة"
+    },
+    "payment": {
+      "title": "الدفع",
+      "amount": "المبلغ المستحق",
+      "surcharge": "رسوم إضافية",
+      "reference": "المرجع",
+      "viewReceipt": "عرض الإيصال",
+      "verifiedBy": "تم التحقق بواسطة"
+    },
+    "actions": {
+      "verifyPayment": "التحقق من الدفع",
+      "verifyReference": "مرجع التحويل البنكي (اختياري)",
+      "confirmVerify": "تأكيد التحقق من الدفع",
+      "transition": "تحديث الحالة",
+      "newStatus": "الحالة الجديدة",
+      "chooseStatus": "اختر حالة…",
+      "transitionNote": "ملاحظة (اختياري)",
+      "transitionNoteRequired": "ملاحظة (مطلوبة)",
+      "apply": "تطبيق"
+    },
+    "paymentMethod": {
+      "bank_transfer": "تحويل بنكي",
+      "cash_on_delivery": "الدفع عند الاستلام",
+      "cash_on_pickup": "الدفع عند الاستلام من المتجر",
+      "card": "بطاقة"
+    },
+    "errors": {
+      "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
+      "admin_orders_not_found": "الطلب غير موجود.",
+      "admin_orders_illegal_transition": "تغيير الحالة هذا غير مسموح به لهذا الطلب.",
+      "admin_orders_cancellation_note_required": "يجب إدخال ملاحظة لإلغاء الطلب.",
+      "admin_orders_payment_not_verifiable": "لا يمكن التحقق من هذا الدفع في حالته الحالية.",
+      "auth_forbidden": "ليس لديك إذن للقيام بذلك.",
+      "auth_not_authenticated": "يرجى تسجيل الدخول للمتابعة.",
+      "auth_csrf_invalid": "انتهت جلستك. يرجى التحديث والمحاولة مرة أخرى."
     }
   }
 }

@@ -1,6 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { getAdminProduct, listAdminProducts } from "./admin";
+import { getAdminOrder, listAdminOrders } from "./admin-orders";
+import type { AdminOrderFilters } from "./admin-orders";
 import { ensureSession, getMe } from "./auth";
 import { getCart } from "./cart";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
@@ -74,5 +76,23 @@ export function adminProductQuery(id: number) {
   return queryOptions({
     queryKey: ["admin-product", id] as const,
     queryFn: () => getAdminProduct(id),
+  });
+}
+
+// The admin order queue (§11). Keyed on the status/method filters so each filter combination is a
+// distinct cache entry. Not locale-scoped — the queue rows carry no locale-resolved content.
+export function adminOrdersQuery(filters: AdminOrderFilters) {
+  return queryOptions({
+    queryKey: ["admin-orders", filters.status ?? null, filters.paymentMethod ?? null] as const,
+    queryFn: () => listAdminOrders(filters),
+  });
+}
+
+// One order's staff detail. Locale-scoped because the backend resolves product/shipping names +
+// currency per locale.
+export function adminOrderQuery(orderNumber: string, locale: Locale) {
+  return queryOptions({
+    queryKey: ["admin-order", orderNumber, locale] as const,
+    queryFn: () => getAdminOrder(orderNumber, locale),
   });
 }

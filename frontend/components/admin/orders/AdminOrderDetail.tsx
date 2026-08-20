@@ -1,0 +1,288 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocale, useTranslations } from "next-intl";
+import { useState } from "react";
+
+import {
+  ORDER_STATUSES,
+  transitionOrder,
+  verifyPayment,
+  type AdminOrderDetail as AdminOrderDetailData,
+} from "../../../lib/api/admin-orders";
+import { adminOrderQuery } from "../../../lib/api/queries";
+import {
+  formatDateTime,
+  formatMoney,
+  numeralSystemForLocale,
+} from "../../../lib/format/numerals";
+import { useApiErrorMessage } from "../../../lib/hooks/useApiErrorMessage";
+import { useAuth } from "../../../lib/hooks/useAuth";
+import type { Locale } from "../../../i18n/routing";
+
+// The staff order-detail surface (SPEC §8, §10, §11). Shows the customer contact (admin is
+// authorized — unlike the §13.7-redacted tracking view), the frozen itemised breakdown + totals
+// (read not recomputed, Rule 2), the T6 Payment sidecar (receipt as a URL link, never bytes —
+// §13.3), the §8 event timeline, and the two staff actions: verify a bank-transfer payment (§10)
+// and drive a §8 transition (mandatory note on cancellation, §11). Transition legality is
+// server-authoritative (an illegal edge → localized 409); the note is gated here for UX only.
+// Status/method labels come from message files (Rule 4); logical Tailwind only (Rule 5).
+export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
+  const t = useTranslations("AdminOrders");
+  const tStatus = useTranslations("Orders.status");
+  const tPayment = useTranslations("Orders.paymentStatus");
+  const locale = useLocale() as Locale;
+  const numeralSystem = numeralSystemForLocale(locale);
+  const money = (minor: number) => formatMoney(minor, { locale, numeralSystem });
+  const dateTime = (iso: string) => formatDateTime(iso, { locale, numeralSystem });
+  const errorMessage = useApiErrorMessage("AdminOrders.errors");
+
+  const { csrfToken } = useAuth();
+  const queryClient = useQueryClient();
+  const query = useQuery(adminOrderQuery(orderNumber, locale));
+
+  const statusLabel = (value: string): string =>
+    tStatus.has(value) ? tStatus(value) : value;
+  const paymentStatusLabel = (value: string): string =>
+    tPayment.has(value) ? tPayment(value) : value;
+  const methodLabel = (value: string): string =>
+    t.has(`paymentMethod.${value}`) ? t(`paymentMethod.${value}`) : value;
+
+  // Seed the fresh detail into the cache and invalidate the queue so both re-read the new status.
+  const onMutated = (fresh: AdminOrderDetailData) => {
+    queryClient.setQueryData(adminOrderQuery(orderNumber, locale).queryKey, fresh);
+    void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+    void queryClient.invalidateQueries({ queryKey: ["admin-order", orderNumber] });
+  };
+
+  const [reference, setReference] = useState("");
+  const [toStatus, setToStatus] = useState("");
+  const [note, setNote] = useState("");
+
+  const verifyMutation = useMutation({
+    mutationFn: () => verifyPayment(orderNumber, reference.trim() || null, locale, csrfToken ?? ""),
+    onSuccess: onMutated,
+  });
+
+  const transitionMutation = useMutation({
+    mutationFn: () =>
+      transitionOrder(orderNumber, toStatus, note.trim() || null, locale, csrfToken ?? ""),
+    onSuccess: (fresh) => {
+      onMutated(fresh);
+      setToStatus("");
+      setNote("");
+    },
+  });
+
+  if (query.isPending) {
+    return <p className="p-6">{t("loading")}</p>;
+  }
+  if (query.isError) {
+    return <p className="p-6 text-red-600">{errorMessage(query.error)}</p>;
+  }
+
+  const order = query.data;
+  const canVerify =
+    order.payment_method === "bank_transfer" &&
+    order.payment_status === "awaiting_verification";
+  // The mandatory-note rule (§11) surfaces as a UX gate; the server remains the authority (422).
+  const noteRequired = toStatus === "cancelled";
+  const csrfReady = csrfToken !== null;
+  const busy = verifyMutation.isPending || transitionMutation.isPending;
+  const canTransition =
+    csrfReady && !busy && toStatus !== "" && (!noteRequired || note.trim() !== "");
+
+  const totals: [string, number][] = [
+    ["subtotal", order.subtotal],
+    ["discount", -order.discount],
+    ["tax", order.tax],
+    ["shipping", order.shipping_total],
+  ];
+
+  return (
+    <main className="space-y-8 p-6">
+      <header className="space-y-2">
+        <h1 className="text-2xl font-bold">{order.order_number}</h1>
+        <div className="flex flex-wrap gap-2 text-sm">
+          <span className="rounded bg-gray-100 px-2 py-1">
+            {t("detail.status")}: {statusLabel(order.status)}
+          </span>
+          <span className="rounded bg-gray-100 px-2 py-1">
+            {t("detail.paymentStatus")}: {paymentStatusLabel(order.payment_status)}
+          </span>
+          <span className="rounded bg-gray-100 px-2 py-1">
+            {t("detail.method")}: {methodLabel(order.payment_method)}
+          </span>
+        </div>
+        <p className="text-sm text-gray-600">{dateTime(order.created_at)}</p>
+      </header>
+
+      <section className="space-y-1 text-sm">
+        <h2 className="text-lg font-semibold">{t("detail.customer")}</h2>
+        <p>{order.customer_name}</p>
+        {order.customer_email && <p className="text-gray-600">{order.customer_email}</p>}
+        <p className="text-gray-600">{order.customer_phone}</p>
+        {order.shipping_method && (
+          <p>
+            {t("detail.shippingMethod")}: {order.shipping_method}
+          </p>
+        )}
+        {order.waybill_number && (
+          <p>
+            {t("detail.waybill")}: {order.waybill_number}
+          </p>
+        )}
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">{t("detail.items")}</h2>
+        <ul className="space-y-2">
+          {order.items.map((item, index) => (
+            <li key={index} className="flex justify-between gap-4 border-b pb-2">
+              <span>
+                {item.product_name}
+                <span className="text-gray-600"> × {item.quantity}</span>
+              </span>
+              <span className="font-medium">{money(item.line_total)}</span>
+            </li>
+          ))}
+        </ul>
+        <dl className="space-y-1">
+          {totals.map(([key, value]) => (
+            <div key={key} className="flex justify-between gap-4 text-sm">
+              <dt className="text-gray-600">{t(`detail.${key}`)}</dt>
+              <dd>{money(value)}</dd>
+            </div>
+          ))}
+          <div className="flex justify-between gap-4 border-t pt-2 font-semibold">
+            <dt>{t("detail.total")}</dt>
+            <dd>{money(order.grand_total)}</dd>
+          </div>
+        </dl>
+      </section>
+
+      {order.payment && (
+        <section className="space-y-1 text-sm">
+          <h2 className="text-lg font-semibold">{t("payment.title")}</h2>
+          <p>
+            {t("payment.amount")}: {money(order.payment.amount)}
+          </p>
+          {order.payment.surcharge > 0 && (
+            <p>
+              {t("payment.surcharge")}: {money(order.payment.surcharge)}
+            </p>
+          )}
+          {order.payment.provider_reference && (
+            <p>
+              {t("payment.reference")}: {order.payment.provider_reference}
+            </p>
+          )}
+          {order.payment.receipt_url && (
+            <p>
+              <a
+                href={order.payment.receipt_url}
+                target="_blank"
+                rel="noreferrer"
+                className="underline"
+              >
+                {t("payment.viewReceipt")}
+              </a>
+            </p>
+          )}
+          {order.payment.verified_by && order.payment.verified_at && (
+            <p className="text-gray-600">
+              {t("payment.verifiedBy")}: {order.payment.verified_by} ·{" "}
+              {dateTime(order.payment.verified_at)}
+            </p>
+          )}
+        </section>
+      )}
+
+      {canVerify && (
+        <section className="space-y-3 rounded border p-4">
+          <h2 className="text-lg font-semibold">{t("actions.verifyPayment")}</h2>
+          <label className="block space-y-1">
+            <span className="text-sm font-medium">{t("actions.verifyReference")}</span>
+            <input
+              type="text"
+              value={reference}
+              onChange={(event) => setReference(event.target.value)}
+              disabled={busy}
+              className="block w-full max-w-md rounded border px-3 py-2"
+            />
+          </label>
+          {verifyMutation.isError && (
+            <p className="text-red-600" role="alert">
+              {errorMessage(verifyMutation.error)}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => verifyMutation.mutate()}
+            disabled={!csrfReady || busy}
+            className="rounded bg-black px-4 py-2 text-white disabled:opacity-40"
+          >
+            {t("actions.confirmVerify")}
+          </button>
+        </section>
+      )}
+
+      <section className="space-y-3 rounded border p-4">
+        <h2 className="text-lg font-semibold">{t("actions.transition")}</h2>
+        <label className="block space-y-1">
+          <span className="text-sm font-medium">{t("actions.newStatus")}</span>
+          <select
+            value={toStatus}
+            onChange={(event) => setToStatus(event.target.value)}
+            disabled={busy}
+            className="block w-full max-w-md rounded border px-3 py-2"
+          >
+            <option value="">{t("actions.chooseStatus")}</option>
+            {ORDER_STATUSES.filter((value) => value !== order.status).map((value) => (
+              <option key={value} value={value}>
+                {statusLabel(value)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block space-y-1">
+          <span className="text-sm font-medium">
+            {noteRequired ? t("actions.transitionNoteRequired") : t("actions.transitionNote")}
+          </span>
+          <textarea
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            disabled={busy}
+            className="block w-full max-w-md rounded border px-3 py-2"
+          />
+        </label>
+        {transitionMutation.isError && (
+          <p className="text-red-600" role="alert">
+            {errorMessage(transitionMutation.error)}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => transitionMutation.mutate()}
+          disabled={!canTransition}
+          className="rounded bg-black px-4 py-2 text-white disabled:opacity-40"
+        >
+          {t("actions.apply")}
+        </button>
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="text-lg font-semibold">{t("detail.timeline")}</h2>
+        <ol className="space-y-3">
+          {order.events.map((event, index) => (
+            <li key={index} className="border-s-2 ps-4">
+              <p className="font-medium">{statusLabel(event.to_status)}</p>
+              <p className="text-sm text-gray-600">{dateTime(event.created_at)}</p>
+              {event.note && <p className="text-sm">{event.note}</p>}
+            </li>
+          ))}
+        </ol>
+      </section>
+    </main>
+  );
+}
