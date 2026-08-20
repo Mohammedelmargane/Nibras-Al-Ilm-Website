@@ -1,0 +1,94 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+import { useState } from "react";
+
+import type { CartItem } from "../../lib/api/cart";
+
+// One priced cart line. The quantity input is local UI state; committing it calls back to the
+// parent's update mutation. Unit/line totals and the per-unit components come straight from the
+// server (Rule 2) — nothing is computed here. Component labels resolve from message files keyed by
+// the code suffix (Rule 4/5); an unmapped code degrades to the raw code rather than throwing.
+export function CartLineItem({
+  item,
+  money,
+  disabled,
+  onUpdate,
+  onRemove,
+}: {
+  item: CartItem;
+  money: (minor: number) => string;
+  disabled: boolean;
+  onUpdate: (itemId: string, quantity: number) => void;
+  onRemove: (itemId: string) => void;
+}) {
+  const t = useTranslations("Cart");
+  const tComponents = useTranslations("Cart.components");
+  const [quantity, setQuantity] = useState(String(item.quantity));
+
+  const componentLabel = (code: string): string => {
+    const key = code.replace("pricing.component.", "");
+    return tComponents.has(key) ? tComponents(key) : code;
+  };
+
+  const parsed = Number(quantity);
+  const canUpdate =
+    Number.isInteger(parsed) && parsed >= 1 && parsed !== item.quantity && !disabled;
+
+  return (
+    <li className="space-y-3 border-b py-4">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="font-semibold">{item.product_name ?? item.product_slug}</p>
+          <p className="text-sm text-gray-600">{item.variant_sku}</p>
+        </div>
+        <p className="font-semibold">{money(item.line_total)}</p>
+      </div>
+
+      <ul className="text-sm text-gray-600">
+        {item.components.map((component) => (
+          <li key={component.code} className="flex justify-between gap-4">
+            <span>{componentLabel(component.code)}</span>
+            <span>{money(component.amount)}</span>
+          </li>
+        ))}
+        <li className="flex justify-between gap-4">
+          <span>{t("unitPrice")}</span>
+          <span>{money(item.unit_price)}</span>
+        </li>
+      </ul>
+
+      <div className="flex items-center gap-3">
+        <label className="flex items-center gap-2">
+          <span className="text-sm">{t("quantity")}</span>
+          <input
+            type="number"
+            min={1}
+            step={1}
+            value={quantity}
+            disabled={disabled}
+            onChange={(event) => setQuantity(event.target.value)}
+            className="w-20 rounded border px-2 py-1"
+            aria-label={`${t("quantity")} — ${item.variant_sku}`}
+          />
+        </label>
+        <button
+          type="button"
+          disabled={!canUpdate}
+          onClick={() => onUpdate(item.id, parsed)}
+          className="rounded border px-3 py-1 text-sm disabled:opacity-40"
+        >
+          {t("update")}
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onRemove(item.id)}
+          className="rounded border px-3 py-1 text-sm text-red-600 disabled:opacity-40"
+        >
+          {t("remove")}
+        </button>
+      </div>
+    </li>
+  );
+}

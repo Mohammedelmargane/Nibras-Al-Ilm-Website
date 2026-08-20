@@ -4,11 +4,75 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T10 — Admin order management API (the staff write surface over T8's orders:
-queue, detail, bank-transfer verify, §8 status transitions).
-Next task: T11 — Cart UI (frontend) (deps: T4). Do not start it unprompted.
+Last completed task: T11 — Cart UI (frontend) (the first storefront surface over the T4 cart API:
+add-to-cart on the product page + a cart page with the itemised breakdown + coupon entry).
+Next task: T12 — Checkout UI (frontend) (deps: T8/T5/T6). Do not start it unprompted.
 
 ## Completed tasks
+- **T11 (Phase 2) — Cart UI (frontend)** (2026-08-20). The first storefront surface over the T4
+  cart API: an add-to-cart control on the product page + a `/cart` page showing line items, the
+  **server-computed itemised breakdown** (§4 — display only, Rule 2) and coupon entry (SPEC §4
+  breakdown display, §12 i18n/RTL, §15 cart step; deps: T4). **Frontend-only — backend untouched;
+  the 196-test suite is unchanged** (the frontend has no unit-test harness, so correctness is proven
+  by `make lint` + `tsc`/`next build` + a live API walkthrough). Six new files + five edits. **The
+  guest-session bootstrap the storefront needed (§13 guest carts):** the T4 cart router requires a
+  session on **every** method (GET included) and CSRF on the unsafe ones, so a first-time guest 401s.
+  `lib/api/auth.ts` gains `createGuestSession()` (POST `/auth/guest` → `{csrf_token}`, no CSRF
+  needed) and **`ensureSession()`** — `getMe()`, and only on `ApiError` 401 create a guest session
+  then re-`getMe()`; this is the single place a storefront session comes into being. It is exposed as
+  **`sessionQuery()`** in `lib/api/queries.ts` on a **distinct `["session"]` key** from admin's
+  `["me"]` (kept separate so browsing admin never spawns a guest session), `retry: false`; every cart
+  mutation reads its `csrf_token`. **`lib/api/cart.ts`** (new): Zod mirrors of the T4 contract
+  (`priceComponentSchema`/`currencySchema`/`cartItemSchema`/`cartSchema` — all money integer dirham,
+  passed straight through, Rule 2) + locale-parameterised fetchers `getCart` (safe GET, no CSRF) and
+  `addCartItem`/`updateCartItem`/`removeCartItem`/`applyCoupon`/`removeCoupon` (CSRF via a local
+  `jsonInit(method, csrf, body)` mirroring `admin.ts`; DELETE sends only the CSRF header).
+  `cartQuery(locale)` on `["cart", locale]`. **`useApiErrorMessage(namespace = "Admin.errors")`**
+  generalised with an optional namespace (backward-compatible — existing no-arg admin callers
+  unchanged) so the cart resolves machine codes against `Cart.errors` (code dots→underscores →
+  message key, `.has` guard → `generic` fallback, Rule 5/§12). **`components/cart/`** (new):
+  `CartView` (client — the page body: `sessionQuery` for csrf, then `cartQuery` gated
+  `enabled: session.isSuccess`; owns the update/remove/apply-coupon/remove-coupon `useMutation`s, each
+  `onSuccess` seeds the cart cache via `setQueryData(cartQuery(locale).queryKey, fresh)` **then**
+  `invalidateQueries(["cart"])`; disables controls while any mutation is pending or the csrf isn't
+  ready; surfaces the first mutation error localized), `CartLineItem` (name/sku, the per-unit
+  `components` list with labels resolved from `Cart.components.*` keyed off the component-code suffix
+  [`pricing.component.base`→`base`], a local-state quantity number input gated so Update only fires on
+  a changed valid qty, unit/line totals **straight from `CartOut` — no client arithmetic**),
+  `CartSummary` (subtotal/discount[+coupon]/tax/shipping[+"calculated at checkout" note, shipping is 0
+  pre-address]/grand_total via `formatMoney`), `CouponForm` (code input + apply; when a coupon is on
+  the cart shows the code + a remove button), and **`AddToCartControl`** (product page — rendered only
+  for `type === "standard"` products with variants [Q7]: a variant `<select>` [out-of-stock options
+  disabled], a quantity input, Add via `sessionQuery` csrf + `addCartItem`; `onSuccess` seeds/invalidates
+  the cart cache and offers a `Link` to `/cart`; the backend re-validates stock regardless, Rule 3).
+  **`app/[locale]/cart/page.tsx`** (new): server component validating the locale (`isValidLocale` →
+  `notFound()`) + `setRequestLocale`, framing `<CartView/>` — **no `HydrationBoundary`** since the
+  cart is session/cookie-scoped and can't be server-prefetched (fetched client-side like the admin
+  surfaces). **Wires:** `AddToCartControl` into `ProductDetailView` (below the price hint, gated on
+  standard+variants), a `/cart` `Link` in `SiteHeader` (label `Common.cart`, logical `gap` spacing).
+  **Messages (both `ar.json`/`en.json`):** `Common.cart`; a full `Cart` namespace (title/empty/qty/
+  unitPrice/update/remove/subtotal/discount/tax/shipping/shippingNote/grandTotal/coupon label+apply+
+  remove+applied/`components.{base,variant}`/`errors.{generic, cart_*, pricing_coupon_*,
+  auth_csrf_invalid}`); `Product` additions (addToCart/chooseOption/quantity/added/viewCart/
+  outOfStock) — **every user-facing string in message files, no literals (§12)**; logical Tailwind
+  only (Rule 5). **Design decisions:** money is only ever divided for presentation (`formatMoney`) —
+  the cart holds no pricing formula (Rule 2); the storefront session lives on its own query key so it
+  never entangles the admin `["me"]` session; each mutation seeds the fresh `CartOut` into the cache
+  (instant UI) **and** invalidates so a future header cart-badge re-reads. **Deferred:** the "proceed
+  to checkout" button + checkout/shipping/payment UI (T12 — a link would 404 today); a header cart
+  count badge; login-time guest→user cart merge (still T4's deferred half). Verified: `make lint`
+  green (ruff + eslint); `make test` **196 green** (unchanged — frontend-only); `tsc --noEmit` clean;
+  `next build` compiles the new static `/[locale]/cart` route (`/ar/cart`, `/en/cart`). **Live API
+  walkthrough** on a freshly `scratch-reset` `nibras_scratch` (mutations via `dev-api-scratch`,
+  driving the exact request flow the UI issues): `GET /cart` with no session → **401** → `POST
+  /auth/guest` → csrf → `GET /cart` → **200** empty (currency LYD/1000); add navy (variant 1) ×10 →
+  unit **68 000** / line **680 000** / component `pricing.component.base`, grand 680 000; PATCH qty→1
+  re-quotes to the tier **75 000**; apply `WELCOME10` → `coupon_code` echoed, discount **7 500**, grand
+  **67 500**; a bogus code → **422** `pricing.coupon_not_found`; remove coupon → null/0; out-of-stock
+  variant 3 → **409** `cart.insufficient_stock`; remove item → empty; add without `X-CSRF-Token` →
+  **403**; `?locale=ar` → product name `وشاح تخرج كلاسيكي` — every response shape matched the Zod
+  mirrors and every machine code maps to a `Cart.errors.*` key. No checkout/shipping/order writes,
+  no checkout UI (T12).
 - **T10 (Phase 2) — Admin order management API** (2026-08-20). The staff write surface over the
   orders T8 creates and T9 reads: the queue/detail the shop actually runs the business through, plus
   verifying a bank-transfer payment (§10) and driving the §8 status machine (SPEC §8 transitions +

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { apiFetch } from "./client";
+import { ApiError, apiFetch } from "./client";
 
 // Zod schemas mirroring the T4 auth contract (backend/app/schemas/auth.py). Session identity is
 // carried by an httpOnly cookie (SPEC §13.7); the JSON body only echoes the account fields and
@@ -12,6 +12,11 @@ export const meResponseSchema = z.object({
   full_name: z.string().nullable(),
   role: z.string().nullable(),
   is_guest: z.boolean(),
+  csrf_token: z.string(),
+});
+
+// A guest session carries no account — the backend only echoes the per-session CSRF token (§13.7).
+export const guestResponseSchema = z.object({
   csrf_token: z.string(),
 });
 
@@ -45,6 +50,28 @@ export function login(email: string, password: string): Promise<AuthResponse> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, password }),
   });
+}
+
+// Establish a guest session — a session without an account (backend decision Q4). Sets the
+// httpOnly session cookie server-side and returns the CSRF token. No CSRF is required to call it.
+export function createGuestSession(): Promise<z.infer<typeof guestResponseSchema>> {
+  return apiFetch("/auth/guest", guestResponseSchema, { method: "POST" });
+}
+
+// The current storefront session, bootstrapping a guest one if none exists (§13 — guest carts). A
+// registered user's own session is returned unchanged; only a 401 (no/expired session) triggers a
+// guest create. This is the single place a storefront session comes into being; the cart needs a
+// session (and its CSRF token) before any add/read/mutate.
+export async function ensureSession(): Promise<MeResponse> {
+  try {
+    return await getMe();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      await createGuestSession();
+      return getMe();
+    }
+    throw error;
+  }
 }
 
 // Destroy the current session (CSRF-protected, 204 — no body to validate).

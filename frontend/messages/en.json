@@ -8,7 +8,8 @@
     "switchToArabic": "العربية",
     "switchToEnglish": "English",
     "languageSwitch": "Switch language",
-    "loading": "Loading…"
+    "loading": "Loading…",
+    "cart": "Cart"
   },
   "Home": {
     "title": "Shop by category",
@@ -29,7 +30,52 @@
     "minQty": "Min qty",
     "maxQty": "Max qty",
     "unitPrice": "Unit price",
-    "openEnded": "and up"
+    "openEnded": "and up",
+    "addToCart": "Add to cart",
+    "chooseOption": "Choose an option",
+    "quantity": "Quantity",
+    "added": "Added to your cart.",
+    "viewCart": "View cart",
+    "outOfStock": "Out of stock"
+  },
+  "Cart": {
+    "title": "Your cart",
+    "empty": "Your cart is empty.",
+    "continueShopping": "Continue shopping",
+    "quantity": "Quantity",
+    "unitPrice": "Unit price",
+    "update": "Update",
+    "remove": "Remove",
+    "subtotal": "Subtotal",
+    "discount": "Discount",
+    "tax": "Tax",
+    "shipping": "Shipping",
+    "shippingNote": "Calculated at checkout",
+    "grandTotal": "Total",
+    "couponLabel": "Coupon code",
+    "applyCoupon": "Apply",
+    "removeCoupon": "Remove coupon",
+    "couponApplied": "Coupon {code} applied",
+    "components": {
+      "base": "Base price",
+      "variant": "Option"
+    },
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "cart_variant_unavailable": "That product is no longer available.",
+      "cart_item_not_purchasable": "That product can't be bought directly.",
+      "cart_insufficient_stock": "Not enough stock for that quantity.",
+      "cart_item_not_found": "That cart item no longer exists.",
+      "cart_empty": "Your cart is empty.",
+      "pricing_coupon_not_found": "That coupon code wasn't found.",
+      "pricing_coupon_inactive": "That coupon is not active.",
+      "pricing_coupon_not_yet_valid": "That coupon isn't valid yet.",
+      "pricing_coupon_expired": "That coupon has expired.",
+      "pricing_coupon_usage_exceeded": "That coupon has reached its usage limit.",
+      "pricing_coupon_min_order_not_met": "Your order doesn't meet this coupon's minimum.",
+      "pricing_coupon_invalid_value": "That coupon is invalid.",
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again."
+    }
   },
   "NotFound": {
     "title": "Page not found",

@@ -8,7 +8,8 @@
     "switchToArabic": "العربية",
     "switchToEnglish": "English",
     "languageSwitch": "تبديل اللغة",
-    "loading": "جارٍ التحميل…"
+    "loading": "جارٍ التحميل…",
+    "cart": "السلة"
   },
   "Home": {
     "title": "تسوق حسب الفئة",
@@ -29,7 +30,52 @@
     "minQty": "الحد الأدنى للكمية",
     "maxQty": "الحد الأقصى للكمية",
     "unitPrice": "سعر الوحدة",
-    "openEnded": "فأكثر"
+    "openEnded": "فأكثر",
+    "addToCart": "أضف إلى السلة",
+    "chooseOption": "اختر خيارًا",
+    "quantity": "الكمية",
+    "added": "تمت الإضافة إلى سلتك.",
+    "viewCart": "عرض السلة",
+    "outOfStock": "غير متوفر"
+  },
+  "Cart": {
+    "title": "سلتك",
+    "empty": "سلتك فارغة.",
+    "continueShopping": "متابعة التسوق",
+    "quantity": "الكمية",
+    "unitPrice": "سعر الوحدة",
+    "update": "تحديث",
+    "remove": "إزالة",
+    "subtotal": "المجموع الفرعي",
+    "discount": "الخصم",
+    "tax": "الضريبة",
+    "shipping": "الشحن",
+    "shippingNote": "يُحتسب عند الدفع",
+    "grandTotal": "الإجمالي",
+    "couponLabel": "رمز القسيمة",
+    "applyCoupon": "تطبيق",
+    "removeCoupon": "إزالة القسيمة",
+    "couponApplied": "تم تطبيق القسيمة {code}",
+    "components": {
+      "base": "السعر الأساسي",
+      "variant": "الخيار"
+    },
+    "errors": {
+      "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
+      "cart_variant_unavailable": "هذا المنتج لم يعد متوفرًا.",
+      "cart_item_not_purchasable": "لا يمكن شراء هذا المنتج مباشرة.",
+      "cart_insufficient_stock": "لا يوجد مخزون كافٍ لهذه الكمية.",
+      "cart_item_not_found": "هذا العنصر لم يعد موجودًا في السلة.",
+      "cart_empty": "سلتك فارغة.",
+      "pricing_coupon_not_found": "لم يتم العثور على رمز القسيمة.",
+      "pricing_coupon_inactive": "هذه القسيمة غير مفعّلة.",
+      "pricing_coupon_not_yet_valid": "هذه القسيمة غير صالحة بعد.",
+      "pricing_coupon_expired": "انتهت صلاحية هذه القسيمة.",
+      "pricing_coupon_usage_exceeded": "بلغت هذه القسيمة حد الاستخدام.",
+      "pricing_coupon_min_order_not_met": "طلبك لا يستوفي الحد الأدنى لهذه القسيمة.",
+      "pricing_coupon_invalid_value": "هذه القسيمة غير صالحة.",
+      "auth_csrf_invalid": "انتهت جلستك. يرجى تحديث الصفحة والمحاولة مرة أخرى."
+    }
   },
   "NotFound": {
     "title": "الصفحة غير موجودة",

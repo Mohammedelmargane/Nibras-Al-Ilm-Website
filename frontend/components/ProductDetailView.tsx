@@ -3,6 +3,7 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 
+import { AddToCartControl } from "./cart/AddToCartControl";
 import { productQuery } from "../lib/api/queries";
 import { formatMoney, formatNumber, numeralSystemForLocale } from "../lib/format/numerals";
 import type { Locale } from "../i18n/routing";
@@ -40,6 +41,12 @@ export function ProductDetailView({ slug }: { slug: string }) {
       </p>
 
       {product.description && <p>{product.description}</p>}
+
+      {/* Purchasable standard products (Q7) get an add-to-cart control; other types (upload,
+          configurable) get their own flows in later phases. */}
+      {product.type === "standard" && product.variants.length > 0 && (
+        <AddToCartControl product={product} />
+      )}
 
       {product.variants.length > 0 && (
         <section>

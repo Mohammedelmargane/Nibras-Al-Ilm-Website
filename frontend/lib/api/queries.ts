@@ -1,7 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { getAdminProduct, listAdminProducts } from "./admin";
-import { getMe } from "./auth";
+import { ensureSession, getMe } from "./auth";
+import { getCart } from "./cart";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
 import type { Locale } from "../../i18n/routing";
 
@@ -26,6 +27,27 @@ export function productQuery(slug: string, locale: Locale) {
   return queryOptions({
     queryKey: ["product", slug, locale] as const,
     queryFn: () => getProduct(slug, locale),
+  });
+}
+
+// --- Storefront cart (client-side; session-scoped) --------------------------
+// The storefront session — bootstraps a guest session when none exists, so its csrf_token is the
+// source every cart mutation reads. Kept on a distinct key from admin's ["me"] so browsing admin
+// never spawns a guest session. Not retried (a create-then-get either works or is a real error).
+export function sessionQuery() {
+  return queryOptions({
+    queryKey: ["session"] as const,
+    queryFn: ensureSession,
+    retry: false,
+  });
+}
+
+// The cart is fetched client-side (session/cookie-scoped — not server-prefetchable). Locale-scoped
+// because the backend resolves product names + currency per locale.
+export function cartQuery(locale: Locale) {
+  return queryOptions({
+    queryKey: ["cart", locale] as const,
+    queryFn: () => getCart(locale),
   });
 }
 

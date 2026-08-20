@@ -13,7 +13,10 @@ export async function SiteHeader() {
       <Link href="/" className="text-xl font-bold">
         {t("siteName")}
       </Link>
-      <LanguageSwitch />
+      <div className="flex items-center gap-4">
+        <Link href="/cart">{t("cart")}</Link>
+        <LanguageSwitch />
+      </div>
     </header>
   );
 }
