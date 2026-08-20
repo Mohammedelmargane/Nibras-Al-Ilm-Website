@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import auth, cart, catalogue, checkout, health, meta, orders, pricing, shipping
+from app.api.admin import orders as admin_orders
 from app.api.admin import products as admin_products
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
@@ -50,3 +51,4 @@ app.include_router(shipping.router)
 app.include_router(checkout.router)
 app.include_router(orders.router)
 app.include_router(admin_products.router)
+app.include_router(admin_orders.router)

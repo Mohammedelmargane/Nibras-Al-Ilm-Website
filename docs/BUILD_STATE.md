@@ -4,11 +4,91 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T9 — Order tracking + guest lookup API (the customer read surface over T8's
-orders).
-Next task: T10 — Admin order management API (deps: T2, T6). Do not start it unprompted.
+Last completed task: T10 — Admin order management API (the staff write surface over T8's orders:
+queue, detail, bank-transfer verify, §8 status transitions).
+Next task: T11 — Cart UI (frontend) (deps: T4). Do not start it unprompted.
 
 ## Completed tasks
+- **T10 (Phase 2) — Admin order management API** (2026-08-20). The staff write surface over the
+  orders T8 creates and T9 reads: the queue/detail the shop actually runs the business through, plus
+  verifying a bank-transfer payment (§10) and driving the §8 status machine (SPEC §8 transitions +
+  events + notify, §10 payment verify, §11 queue/detail/RBAC; deps T2/T6). **Backend-only** (admin
+  order UI is T14). **Orchestration over existing services — no new pricing/order/payment logic:**
+  reuses the T6 `PaymentProvider.verify()` interface, the T7 notification channel/templates, and
+  the T2 order models + `OrderEvent`. **Nothing recomputes money** — the queue/detail read the
+  frozen totals + itemised breakdown already on the order (Rule 2). Three new files + one wire + one
+  test file. **`schemas/admin_order.py`**: `AdminOrderListItem` (lean queue row — number/status/
+  payment_status/method/customer_name/grand_total/created_at), `AdminOrderQueue` (`orders` +
+  `counts_by_status` + `currency`), `AdminPaymentOut` (the T6 sidecar the admin **is** authorized to
+  see — method/status/amount/surcharge/receipt_url/provider_reference/verified_by/at),
+  `AdminOrderDetailOut` (**includes the customer contact** `customer_email`/`customer_phone` that the
+  §13.7 T9 view redacts — admin is authorized — plus the frozen totals, `payment` sidecar, itemised
+  `items` reusing `schemas.order.OrderItemOut`, and the `events` timeline reusing `OrderEventOut`),
+  `PaymentVerifyRequest` (optional `reference`), `StatusTransitionRequest` (`to_status: OrderStatus`
+  [enum-typed → Pydantic 422s an unknown status] + optional `note`). **`services/admin_orders.py`**
+  (web-agnostic; router owns HTTP): two data-driven policy tables (Rule 4) — **`_STANDARD_TRANSITIONS`**
+  the legal §8 edges for a **standard** order (Q3: `awaiting_payment→cancelled`;
+  `payment_confirmed→{ready_for_pickup,shipped,cancelled,refunded}`;
+  `ready_for_pickup→{completed,cancelled,refunded}`; `shipped→{completed,refunded}`;
+  `completed→{refunded}`; cancelled/refunded terminal) exposed via `_allowed_targets(order)` so
+  composition-awareness has a home (configured/upload orders add the dormant proof/production edges in
+  Phase 3/4), and **`_STATUS_TEMPLATES`** mapping each customer-visible status → its T7 template.
+  **`payment_confirmed` is deliberately NOT a generic-transition target** — it is reached only via
+  `verify_payment`, so an order's status can't claim "payment confirmed" without the payment actually
+  being verified (payment integrity; makes `awaiting_payment→payment_confirmed` via the generic
+  endpoint illegal). `load_order` (`selectinload` items+events+**payment**); `list_orders(*, status,
+  payment_method)` → `(orders, counts_by_status)` — a grouped-count query (`func.count()` GROUP BY
+  status) narrowed by the **method** filter only + a list query narrowed by both, ordered
+  `created_at` desc (so the sidebar shows the full status breakdown within a method while a status
+  filter narrows the list); `build_detail` assembles the staff view (names via catalogue `_pick`,
+  items via the reused T9 `_item_detail`); `_apply_transition(order, to, *, actor, note)` appends the
+  `OrderEvent(from=current status, to, actor, note)` **before** mutating `order.status` (frozen
+  `from_status`, events eager-loaded so no lazy load); `_notify(order, status)` fires the mapped T7
+  template over **WhatsApp** (§10 primary, consistent with T8) with `{order_number, customer_name,
+  waybill_number}` (absent waybill degrades to empty via the T7 formatter); **`verify_payment(*, actor,
+  reference)`** guards `order.payment` present **and** `payment_status == awaiting_verification` (the
+  bank-transfer pending-admin state — scopes it to bank transfer per §10) else `PaymentNotVerifiable`,
+  calls `get_payment_provider(order.payment_method).verify(...)` (→ `payment_status=paid`, stamps the
+  verifier on the sidecar), then transitions `→payment_confirmed` (writes the event) and notifies;
+  **`transition_order(*, to_status, actor, note)`** → `IllegalTransition` when the edge isn't in the
+  order's graph, `CancellationNoteRequired` when cancelling without a note (§11), else applies +
+  notifies. Domain errors `AdminOrderError`/`OrderNotFound`/`IllegalTransition`/
+  `CancellationNoteRequired`/`PaymentNotVerifiable`. **`api/admin/orders.py`**:
+  `APIRouter(prefix="/admin/orders", dependencies=[require_role(admin, production_staff), require_csrf])`
+  (§11 RBAC — viewer/guests excluded; CSRF a no-op on the GETs), mirroring `api/admin/products.py`.
+  Routes: `GET ""` (queue; query `status` [aliased off the shadowed fastapi `status`] + `payment_method`),
+  `GET /{order_number}` (detail; 404), `POST /{order_number}/verify-payment` (body
+  `PaymentVerifyRequest`), `POST /{order_number}/transition` (body `StatusTransitionRequest`); the two
+  POSTs load-or-404, call the service with `actor=session.user_id or "system"`, **commit once**, and
+  return the fresh detail. Error map → `admin_orders.not_found` 404 / `admin_orders.illegal_transition`
+  409 / `admin_orders.cancellation_note_required` 422 / `admin_orders.payment_not_verifiable` 409
+  (machine `{"code": …}`, Rule 5). Wired in `main.py`. **Design decisions:** payment integrity via the
+  verify-only `payment_confirmed` edge; admin detail surfaces the customer contact (authorized, unlike
+  §13.7 tracking); `counts_by_status` ignores the status filter so the grouped view stays complete;
+  actor = the admin's session `user_id`. **Deferred:** inventory auto-decrement on `in_production` /
+  restock on cancel (§11 — standard orders skip `in_production`; not in T10's endpoint list) + admin
+  reports (§11) → Phase 7; proof/production transitions (dormant, Phase 3/4); the admin order **UI**
+  (T14); finer per-role scoping (verify = admin-only) → Phase-7 hardening. Verified: `make lint` green
+  (ruff + eslint); `make test` **196 green** (+12: RBAC — unauth 401 / customer 403 / missing-CSRF 403;
+  queue lists + filters by status **and** payment method with `counts_by_status`; detail exposes the
+  customer PII + itemised `components` + timeline + payment sidecar; verify moves
+  `awaiting_verification→paid` + status `→payment_confirmed` + writes the event, re-verify → 409;
+  legal `payment_confirmed→shipped` writes an event; illegal `awaiting_payment→shipped` → 409;
+  cancel without a note → 422, with a note → 200 + note on the event; unknown status → 422; each
+  transition fires the mapped notification with the order's phone + locale via a spy). **Live
+  walkthrough** on a freshly `scratch-reset` `nibras_scratch` (mutations via `dev-api-scratch`; seeded
+  admin `admin@nibras.ly`): guest → navy stole ×10 → `/checkout {bank_transfer}` → **`NB-2026-0001`**
+  `awaiting_verification`; admin `GET /admin/orders` → the order + `counts {awaiting_payment:1}`,
+  `?status=awaiting_payment` narrows, `?status=completed` empty, `?payment_method=cash_on_delivery`
+  empty; `GET …/NB-2026-0001` → customer phone/email + `pricing.component.base` + payment sidecar;
+  an illegal `awaiting_payment→shipped` → **409** `illegal_transition`; `verify-payment {TXN-42}` →
+  `payment_confirmed`/`paid` + `provider_reference`/`verified_by` + a 2nd event, re-verify → **409**
+  `payment_not_verifiable`; `payment_confirmed→shipped` → **200**; a 2nd **COD** order
+  `NB-2026-0002` shows under the COD filter, cancel **without** a note → **422**
+  `cancellation_note_required`, **with** a note → **200** (note recorded); unknown status → **422**,
+  unknown order → **404**; missing `X-CSRF-Token` → **403**, no session → **401**. Notification stub
+  fired `payment_confirmed`/`order_shipped`/`order_cancelled` with the recipient **`***redacted***`**
+  (§13.7). No inventory decrement, no admin UI (T14).
 - **T9 (Phase 2) — Order tracking + guest lookup API** (2026-08-20). The read counterpart to the
   T8 checkout write: lets a customer read their order back (SPEC §13.8 guest lookup = order number
   **plus** phone, §8 status timeline, §11 tracking/detail, §13.7 no-PII / §13.3 no-base64;

@@ -1,0 +1,298 @@
+"""Admin order management service — the staff write surface over orders (SPEC §8, §10, §11).
+
+The admin counterpart to the T9 customer read: a filterable queue, a full detail view, verifying a
+bank-transfer payment (§10), and driving the §8 status machine. Web-agnostic — the router owns HTTP,
+maps these domain errors to ``{"code": …}`` and commits once. Nothing here recomputes money; the
+queue/detail read the **frozen** totals + itemised breakdown already on the order (Rule 2).
+
+Two data-driven tables encode the policy (Rule 4):
+
+* :data:`_STANDARD_TRANSITIONS` — the legal §8 edges for a **standard** order (Q3). All Phase-2
+  orders are standard; configured/upload compositions add the dormant proof/production edges in
+  Phase 3/4, which is why :func:`_allowed_targets` takes the whole order (composition-awareness has
+  a home). ``payment_confirmed`` is deliberately **not** a generic-transition target — it is reached
+  only through :func:`verify_payment`, so an order's status can't claim "payment confirmed" without
+  the payment actually being verified.
+* :data:`_STATUS_TEMPLATES` — the customer-visible transitions and the T7 notification template each
+  fires (§8 "notifications on every customer-visible transition"). Bodies live in the backend
+  template registry (Rule 5), not here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.models.order import Order, OrderEvent, OrderStatus, PaymentMethod, PaymentStatus
+from app.schemas.admin_order import (
+    AdminOrderDetailOut,
+    AdminOrderListItem,
+    AdminPaymentOut,
+)
+from app.schemas.order import OrderEventOut
+from app.schemas.pricing import CurrencyOut
+from app.services.notifications import NotificationChannelKind, get_notification_channel
+from app.services.orders import _item_detail
+from app.services.payments import PaymentContext, get_payment_provider
+
+# Legal §8 transitions for a standard order (Q3). Keyed by current status → the set of allowed
+# targets. Terminal states map to the empty set. `payment_confirmed` is reached via verify_payment
+# only (payment integrity), so it is never a generic-transition target.
+_STANDARD_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
+    OrderStatus.awaiting_payment: frozenset({OrderStatus.cancelled}),
+    OrderStatus.payment_confirmed: frozenset(
+        {
+            OrderStatus.ready_for_pickup,
+            OrderStatus.shipped,
+            OrderStatus.cancelled,
+            OrderStatus.refunded,
+        }
+    ),
+    OrderStatus.ready_for_pickup: frozenset(
+        {OrderStatus.completed, OrderStatus.cancelled, OrderStatus.refunded}
+    ),
+    OrderStatus.shipped: frozenset({OrderStatus.completed, OrderStatus.refunded}),
+    OrderStatus.completed: frozenset({OrderStatus.refunded}),
+    OrderStatus.cancelled: frozenset(),
+    OrderStatus.refunded: frozenset(),
+}
+
+# Customer-visible transitions → the T7 notification template fired on entry (§8/§10/Q4).
+_STATUS_TEMPLATES: dict[OrderStatus, str] = {
+    OrderStatus.payment_confirmed: "payment_confirmed",
+    OrderStatus.ready_for_pickup: "order_ready_for_pickup",
+    OrderStatus.shipped: "order_shipped",
+    OrderStatus.completed: "order_completed",
+    OrderStatus.cancelled: "order_cancelled",
+    OrderStatus.refunded: "order_refunded",
+}
+
+
+class AdminOrderError(Exception):
+    """Base class for admin-order domain errors."""
+
+
+class OrderNotFound(AdminOrderError):
+    """No order with the given number (admins may know existence — a real 404, not anti-enum)."""
+
+
+class IllegalTransition(AdminOrderError):
+    """The requested status transition is not legal from the order's current state (§8)."""
+
+
+class CancellationNoteRequired(AdminOrderError):
+    """A cancellation was requested without the mandatory note (§11)."""
+
+
+class PaymentNotVerifiable(AdminOrderError):
+    """The order has no payment awaiting verification (not a bank-transfer pending-admin state)."""
+
+
+async def load_order(db: AsyncSession, order_number: str) -> Order | None:
+    """Load an order by number with items, the ordered event timeline, and the payment sidecar."""
+    return await db.scalar(
+        select(Order)
+        .where(Order.order_number == order_number)
+        .options(
+            selectinload(Order.items),
+            selectinload(Order.events),
+            selectinload(Order.payment),
+        )
+    )
+
+
+async def list_orders(
+    db: AsyncSession,
+    *,
+    status: OrderStatus | None = None,
+    payment_method: PaymentMethod | None = None,
+) -> tuple[Sequence[Order], dict[str, int]]:
+    """Return the filtered queue plus per-status counts for the grouped view (§11).
+
+    ``payment_method`` (if given) narrows both the list and the counts; ``status`` narrows only the
+    list, so the counts show the full status breakdown within the chosen method.
+    """
+    counts_stmt = select(Order.status, func.count()).group_by(Order.status)
+    if payment_method is not None:
+        counts_stmt = counts_stmt.where(Order.payment_method == payment_method)
+    counts_by_status = {s.value: n for s, n in (await db.execute(counts_stmt)).all()}
+
+    list_stmt = (
+        select(Order)
+        .options(selectinload(Order.items), selectinload(Order.events))
+        .order_by(Order.created_at.desc())
+    )
+    if payment_method is not None:
+        list_stmt = list_stmt.where(Order.payment_method == payment_method)
+    if status is not None:
+        list_stmt = list_stmt.where(Order.status == status)
+    orders = (await db.scalars(list_stmt)).all()
+    return orders, counts_by_status
+
+
+def _list_item(order: Order) -> AdminOrderListItem:
+    return AdminOrderListItem(
+        order_number=order.order_number,
+        status=order.status.value,
+        payment_status=order.payment_status.value,
+        payment_method=order.payment_method.value,
+        customer_name=order.customer_name,
+        grand_total=order.grand_total,
+        created_at=order.created_at,
+    )
+
+
+def build_queue_items(orders: Sequence[Order]) -> list[AdminOrderListItem]:
+    """Map loaded orders to the lean queue rows (§11)."""
+    return [_list_item(order) for order in orders]
+
+
+def _payment_out(order: Order) -> AdminPaymentOut | None:
+    payment = order.payment
+    if payment is None:
+        return None
+    return AdminPaymentOut(
+        method=payment.method.value,
+        status=order.payment_status.value,
+        amount=payment.amount,
+        surcharge=payment.surcharge,
+        receipt_url=payment.receipt_url,
+        provider_reference=payment.provider_reference,
+        verified_by=payment.verified_by,
+        verified_at=payment.verified_at,
+    )
+
+
+def build_detail(order: Order, *, locale: str, currency: CurrencyOut) -> AdminOrderDetailOut:
+    """Assemble the staff detail from the frozen order graph (Rule 2 — nothing recomputed)."""
+    return AdminOrderDetailOut(
+        order_number=order.order_number,
+        status=order.status.value,
+        payment_status=order.payment_status.value,
+        payment_method=order.payment_method.value,
+        customer_name=order.customer_name,
+        customer_email=order.customer_email,
+        customer_phone=order.customer_phone,
+        language=order.language,
+        shipping_method=order.shipping_method,
+        shipping_address=order.shipping_address,
+        waybill_number=order.waybill_number,
+        subtotal=order.subtotal,
+        discount=order.discount,
+        tax=order.tax,
+        shipping_total=order.shipping_total,
+        grand_total=order.grand_total,
+        currency=currency,
+        payment=_payment_out(order),
+        created_at=order.created_at,
+        items=[_item_detail(item, locale=locale) for item in order.items],
+        events=[
+            OrderEventOut(
+                from_status=event.from_status.value if event.from_status is not None else None,
+                to_status=event.to_status.value,
+                actor=event.actor,
+                note=event.note,
+                created_at=event.created_at,
+            )
+            for event in order.events
+        ],
+    )
+
+
+def _allowed_targets(order: Order) -> frozenset[OrderStatus]:
+    """The legal next statuses from the order's current state, per its composition (§8).
+
+    Phase 2 is standard-only, so this is the standard graph; configured/upload compositions add
+    the proof/production edges in Phase 3/4.
+    """
+    return _STANDARD_TRANSITIONS.get(order.status, frozenset())
+
+
+def _apply_transition(
+    order: Order, to_status: OrderStatus, *, actor: str, note: str | None = None
+) -> None:
+    """Write the §8 audit event then advance the status.
+
+    The event is appended with the *current* status as ``from_status`` before ``order.status`` is
+    mutated, and while the order graph is loaded (``events`` is eager-loaded) so the append does not
+    trigger a lazy load.
+    """
+    order.events.append(
+        OrderEvent(from_status=order.status, to_status=to_status, actor=actor, note=note)
+    )
+    order.status = to_status
+
+
+async def _notify(order: Order, status: OrderStatus) -> None:
+    """Fire the T7 notification for a customer-visible transition (§8/§10/§12).
+
+    WhatsApp is the §10 primary channel (consistent with T8 checkout). The template body comes from
+    the backend registry (Rule 5); an absent ``waybill_number`` degrades to empty (T7 formatter).
+    Delivery is a log/enqueue stub in Phase 2.
+    """
+    template = _STATUS_TEMPLATES.get(status)
+    if template is None:
+        return
+    channel = get_notification_channel(NotificationChannelKind.whatsapp)
+    await channel.send(
+        template,
+        order.customer_phone,
+        {
+            "order_number": order.order_number,
+            "customer_name": order.customer_name,
+            "waybill_number": order.waybill_number or "",
+        },
+        locale=order.language,
+    )
+
+
+async def verify_payment(
+    db: AsyncSession, order: Order, *, actor: str, reference: str | None = None
+) -> Order:
+    """Mark a bank-transfer payment verified and advance the order to ``payment_confirmed`` (§10).
+
+    Only an order with a payment **awaiting verification** (the bank-transfer pending-admin state)
+    can be verified here, else :class:`PaymentNotVerifiable`. Verifying drives the §10 flow:
+    ``payment_status`` → ``paid`` via the provider, then a §8 ``payment_confirmed`` transition (with
+    its ``OrderEvent``) and the confirmation notification.
+    """
+    if order.payment is None or order.payment_status != PaymentStatus.awaiting_verification:
+        raise PaymentNotVerifiable(order.order_number)
+
+    provider = get_payment_provider(order.payment_method)
+    await provider.verify(
+        db,
+        PaymentContext(order=order, payment=order.payment),
+        actor=actor,
+        reference=reference,
+    )
+    _apply_transition(order, OrderStatus.payment_confirmed, actor=actor)
+    await _notify(order, OrderStatus.payment_confirmed)
+    return order
+
+
+async def transition_order(
+    db: AsyncSession,
+    order: Order,
+    *,
+    to_status: OrderStatus,
+    actor: str,
+    note: str | None = None,
+) -> Order:
+    """Apply a §8 status transition, validating legality and the mandatory cancellation note (§11).
+
+    Raises :class:`IllegalTransition` for an edge not in the order's graph, and
+    :class:`CancellationNoteRequired` when cancelling without a note. Writes the ``OrderEvent`` and
+    fires the customer-visible notification.
+    """
+    if to_status not in _allowed_targets(order):
+        raise IllegalTransition(f"{order.status.value} -> {to_status.value}")
+    if to_status == OrderStatus.cancelled and not (note and note.strip()):
+        raise CancellationNoteRequired(order.order_number)
+
+    _apply_transition(order, to_status, actor=actor, note=note)
+    await _notify(order, to_status)
+    return order
