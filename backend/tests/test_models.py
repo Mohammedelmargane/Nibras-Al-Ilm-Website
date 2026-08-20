@@ -32,6 +32,12 @@ from app.models import (
 )
 from app.models.catalogue import ProductType
 from app.models.commerce import DiscountType, ShippingRateType
+from app.models.configurator import (
+    DesignFont,
+    StoleBase,
+    VinylColor,
+    VinylFinish,
+)
 from app.models.order import OrderStatus, PaymentMethod, PaymentStatus
 from sqlalchemy.dialects import postgresql
 
@@ -72,15 +78,24 @@ PHASE_2_T8_TABLES = {
     "order_number_counter",
 }
 
+# Phase-3 T1 additive subset (SPEC §3 configurator inventory: StoleBase/VinylColor/DesignFont).
+# No ClipArt (Phase 5) and no design table (T2) — this task is inventory only.
+PHASE_3_T1_TABLES = {
+    "stole_base",
+    "vinyl_color",
+    "design_font",
+}
+
 
 def test_table_set_exact() -> None:
-    # Exactly the Phase-1 subset plus the T1/T2/T6/T8 additive tables — no placeholders for later.
+    # Exactly the Phase-1 subset plus the additive tables through Phase-3 T1 — no placeholders.
     assert set(Base.metadata.tables) == (
         PHASE_1_TABLES
         | PHASE_2_T1_TABLES
         | PHASE_2_T2_TABLES
         | PHASE_2_T6_TABLES
         | PHASE_2_T8_TABLES
+        | PHASE_3_T1_TABLES
     )
 
 
@@ -107,6 +122,8 @@ def test_money_columns_are_integers() -> None:
         OrderItem.__table__.c.line_total,
         Payment.__table__.c.amount,
         Payment.__table__.c.surcharge,
+        StoleBase.__table__.c.base_price,
+        VinylColor.__table__.c.price_per_press,
     ]
     for column in money_columns:
         assert isinstance(column.type, sa.Integer), column
@@ -252,3 +269,43 @@ def test_product_type_is_constrained_non_native_enum() -> None:
     assert type_column.type.native_enum is False
     assert type_column.type.create_constraint is True
     assert set(type_column.type.enums) == {t.value for t in ProductType}
+
+
+def test_configurator_inventory_pks_are_integer() -> None:
+    # Admin-configured inventory/lookup tables → integer PKs, like the catalogue tables (§3).
+    for model in (StoleBase, VinylColor, DesignFont):
+        assert isinstance(model.__table__.c.id.type, sa.Integer), model
+
+
+def test_vinyl_finish_is_constrained_non_native_enum() -> None:
+    finish_col = VinylColor.__table__.c.finish
+    assert isinstance(finish_col.type, sa.Enum)
+    assert finish_col.type.native_enum is False
+    assert finish_col.type.create_constraint is True
+    assert set(finish_col.type.enums) == {f.value for f in VinylFinish}
+
+
+def test_configurator_bilingual_column_pairs_present() -> None:
+    # Stole + vinyl-colour names are user-facing → bilingual at the DB level (§12).
+    assert {"name_ar", "name_en"} <= set(StoleBase.__table__.c.keys())
+    assert {"name_ar", "name_en"} <= set(VinylColor.__table__.c.keys())
+    # A font family name is an identifier, not translated content → no bilingual pair.
+    assert not ({"name_ar", "name_en"} & set(DesignFont.__table__.c.keys()))
+
+
+def test_design_font_has_hash_and_arabic_flag() -> None:
+    # The §5.8-item-6 / ADR-001 binary hash + the supports_arabic filter (§5.7).
+    columns = set(DesignFont.__table__.c.keys())
+    assert {"file_sha256", "supports_arabic", "family_name", "file_path"} <= columns
+    assert DesignFont.__table__.c.family_name.unique
+
+
+def test_stole_print_area_columns_are_integer_mm() -> None:
+    # Physical platen limits as integer millimetres (§5.4), plus the rule-engine methods array.
+    for column in (
+        StoleBase.__table__.c.print_area_width_mm,
+        StoleBase.__table__.c.print_area_height_mm,
+    ):
+        assert isinstance(column.type, sa.Integer), column
+    assert "allowed_methods" in StoleBase.__table__.c.keys()
+    assert isinstance(StoleBase.__table__.c.allowed_methods.type, postgresql.JSONB)

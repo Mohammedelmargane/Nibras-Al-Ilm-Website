@@ -23,6 +23,13 @@ from app.models.commerce import (
     ShippingRateType,
     ShippingZone,
 )
+from app.models.configurator import (
+    DesignFont,
+    PrintMethod,
+    StoleBase,
+    VinylColor,
+    VinylFinish,
+)
 from app.models.order import (
     Order,
     OrderEvent,
@@ -42,6 +49,7 @@ __all__ = [
     "CartItem",
     "Category",
     "Coupon",
+    "DesignFont",
     "DiscountType",
     "Order",
     "OrderEvent",
@@ -52,6 +60,7 @@ __all__ = [
     "PaymentMethod",
     "PaymentStatus",
     "PriceTier",
+    "PrintMethod",
     "Product",
     "ProductImage",
     "ProductType",
@@ -60,6 +69,9 @@ __all__ = [
     "ShippingRateType",
     "ShippingZone",
     "Setting",
+    "StoleBase",
     "User",
     "UserRole",
+    "VinylColor",
+    "VinylFinish",
 ]

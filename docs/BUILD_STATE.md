@@ -1,17 +1,63 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 2 — Cart, Pricing and Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance
-verified end to end on a freshly seeded scratch checkout — see T15 below). Phase 1 is complete
-(all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean checkout).
-Last completed task: T15 — Phase-2 verification + docs + BUILD_STATE (the Phase-2 closing task:
-green `make lint`/`make test` [200]/`make build`, the two Phase-2 conventions captured in
-CONVENTIONS.md, and a live §15 acceptance walkthrough — guest buys a standard stole, gets an
-order number, tracks it by number+phone; a tampered client price is rejected 409; deps: all).
-Next task: Phase 3 — Configurator MVP (planned separately; not started). Do not begin it
-unprompted. Read `docs/SPEC.md` §5/§6 and the Phase-3 plan before starting.
+Phase: 3 — Configurator MVP is **in progress** (planned in `docs/phases/phase-3.md`, 11 tasks,
+all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 — Cart, Pricing and
+Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
+is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
+(`make lint` green, `make test` 200 green incl. `test_pricing.py`).
+Last completed task: T1 (Phase 3) — Configurator inventory models + migration (`StoleBase`,
+`VinylColor`, `DesignFont`; migration `b8d1f2a3c4e5`; models-only, no API/seed; `make lint`/
+`make test` [205] green + a clean upgrade→downgrade→upgrade round-trip on `nibras_dev`; deps: the
+Phase-2 head migration).
+Next task: Phase 3 — T2 (Design model + migration + cart-item FK). Do not begin it unprompted. Read
+`docs/SPEC.md` §3/§5/§6 and the T2 section of `docs/phases/phase-3.md` before starting.
 
 ## Completed tasks
+- **T1 (Phase 3) — Configurator inventory models + migration** (2026-08-20). The first Phase-3 task:
+  the SPEC §3 configurator-inventory rows that drive the §5.1 rule engine, before any API/seed/
+  validator/UI. **Models + migration only — no API, no seed, no `Design` table (T2), no `ClipArt`
+  (Q11 → Phase 5); the 200-test suite grows by 5 model-metadata assertions to 205.** deps: only the
+  Phase-2 head migration `a7b8c9d0e1f2` (verified complete). One new model module + one migration +
+  two edits. **`backend/app/models/configurator.py`** (new): three integer-PK lookup tables
+  (`IntPKMixin`, like catalogue/commerce — the customer-facing UUID `Design` row is T2) —
+  **`StoleBase`** (`name_ar`/`name_en`, `hex` [`String(9)`], `fabric_type`, **`allowed_methods`**
+  [`JSONB` list, default=list — the §5.1 rule-engine input `availableMethods = stoleBase.allowed_
+  methods`, following the `ShippingZone.regions` precedent], `print_area_width_mm`/`print_area_
+  height_mm` [`Integer` — physical mm, §5.4], `base_price` [`BigInteger` dirham, §2], `stock_qty`,
+  `is_active`), **`VinylColor`** (`name_ar`/`name_en`, `hex`, `finish` [non-native enum
+  `vinyl_finish`: standard/metallic/glitter/flock], `price_per_press` [dirham], **`stock_length_mm`**
+  [`Integer` — see Deviations], `is_active`), **`DesignFont`** (`family_name` [unique — a font family
+  is an identifier, **no** bilingual pair], `supports_arabic` [the §5.7 filter], `file_path`,
+  `google_font_name` [nullable], **`file_sha256`** [nullable — the §5.8-item-6 / ADR-001 two-tier
+  binary-identity hash; populated when T4/T7 ship the binaries], `is_active`). Two structural enums:
+  **`PrintMethod`** (`sublimation`/`vinyl` — Q10: the two spec'd methods behave differently in code,
+  so an enum; the data-driven gate is a stole's `allowed_methods`, so a new *colour* is a row and a
+  new *method* is a future structural addition) — documents the valid `allowed_methods` values but the
+  JSONB column stores plain strings validated by the T5 service (Rule 4), **not** a DB enum — and
+  **`VinylFinish`**. All enums non-native (VARCHAR + CHECK, `native_enum=False`/`create_constraint`),
+  matching `ProductType`/`DiscountType` so downgrade leaves no orphan PG type. **The module only
+  *stores* values — every rule (method ∈ allowed_methods, colour in stock, distinct-colour cap) and
+  all pricing is the T5 validator/PricingService's job (Rule 3/Rule 2/§4).** **Migration
+  `b8d1f2a3c4e5`** (down_revision `a7b8c9d0e1f2`), hand-written additive in the house style
+  (matching `c4d1e2f3a5b6`): creates `stole_base`/`vinyl_color`/`design_font` (no FKs among them —
+  order-free), the `vinyl_finish` CHECK enum inline, `allowed_methods` as `postgresql.JSONB`, a
+  unique index on `design_font.family_name`; `downgrade` drops the three in reverse. **Edits:**
+  `models/__init__.py` registers the five new names (alphabetical `__all__`); `tests/test_models.py`
+  adds `PHASE_3_T1_TABLES` (OR'd into the exact-table-set guard so no placeholder tables slip in) +
+  the two money columns (`StoleBase.base_price`, `VinylColor.price_per_press`) + five new assertions
+  (int PKs; `VinylFinish` constrained non-native; bilingual pairs on stole/vinyl and **absent** on
+  font; font hash + arabic flag + unique family; print-area columns `Integer` + `allowed_methods`
+  JSONB). **Design decisions:** integer PKs (inventory lookup tables, not customer-facing);
+  `allowed_methods` as JSONB (data-driven gate, not a DB enum — Rule 4); `file_sha256` nullable now
+  (binaries arrive T4/T7); no bilingual pair on `DesignFont` (family name is not translated content).
+  **Deferred:** the `Design` table + `cart_item.design_id` FK (T2); public inventory read API + seed
+  data incl. the dark stole (T3); admin CRUD (T4); `ClipArt` model/CRUD (Q11 → Phase 5). Verified:
+  `make lint` green (ruff + `ruff format --check` [95 files] + eslint); `make test` **205 green**
+  (+5 model assertions; existing 200 unchanged); **migration round-trip on `nibras_dev`** (DDL only,
+  no HTTP mutation) — `alembic upgrade head` creates all three (`to_regclass` non-null), `downgrade
+  -1` drops **exactly** those three (`to_regclass` → null), `upgrade head` re-adds them: additive +
+  clean-downgrade confirmed. No API, no seed, no `Design`/`ClipArt` tables.
 - **T15 (Phase 2) — Phase-2 verification + docs + BUILD_STATE** (2026-08-20). The Phase-2 closing
   task (deps: all of T1–T14; SPEC §15 Phase-2 acceptance + §16). **No feature code — no new
   endpoints, models, migrations, or messages.** Two doc edits + this BUILD_STATE update, gated on a
@@ -1615,6 +1661,28 @@ unprompted. Read `docs/SPEC.md` §5/§6 and the Phase-3 plan before starting.
   revisit dep bumps during Phase 7 hardening and re-check Fabric before Phase 3.
 - Local dev Python is 3.14; the project targets 3.12+ (`.python-version` pins `3.12`). All
   deps incl. `asyncpg` built cleanly on 3.14 here — no action needed, just noting the drift.
+- **Phase 3 audit note — dormant Hard Rules become live once the configurator lands** (from the
+  2026-08-20 Phase 1–2 spec audit, which found zero violations in the completed phases). Hard
+  Rules 1, 3, 4 and 6 governing the canvas/Fabric/Zustand configurator and configurator inventory
+  are legitimately *untouched* today only because that surface arrives in Phase 3. They are NOT
+  satisfied — they are unexercised. When Phase 3 code is written, these are the first places
+  violations become possible and must be checked in the next audit:
+  - **Rule 4 (no hardcoded rules):** colour names and print-method names must come from DB rows.
+    Watch for literals like `if color === "Black"`, hardcoded method lists, or price/vinyl deltas
+    baked into components instead of read from the catalogue/rules tables.
+  - **Rule 2 (server-side pricing):** the configurator will surface live price hints as the user
+    edits — those must stay display-only. The order path must still re-price server-side from DB
+    rules (mirror the existing checkout 409 re-confirm), never trusting a client-computed design price.
+  - **Rule 3 (design re-validation):** design payloads (`design_json`, currently `None` at
+    `checkout.py:182`) must be re-validated against DB rows before an order is accepted — same
+    contract the cart already enforces at add/checkout. Reject on mismatch; never silently correct.
+  - **Rule 1 / Rule 6 (canvas boundary):** `canvas.toJSON()` is never a print file (production
+    artefacts render server-side at physical dimensions, §6); Fabric owns geometry, Zustand owns
+    config, one-way canvas→store debounced sync. Re-audit for any React→Fabric property writes or
+    any attempt to treat the serialized canvas as the print artefact.
+  - Also re-check the Fabric v6 advisories (currently dormant, see the `npm install` note above)
+    and re-run the §5.8 Arabic-shaping cross-browser verification (Safari desktop + iOS still
+    untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
 - **An `order_number_counter` table is added beyond §3's explicit domain-model list** (Phase 2, Q8
@@ -1650,3 +1718,13 @@ unprompted. Read `docs/SPEC.md` §5/§6 and the Phase-3 plan before starting.
   Each step still uses banker's rounding (`ROUND_HALF_EVEN`), and all fixed/integer inputs
   (tier prices, `price_delta`, fixed-amount coupons) are exact — only the two genuinely fractional
   operations round.
+- **`VinylColor` stock length is stored as integer millimetres (`stock_length_mm`), not §3's
+  `stock_length_m` metres** (Phase 3, T1 — `models/configurator.py`, migration `b8d1f2a3c4e5`; user
+  chose this option 2026-08-20). §3 names the column `stock_length_m`. **Reason:** remaining vinyl on
+  a roll is routinely fractional, so a plain integer of *metres* is lossy for the low-stock tracking
+  §11/§14 will need, and the codebase is strictly float-free (no `Numeric`/float in the schema).
+  Storing **integer millimetres** keeps it float-free *and* precise, and is consistent with the
+  existing physical dimensions (`stole_base.print_area_*_mm`) and the §5.4 "1 canvas unit = 1 mm"
+  system; metres are derived for display at the read layer (T3). The §5.1 rule only needs `> 0`
+  (in-stock vs greyed swatch), so precision is not yet exercised. A minor name/unit refinement of
+  §3, not a modelling addition.
