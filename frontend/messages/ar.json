@@ -9,7 +9,8 @@
     "switchToEnglish": "English",
     "languageSwitch": "تبديل اللغة",
     "loading": "جارٍ التحميل…",
-    "cart": "السلة"
+    "cart": "السلة",
+    "trackOrder": "تتبّع الطلب"
   },
   "Home": {
     "title": "تسوق حسب الفئة",
@@ -170,6 +171,56 @@
       "orders_receipt_not_accepted": "هذا الطلب لا ينتظر إيصال تحويل بنكي.",
       "orders_receipt_too_large": "حجم الملف كبير جدًا.",
       "orders_receipt_unsupported_type": "يرجى رفع ملف صورة.",
+      "orders_rate_limited": "محاولات كثيرة جدًا. يرجى الانتظار والمحاولة لاحقًا.",
+      "auth_csrf_invalid": "انتهت جلستك. يرجى تحديث الصفحة والمحاولة مرة أخرى."
+    }
+  },
+  "Orders": {
+    "track": {
+      "title": "تتبّع طلبك",
+      "intro": "أدخل رقم الطلب ورقم الهاتف الذي استخدمته عند إتمام الطلب.",
+      "orderNumber": "رقم الطلب",
+      "phone": "رقم الهاتف",
+      "submit": "تتبّع الطلب",
+      "another": "تتبّع طلب آخر"
+    },
+    "detail": {
+      "status": "الحالة",
+      "paymentStatus": "الدفع",
+      "shippingMethod": "طريقة الشحن",
+      "waybill": "رقم بوليصة الشحن",
+      "items": "العناصر",
+      "subtotal": "المجموع الفرعي",
+      "discount": "الخصم",
+      "tax": "الضريبة",
+      "shipping": "الشحن",
+      "total": "الإجمالي",
+      "timeline": "سجل الحالة"
+    },
+    "status": {
+      "draft": "مسودة",
+      "awaiting_payment": "بانتظار الدفع",
+      "payment_confirmed": "تم تأكيد الدفع",
+      "proof_sent": "تم إرسال المعاينة",
+      "proof_approved": "تمت الموافقة على المعاينة",
+      "in_production": "قيد الإنتاج",
+      "quality_check": "فحص الجودة",
+      "ready_for_pickup": "جاهز للاستلام",
+      "shipped": "تم الشحن",
+      "completed": "مكتمل",
+      "cancelled": "ملغى",
+      "refunded": "مسترد"
+    },
+    "paymentStatus": {
+      "awaiting_verification": "بانتظار التحقق",
+      "pending": "قيد الانتظار",
+      "paid": "مدفوع",
+      "failed": "فشل",
+      "refunded": "مسترد"
+    },
+    "errors": {
+      "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
+      "orders_not_found": "تعذّر مطابقة رقم الطلب مع رقم الهاتف.",
       "orders_rate_limited": "محاولات كثيرة جدًا. يرجى الانتظار والمحاولة لاحقًا.",
       "auth_csrf_invalid": "انتهت جلستك. يرجى تحديث الصفحة والمحاولة مرة أخرى."
     }

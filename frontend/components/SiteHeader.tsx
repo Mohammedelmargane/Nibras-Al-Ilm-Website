@@ -14,6 +14,7 @@ export async function SiteHeader() {
         {t("siteName")}
       </Link>
       <div className="flex items-center gap-4">
+        <Link href="/orders/track">{t("trackOrder")}</Link>
         <Link href="/cart">{t("cart")}</Link>
         <LanguageSwitch />
       </div>

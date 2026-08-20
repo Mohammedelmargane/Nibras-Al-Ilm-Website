@@ -9,7 +9,8 @@
     "switchToEnglish": "English",
     "languageSwitch": "Switch language",
     "loading": "Loading…",
-    "cart": "Cart"
+    "cart": "Cart",
+    "trackOrder": "Track order"
   },
   "Home": {
     "title": "Shop by category",
@@ -170,6 +171,56 @@
       "orders_receipt_not_accepted": "This order isn't awaiting a bank-transfer receipt.",
       "orders_receipt_too_large": "That file is too large.",
       "orders_receipt_unsupported_type": "Please upload an image file.",
+      "orders_rate_limited": "Too many attempts. Please wait and try again.",
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again."
+    }
+  },
+  "Orders": {
+    "track": {
+      "title": "Track your order",
+      "intro": "Enter your order number and the phone number you used at checkout.",
+      "orderNumber": "Order number",
+      "phone": "Phone number",
+      "submit": "Track order",
+      "another": "Track another order"
+    },
+    "detail": {
+      "status": "Status",
+      "paymentStatus": "Payment",
+      "shippingMethod": "Shipping method",
+      "waybill": "Waybill number",
+      "items": "Items",
+      "subtotal": "Subtotal",
+      "discount": "Discount",
+      "tax": "Tax",
+      "shipping": "Shipping",
+      "total": "Total",
+      "timeline": "Status history"
+    },
+    "status": {
+      "draft": "Draft",
+      "awaiting_payment": "Awaiting payment",
+      "payment_confirmed": "Payment confirmed",
+      "proof_sent": "Proof sent",
+      "proof_approved": "Proof approved",
+      "in_production": "In production",
+      "quality_check": "Quality check",
+      "ready_for_pickup": "Ready for pickup",
+      "shipped": "Shipped",
+      "completed": "Completed",
+      "cancelled": "Cancelled",
+      "refunded": "Refunded"
+    },
+    "paymentStatus": {
+      "awaiting_verification": "Awaiting verification",
+      "pending": "Pending",
+      "paid": "Paid",
+      "failed": "Failed",
+      "refunded": "Refunded"
+    },
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "orders_not_found": "We couldn't match that order and phone number.",
       "orders_rate_limited": "Too many attempts. Please wait and try again.",
       "auth_csrf_invalid": "Your session expired. Please refresh and try again."
     }

@@ -1,0 +1,74 @@
+import { z } from "zod";
+
+import { apiFetch, queryString } from "./client";
+import { currencySchema, priceComponentSchema } from "./cart";
+import type { Locale } from "../../i18n/routing";
+
+// Zod schemas mirroring the T9 order-tracking contract (backend/app/schemas/order.py). The tracked
+// order is a read surface: every money field is integer minor units (dirham), a **frozen**
+// PricingService result read off the order — never recomputed here (Rule 2, §13.2). The backend
+// resolves product names + currency per locale and deliberately omits the stored phone/email
+// (§13.7); the client sends no price of its own.
+
+export const orderItemSchema = z.object({
+  product_name: z.string(),
+  product_slug: z.string(),
+  variant_sku: z.string().nullable(),
+  variant_attributes: z.record(z.string(), z.unknown()),
+  quantity: z.number().int(),
+  unit_price: z.number().int(),
+  line_total: z.number().int(),
+  components: z.array(priceComponentSchema),
+});
+
+// One entry in the §8 status timeline. `actor` is carried by the API but is not surfaced to the
+// customer (it can be an admin uuid — §13.7); the UI shows the transition, timestamp, and note.
+export const orderEventSchema = z.object({
+  from_status: z.string().nullable(),
+  to_status: z.string(),
+  actor: z.string(),
+  note: z.string().nullable(),
+  created_at: z.string(),
+});
+
+export const orderDetailSchema = z.object({
+  order_number: z.string(),
+  status: z.string(),
+  payment_status: z.string(),
+  payment_method: z.string(),
+  customer_name: z.string(),
+  language: z.string(),
+  shipping_method: z.string().nullable(),
+  // Frozen delivery snapshot (null for pickup); the customer's own data, authorized access only.
+  shipping_address: z.record(z.string(), z.unknown()).nullable(),
+  waybill_number: z.string().nullable(),
+  subtotal: z.number().int(),
+  discount: z.number().int(),
+  tax: z.number().int(),
+  shipping_total: z.number().int(),
+  grand_total: z.number().int(),
+  currency: currencySchema,
+  created_at: z.string(),
+  items: z.array(orderItemSchema),
+  events: z.array(orderEventSchema),
+});
+
+export type OrderItem = z.infer<typeof orderItemSchema>;
+export type OrderEvent = z.infer<typeof orderEventSchema>;
+export type OrderDetail = z.infer<typeof orderDetailSchema>;
+
+// Guest order lookup (§13.8): order number **plus** the phone used at checkout — never the number
+// alone. Requires a session (the storefront guest session), but no CSRF: the orders router is
+// capability-gated (order# + phone), not cookie-authorised, like payments.ts `uploadReceipt`. A
+// wrong phone / unknown number returns the same generic 404 `orders.not_found` (no enumeration).
+export function lookupOrder(
+  orderNumber: string,
+  phone: string,
+  locale: Locale,
+): Promise<OrderDetail> {
+  return apiFetch(`/orders/lookup${queryString({ locale })}`, orderDetailSchema, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ order_number: orderNumber, phone }),
+  });
+}

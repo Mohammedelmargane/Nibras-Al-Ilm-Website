@@ -30,6 +30,16 @@ export function formatNumber(value: number, { locale, numeralSystem }: FormatOpt
   return new Intl.NumberFormat(bcp47(locale), { numberingSystem: numeralSystem }).format(value);
 }
 
+// Formats an ISO datetime string (e.g. an OrderEvent `created_at`) for display, routing the digit
+// set through the same explicit numeral-system choice as the number/money formatters (§12).
+export function formatDateTime(value: string, { locale, numeralSystem }: FormatOptions): string {
+  return new Intl.DateTimeFormat(bcp47(locale), {
+    dateStyle: "medium",
+    timeStyle: "short",
+    numberingSystem: numeralSystem,
+  }).format(new Date(value));
+}
+
 // Formats integer minor units (dirham) for display only. Dividing by the scale is presentation,
 // not pricing math (Rule 2) — the server owns every real price. LYD carries three fraction
 // digits, matching the 1/1000 minor unit.

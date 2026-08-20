@@ -24,6 +24,7 @@ export function CheckoutSuccess({
   money: (minor: number) => string;
 }) {
   const t = useTranslations("Checkout");
+  const tCommon = useTranslations("Common");
   const isBankTransfer = response.payment_method === "bank_transfer";
 
   return (
@@ -64,9 +65,17 @@ export function CheckoutSuccess({
         </div>
       )}
 
-      <Link href="/" className="inline-block rounded border px-4 py-2">
-        {t("success.continueShopping")}
-      </Link>
+      <div className="flex flex-wrap gap-4">
+        <Link
+          href={`/orders/track?order=${encodeURIComponent(response.order_number)}`}
+          className="inline-block rounded border px-4 py-2"
+        >
+          {tCommon("trackOrder")}
+        </Link>
+        <Link href="/" className="inline-block rounded border px-4 py-2">
+          {t("success.continueShopping")}
+        </Link>
+      </div>
     </section>
   );
 }

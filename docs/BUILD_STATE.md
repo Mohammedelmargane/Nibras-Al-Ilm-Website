@@ -4,12 +4,69 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T12 — Checkout UI (frontend) + the minimal bank-transfer receipt-upload route
-(the storefront checkout flow over T8/T5/T6, plus the receipt-upload HTTP route T6 parked at
-"T8/T10/T12").
-Next task: T13 — Order confirmation + tracking UI (frontend) (deps: T9). Do not start it unprompted.
+Last completed task: T13 — Order confirmation + tracking UI (frontend) (the storefront read surface
+over the T9 tracking API: guest lookup form [order# + phone], order-detail/status view with the §8
+timeline; deps: T9).
+Next task: T14 — Admin order UI (frontend) (deps: T10). Do not start it unprompted.
 
 ## Completed tasks
+- **T13 (Phase 2) — Order confirmation + tracking UI (frontend)** (2026-08-20). The storefront read
+  surface over the T9 tracking API: a guest looks up their order by **order number + phone** (§13.8)
+  and reads back the frozen totals, itemised lines and the §8 `OrderEvent` status timeline (SPEC
+  §13.8 guest lookup, §8 status timeline, §12 i18n/RTL, §15 tracking clause; deps: T9).
+  **Frontend-only — the T9 backend is untouched; the 200-test suite is unchanged** (frontend has no
+  unit harness, so correctness is proven by `make lint` + `tsc`/`next build` + a live API
+  walkthrough). Four new files + four edits. **`lib/api/orders.ts`** (new): Zod mirrors of the T9
+  contract (`orderItemSchema`/`orderEventSchema`/`orderDetailSchema`, reusing `currencySchema` +
+  `priceComponentSchema` from `cart.ts` as `checkout.ts` does — all money integer dirham passed
+  straight through, Rule 2) + a single fetcher **`lookupOrder(orderNumber, phone, locale)`** →
+  `POST /orders/lookup?locale=` via `apiFetch` (session cookie carried by `credentials: include`;
+  **no CSRF** — the orders router is capability-gated by order#+phone, not cookie-authorised, like
+  `payments.ts` `uploadReceipt`). **No GET fetcher** — the looked-up detail lives in component state
+  and a guest holds no grant to re-GET. **`components/orders/`** (new): `OrderTrackView` (client —
+  `sessionQuery()` bootstraps the guest-session cookie; controlled order-number [prefillable] +
+  **phone [never prefilled — it is the §13.8 credential]** inputs; a `useMutation(lookupOrder)`
+  whose success renders `<OrderDetail/>` with a "track another" reset; submit gated on session-ready
+  + both fields non-empty; errors localized via `useApiErrorMessage("Orders.errors")`), `OrderDetail`
+  (leaf display, computes its own `money`/date formatters from `useLocale` + `numeralSystemForLocale`:
+  order number, localized status + payment-status badges, shipping method/waybill when present, line
+  items [name/qty/`line_total` **straight from the API** — no client math, Rule 2], frozen totals,
+  and the timeline [localized `to_status` label + `formatDateTime` + note; **actor deliberately
+  omitted** — it may be an admin uuid, §13.7]; status/payment labels guarded with `t.has()` →
+  raw-value fallback so a dormant Phase-3/4 status never throws a missing-key). **`app/[locale]/
+  orders/track/page.tsx`** (new): server component validating the locale (`isValidLocale` →
+  `notFound()`) + `setRequestLocale`, reading optional `?order=` from `searchParams` (Next-15
+  Promise) and framing `<OrderTrackView defaultOrderNumber=…/>` — **no `HydrationBoundary`**
+  (credential/session-scoped, client-fetched like cart/checkout). **Edits:** `lib/format/numerals.ts`
+  gains **`formatDateTime(iso, {locale, numeralSystem})`** (Intl.DateTimeFormat routing the digit set
+  through the same explicit numeral-system choice as `formatNumber`/`formatMoney`, §12);
+  `CheckoutSuccess` adds a "Track your order" `Link` to `/orders/track?order={order_number}` (number
+  prefilled; phone entered on the page); `SiteHeader` adds a `/orders/track` link (`Common.trackOrder`,
+  logical `gap`) so a returning guest reaches tracking without checking out. **Messages (both
+  `ar.json`/`en.json`):** `Common.trackOrder`; a full **`Orders`** namespace — `track.*` (title/intro/
+  orderNumber/phone/submit/another), `detail.*` (status/paymentStatus/shippingMethod/waybill/items/
+  subtotal/discount/tax/shipping/total/timeline), **`status.*` (all 12 §8 lifecycle values)**,
+  **`paymentStatus.*` (all 5 values)**, `errors.{generic, orders_not_found, orders_rate_limited,
+  auth_csrf_invalid}` — every user-facing string in message files (§12); logical Tailwind only
+  (Rule 5, incl. `border-s-2 ps-4` on the timeline). **Design decisions:** no GET fetcher (lookup
+  result held in state); the customer-facing timeline omits the raw `actor` uuid (§13.7-consistent —
+  still shows the §8 transition + timestamp + note); the phone is never prefilled from the URL
+  (§13.8 — it is the credential); status/payment labels come from message files keyed by the raw enum
+  value (Rule 4, no hardcoded status names) and degrade to the raw value for unknown/dormant statuses.
+  **Deferred:** admin order queue/detail/verify UI (T14). Verified: `make lint` green (ruff +
+  eslint); `make test` **200 green** (unchanged — frontend-only); `tsc --noEmit` clean; `next build`
+  compiles the new static `/[locale]/orders/track` route (`/ar/orders/track`, `/en/orders/track`).
+  **Live API walkthrough** on a freshly `scratch-reset` `nibras_scratch` (mutations via
+  `dev-api-scratch`, driving the exact requests the UI issues): guest → `POST /auth/guest` → add navy
+  stole variant 1 ×10 (subtotal 680 000) → `POST /shipping/options {Tripoli}` → flat rate id 2 cost
+  15 000 → `POST /checkout {bank_transfer, 695 000}` → **`NB-2026-0001`** `awaiting_payment`/
+  `awaiting_verification`; `POST /orders/lookup {NB-2026-0001, 0910000000}` → **200** with the frozen
+  totals (680 000 / 15 000 / 695 000), the itemised line (`وشاح تخرج كلاسيكي` ×10, line 680 000,
+  `pricing.component.base`) and the `draft→awaiting_payment` timeline; the response **omits
+  `customer_phone` and any base64** (§13.7/§13.3); a **wrong phone** → **404** `orders.not_found`
+  (the UI localizes to `Orders.errors.orders_not_found`); `?locale=en` resolves `Classic Graduation
+  Stole` (status/payment labels resolve client-side from the `Orders.status.*`/`paymentStatus.*`
+  message keys). No admin order UI (T14).
 - **T12 (Phase 2) — Checkout UI (frontend) + receipt-upload route** (2026-08-20). The storefront
   checkout surface over T8 checkout / T5 shipping / T6 payments: address form → shipping-method
   selection → payment-method selection → place order → **§4 409 re-confirm** → order confirmation
