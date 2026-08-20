@@ -52,6 +52,7 @@
     "shipping": "Shipping",
     "shippingNote": "Calculated at checkout",
     "grandTotal": "Total",
+    "checkout": "Proceed to checkout",
     "couponLabel": "Coupon code",
     "applyCoupon": "Apply",
     "removeCoupon": "Remove coupon",
@@ -74,6 +75,102 @@
       "pricing_coupon_usage_exceeded": "That coupon has reached its usage limit.",
       "pricing_coupon_min_order_not_met": "Your order doesn't meet this coupon's minimum.",
       "pricing_coupon_invalid_value": "That coupon is invalid.",
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again."
+    }
+  },
+  "Checkout": {
+    "title": "Checkout",
+    "emptyCart": "Your cart is empty, so there's nothing to check out.",
+    "backToCart": "Back to cart",
+    "sections": {
+      "contact": "Contact details",
+      "shippingAddress": "Delivery address",
+      "shippingMethod": "Shipping method",
+      "paymentMethod": "Payment method",
+      "summary": "Order summary"
+    },
+    "fields": {
+      "customerName": "Full name",
+      "customerPhone": "Phone number",
+      "customerEmail": "Email (optional)",
+      "recipientName": "Recipient name",
+      "recipientPhone": "Recipient phone",
+      "line1": "Address line 1",
+      "line2": "Address line 2 (optional)",
+      "city": "City",
+      "region": "Region",
+      "notes": "Delivery notes (optional)"
+    },
+    "getShippingOptions": "Show shipping options",
+    "placeOrder": "Place order",
+    "shipping": {
+      "none": "No shipping options are available for this address.",
+      "free": "Free",
+      "rateType": {
+        "flat": "Flat rate",
+        "free_above_threshold": "Free above a threshold",
+        "pickup": "In-store pickup"
+      }
+    },
+    "payment": {
+      "bank_transfer": "Bank transfer",
+      "cash_on_delivery": "Cash on delivery",
+      "cash_on_pickup": "Cash on pickup",
+      "codSurcharge": "Surcharge {amount}",
+      "codNoSurcharge": "No surcharge",
+      "codCap": "Cap {amount}"
+    },
+    "summary": {
+      "shippingPending": "Select a shipping method"
+    },
+    "priceChanged": {
+      "title": "The price has changed",
+      "explanation": "The total was recalculated. Please review the new price and confirm to continue.",
+      "confirm": "Confirm new price"
+    },
+    "success": {
+      "title": "Order placed",
+      "orderNumber": "Your order number is {number}. Keep it with your phone number to track the order.",
+      "amountDue": "Amount due",
+      "codSurcharge": "Includes cash-on-delivery surcharge",
+      "bankDetailsTitle": "Bank transfer details",
+      "continueShopping": "Continue shopping"
+    },
+    "bankDetails": {
+      "bank_name": "Bank",
+      "account_name": "Account name",
+      "account_number": "Account number",
+      "iban": "IBAN"
+    },
+    "receipt": {
+      "title": "Upload your receipt",
+      "instructions": "After transferring the amount, upload a photo of the receipt so we can verify your payment.",
+      "upload": "Upload receipt",
+      "uploaded": "Receipt uploaded. We'll verify your payment shortly."
+    },
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "checkout_empty": "Your cart is empty.",
+      "checkout_variant_unavailable": "A product in your cart is no longer available.",
+      "checkout_item_not_purchasable": "A product in your cart can't be bought directly.",
+      "checkout_insufficient_stock": "There isn't enough stock for your order.",
+      "checkout_no_shipping_zone": "We don't deliver to that address.",
+      "checkout_invalid_shipping_rate": "That shipping option is no longer valid.",
+      "checkout_cod_over_cap": "Cash on delivery isn't available for an order this large.",
+      "checkout_card_unavailable": "Card payment isn't available yet.",
+      "shipping_no_zone": "We don't deliver to that address.",
+      "pricing_coupon_not_found": "That coupon code wasn't found.",
+      "pricing_coupon_inactive": "That coupon is not active.",
+      "pricing_coupon_not_yet_valid": "That coupon isn't valid yet.",
+      "pricing_coupon_expired": "That coupon has expired.",
+      "pricing_coupon_usage_exceeded": "That coupon has reached its usage limit.",
+      "pricing_coupon_min_order_not_met": "Your order doesn't meet this coupon's minimum.",
+      "pricing_coupon_invalid_value": "That coupon is invalid.",
+      "orders_not_found": "We couldn't match that order and phone number.",
+      "orders_receipt_not_accepted": "This order isn't awaiting a bank-transfer receipt.",
+      "orders_receipt_too_large": "That file is too large.",
+      "orders_receipt_unsupported_type": "Please upload an image file.",
+      "orders_rate_limited": "Too many attempts. Please wait and try again.",
       "auth_csrf_invalid": "Your session expired. Please refresh and try again."
     }
   },

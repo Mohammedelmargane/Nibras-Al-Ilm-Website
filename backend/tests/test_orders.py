@@ -67,18 +67,32 @@ async def _guest(client: AsyncClient) -> dict[str, str]:
     return {_CSRF: resp.json()["csrf_token"]}
 
 
-async def _place_order(client: AsyncClient, headers: dict[str, str], seed: CheckoutSeed) -> str:
+async def _place_order(
+    client: AsyncClient,
+    headers: dict[str, str],
+    seed: CheckoutSeed,
+    *,
+    method: str = "bank_transfer",
+) -> str:
     """Run the T8 checkout as the current session; return the order number."""
     await _add_navy(client, headers, seed.navy_variant_id, 10)
     resp = await client.post(
         "/checkout",
         json=_checkout_body(
-            rate_id=seed.tripoli_flat_rate_id, city="Tripoli", region="Tripoli", grand_total=695_000
+            rate_id=seed.tripoli_flat_rate_id,
+            city="Tripoli",
+            region="Tripoli",
+            grand_total=695_000,
+            method=method,
         ),
         headers=headers,
     )
     assert resp.status_code == 201, resp.text
     return resp.json()["order_number"]
+
+
+# A valid PNG magic-byte prefix — the receipt validator sniffs content, not the extension (§13.6).
+_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 
 # --- Guest lookup (§13.8) ---------------------------------------------------------------------
@@ -214,6 +228,70 @@ async def test_registered_customer_reads_own_order_without_lookup(orders_client,
     resp = await orders_client.get(f"/orders/{order_number}")
     assert resp.status_code == 200, resp.text
     assert resp.json()["order_number"] == order_number
+
+
+# --- Receipt upload (§10 bank-transfer proof, §13.3/§13.6) ------------------------------------
+
+
+async def test_receipt_upload_persists_url(orders_client, seed):
+    headers = await _guest(orders_client)
+    order_number = await _place_order(orders_client, headers, seed)  # bank_transfer
+
+    resp = await orders_client.post(
+        f"/orders/{order_number}/receipt",
+        files={"file": ("receipt.png", _PNG_BYTES, "image/png")},
+        data={"phone": _PHONE},
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    # §13.3 — only a URL is persisted/returned, never the bytes/base64. The order still awaits an
+    # admin's verification (§10) — the upload doesn't self-confirm the payment.
+    assert body["receipt_url"].startswith("http")
+    assert "receipts/" in body["receipt_url"]
+    assert body["payment_status"] == "awaiting_verification"
+    assert "base64" not in resp.text
+
+
+async def test_receipt_upload_wrong_phone_is_generic_not_found(orders_client, seed):
+    headers = await _guest(orders_client)
+    order_number = await _place_order(orders_client, headers, seed)
+
+    resp = await orders_client.post(
+        f"/orders/{order_number}/receipt",
+        files={"file": ("receipt.png", _PNG_BYTES, "image/png")},
+        data={"phone": "0000000000"},
+    )
+    # Same generic 404 as the lookup — a wrong phone never reveals the order exists (§13.8).
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"]["code"] == "orders.not_found"
+
+
+async def test_receipt_upload_non_image_is_unsupported(orders_client, seed):
+    headers = await _guest(orders_client)
+    order_number = await _place_order(orders_client, headers, seed)
+
+    resp = await orders_client.post(
+        f"/orders/{order_number}/receipt",
+        files={"file": ("receipt.png", b"this is not an image", "image/png")},
+        data={"phone": _PHONE},
+    )
+    # Validated by magic bytes, not the .png name/content-type (§13.6).
+    assert resp.status_code == 415, resp.text
+    assert resp.json()["detail"]["code"] == "orders.receipt_unsupported_type"
+
+
+async def test_receipt_upload_rejected_for_non_bank_order(orders_client, seed):
+    headers = await _guest(orders_client)
+    order_number = await _place_order(orders_client, headers, seed, method="cash_on_delivery")
+
+    resp = await orders_client.post(
+        f"/orders/{order_number}/receipt",
+        files={"file": ("receipt.png", _PNG_BYTES, "image/png")},
+        data={"phone": _PHONE},
+    )
+    # Only a bank-transfer order awaiting verification accepts a receipt.
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "orders.receipt_not_accepted"
 
 
 # --- Rate limit -------------------------------------------------------------------------------

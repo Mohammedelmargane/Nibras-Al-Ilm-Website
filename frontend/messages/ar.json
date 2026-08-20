@@ -52,6 +52,7 @@
     "shipping": "الشحن",
     "shippingNote": "يُحتسب عند الدفع",
     "grandTotal": "الإجمالي",
+    "checkout": "المتابعة إلى الدفع",
     "couponLabel": "رمز القسيمة",
     "applyCoupon": "تطبيق",
     "removeCoupon": "إزالة القسيمة",
@@ -74,6 +75,102 @@
       "pricing_coupon_usage_exceeded": "بلغت هذه القسيمة حد الاستخدام.",
       "pricing_coupon_min_order_not_met": "طلبك لا يستوفي الحد الأدنى لهذه القسيمة.",
       "pricing_coupon_invalid_value": "هذه القسيمة غير صالحة.",
+      "auth_csrf_invalid": "انتهت جلستك. يرجى تحديث الصفحة والمحاولة مرة أخرى."
+    }
+  },
+  "Checkout": {
+    "title": "الدفع",
+    "emptyCart": "سلتك فارغة، لذا لا يوجد ما يمكن دفعه.",
+    "backToCart": "العودة إلى السلة",
+    "sections": {
+      "contact": "بيانات التواصل",
+      "shippingAddress": "عنوان التوصيل",
+      "shippingMethod": "طريقة الشحن",
+      "paymentMethod": "طريقة الدفع",
+      "summary": "ملخص الطلب"
+    },
+    "fields": {
+      "customerName": "الاسم الكامل",
+      "customerPhone": "رقم الهاتف",
+      "customerEmail": "البريد الإلكتروني (اختياري)",
+      "recipientName": "اسم المستلم",
+      "recipientPhone": "هاتف المستلم",
+      "line1": "العنوان، السطر الأول",
+      "line2": "العنوان، السطر الثاني (اختياري)",
+      "city": "المدينة",
+      "region": "المنطقة",
+      "notes": "ملاحظات التوصيل (اختياري)"
+    },
+    "getShippingOptions": "عرض خيارات الشحن",
+    "placeOrder": "إتمام الطلب",
+    "shipping": {
+      "none": "لا توجد خيارات شحن متاحة لهذا العنوان.",
+      "free": "مجاني",
+      "rateType": {
+        "flat": "سعر ثابت",
+        "free_above_threshold": "مجاني فوق حد معيّن",
+        "pickup": "الاستلام من المتجر"
+      }
+    },
+    "payment": {
+      "bank_transfer": "تحويل بنكي",
+      "cash_on_delivery": "الدفع عند الاستلام",
+      "cash_on_pickup": "الدفع عند الاستلام من المتجر",
+      "codSurcharge": "رسوم إضافية {amount}",
+      "codNoSurcharge": "بدون رسوم إضافية",
+      "codCap": "الحد الأقصى {amount}"
+    },
+    "summary": {
+      "shippingPending": "اختر طريقة شحن"
+    },
+    "priceChanged": {
+      "title": "تغيّر السعر",
+      "explanation": "أُعيد احتساب الإجمالي. يرجى مراجعة السعر الجديد والتأكيد للمتابعة.",
+      "confirm": "تأكيد السعر الجديد"
+    },
+    "success": {
+      "title": "تم استلام الطلب",
+      "orderNumber": "رقم طلبك هو {number}. احتفظ به مع رقم هاتفك لتتبّع الطلب.",
+      "amountDue": "المبلغ المستحق",
+      "codSurcharge": "يشمل رسوم الدفع عند الاستلام",
+      "bankDetailsTitle": "تفاصيل التحويل البنكي",
+      "continueShopping": "متابعة التسوق"
+    },
+    "bankDetails": {
+      "bank_name": "المصرف",
+      "account_name": "اسم الحساب",
+      "account_number": "رقم الحساب",
+      "iban": "الآيبان"
+    },
+    "receipt": {
+      "title": "ارفع إيصال التحويل",
+      "instructions": "بعد تحويل المبلغ، ارفع صورة من الإيصال لنتمكّن من التحقق من دفعتك.",
+      "upload": "رفع الإيصال",
+      "uploaded": "تم رفع الإيصال. سنتحقق من دفعتك قريبًا."
+    },
+    "errors": {
+      "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
+      "checkout_empty": "سلتك فارغة.",
+      "checkout_variant_unavailable": "أحد المنتجات في سلتك لم يعد متوفرًا.",
+      "checkout_item_not_purchasable": "أحد المنتجات في سلتك لا يمكن شراؤه مباشرة.",
+      "checkout_insufficient_stock": "لا يوجد مخزون كافٍ لطلبك.",
+      "checkout_no_shipping_zone": "لا نوصّل إلى هذا العنوان.",
+      "checkout_invalid_shipping_rate": "خيار الشحن هذا لم يعد صالحًا.",
+      "checkout_cod_over_cap": "الدفع عند الاستلام غير متاح لطلب بهذا الحجم.",
+      "checkout_card_unavailable": "الدفع بالبطاقة غير متاح بعد.",
+      "shipping_no_zone": "لا نوصّل إلى هذا العنوان.",
+      "pricing_coupon_not_found": "لم يتم العثور على رمز القسيمة.",
+      "pricing_coupon_inactive": "هذه القسيمة غير مفعّلة.",
+      "pricing_coupon_not_yet_valid": "هذه القسيمة غير صالحة بعد.",
+      "pricing_coupon_expired": "انتهت صلاحية هذه القسيمة.",
+      "pricing_coupon_usage_exceeded": "بلغت هذه القسيمة حد الاستخدام.",
+      "pricing_coupon_min_order_not_met": "طلبك لا يستوفي الحد الأدنى لهذه القسيمة.",
+      "pricing_coupon_invalid_value": "هذه القسيمة غير صالحة.",
+      "orders_not_found": "تعذّر مطابقة رقم الطلب مع رقم الهاتف.",
+      "orders_receipt_not_accepted": "هذا الطلب لا ينتظر إيصال تحويل بنكي.",
+      "orders_receipt_too_large": "حجم الملف كبير جدًا.",
+      "orders_receipt_unsupported_type": "يرجى رفع ملف صورة.",
+      "orders_rate_limited": "محاولات كثيرة جدًا. يرجى الانتظار والمحاولة لاحقًا.",
       "auth_csrf_invalid": "انتهت جلستك. يرجى تحديث الصفحة والمحاولة مرة أخرى."
     }
   },

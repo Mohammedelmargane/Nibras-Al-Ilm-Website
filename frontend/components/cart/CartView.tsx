@@ -133,6 +133,13 @@ export function CartView() {
           />
 
           <CartSummary cart={data} money={money} />
+
+          <Link
+            href="/checkout"
+            className="inline-block rounded bg-black px-6 py-3 text-white"
+          >
+            {t("checkout")}
+          </Link>
         </>
       )}
     </section>

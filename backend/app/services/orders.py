@@ -46,6 +46,17 @@ async def load_order(db: AsyncSession, order_number: str) -> Order | None:
     )
 
 
+async def load_order_with_payment(db: AsyncSession, order_number: str) -> Order | None:
+    """Load an order by number with its :class:`Payment` sidecar eager-loaded (receipt upload).
+
+    The receipt route needs the payment row to store the proof URL on it; eager-loading avoids a
+    lazy load under async (``MissingGreenlet``).
+    """
+    return await db.scalar(
+        select(Order).where(Order.order_number == order_number).options(selectinload(Order.payment))
+    )
+
+
 async def lookup_order(db: AsyncSession, *, order_number: str, phone: str) -> Order:
     """Resolve an order from **number + phone** (§13.8), else :class:`OrderNotFound` (generic)."""
     order = await load_order(db, order_number)

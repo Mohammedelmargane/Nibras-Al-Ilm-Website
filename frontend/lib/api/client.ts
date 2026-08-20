@@ -3,7 +3,7 @@ import type { z, ZodTypeAny } from "zod";
 // Base URL the browser uses to reach the FastAPI backend. Documented in frontend/.env.example
 // as NEXT_PUBLIC_API_BASE_URL; falls back to the local dev API. Routes are mounted without an
 // /api prefix (e.g. /catalogue/...).
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
+export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 // The backend reports failures as machine codes: HTTPException(detail={"code": "..."}).
 // The client surfaces the code (not a sentence) so callers resolve it against message files
@@ -20,7 +20,7 @@ export class ApiError extends Error {
 
 type DetailWithCode = { detail?: { code?: unknown } | null } | null;
 
-function extractCode(body: unknown): string | null {
+export function extractCode(body: unknown): string | null {
   const detail = (body as DetailWithCode)?.detail;
   const code = detail && typeof detail === "object" ? (detail as { code?: unknown }).code : null;
   return typeof code === "string" ? code : null;

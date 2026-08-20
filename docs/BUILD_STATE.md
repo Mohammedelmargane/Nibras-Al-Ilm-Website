@@ -4,11 +4,82 @@
 Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
 Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
 checkout).
-Last completed task: T11 — Cart UI (frontend) (the first storefront surface over the T4 cart API:
-add-to-cart on the product page + a cart page with the itemised breakdown + coupon entry).
-Next task: T12 — Checkout UI (frontend) (deps: T8/T5/T6). Do not start it unprompted.
+Last completed task: T12 — Checkout UI (frontend) + the minimal bank-transfer receipt-upload route
+(the storefront checkout flow over T8/T5/T6, plus the receipt-upload HTTP route T6 parked at
+"T8/T10/T12").
+Next task: T13 — Order confirmation + tracking UI (frontend) (deps: T9). Do not start it unprompted.
 
 ## Completed tasks
+- **T12 (Phase 2) — Checkout UI (frontend) + receipt-upload route** (2026-08-20). The storefront
+  checkout surface over T8 checkout / T5 shipping / T6 payments: address form → shipping-method
+  selection → payment-method selection → place order → **§4 409 re-confirm** → order confirmation
+  with the bank-transfer **receipt-upload widget** (SPEC §4 409 re-confirm, §10 payment/shipping UI
+  + polished bank-transfer flow, §12 i18n/RTL; deps T8/T5/T6). **Scope note:** T12's Verify demands a
+  *working* receipt upload but no receipt-upload HTTP route existed (`save_receipt` was service-only,
+  called only by tests); T6 parked that route at "T8/T10/T12" and neither built it, so — per the
+  resolved ambiguity (user chose "build route + widget") — this task adds a **minimal backend route**
+  beyond T12's frontend-only file list. **Backend (route + test):** `schemas/order.py`
+  **`ReceiptUploadResponse`** (`receipt_url` + `payment_status` — **URL only**, §13.3);
+  `services/orders.py` **`load_order_with_payment`** (`selectinload(Order.payment)` so the sidecar is
+  eager, no async lazy-load); `api/orders.py` **`POST /orders/{order_number}/receipt`** (multipart
+  `file` + `phone`) — **gated by order number + phone exactly like the §13.8 guest lookup** (a guest
+  can upload immediately post-checkout with no prior session grant; wrong phone / unknown order → the
+  **same generic 404** `orders.not_found`, no enumeration), **IP rate-limited** (the shared
+  `_enforce_lookup_rate_limit` was generalised to `_enforce_rate_limit(*, bucket)` reusing the
+  `order_lookup_rate_limit_*` budget under a distinct `receipt_upload` key — the phone is a
+  credential, §13.4), **no router CSRF** (matches the read-only orders router precedent — the
+  capability is order#+phone, not the ambient cookie), guards `payment_method == bank_transfer` **and**
+  `payment_status == awaiting_verification` else **409** `orders.receipt_not_accepted`, reads a capped
+  body then delegates to `BankTransferProvider.save_receipt` (magic-byte + size guards → **415**
+  `orders.receipt_unsupported_type` / **413** `orders.receipt_too_large`, §13.6), commits once, returns
+  the persisted URL (never bytes/base64, §13.3). **Frontend:** `lib/api/shipping.ts` (Zod mirror of
+  the T5 `ShippingOptionsResponse` + `getShippingOptions` POST, CSRF); `lib/api/checkout.ts` (Zod
+  mirror of `CheckoutResponse` + `PriceBreakdown`; `placeOrder` uses a **bespoke fetch** — the generic
+  `apiFetch` would drop the 409 body, so on **`checkout.price_changed`** it parses the fresh breakdown
+  into a typed **`PriceChangedError`**, every other non-2xx throws `ApiError`); `lib/api/payments.ts`
+  (`PAYMENT_METHODS` = bank_transfer/cash_on_delivery/cash_on_pickup — **`card` excluded from the UI**,
+  §10 stub; `uploadReceipt` multipart, no base64). **`components/checkout/`:** `CheckoutView`
+  (orchestrator — `sessionQuery` csrf, `cartQuery` gated + empty-cart guard, lifted address-form
+  state, shipping-options mutation [resets on city/region change], payment-method + summary, place
+  mutation; a §4 409 lands as `PriceChangedError` on the mutation → renders the re-confirm notice,
+  other errors localize), `AddressForm` (controlled contact + delivery fields frozen on the order),
+  `ShippingOptions` (radio; server-computed costs, locale-resolved method names, `rate_type` labels),
+  `PaymentMethods` (radio; COD surcharge/cap surfaced from the resolved zone, Rule 4), `OrderSummary`
+  (cart subtotal/discount/tax + selected shipping cost; the displayed total is a **hint**, Rule 2),
+  `PriceChangedNotice` (renders the **server's** fresh breakdown + a re-confirm button that resubmits
+  with the new `grand_total`), `CheckoutSuccess` (order number + amount due + data-driven bank details
+  + the receipt widget for bank transfer), `ReceiptUpload` (bank-transfer proof, multipart, own error
+  bag). `app/[locale]/checkout/page.tsx` (server component: locale validate → frame `<CheckoutView/>`,
+  no `HydrationBoundary` — session/cookie-scoped, client-fetched like cart). **Wires:** a
+  "Proceed to checkout" `Link` on `CartView` (the T11-deferred button); `client.ts` now exports
+  `API_BASE_URL` + `extractCode` (reused by the bespoke checkout fetch). **`expected_grand_total`** =
+  `cart.subtotal − discount + tax + selectedShippingCost` (all server numbers summed for the §4 hint
+  the server re-verifies — no client pricing formula, Rule 2). **Messages (both `ar.json`/`en.json`):**
+  `Cart.checkout`; a full `Checkout` namespace (sections/fields/shipping.rateType/payment[+cod]/summary/
+  priceChanged/success/bankDetails/receipt/`errors.{checkout_*, shipping_no_zone, pricing_coupon_*,
+  orders_receipt_*, orders_not_found, orders_rate_limited, auth_csrf_invalid, generic}`) — every
+  user-facing string in message files (§12); logical Tailwind only (Rule 5). **Design decisions:**
+  receipt gating mirrors §13.8 (order#+phone) so it works for a guest the instant checkout returns,
+  with no session-grant round-trip and anti-enumeration consistency; the 409 re-confirm always shows
+  the server's recomputed breakdown, never the client's stale figures; `card` is a backend stub, not
+  offered. **Deferred:** order confirmation/tracking UI + guest lookup form (T13); admin order queue/
+  detail/verify UI (T14); a header cart-count badge; login-time guest→user cart merge (still T4's
+  half); signed/expiring receipt URLs + a media-serving route (Phase-7 hardening, §13.5 — the URL is
+  persisted now, serving is later). Verified: `make lint` green (ruff + eslint); `make test` **200
+  green** (+4: receipt persists a URL + stays `awaiting_verification`, wrong phone → generic 404,
+  non-image → 415, non-bank order → 409); `tsc --noEmit` clean; `next build` compiles the new static
+  `/[locale]/checkout` route (`/ar/checkout`, `/en/checkout`). **Live walkthrough** on a freshly
+  `scratch-reset` `nibras_scratch` (mutations via `dev-api-scratch`, driving the exact request flow
+  the UI issues): guest → add navy ×10 (subtotal 680 000) → `POST /shipping/options {Tripoli}` →
+  zone `tripoli`, pickup 0 / flat 15 000 / free-above 0, COD surcharge 3 000 / cap 2 000 000, every
+  shape matching the Zod mirrors; a **tampered** `expected_grand_total: 1` → **409**
+  `checkout.price_changed` with `grand_total 695 000` + the fresh breakdown; the correct 695 000 →
+  **201 `NB-2026-0001`** `awaiting_verification` with the four data-driven bank-detail instruction
+  keys; **receipt upload** (multipart PNG, correct phone, no CSRF) → **200** a
+  `http://…/media/receipts/…png` URL (not base64) + `awaiting_verification`; **wrong phone** → **404**
+  `orders.not_found`; **non-image bytes** → **415** `orders.receipt_unsupported_type`; a **COD** order
+  `NB-2026-0002` (`cod_surcharge 3 000` / `amount_due 698 000`) → receipt → **409**
+  `orders.receipt_not_accepted`. No tracking UI (T13), no admin order UI (T14).
 - **T11 (Phase 2) — Cart UI (frontend)** (2026-08-20). The first storefront surface over the T4
   cart API: an add-to-cart control on the product page + a `/cart` page showing line items, the
   **server-computed itemised breakdown** (§4 — display only, Rule 2) and coupon entry (SPEC §4

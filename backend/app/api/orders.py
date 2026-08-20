@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile, status
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,13 +25,21 @@ from app.api.deps import get_current_session_required, get_redis_client
 from app.core.config import settings
 from app.core.ratelimit import RateLimiter
 from app.core.session import SessionData
+from app.core.storage import get_storage
 from app.db.session import get_session
+from app.models.order import PaymentMethod, PaymentStatus
 from app.schemas.catalogue import Locale
-from app.schemas.order import OrderDetailOut, OrderLookupRequest
+from app.schemas.order import OrderDetailOut, OrderLookupRequest, ReceiptUploadResponse
 from app.services import orders as orders_service
 from app.services import pricing
+from app.services.payments import ReceiptTooLarge, UnsupportedReceiptType
+from app.services.payments.bank_transfer import BankTransferProvider
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+
+# Receipt uploads are proof-of-transfer images; cap the read so a huge body can't exhaust memory
+# before the service's own size guard rejects it (§13.6). Kept in step with the provider's limit.
+_MAX_RECEIPT_BYTES = 10 * 1024 * 1024
 
 _NOT_FOUND = HTTPException(
     status_code=status.HTTP_404_NOT_FOUND,
@@ -39,12 +47,16 @@ _NOT_FOUND = HTTPException(
 )
 
 
-async def _enforce_lookup_rate_limit(request: Request, redis: Redis) -> None:
-    """Fixed-window rate limit the guest lookup by client IP (§13.4/§13.8)."""
+async def _enforce_rate_limit(request: Request, redis: Redis, *, bucket: str) -> None:
+    """Fixed-window rate limit a phone-gated route by client IP (§13.4/§13.8).
+
+    Shared by the guest lookup and the receipt upload — both take the checkout phone as a
+    credential, so both are brute-forceable and reuse the same limiter budget under distinct keys.
+    """
     client_ip = request.client.host if request.client else "unknown"
     limiter = RateLimiter(redis)
     allowed = await limiter.hit(
-        f"ratelimit:order_lookup:{client_ip}",
+        f"ratelimit:{bucket}:{client_ip}",
         limit=settings.order_lookup_rate_limit_max,
         window_seconds=settings.order_lookup_rate_limit_window_seconds,
     )
@@ -71,7 +83,7 @@ async def lookup_order(
     db: AsyncSession = Depends(get_session),
     redis: Redis = Depends(get_redis_client),
 ) -> OrderDetailOut:
-    await _enforce_lookup_rate_limit(request, redis)
+    await _enforce_rate_limit(request, redis, bucket="order_lookup")
     try:
         order = await orders_service.lookup_order(
             db, order_number=payload.order_number, phone=payload.phone
@@ -112,3 +124,56 @@ async def get_order(
 
     currency = await pricing.resolve_currency(db)
     return orders_service.build_detail(order, locale=locale, currency=currency)
+
+
+@router.post("/{order_number}/receipt")
+async def upload_receipt(
+    order_number: str,
+    request: Request,
+    file: UploadFile,
+    phone: str = Form(..., min_length=1),
+    session: SessionData = Depends(get_current_session_required),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> ReceiptUploadResponse:
+    """Attach a bank-transfer proof-of-payment to an order (§10 receipt upload, §13.3/§13.6).
+
+    Gated by **order number + phone** exactly like the guest lookup (§13.8) so a guest can upload
+    immediately after checkout without a prior session grant; a wrong phone or unknown order returns
+    the same generic ``404`` (no enumeration). Rate-limited by IP (the phone is a credential). Only
+    bank-transfer orders awaiting verification accept a receipt. The image is validated by magic
+    bytes and stored as a **URL only** — never base64.
+    """
+    await _enforce_rate_limit(request, redis, bucket="receipt_upload")
+
+    order = await orders_service.load_order_with_payment(db, order_number)
+    if order is None or order.customer_phone.strip() != phone.strip():
+        # Same generic 404 as the lookup — never reveal which order numbers exist (§13.8).
+        raise _NOT_FOUND
+
+    if (
+        order.payment is None
+        or order.payment_method != PaymentMethod.bank_transfer
+        or order.payment_status != PaymentStatus.awaiting_verification
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "orders.receipt_not_accepted"},
+        )
+
+    data = await file.read(_MAX_RECEIPT_BYTES + 1)
+    try:
+        url = BankTransferProvider.save_receipt(get_storage(), order.payment, data=data)
+    except ReceiptTooLarge as exc:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail={"code": "orders.receipt_too_large"},
+        ) from exc
+    except UnsupportedReceiptType as exc:
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail={"code": "orders.receipt_unsupported_type"},
+        ) from exc
+
+    await db.commit()
+    return ReceiptUploadResponse(receipt_url=url, payment_status=order.payment_status)

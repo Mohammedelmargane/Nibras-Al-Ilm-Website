@@ -1,0 +1,59 @@
+"use client";
+
+import { useTranslations } from "next-intl";
+
+import type { Cart } from "../../lib/api/cart";
+
+// The order total the customer sees before placing the order. Every number is server-computed: the
+// cart's own subtotal/discount/tax plus the selected shipping option's cost. The displayed total is
+// a **hint** (Rule 2, §4) — the server re-prices at checkout and returns 409 if it disagrees.
+// Logical Tailwind only (Rule 5).
+export function OrderSummary({
+  cart,
+  shippingCost,
+  money,
+}: {
+  cart: Cart;
+  shippingCost: number | null;
+  money: (minor: number) => string;
+}) {
+  const t = useTranslations("Checkout");
+  const tCart = useTranslations("Cart");
+
+  const hasShipping = shippingCost !== null;
+  const total = cart.subtotal - cart.discount + cart.tax + (shippingCost ?? 0);
+
+  return (
+    <dl className="space-y-2">
+      <div className="flex justify-between gap-4">
+        <dt>{tCart("subtotal")}</dt>
+        <dd>{money(cart.subtotal)}</dd>
+      </div>
+
+      {cart.discount > 0 && (
+        <div className="flex justify-between gap-4 text-green-700">
+          <dt>
+            {tCart("discount")}
+            {cart.coupon_code ? ` (${cart.coupon_code})` : ""}
+          </dt>
+          <dd>-{money(cart.discount)}</dd>
+        </div>
+      )}
+
+      <div className="flex justify-between gap-4">
+        <dt>{tCart("tax")}</dt>
+        <dd>{money(cart.tax)}</dd>
+      </div>
+
+      <div className="flex justify-between gap-4">
+        <dt>{tCart("shipping")}</dt>
+        <dd>{hasShipping ? money(shippingCost) : t("summary.shippingPending")}</dd>
+      </div>
+
+      <div className="flex justify-between gap-4 border-t pt-2 text-lg font-bold">
+        <dt>{tCart("grandTotal")}</dt>
+        <dd>{money(total)}</dd>
+      </div>
+    </dl>
+  );
+}

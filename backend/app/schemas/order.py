@@ -48,6 +48,17 @@ class OrderEventOut(BaseModel):
     created_at: datetime
 
 
+class ReceiptUploadResponse(BaseModel):
+    """The stored bank-transfer receipt: its **URL only** (§13.3 — never bytes/base64).
+
+    The order stays ``awaiting_verification`` — an admin still confirms the transfer (§10); the
+    response echoes ``payment_status`` so the UI can reflect the pending-verification state.
+    """
+
+    receipt_url: str
+    payment_status: str
+
+
 class OrderDetailOut(BaseModel):
     """The tracked order: identity, frozen totals, itemised lines, and the status history."""
 
