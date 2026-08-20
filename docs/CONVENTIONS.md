@@ -40,6 +40,15 @@ Fabric, Zustand, or design validation before then.
   system (§5).
 - Arithmetic stays in integer minor units. Round once, at the end, using banker's rounding
   (SPEC §4). This applies when the pricing engine arrives in Phase 2 — no interim float math.
+- **Rounding, as realised by the Phase-2 pricing engine:** each genuinely fractional step
+  (the percent-coupon discount, and tax on the discounted subtotal) is quantised to a whole
+  minor unit with **banker's rounding** via `_round_half_even` in
+  `backend/app/services/pricing.py` — reuse that helper, never `round()`/float. Rounding
+  per-step (not only on `grand_total`) is deliberate: it keeps the itemised breakdown fields
+  (`subtotal`/`discount`/`tax`/`shipping`) each a standalone displayable integer that still
+  satisfies `subtotal − discount + tax + shipping == grand_total`. This is a documented,
+  reasoned nuance of §4's "round once, at the end" — see BUILD_STATE "Deviations from spec"
+  (max divergence ≤ 1 dirham; all fixed/integer inputs stay exact).
 
 ---
 
@@ -81,6 +90,14 @@ Fabric, Zustand, or design validation before then.
   dependency. Guest = a session without an account (SPEC §11, §13).
 - **Errors:** reject invalid input with a specific, translatable error code — never silently
   correct (SPEC §13.1). Validation messages are keys resolved to message files, not literals.
+- **Backend user-facing strings (notifications):** bilingual notification templates live in
+  `backend/app/services/notifications/templates/` as `ar.json` / `en.json`, keyed by template
+  name, Arabic-primary with graceful fallback to `DEFAULT_LOCALE` (SPEC §10/§12, Phase-2 Q4).
+  This is the server-side mirror of the frontend "strings in message files, no literals" rule —
+  **no user-facing copy inline in Python.** It is deliberately **separate from next-intl**
+  (`frontend/messages/*.json`): a different runtime renders it, so the two message stores are
+  not shared. A new lifecycle notification adds a template key, never a Python string literal
+  (Rule 4/5).
 - **Logging:** structured JSON logs with PII redaction (SPEC §13.7). `/health` covers
   database, Redis, and storage (SPEC §14).
 - **Health criticality:** `/health` classifies each dependency as **critical** or

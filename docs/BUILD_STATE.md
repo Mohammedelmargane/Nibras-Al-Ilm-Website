@@ -1,16 +1,67 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 2 — Cart, Pricing and Checkout (**in progress**; planned in `docs/phases/phase-2.md`).
-Phase 1 is complete (all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean
-checkout).
-Last completed task: T14 — Admin order UI (frontend) (the staff surface over the T10 admin order
-API: queue filterable by status/method with `counts_by_status`, order detail [customer contact +
-frozen breakdown + payment sidecar + §8 timeline], mark-payment-verified, and §8 status-transition
-controls with a mandatory cancellation note; deps: T10).
-Next task: T15 — Phase-2 verification + docs + BUILD_STATE (deps: all). Do not start it unprompted.
+Phase: 2 — Cart, Pricing and Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance
+verified end to end on a freshly seeded scratch checkout — see T15 below). Phase 1 is complete
+(all 11 tasks; SPEC §15 Phase-1 acceptance verified end to end on a clean checkout).
+Last completed task: T15 — Phase-2 verification + docs + BUILD_STATE (the Phase-2 closing task:
+green `make lint`/`make test` [200]/`make build`, the two Phase-2 conventions captured in
+CONVENTIONS.md, and a live §15 acceptance walkthrough — guest buys a standard stole, gets an
+order number, tracks it by number+phone; a tampered client price is rejected 409; deps: all).
+Next task: Phase 3 — Configurator MVP (planned separately; not started). Do not begin it
+unprompted. Read `docs/SPEC.md` §5/§6 and the Phase-3 plan before starting.
 
 ## Completed tasks
+- **T15 (Phase 2) — Phase-2 verification + docs + BUILD_STATE** (2026-08-20). The Phase-2 closing
+  task (deps: all of T1–T14; SPEC §15 Phase-2 acceptance + §16). **No feature code — no new
+  endpoints, models, migrations, or messages.** Two doc edits + this BUILD_STATE update, gated on a
+  full green suite and a live end-to-end acceptance walkthrough. **Config audit (nothing to
+  finalise):** `backend/.env.example` is already in lock-step with `core/config.py` — every Phase-2
+  key is present and documented (`PRICING_CACHE_TTL_SECONDS`, `QUOTE_RATE_LIMIT_*`,
+  `ORDER_LOOKUP_RATE_LIMIT_*`, `CURRENCY_MINOR_UNIT_SCALE`); the notification/payment **stubs added
+  no config keys** (they log only, no network), so there was no drift to close. `Makefile` already
+  carries every target the acceptance needs (`dev-api-scratch`, `scratch-reset`, `test`, `lint`,
+  `build`). **`docs/CONVENTIONS.md` — the two conventions that genuinely emerged in Phase 2:**
+  (1) **§2 Money** — the pricing engine rounds each *fractional* step (percent-coupon discount + tax
+  on the discounted subtotal) to a whole minor unit with banker's rounding via `_round_half_even`
+  (`backend/app/services/pricing.py`); reuse that helper, never `round()`/float; per-step rounding
+  keeps the itemised `subtotal`/`discount`/`tax`/`shipping` each a standalone displayable integer
+  that still sums to `grand_total` (the documented, reasoned nuance of §4's "round once" — cross-ref
+  "Deviations from spec", ≤ 1 dirham divergence). (2) **§3 Backend** — backend-owned bilingual
+  **notification templates** live in `backend/app/services/notifications/templates/` (`ar.json`/
+  `en.json`, keyed by template name, Arabic-primary + fallback to `DEFAULT_LOCALE`), the server-side
+  mirror of the "strings in message files, no literals" rule, **separate from next-intl** (different
+  runtime); a new lifecycle notification adds a template key, never a Python literal (Q4). **Verified
+  — full green suite:** `make lint` green (ruff + `ruff format --check` [94 files] + eslint);
+  `make test` **200 passed** (incl. `tests/test_pricing.py` **32 cases** covering the §14
+  non-negotiable pricing engine + tier boundaries); `make build` compiles every Phase-2 route
+  (`/[locale]/cart`, `/checkout`, `/orders/track`, `/admin/orders`, `/admin/orders/[orderNumber]`).
+  **Live §15 Phase-2 acceptance** on a freshly `scratch-reset` `nibras_scratch` (the 6-migration
+  chain applies; seed reports 5 cat / 4 prod / 4 variants / 12 settings / 2 zones / 5 rates / 1
+  coupon), driving the exact HTTP the storefront issues against **`dev-api-scratch`** (mutations
+  never touch `nibras_dev`, CONVENTIONS §3): guest `POST /auth/guest` → session + csrf; add the
+  **standard** `classic-graduation-stole` variant 1 (Navy) **×10** → the **tier boundary fires**
+  (1–9 → 75 000, **10–49 → 68 000**), unit **68 000** / line + subtotal **680 000**, component
+  `pricing.component.base`, currency LYD/1000; `POST /shipping/options {Tripoli}` → zone `tripoli`,
+  pickup 0 / flat 15 000 (rate 2) / free-above-500 000, COD surcharge 3 000 / cap 2 000 000;
+  **tamper (Rule 2):** `POST /checkout {expected_grand_total: 1}` → **409**
+  `{"detail":{"code":"checkout.price_changed","grand_total":695000,"breakdown":{680000/0/0/…}}}` —
+  the server's recomputed figures, **and no order is written** (the subsequent real order is the
+  *first* number, `NB-2026-0001`); the correct `expected_grand_total: 695000` (680 000 + 15 000) →
+  **201 `NB-2026-0001`**, `awaiting_payment` / `awaiting_verification`, grand + amount_due 695 000;
+  **track by number + phone (§13.8):** `POST /orders/lookup {NB-2026-0001, 0910000000}` → **200**
+  with the frozen totals (680 000 / 0 / 0 / 15 000 / 695 000), the itemised `Classic Graduation
+  Stole ×10` line (line 680 000), and the `draft→awaiting_payment` timeline — the response **omits
+  top-level `customer_phone`/`customer_email`** (§13.7) and carries **no `design_json`/base64**
+  (§13.3); a **wrong phone** → **404** `{"detail":{"code":"orders.not_found"}}` (anti-enumeration).
+  **Every §15 acceptance clause proven live:** a guest completes a standard-product purchase and
+  receives an order number; tracks it by number + phone; a tampered client price is rejected
+  server-side (409); the pricing unit tests pass including tier boundaries; `make test`/`make lint`/
+  `make build` green. **Deferred (unchanged, per phase-2.md §3):** configurator/canvas/Fabric/Zustand
+  (Phase 3); admin shipping-zone/coupon CRUD UI + admin reports (Phase 7); Bruno/Postman collection +
+  `ARCHITECTURE.md` (until those systems exist, Phase 3/4); systemd/Caddy/backup (Phase 7); live
+  payment/notification integrations (stubs only). **Phase 2 is complete; Phase 3 is next and not
+  started.**
 - **T14 (Phase 2) — Admin order UI (frontend)** (2026-08-20). The staff surface over the T10 admin
   order API: the order queue the shop runs the business through, order detail, verifying a
   bank-transfer payment (§10) and driving the §8 status machine (SPEC §11 queue/detail/transitions/
