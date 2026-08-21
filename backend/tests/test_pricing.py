@@ -19,8 +19,9 @@ from app.db.session import get_session
 from app.main import app
 from app.models.catalogue import Category, PriceTier, Product, ProductType, ProductVariant
 from app.models.commerce import Coupon, DiscountType
+from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor, VinylFinish
 from app.models.setting import Setting
-from app.schemas.pricing import QuoteLineRequest, QuoteRequest
+from app.schemas.pricing import QuoteDesignLineRequest, QuoteLineRequest, QuoteRequest
 from app.services import pricing as pricing_service
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
@@ -485,3 +486,200 @@ async def test_quote_endpoint_rate_limited_429(pricing_client, seed, monkeypatch
     resp = await pricing_client.post("/pricing/quote", json=payload)
     assert resp.status_code == 429
     assert resp.json()["detail"]["code"] == "pricing.rate_limited"
+
+
+# --- Configured-stole (design) pricing (SPEC §4, Phase-3 Q4) ------------------------------
+
+_STOLE_BASE = 120_000
+_WHITE, _BLACK, _GOLD = "#FFFFFF", "#111111", "#C9A227"
+_VINYL_SURCHARGE = 5_000
+_WHITE_PRESS, _BLACK_PRESS, _GOLD_PRESS = 5_000, 5_000, 7_000
+
+
+@dataclass
+class DesignSeed:
+    stole_id: int
+
+
+async def _seed_design(db: AsyncSession) -> DesignSeed:
+    stole = StoleBase(
+        name_ar="مخصص",
+        name_en="Custom",
+        hex="#111111",
+        fabric_type="polyester",
+        allowed_methods=["sublimation", "vinyl"],
+        print_area_width_mm=250,
+        print_area_height_mm=1600,
+        base_price=_STOLE_BASE,
+        stock_qty=10,
+    )
+    db.add(stole)
+
+    def vinyl(hex_: str, price: int) -> VinylColor:
+        return VinylColor(
+            name_ar=hex_,
+            name_en=hex_,
+            hex=hex_,
+            finish=VinylFinish.standard,
+            price_per_press=price,
+            stock_length_mm=20_000,
+        )
+
+    db.add_all(
+        [vinyl(_WHITE, _WHITE_PRESS), vinyl(_BLACK, _BLACK_PRESS), vinyl(_GOLD, _GOLD_PRESS)]
+    )
+    db.add(DesignFont(family_name="Cairo", supports_arabic=True, file_path="fonts/cairo.woff2"))
+    db.add_all(
+        [
+            Setting(key="currency.code", value="LYD"),
+            Setting(key="currency.minor_unit_scale", value="1000"),
+            Setting(key="tax.rate_percent", value="0"),
+            Setting(key="pricing.method_surcharge.vinyl", value=str(_VINYL_SURCHARGE)),
+            Setting(key="pricing.method_surcharge.sublimation", value="10000"),
+            Setting(key="pricing.setup_fee", value="0"),
+            Setting(key="configurator.max_vinyl_colors", value="4"),
+        ]
+    )
+    await db.flush()
+    return DesignSeed(stole_id=stole.id)
+
+
+def _text_obj(fill: str, top: int = 10) -> dict:
+    return {
+        "type": "textbox",
+        "text": "مبروك",
+        "fontFamily": "Cairo",
+        "fontSize": 40,
+        "left": 10,
+        "top": top,
+        "fill": fill,
+        "charSpacing": 0,
+        "textAlign": "center",
+        "styles": {},
+        "angle": 0,
+    }
+
+
+def _design_request(stole_id: int, fills: list[str], quantity: int = 1) -> QuoteRequest:
+    canvas = {
+        "version": "6.9.1",
+        "objects": [_text_obj(fill, top=10 + i * 100) for i, fill in enumerate(fills)],
+    }
+    return QuoteRequest(
+        lines=[
+            QuoteDesignLineRequest(
+                quantity=quantity,
+                stole_base_id=stole_id,
+                method=PrintMethod.vinyl,
+                canvas_json=canvas,
+            )
+        ]
+    )
+
+
+@pytest.fixture
+async def design_seed(db_session: AsyncSession) -> DesignSeed:
+    return await _seed_design(db_session)
+
+
+@pytest.mark.db
+async def test_design_line_prices_base_method_and_press(db_session, redis, design_seed):
+    breakdown = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE], quantity=2)
+    )
+    line = breakdown.lines[0]
+    assert line.item_type == "design" and line.stole_base_id == design_seed.stole_id
+    # base 120000 + vinyl surcharge 5000 + one press pass 5000 = 130000.
+    assert line.unit_price == _STOLE_BASE + _VINYL_SURCHARGE + _WHITE_PRESS == 130_000
+    assert line.line_total == 130_000 * 2
+    codes = {c.code for c in line.components}
+    assert codes == {
+        pricing_service.COMPONENT_BASE,
+        pricing_service.COMPONENT_METHOD_SURCHARGE,
+        pricing_service.COMPONENT_PRESS_PASS,
+    }
+
+
+@pytest.mark.db
+async def test_adding_a_colour_raises_the_quote(db_session, redis, design_seed):
+    """Each distinct vinyl colour adds a press pass (§15 'price updates as colours are added')."""
+    one = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+    two = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE, _GOLD])
+    )
+    assert two.lines[0].unit_price == one.lines[0].unit_price + _GOLD_PRESS
+    press = next(
+        c.amount for c in two.lines[0].components if c.code == pricing_service.COMPONENT_PRESS_PASS
+    )
+    # N distinct colours → N press passes summed.
+    assert press == _WHITE_PRESS + _GOLD_PRESS
+
+
+@pytest.mark.db
+async def test_design_breakdown_sums_to_grand_total(db_session, redis, design_seed):
+    breakdown = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE, _BLACK], quantity=3)
+    )
+    assert breakdown.subtotal == sum(line.line_total for line in breakdown.lines)
+    assert breakdown.grand_total == (
+        breakdown.subtotal - breakdown.discount + breakdown.tax + breakdown.shipping
+    )
+
+
+@pytest.mark.db
+async def test_setup_fee_added_once_per_line(db_session, redis, design_seed):
+    setting = await db_session.get(Setting, "pricing.setup_fee")
+    setting.value = "20000"
+    await db_session.flush()
+    breakdown = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE], quantity=2)
+    )
+    # unit 130000 × 2 + one-off setup 20000 (not per unit).
+    assert breakdown.lines[0].line_total == 130_000 * 2 + 20_000
+
+
+@pytest.mark.db
+async def test_design_quote_endpoint_ok(pricing_client, design_seed):
+    resp = await pricing_client.post(
+        "/pricing/quote",
+        json={
+            "lines": [
+                {
+                    "item_type": "design",
+                    "quantity": 1,
+                    "stole_base_id": design_seed.stole_id,
+                    "method": "vinyl",
+                    "canvas_json": {"version": "6.9.1", "objects": [_text_obj(_WHITE)]},
+                }
+            ]
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    line = resp.json()["lines"][0]
+    assert line["item_type"] == "design"
+    assert line["unit_price"] == 130_000
+    assert line["variant_id"] is None and line["method"] == "vinyl"
+
+
+@pytest.mark.db
+async def test_design_quote_endpoint_invalid_returns_422(pricing_client, design_seed):
+    # An object dragged past the 250 mm platen edge → the specific validator code (§13.1).
+    bad = _text_obj(_WHITE)
+    bad["left"] = 240
+    resp = await pricing_client.post(
+        "/pricing/quote",
+        json={
+            "lines": [
+                {
+                    "quantity": 1,
+                    "stole_base_id": design_seed.stole_id,
+                    "method": "vinyl",
+                    "canvas_json": {"version": "6.9.1", "objects": [bad]},
+                }
+            ]
+        },
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "design.object_out_of_bounds"

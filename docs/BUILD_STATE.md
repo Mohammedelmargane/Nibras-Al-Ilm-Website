@@ -6,15 +6,88 @@ all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 �
 Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
 is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
 (`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T4 (Phase 3) — Admin configurator-inventory CRUD (admin-only
-`/admin/configurator/{stoles,vinyl-colors,fonts}` create/list/get/update/deactivate over the T1
-inventory; font create is a magic-byte-validated multipart upload → `StorageBackend` URL +
-`file_sha256`, never base64; deactivate removes a row from the T3 public read API; backend-only, no
-admin UI/validator/pricing; `make lint`/`make test` [225] green + a live scratch walkthrough; deps: T1).
-Next task: Phase 3 — T5 (Design validator + configured-stole pricing + design quote path). Do not
-begin it unprompted. Read `docs/SPEC.md` and the T5 section of `docs/phases/phase-3.md` before starting.
+Last completed task: T5 (Phase 3) — Design validator + configured-stole pricing + design quote path
+(the Rule-3 server authority `services/design_validation.validate_design` [§13.1/§5.8 — stole active,
+method ∈ `allowed_methods`, fonts real, vinyl colours in stock, distinct-colour cap, conservative
+server-recomputed print-area bounds, the four Arabic structural rejections] + the shared
+`core/arabic.contains_arabic` [§5.8 item 7] + the §4 configured-stole terms on the quote path [`base +
+method_surcharge + press_pass_cost`, rates from `Setting` rows, banker's rounding]; `POST /pricing/quote`
+now prices a `design` line; backend-only, no cart/save (T6) or UI (T8–T10); `make lint`/`make test`
+[258] green + a live scratch design-quote walkthrough; deps: T1, T2).
+Next task: Phase 3 — T6 (Design save/resume API + add-configured-item-to-cart). Do not begin it
+unprompted. Read `docs/SPEC.md` and the T6 section of `docs/phases/phase-3.md` before starting.
 
 ## Completed tasks
+- **T5 (Phase 3) — Design validator + configured-stole pricing + design quote path** (2026-08-22).
+  The **Rule-3 server authority** (never trust the design payload) + the **§4 configured-stole
+  pricing** — the two backend concerns the storefront (T8–T10) needs before it can quote a live
+  design. **Backend-only — no cart/save/thumbnail (T6), no configurator UI (T8–T10), no ClipArt
+  (Phase 5); the 225-test suite grows to 258 (+33).** deps: T1 (inventory) + T2 (`Design` columns),
+  both verified. Per the resolved **Q3/Q4/Q5**: Phase-3 pricing = `base + method_surcharge +
+  press_pass_cost` (rates are `Setting` rows), bounds are a **conservative server estimate**
+  (harfbuzz-exact bounds + the proof-approval reconciliation land Phase 4), and
+  `printed_area_cost`/`font_licensing`/`rush`/`personalization` are deferred. Two new modules + three
+  extended files + one router edit. **`core/arabic.py`** (new): the **one shared Arabic-detection
+  utility** (§5.8 item 7) — `contains_arabic(text)` over the Arabic Unicode blocks (0600–06FF /
+  0750–077F / 08A0–08FF / FB50–FDFF / FE70–FEFF), built from explicit code-point ranges; its frontend
+  twin is T7 and the detection tests are shared. **`services/design_validation.py`** (new;
+  web-agnostic): `validate_design(db, *, stole_base_id, method, canvas_json) -> ValidatedDesign`,
+  raising `DesignValidationError(code)` on the **first** failure (each a specific `design.*` machine
+  key, never a silent correction) in order — stole exists (`design.stole_not_found`) + active
+  (`design.stole_inactive`); `method.value ∈ stole.allowed_methods` (`design.method_not_allowed`);
+  every text object's `fontFamily` ∈ active `DesignFont` (`design.font_not_found`); **print-area
+  bounds** recomputed from `canvas_json` — **never client-trusted widths** (§13.1) — via a
+  conservative extent estimate (`len × fontSize × 0.7`, ×1.3 Arabic margin; `lineCount × fontSize ×
+  1.4` height; scaled) and the **exact rotated-rectangle AABB** about Fabric's top-left origin, inside
+  `[0,print_area_width_mm]×[0,print_area_height_mm]` (`design.object_out_of_bounds`); the **§5.8
+  structural rejections** for text objects whose content `contains_arabic` — non-empty `styles`
+  (`design.arabic_per_char_styles`), `charSpacing≠0` (`design.arabic_char_spacing`), `textAlign
+  ==justify` (`design.arabic_justify`), a `path` (`design.arabic_curved`); and **vinyl colours (vinyl
+  method only)** — distinct object `fill` hexes matched case-insensitively to active `VinylColor.hex`:
+  missing (`design.vinyl_color_not_found`), `stock_length_mm<=0` (`design.vinyl_color_out_of_stock`),
+  distinct count > `configurator.max_vinyl_colors` Setting (default 4, Q8 — `design.too_many_colors`).
+  Returns `ValidatedDesign(stole_base_id, base_price, method, press_pass_prices)` — exactly the pricing
+  inputs; reads Fabric camelCase keys tolerantly; renders nothing (Rule 1). **`schemas/pricing.py`**
+  (extended): `QuoteDesignLineRequest` (`item_type "design"`, `quantity`, `stole_base_id`, `method:
+  PrintMethod`, `canvas_json: dict` — mirrors the `Design` columns); `QuoteRequest.lines` becomes a
+  **smart union** `QuoteLineRequest | QuoteDesignLineRequest` (**not** discriminated — existing quote
+  bodies omit `item_type`; the shapes have disjoint required fields `variant_id` vs
+  `stole_base_id`+`canvas_json`, so Pydantic routes unambiguously, keeping Phase-2 clients + `cart.py`
+  unbroken); `QuoteLineOut` gains `item_type`/`stole_base_id`/`method` and makes
+  `variant_id`/`product_id` optional (standard lines still populate them — wire unchanged).
+  **`services/pricing.py`** (extended): Setting readers `_method_surcharge`/`_setup_fee` (0 when the
+  row is absent, Rule 4) over the seeded `pricing.method_surcharge.{sublimation,vinyl}` +
+  `pricing.setup_fee`; component codes `COMPONENT_METHOD_SURCHARGE`/`COMPONENT_PRESS_PASS`;
+  `_price_design_line` **validates then prices** `unit = base + method_surcharge +
+  sum(press_pass_prices)` with per-unit components (base + method_surcharge + aggregate press-pass) and
+  `line_total = unit × qty + setup_fee` (a one-off per configured line — Phase-3 single-design flow;
+  true per-order handling deferred); `quote()` routes `QuoteDesignLineRequest` lines here, the variant
+  path untouched (the existing 32 standard cases stay green). **`api/pricing.py`** (extended):
+  `except DesignValidationError → 422 {"code": exc.code}` so an invalid design surfaces its specific
+  key (client localizes). **Design decisions:** validation returns the pricing snapshot (one DB pass
+  feeds both Rule 3 and Rule 2); press_pass_cost sums each **distinct** colour's `price_per_press` so
+  adding a colour raises the quote (§15); bounds recomputed, never client-trusted (§13.1/Q3); the
+  Arabic four are gated on `contains_arabic` per §13.1's explicit wording. **Tests:** `test_arabic.py`
+  (12 — Arabic/mixed/presentation-forms True; Latin/digits/punct/empty False), `test_design_validation.py`
+  (15 `@pytest.mark.db` — each rejection asserts its specific code incl. the parametrized §5.8 four,
+  plus Latin-text-may-carry-charSpacing and two happy paths returning the `ValidatedDesign` snapshot),
+  and `test_pricing.py` (+6 — a design line prices base+method+press, **N colours → N press passes**
+  and adding one raises the quote, the breakdown sums to grand_total, a non-zero `setup_fee` adds once,
+  and the endpoint returns a `design` line / a 422 `design.object_out_of_bounds`). **Deferred:** design
+  save/resume/share API + add-configured-item-to-cart re-validation (T6); font binaries (T7); the
+  configurator UI (T8–T10); `printed_area_cost` + harfbuzz-exact bounds (Phase 4);
+  `font_licensing`/`rush`/`personalization` (Phase 4/6). Verified: `make lint` green (ruff + `ruff
+  format --check` [109 files] + eslint); `make test` **258 green** (+33; existing 225 unchanged);
+  **live scratch design-quote walkthrough** on a freshly `scratch-reset` `nibras_scratch` (the quote
+  endpoint is read-only) driving `POST /pricing/quote` with `design` lines — dark `Black` (`["vinyl"]`)
+  + `sublimation` → **422** `design.method_not_allowed`; `White` + `vinyl` + one in-stock colour →
+  **200** unit **130000** (`base 120000` + `method_surcharge 5000` + `press_pass 5000`); a 2nd distinct
+  in-stock colour (`Gold`, press 7000) → unit **137000**, aggregate press **12000** (the §15
+  "price updates as colours are added" proof); the out-of-stock `Silver` → **422**
+  `design.vinyl_color_out_of_stock`; an object at `left 240` past the 250 mm platen → **422**
+  `design.object_out_of_bounds`; an Arabic textbox with `charSpacing 50` → **422**
+  `design.arabic_char_spacing`. (The >cap `too_many_colors` path needs a 5th in-stock colour — seed has
+  4 — so it is proven by the unit suite, not the seed walkthrough.) No cart/save, no UI.
 - **T4 (Phase 3) — Admin configurator-inventory CRUD** (2026-08-22). The admin write surface over
   the T1 configurator inventory — the missing half of T3's read layer: stoles, vinyl colours and
   fonts could previously only change via the seed script or hand-edited DB rows. These rows **are**

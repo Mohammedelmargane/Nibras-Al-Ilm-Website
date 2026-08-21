@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.ratelimit import RateLimiter
 from app.db.session import get_session
 from app.schemas.pricing import PriceBreakdown, QuoteRequest
+from app.services import design_validation
 from app.services import pricing as pricing_service
 
 router = APIRouter(prefix="/pricing", tags=["pricing"])
@@ -49,6 +50,12 @@ async def create_quote(
     await _enforce_quote_rate_limit(request, redis)
     try:
         return await pricing_service.quote(db, redis, payload)
+    except design_validation.DesignValidationError as exc:
+        # An invalid configured design (§13.1 / §5.8) — the client localizes the specific code.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
     except pricing_service.VariantNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

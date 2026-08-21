@@ -4,10 +4,13 @@ The response is an **itemised breakdown**, not a bare number, so the UI can show
 *why* it costs what it costs (§4). Every money field is integer minor units (dirham) — no floats
 (§2); the client treats them as display hints and holds no pricing formula of its own (Rule 2).
 
-Phase 2 quotes are **variant-based**: a line references a ``product_variant_id`` (a standard
-product's unit price needs ``product.base_price``/tier + ``variant.price_delta``). ``item_type``
-mirrors §4's input and stays ``"standard"`` in Phase 2; the configurator adds ``"design"`` lines
-in Phase 3. The product's DB ``type`` is the authoritative check, not this field.
+A quote line is one of two shapes: a **variant** line (a standard product — needs
+``product.base_price``/tier + ``variant.price_delta``) or a **design** line (a configured stole —
+priced by the §4 formula from its ``stole_base_id`` + ``method`` + ``canvas_json``, Phase 3). The
+two are a **smart union**, not a discriminated one: existing quote bodies omit ``item_type`` and
+the shapes have disjoint required fields (``variant_id`` vs ``stole_base_id`` + ``canvas_json``), so
+Pydantic routes them unambiguously. The DB ``type`` / the T5 validator are the authoritative
+checks, not this hint.
 """
 
 from __future__ import annotations
@@ -16,21 +19,39 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.models.configurator import PrintMethod
+
 QuoteItemType = Literal["standard"]
 
 
 class QuoteLineRequest(BaseModel):
-    """One line to price: a chosen variant and a quantity."""
+    """One standard line to price: a chosen variant and a quantity."""
 
     variant_id: int = Field(..., ge=1)
     quantity: int = Field(..., ge=1)
     item_type: QuoteItemType = "standard"
 
 
-class QuoteRequest(BaseModel):
-    """A cart's worth of lines plus an optional coupon code."""
+class QuoteDesignLineRequest(BaseModel):
+    """One configured-stole line to price (Phase 3, §4).
 
-    lines: list[QuoteLineRequest] = Field(..., min_length=1)
+    Carries the design's configuration inline (the storefront quotes a live, unsaved design): the
+    ``stole_base_id`` and ``method`` it is built on and the ``canvas_json`` (``canvas.toJSON()``)
+    the T5 validator re-checks and prices. Mirrors the ``Design`` columns so a saved design
+    re-prices through the identical path (T6).
+    """
+
+    quantity: int = Field(..., ge=1)
+    stole_base_id: int = Field(..., ge=1)
+    method: PrintMethod
+    canvas_json: dict = Field(default_factory=dict)
+    item_type: Literal["design"] = "design"
+
+
+class QuoteRequest(BaseModel):
+    """A cart's worth of lines (variant and/or design) plus an optional coupon code."""
+
+    lines: list[QuoteLineRequest | QuoteDesignLineRequest] = Field(..., min_length=1)
     coupon_code: str | None = None
 
 
@@ -48,14 +69,23 @@ class PriceComponent(BaseModel):
 
 
 class QuoteLineOut(BaseModel):
-    """A priced line: the resolved unit price, line total, and its itemised components."""
+    """A priced line: the resolved unit price, line total, and its itemised components.
 
-    variant_id: int
-    product_id: int
+    A **variant** line carries ``variant_id``/``product_id``; a **design** line carries
+    ``stole_base_id``/``method`` instead (the other pair is ``None``). ``item_type`` says which.
+    """
+
+    item_type: str = "standard"
     quantity: int
     unit_price: int
     line_total: int
     components: list[PriceComponent]
+    # Variant lines (standard products).
+    variant_id: int | None = None
+    product_id: int | None = None
+    # Design lines (configured stoles, Phase 3).
+    stole_base_id: int | None = None
+    method: str | None = None
 
 
 class CurrencyOut(BaseModel):

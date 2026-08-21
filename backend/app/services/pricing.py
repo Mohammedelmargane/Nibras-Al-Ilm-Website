@@ -35,9 +35,11 @@ from app.schemas.pricing import (
     CurrencyOut,
     PriceBreakdown,
     PriceComponent,
+    QuoteDesignLineRequest,
     QuoteLineOut,
     QuoteRequest,
 )
+from app.services import design_validation
 
 # Setting keys — the authoritative backend money/tax source (Rule 4). ``core.config`` keeps the
 # frontend-mirror/build-time defaults used as a fallback when a row is absent (Phase-2 Q2).
@@ -45,12 +47,19 @@ CURRENCY_SCALE_SETTING = "currency.minor_unit_scale"
 CURRENCY_CODE_SETTING = "currency.code"
 TAX_RATE_SETTING = "tax.rate_percent"
 
+# Configured-stole rate Settings (Phase 3, Q4 — base + method_surcharge + press_pass_cost). Rates
+# live as DB rows (Rule 4); a missing row means the term is 0, never a hardcoded price.
+METHOD_SURCHARGE_PREFIX = "pricing.method_surcharge."  # + method value, e.g. ".vinyl"
+SETUP_FEE_SETTING = "pricing.setup_fee"
+
 # Redis key prefix for the per-variant pricing cache.
 _VARIANT_CACHE_PREFIX = "pricing:variant:"
 
 # Itemised-component message keys (the client resolves them to labels — no literals, Rule 5).
 COMPONENT_BASE = "pricing.component.base"
 COMPONENT_VARIANT = "pricing.component.variant"
+COMPONENT_METHOD_SURCHARGE = "pricing.component.method_surcharge"
+COMPONENT_PRESS_PASS = "pricing.component.press_pass"
 
 
 class PricingError(Exception):
@@ -145,6 +154,69 @@ async def _tax_rate_percent(db: AsyncSession) -> Decimal:
         return Decimal(raw)
     except InvalidOperation:
         return Decimal(0)
+
+
+async def _method_surcharge(db: AsyncSession, method: str) -> int:
+    """The per-design surcharge for ``method`` from its ``pricing.method_surcharge.*`` Setting
+    (dirham); 0 when the row is absent (Rule 4 — never a hardcoded price, §4)."""
+    raw = await _setting(db, f"{METHOD_SURCHARGE_PREFIX}{method}")
+    if raw is None:
+        return 0
+    try:
+        return int(raw)
+    except ValueError:
+        return 0
+
+
+async def _setup_fee(db: AsyncSession) -> int:
+    """The flat per-configured-line setup fee from ``pricing.setup_fee`` (dirham); 0 when absent."""
+    raw = await _setting(db, SETUP_FEE_SETTING)
+    if raw is None:
+        return 0
+    try:
+        return int(raw)
+    except ValueError:
+        return 0
+
+
+async def _price_design_line(db: AsyncSession, line: QuoteDesignLineRequest) -> QuoteLineOut:
+    """Validate + price a configured-stole line (SPEC §4, Phase-3 Q4).
+
+    The design is re-validated against the DB first (Rule 3, §13.1) — the returned snapshot is the
+    pricing input — then priced ``base_price + method_surcharge + press_pass_cost``. The press-pass
+    cost is the sum of each distinct vinyl colour's ``price_per_press`` (vinyl only), so adding a
+    colour raises the quote (the §15 acceptance behaviour). The one-off ``setup_fee`` is added to
+    the line total once (not per unit); Phase 3 prices a configured stole with no quantity tier.
+    """
+    validated = await design_validation.validate_design(
+        db,
+        stole_base_id=line.stole_base_id,
+        method=line.method,
+        canvas_json=line.canvas_json,
+    )
+
+    method_surcharge = await _method_surcharge(db, validated.method)
+    press_pass_cost = sum(validated.press_pass_prices)
+    unit_price = validated.base_price + method_surcharge + press_pass_cost
+
+    components = [PriceComponent(code=COMPONENT_BASE, amount=validated.base_price)]
+    if method_surcharge != 0:
+        components.append(PriceComponent(code=COMPONENT_METHOD_SURCHARGE, amount=method_surcharge))
+    if press_pass_cost != 0:
+        components.append(PriceComponent(code=COMPONENT_PRESS_PASS, amount=press_pass_cost))
+
+    setup_fee = await _setup_fee(db)
+    line_total = unit_price * line.quantity + setup_fee
+
+    return QuoteLineOut(
+        item_type="design",
+        quantity=line.quantity,
+        unit_price=unit_price,
+        line_total=line_total,
+        components=components,
+        stole_base_id=validated.stole_base_id,
+        method=validated.method,
+    )
 
 
 async def _load_variant_from_db(db: AsyncSession, variant_id: int) -> VariantPricing | None:
@@ -273,6 +345,12 @@ async def quote(
     subtotal = 0
 
     for line in request.lines:
+        if isinstance(line, QuoteDesignLineRequest):
+            priced = await _price_design_line(db, line)
+            lines.append(priced)
+            subtotal += priced.line_total
+            continue
+
         pricing = await load_variant_pricing(db, redis, line.variant_id, use_cache=use_cache)
         if pricing is None or not pricing.is_active:
             raise VariantNotFound(str(line.variant_id))
@@ -290,6 +368,7 @@ async def quote(
 
         lines.append(
             QuoteLineOut(
+                item_type="standard",
                 variant_id=pricing.variant_id,
                 product_id=pricing.product_id,
                 quantity=line.quantity,
