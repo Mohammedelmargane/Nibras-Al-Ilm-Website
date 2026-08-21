@@ -12,7 +12,18 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth, cart, catalogue, checkout, health, meta, orders, pricing, shipping
+from app.api import (
+    auth,
+    cart,
+    catalogue,
+    checkout,
+    configurator,
+    health,
+    meta,
+    orders,
+    pricing,
+    shipping,
+)
 from app.api.admin import orders as admin_orders
 from app.api.admin import products as admin_products
 from app.core.config import settings
@@ -45,6 +56,7 @@ app.include_router(health.router)
 app.include_router(meta.router)
 app.include_router(auth.router)
 app.include_router(catalogue.router)
+app.include_router(configurator.router)
 app.include_router(pricing.router)
 app.include_router(cart.router)
 app.include_router(shipping.router)

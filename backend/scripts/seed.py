@@ -51,6 +51,12 @@ from app.models.commerce import (
     ShippingRateType,
     ShippingZone,
 )
+from app.models.configurator import (
+    DesignFont,
+    StoleBase,
+    VinylColor,
+    VinylFinish,
+)
 from app.models.setting import Setting
 from app.models.user import User, UserRole
 from sqlalchemy import delete, select
@@ -87,6 +93,9 @@ class SeedSummary:
     shipping_zones: int
     shipping_rates: int
     coupons: int
+    stoles: int
+    vinyl_colors: int
+    fonts: int
     admin_email: str
 
 
@@ -142,6 +151,54 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "payment.bank_transfer.iban",
         "LY83002001000000123456789",
         "IBAN for bank transfers.",
+    ),
+    # --- Configurator rule-engine config (Phase 3; Rule 4 — data, not code) ---------------
+    # The §5.1 configurable cap on distinct vinyl colours per design; read by both the UI gate
+    # and the T5 server validator (Q8). No hardcoded cap anywhere.
+    (
+        "configurator.max_vinyl_colors",
+        "4",
+        "Max distinct vinyl colours per design; a 5th is blocked (§5.1).",
+    ),
+    # Bilingual tooltip shown when a print method is absent from a stole's allowed_methods
+    # (Q9 — §5.1 says "sourced from a disabled_reason on the record"; a method is not a stored
+    # row, so the copy is data-driven Setting rows the shop can reword without a deploy).
+    (
+        "configurator.method_disabled_reason.sublimation.ar",
+        "التسامي لا يعمل على الأقمشة الداكنة",
+        "Tooltip (Arabic) when sublimation is absent from a stole's allowed methods.",
+    ),
+    (
+        "configurator.method_disabled_reason.sublimation.en",
+        "Sublimation does not work on dark fabrics",
+        "Tooltip (English) when sublimation is absent from a stole's allowed methods.",
+    ),
+    (
+        "configurator.method_disabled_reason.vinyl.ar",
+        "الفينيل غير متاح لهذا الوشاح",
+        "Tooltip (Arabic) when vinyl is absent from a stole's allowed methods.",
+    ),
+    (
+        "configurator.method_disabled_reason.vinyl.en",
+        "Vinyl is not available for this stole",
+        "Tooltip (English) when vinyl is absent from a stole's allowed methods.",
+    ),
+    # Configured-stole pricing rates (Q4 — Phase-3 formula = base + method_surcharge +
+    # press_pass_cost). Rates live as Setting rows (dirham); the T5 PricingService reads them.
+    (
+        "pricing.method_surcharge.sublimation",
+        str(_dirham(10)),
+        "Per-design surcharge for the sublimation method (dirham); a T5 pricing input (§4).",
+    ),
+    (
+        "pricing.method_surcharge.vinyl",
+        str(_dirham(5)),
+        "Per-design surcharge for the vinyl method (dirham); a T5 pricing input (§4).",
+    ),
+    (
+        "pricing.setup_fee",
+        str(_dirham(0)),
+        "Flat per-configured-order setup fee (dirham); a T5 pricing input (§4).",
     ),
 ]
 
@@ -390,6 +447,155 @@ async def _upsert_coupon(db: AsyncSession) -> int:
     return 1
 
 
+# --- Configurator inventory (Phase 3, T3) -----------------------------------------------
+# These rows are the data behind the §5.1 rule engine (Rule 4): the methods a stole allows,
+# the vinyl colours in stock, the fonts on offer. The public read API (api/configurator.py)
+# exposes them; adding a stole colour here changes the UI with no code deploy (§15).
+#
+# Idempotency: the T1 tables have no DB-unique natural key except DesignFont.family_name, so
+# stole/vinyl rows are get-or-created by name_en (stable within this demo set — the same
+# get-or-create-by-natural-key pattern as categories-by-slug). Money is dirham via _dirham.
+
+
+async def _upsert_stole(
+    db: AsyncSession,
+    *,
+    name_ar: str,
+    name_en: str,
+    hex_: str,
+    fabric_type: str,
+    allowed_methods: list[str],
+    print_area_width_mm: int,
+    print_area_height_mm: int,
+    base_price_lyd: Decimal | int,
+    stock_qty: int,
+) -> None:
+    row = await db.scalar(select(StoleBase).where(StoleBase.name_en == name_en))
+    if row is None:
+        row = StoleBase(name_en=name_en)
+        db.add(row)
+    row.name_ar = name_ar
+    row.hex = hex_
+    row.fabric_type = fabric_type
+    row.allowed_methods = allowed_methods
+    row.print_area_width_mm = print_area_width_mm
+    row.print_area_height_mm = print_area_height_mm
+    row.base_price = _dirham(base_price_lyd)
+    row.stock_qty = stock_qty
+    row.is_active = True
+    await db.flush()
+
+
+async def _upsert_vinyl(
+    db: AsyncSession,
+    *,
+    name_ar: str,
+    name_en: str,
+    hex_: str,
+    finish: VinylFinish,
+    price_per_press_lyd: Decimal | int,
+    stock_length_mm: int,
+) -> None:
+    row = await db.scalar(select(VinylColor).where(VinylColor.name_en == name_en))
+    if row is None:
+        row = VinylColor(name_en=name_en)
+        db.add(row)
+    row.name_ar = name_ar
+    row.hex = hex_
+    row.finish = finish
+    row.price_per_press = _dirham(price_per_press_lyd)
+    row.stock_length_mm = stock_length_mm
+    row.is_active = True
+    await db.flush()
+
+
+async def _upsert_font(
+    db: AsyncSession,
+    *,
+    family_name: str,
+    supports_arabic: bool,
+    file_path: str,
+    google_font_name: str | None,
+) -> None:
+    row = await db.scalar(select(DesignFont).where(DesignFont.family_name == family_name))
+    if row is None:
+        row = DesignFont(family_name=family_name)
+        db.add(row)
+    row.supports_arabic = supports_arabic
+    row.file_path = file_path
+    row.google_font_name = google_font_name
+    # file_sha256 stays NULL until T7 ships the pinned binaries + their hashes (§5.8 item 6).
+    row.file_sha256 = None
+    row.is_active = True
+    await db.flush()
+
+
+async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
+    """Seed the configurator inventory; return ``(stoles, vinyl_colors, fonts)``. Idempotent."""
+    # ≥3 stoles incl. a dark one whose allowed_methods excludes sublimation (the §15 / §5.1
+    # acceptance scenario — sublimation "does not work on dark fabrics"). ~250×1600 mm platen.
+    # (name_ar, name_en, hex, fabric_type, allowed_methods, base_price_lyd, stock_qty)
+    stoles: list[tuple[str, str, str, str, list[str], Decimal | int, int]] = [
+        ("أسود", "Black", "#111111", "polyester", ["vinyl"], 120, 50),
+        ("أبيض", "White", "#FFFFFF", "polyester", ["sublimation", "vinyl"], 120, 60),
+        ("أزرق ملكي", "Royal Blue", "#1D3B8B", "polyester", ["sublimation", "vinyl"], 120, 40),
+        ("عنابي", "Maroon", "#7B1E3B", "polyester", ["sublimation", "vinyl"], 130, 25),
+    ]
+    for name_ar, name_en, hex_, fabric, methods, price_lyd, stock in stoles:
+        await _upsert_stole(
+            db,
+            name_ar=name_ar,
+            name_en=name_en,
+            hex_=hex_,
+            fabric_type=fabric,
+            allowed_methods=methods,
+            print_area_width_mm=250,
+            print_area_height_mm=1600,
+            base_price_lyd=price_lyd,
+            stock_qty=stock,
+        )
+
+    # Several vinyl colours incl. at least one out-of-stock (stock_length_mm=0 → greyed swatch).
+    # (name_ar, name_en, hex, finish, price_per_press_lyd, stock_length_mm)
+    vinyls: list[tuple[str, str, str, VinylFinish, Decimal | int, int]] = [
+        ("أبيض", "White", "#FFFFFF", VinylFinish.standard, 5, 25_000),
+        ("أسود", "Black", "#111111", VinylFinish.standard, 5, 30_000),
+        ("ذهبي", "Gold", "#C9A227", VinylFinish.metallic, 7, 12_000),
+        ("أحمر", "Red", "#C0392B", VinylFinish.standard, 5, 8_000),
+        ("فضي", "Silver", "#AAB2BD", VinylFinish.metallic, 7, 0),  # out of stock
+    ]
+    for name_ar, name_en, hex_, finish, press_lyd, stock_mm in vinyls:
+        await _upsert_vinyl(
+            db,
+            name_ar=name_ar,
+            name_en=name_en,
+            hex_=hex_,
+            finish=finish,
+            price_per_press_lyd=press_lyd,
+            stock_length_mm=stock_mm,
+        )
+
+    # Fonts: Arabic-supporting families (the §5.7 filter) + one Latin-only. Binaries + hashes
+    # ship in T7; file_path points under the media base for when they do.
+    # (family_name, supports_arabic, google_font_name)
+    fonts: list[tuple[str, bool, str]] = [
+        ("Cairo", True, "Cairo"),
+        ("Amiri", True, "Amiri"),
+        ("Tajawal", True, "Tajawal"),
+        ("Roboto", False, "Roboto"),
+    ]
+    for family_name, supports_arabic, google in fonts:
+        await _upsert_font(
+            db,
+            family_name=family_name,
+            supports_arabic=supports_arabic,
+            file_path=f"{_MEDIA}/fonts/{family_name.lower()}.woff2",
+            google_font_name=google,
+        )
+
+    return len(stoles), len(vinyls), len(fonts)
+
+
 async def seed_all(db: AsyncSession) -> SeedSummary:
     """Populate the demo catalogue. Idempotent; runs in the caller's transaction."""
     # --- Settings ------------------------------------------------------------------------
@@ -552,6 +758,9 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
     n_zones, n_rates = await _replace_shipping(db)
     n_coupons = await _upsert_coupon(db)
 
+    # --- Configurator inventory (T3) -----------------------------------------------------
+    n_stoles, n_vinyl, n_fonts = await _seed_configurator(db)
+
     await db.flush()
 
     return SeedSummary(
@@ -564,6 +773,9 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
         shipping_zones=n_zones,
         shipping_rates=n_rates,
         coupons=n_coupons,
+        stoles=n_stoles,
+        vinyl_colors=n_vinyl,
+        fonts=n_fonts,
         admin_email=ADMIN_EMAIL,
     )
 
@@ -659,6 +871,9 @@ async def _seed(url: str) -> None:
         shipping_zones=summary.shipping_zones,
         shipping_rates=summary.shipping_rates,
         coupons=summary.coupons,
+        stoles=summary.stoles,
+        vinyl_colors=summary.vinyl_colors,
+        fonts=summary.fonts,
     )
     # Printed (not logged) so the reminder text never routes through the redacting logger.
     print(

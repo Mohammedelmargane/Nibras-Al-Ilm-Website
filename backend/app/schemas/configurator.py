@@ -1,0 +1,86 @@
+"""Configurator inventory read schemas — the public wire contract (SPEC §5.1, §5.7, §12).
+
+The read layer (``services/configurator``) resolves each bilingual ``*_ar``/``*_en`` pair to a
+single value for the requested locale, falling back to the other locale when the requested one
+is missing (SPEC §12 — the fallback lives here, not in the DB and not on the client). The
+stole/vinyl list responses echo the ``locale`` they were resolved for and carry the active
+``currency`` (from the ``currency.*`` Settings, Rule 4) so money fields render without the
+client hardcoding a scale.
+
+Money fields (``base_price``, ``price_per_press``) are integer minor units — dirham — passed
+straight through; no pricing math here (Rule 2 — the configured-stole formula is the T5
+service's job). ``allowed_methods`` is the §5.1 rule-engine input, passed straight from the
+stole's JSONB array.
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel
+
+from app.schemas.catalogue import Locale
+from app.schemas.pricing import CurrencyOut
+
+
+class StoleOut(BaseModel):
+    """A stole base as the configurator consumes it (SPEC §5.1 / §5.4)."""
+
+    id: int
+    name: str
+    # Fabric display colour "#RRGGBB", bound to the preview backdrop fill (§5.6 / Q12).
+    hex: str
+    fabric_type: str
+    # The §5.1 rule input: availableMethods = stoleBase.allowed_methods. Methods absent from
+    # this list render disabled in the UI (with the Setting-sourced disabled_reason tooltip).
+    allowed_methods: list[str]
+    # Platen limits of the heat press, integer millimetres (§5.4 — the print-area dashed rect).
+    print_area_width_mm: int
+    print_area_height_mm: int
+    base_price: int
+
+
+class VinylColorOut(BaseModel):
+    """A vinyl (HTV) colour swatch (SPEC §5.1)."""
+
+    id: int
+    name: str
+    hex: str
+    finish: str
+    price_per_press: int
+    # Remaining roll length in **integer millimetres**, passed straight from the model (§5.4 mm
+    # system) — the same minor-unit-on-the-wire convention as money (dirham): the client derives
+    # metres for display, exactly as ``formatMoney`` divides dirham. The §5.1 swatch rule only
+    # needs ``> 0`` to decide active vs greyed-out.
+    stock_length_mm: int
+
+
+class FontOut(BaseModel):
+    """A design font as offered by the text tool (SPEC §5.7).
+
+    ``family_name`` is an identifier, not translated content, so there is no bilingual pair and
+    no locale resolution. ``supports_arabic`` is the §5.7 filter applied when the text contains
+    Arabic characters.
+    """
+
+    id: int
+    family_name: str
+    supports_arabic: bool
+    google_font_name: str | None = None
+    # Storage path/key to the pinned binary; the frontend loads it once T7 ships the binaries
+    # (§5.8 item 6 / ADR-001 — fonts are pinned and shipped, never CDN-loaded at runtime).
+    file_path: str
+
+
+class StoleListOut(BaseModel):
+    """Active stole bases plus the resolved locale and active currency."""
+
+    stoles: list[StoleOut]
+    currency: CurrencyOut
+    locale: Locale
+
+
+class VinylColorListOut(BaseModel):
+    """Active vinyl colours plus the resolved locale and active currency."""
+
+    colors: list[VinylColorOut]
+    currency: CurrencyOut
+    locale: Locale

@@ -6,15 +6,71 @@ all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 �
 Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
 is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
 (`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T2 (Phase 3) — Design model + migration + cart-item FK (`Design` UUID row;
-migration `c9e2d3f4a5b6`; wires the dormant `cart_item.design_id → design.id` FK; models-only, no
-API/seed; `make lint`/`make test` [208] green + a clean upgrade→downgrade→upgrade round-trip on
-`nibras_dev`; deps: T1).
-Next task: Phase 3 — T3 (Configurator inventory public read API + seed data). Do not begin it
-unprompted. Read `docs/SPEC.md` §5.1/§5.7/§16/§15 and the T3 section of `docs/phases/phase-3.md`
-before starting.
+Last completed task: T3 (Phase 3) — Configurator inventory public read API + seed data (public
+`GET /configurator/{stoles,vinyl-colors,fonts}` over the T1 inventory + the configurator seed rows
+incl. a dark stole whose `allowed_methods` excludes sublimation, an out-of-stock vinyl, Arabic+Latin
+fonts, and the Q4/Q8/Q9 `Setting` rows; read-only + seed, no admin CRUD/validator/pricing;
+`make lint`/`make test` [215] green + a live scratch walkthrough; deps: T1).
+Next task: Phase 3 — T4 (Configurator inventory admin CRUD). Do not begin it unprompted. Read
+`docs/SPEC.md` and the T4 section of `docs/phases/phase-3.md` before starting.
 
 ## Completed tasks
+- **T3 (Phase 3) — Configurator inventory public read API + seed data** (2026-08-22). The read +
+  seed layer that makes the T1 configurator inventory browsable and drives the §5.1 rule engine:
+  **pure DB reads + seed rows only — no admin CRUD (T4), no validator/pricing (T5), no design/cart
+  (T6), no `ClipArt` (Q11 → Phase 5); the 208-test suite grows to 215.** deps: T1 (verified). Three
+  new backend modules + one router wire + a seed extension + two test files, all mirroring the
+  Phase-1 catalogue read layer. **`schemas/configurator.py`** (new): the locale-resolved public
+  contract — `StoleOut` (`id`/`name`/`hex`/`fabric_type`/**`allowed_methods: list[str]`** [the §5.1
+  rule input, passed straight from JSONB]/`print_area_width_mm`/`print_area_height_mm`/`base_price`
+  [int dirham passthrough, Rule 2]), `VinylColorOut` (…/`finish: str`/`price_per_press` [int
+  dirham]/**`stock_length_mm: int`** [passed straight from the model — the same minor-unit-on-the-wire
+  convention as money/dirham: the client derives metres for display, exactly as `formatMoney`
+  divides dirham; keeps the whole stack integer-typed and float-free, and §5.1 only needs `> 0` to
+  grey a swatch]), `FontOut` (`id`/`family_name`/`supports_arabic`/`google_font_name`/
+  `file_path`), and the list wrappers `StoleListOut`/`VinylColorListOut` (each `+ currency: CurrencyOut
+  + locale`). Reuses `Locale` from `schemas.catalogue` and `CurrencyOut` from `schemas.pricing`.
+  **`services/configurator.py`** (new; web-agnostic): a local `_pick` (same bilingual fallback as
+  `services/catalogue`, §12); `list_stoles`/`list_vinyl_colors` (active rows only via
+  `is_active.is_(True)`, ordered by `id`, currency via the reused **`services.pricing.resolve_currency`**
+  — Rule 4, not recomputed) and `list_fonts(*, supports_arabic: bool | None)` (active `DesignFont`s
+  ordered by `family_name`, optional `supports_arabic` filter — the §5.7 gate). **`api/configurator.py`**
+  (new): a **public unauthenticated** `APIRouter(prefix="/configurator")` (side-effect-free browse
+  data, no session/CSRF, like `api/catalogue`) — `GET /stoles` + `GET /vinyl-colors` (`locale` Query,
+  `ar` default) and `GET /fonts` (`supports_arabic: bool | None` Query); wired in `main.py`.
+  **`scripts/seed.py`** (extended): **≥3 stoles incl. the dark `Black` whose `allowed_methods` is
+  `["vinyl"]`** (excludes sublimation — the §15/§5.1 acceptance scenario) + White/Royal Blue/Maroon
+  (`["sublimation","vinyl"]`), print area 250×1600 mm; five vinyl colours **incl. `Silver`
+  out-of-stock** (`stock_length_mm=0` → greyed swatch); four fonts — Cairo/Amiri/Tajawal
+  (`supports_arabic=True`) + Roboto (Latin), `file_sha256=None` until T7 ships the binaries; and the
+  Rule-4 `Setting` rows — **`configurator.max_vinyl_colors` (Q8)**, the **bilingual per-method
+  `configurator.method_disabled_reason.{sublimation,vinyl}.{ar,en}` (Q9)**, and the **Phase-3 pricing
+  rates `pricing.method_surcharge.{sublimation,vinyl}` + `pricing.setup_fee` (Q4)** [dirham via
+  `_dirham`, consumed later by T5]. New idempotent upserts (`_upsert_stole`/`_upsert_vinyl` by
+  `name_en`, `_upsert_font` by the DB-unique `family_name`) + `_seed_configurator`; `SeedSummary`
+  gains `stoles`/`vinyl_colors`/`fonts` (reported in the completion log). **Tests:**
+  `tests/test_configurator_api.py` (new, 6 cases — dark stole `allowed_methods` excludes sublimation
+  + inactive excluded; vinyl `stock_length_m` distinguishes 0.0 from >0; fonts filter by
+  `?supports_arabic=`; `ar`→`en` name fallback; `ar` default locale; a directly-inserted stole row
+  appears with no code change — the §15 proof; vinyl `stock_length_mm` is integer 0 vs 12000) and
+  `tests/test_seed.py` (+1 case: the dark stole,
+  ≥1 out-of-stock vinyl, an Arabic + a Latin font, the eight new `Setting` keys; configurator models
+  added to the idempotency guard). **Design decisions:** `stock_length_mm` transmitted as the raw
+  integer minor unit (the money/dirham precedent — client derives metres for display), keeping the
+  stack float-free rather than exposing a `float` metres field; only active rows exposed (soft-delete
+  via `is_active`, like the catalogue); money passes straight through (Rule 2 — no configured-stole
+  pricing here, that's T5); every rule value is a DB/`Setting` row (Rule 4). **Deferred:** admin
+  CRUD for the inventory (T4); the design validator + configured-stole pricing consuming these
+  `Setting` rates (T5); design save/resume/share + add-configured-to-cart (T6); font binaries +
+  `file_sha256` (T7); `ClipArt` (Phase 5). Verified: `make lint` green (ruff + `ruff format --check`
+  [100 files] + eslint); `make test` **215 green** (+7); **live scratch walkthrough** on a freshly
+  `scratch-reset` `nibras_scratch` (seed reports 4 stoles / 5 vinyl / 4 fonts / 20 settings) driving
+  the real endpoints against **`dev-api-scratch`** — `GET /configurator/stoles?locale=en` → the dark
+  `Black` has `allowed_methods:["vinyl"]` (no sublimation), `base_price 120000`, `currency LYD/1000`;
+  `?locale=ar` → `['أسود','أبيض','أزرق ملكي','عنابي']`; `GET /vinyl-colors` → `Silver` at
+  `stock_length_mm 0`, others >0 (25000/30000/12000/8000); `GET /fonts?supports_arabic=true` → `[Amiri,Cairo,Tajawal]`,
+  `=false` → `[Roboto]`; and the **§15 data-driven proof** — a raw `INSERT` of an `Emerald` stole row
+  appears in the API response with **no code change or redeploy**. No admin CRUD, no pricing.
 - **T2 (Phase 3) — Design model + migration + cart-item FK** (2026-08-20). The customer-facing
   configurator record over T1's inventory: `Design` is a **first-class row, not a blob in a cart
   item** (SPEC §3), which is what enables save/resume, shareable links and reorder; this task also

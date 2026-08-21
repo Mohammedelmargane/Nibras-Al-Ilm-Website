@@ -26,6 +26,7 @@ from app.models.commerce import (
     ShippingRateType,
     ShippingZone,
 )
+from app.models.configurator import DesignFont, StoleBase, VinylColor
 from app.models.setting import Setting
 from app.models.user import User, UserRole
 from app.services.catalogue import LOW_STOCK_THRESHOLD_SETTING
@@ -153,6 +154,50 @@ async def test_seed_creates_shipping_and_coupon(db_session: AsyncSession) -> Non
     assert coupon.discount_type == DiscountType.percent and coupon.value == 10 and coupon.is_active
 
 
+async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> None:
+    summary = await seed_all(db_session)
+    assert (summary.stoles, summary.vinyl_colors, summary.fonts) == (4, 5, 4)
+
+    # The §5.1 / §15 acceptance scenario: a dark stole whose allowed_methods excludes sublimation.
+    dark = await db_session.scalar(select(StoleBase).where(StoleBase.name_en == "Black"))
+    assert dark is not None
+    assert "sublimation" not in dark.allowed_methods and "vinyl" in dark.allowed_methods
+    # Money is integer minor units; print area is integer millimetres (§2 / §5.4).
+    assert isinstance(dark.base_price, int) and dark.base_price > 0
+    assert isinstance(dark.print_area_width_mm, int) and isinstance(dark.print_area_height_mm, int)
+
+    # At least one out-of-stock vinyl colour (stock_length_mm == 0 → greyed swatch, §5.1).
+    vinyls = (await db_session.scalars(select(VinylColor))).all()
+    assert any(v.stock_length_mm == 0 for v in vinyls)
+    assert any(v.stock_length_mm > 0 for v in vinyls)
+    assert all(isinstance(v.price_per_press, int) for v in vinyls)
+
+    # Fonts span Arabic-supporting and Latin-only (the §5.7 filter). Hashes ship in T7.
+    fonts = (await db_session.scalars(select(DesignFont))).all()
+    assert any(f.supports_arabic for f in fonts)
+    assert any(not f.supports_arabic for f in fonts)
+    assert all(f.file_sha256 is None for f in fonts)
+
+    # Rule-4 config Setting rows: the vinyl-colour cap (Q8), the bilingual disabled reasons (Q9),
+    # and the Phase-3 pricing rates (Q4).
+    keys = {
+        "configurator.max_vinyl_colors",
+        "configurator.method_disabled_reason.sublimation.ar",
+        "configurator.method_disabled_reason.sublimation.en",
+        "configurator.method_disabled_reason.vinyl.ar",
+        "configurator.method_disabled_reason.vinyl.en",
+        "pricing.method_surcharge.sublimation",
+        "pricing.method_surcharge.vinyl",
+        "pricing.setup_fee",
+    }
+    rows = (await db_session.scalars(select(Setting).where(Setting.key.in_(keys)))).all()
+    assert {row.key for row in rows} == keys
+    cap = await db_session.scalar(
+        select(Setting.value).where(Setting.key == "configurator.max_vinyl_colors")
+    )
+    assert cap is not None and int(cap) == 4
+
+
 async def test_seed_is_idempotent(db_session: AsyncSession) -> None:
     idempotent_models = (
         Category,
@@ -164,6 +209,9 @@ async def test_seed_is_idempotent(db_session: AsyncSession) -> None:
         ShippingZone,
         ShippingRate,
         Coupon,
+        StoleBase,
+        VinylColor,
+        DesignFont,
     )
     first = await seed_all(db_session)
     counts_after_first = {model: await _count(db_session, model) for model in idempotent_models}
