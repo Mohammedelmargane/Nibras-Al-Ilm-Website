@@ -1,0 +1,139 @@
+"""Admin configurator-inventory write/read contract (SPEC §11, §13.3).
+
+The admin surface over the T1 configurator inventory (``StoleBase`` / ``VinylColor`` /
+``DesignFont``) — deliberately *not* the public one (``schemas/configurator``): it is a
+**bilingual passthrough** (both ``*_ar`` and ``*_en`` carried, never locale-resolved), it exposes
+``is_active`` and the raw stock columns, and it includes inactive rows. Editing needs the raw rows,
+not the storefront view (same split as ``schemas/admin_catalogue`` vs ``schemas/catalogue``).
+
+Money fields (``base_price``, ``price_per_press``) are integer minor units — dirham (SPEC §2) —
+carried straight through; no pricing math (Rule 2). ``allowed_methods``/``finish`` are the
+structural enums from ``models/configurator`` (Rule 4 governs the *data* — colours, methods,
+prices — not these structural classifications). Update models make every field optional so a
+partial ``PATCH`` (``model_dump(exclude_unset=True)``) never clobbers untouched columns.
+
+Font **create** has no request-body schema here: its fields arrive as multipart ``Form`` parts
+alongside the ``UploadFile`` binary — see ``api/admin/configurator`` (same as the products image
+upload). Only font metadata is editable via ``FontUpdate``; the binary + its ``file_sha256`` are
+set at create time (a replacement binary is effectively a new font — family + hash identity).
+"""
+
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.configurator import PrintMethod, VinylFinish
+
+# Shared field constraints, declared once.
+_Name = Field(min_length=1, max_length=255)
+# "#RRGGBB" or "#RRGGBBAA" (the model column is String(9)).
+_Hex = Field(pattern=r"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+
+
+# --- Stoles -----------------------------------------------------------------
+
+
+class StoleCreate(BaseModel):
+    name_ar: str = _Name
+    name_en: str = _Name
+    hex: str = _Hex
+    fabric_type: str = Field(min_length=1, max_length=64)
+    allowed_methods: list[PrintMethod] = Field(default_factory=list)
+    print_area_width_mm: int = Field(ge=1)
+    print_area_height_mm: int = Field(ge=1)
+    base_price: int = Field(ge=0)  # minor units (dirham)
+    stock_qty: int = Field(default=0, ge=0)
+    is_active: bool = True
+
+
+class StoleUpdate(BaseModel):
+    """Partial update — every field optional; only supplied fields are applied."""
+
+    name_ar: str | None = Field(default=None, min_length=1, max_length=255)
+    name_en: str | None = Field(default=None, min_length=1, max_length=255)
+    hex: str | None = Field(default=None, pattern=r"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+    fabric_type: str | None = Field(default=None, min_length=1, max_length=64)
+    allowed_methods: list[PrintMethod] | None = None
+    print_area_width_mm: int | None = Field(default=None, ge=1)
+    print_area_height_mm: int | None = Field(default=None, ge=1)
+    base_price: int | None = Field(default=None, ge=0)
+    stock_qty: int | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+
+
+class StoleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name_ar: str
+    name_en: str
+    hex: str
+    fabric_type: str
+    allowed_methods: list[str]
+    print_area_width_mm: int
+    print_area_height_mm: int
+    base_price: int
+    stock_qty: int
+    is_active: bool
+
+
+# --- Vinyl colours ----------------------------------------------------------
+
+
+class VinylColorCreate(BaseModel):
+    name_ar: str = _Name
+    name_en: str = _Name
+    hex: str = _Hex
+    finish: VinylFinish
+    price_per_press: int = Field(ge=0)  # minor units (dirham)
+    stock_length_mm: int = Field(default=0, ge=0)
+    is_active: bool = True
+
+
+class VinylColorUpdate(BaseModel):
+    name_ar: str | None = Field(default=None, min_length=1, max_length=255)
+    name_en: str | None = Field(default=None, min_length=1, max_length=255)
+    hex: str | None = Field(default=None, pattern=r"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+    finish: VinylFinish | None = None
+    price_per_press: int | None = Field(default=None, ge=0)
+    stock_length_mm: int | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+
+
+class VinylColorOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name_ar: str
+    name_en: str
+    hex: str
+    finish: VinylFinish
+    price_per_press: int
+    stock_length_mm: int
+    is_active: bool
+
+
+# --- Fonts ------------------------------------------------------------------
+# Create arrives as multipart (binary + Form fields) — see ``api/admin/configurator``; no request
+# schema here. Only metadata is editable; the binary + ``file_sha256`` are fixed at create.
+
+
+class FontUpdate(BaseModel):
+    family_name: str | None = Field(default=None, min_length=1, max_length=128)
+    supports_arabic: bool | None = None
+    google_font_name: str | None = Field(default=None, max_length=128)
+    is_active: bool | None = None
+
+
+class FontOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    family_name: str
+    supports_arabic: bool
+    google_font_name: str | None = None
+    # A stored URL/key, never base64 (§13.3).
+    file_path: str
+    # SHA-256 of the uploaded binary (§5.8 item 6 / ADR-001 two-tier identity guard).
+    file_sha256: str | None = None
+    is_active: bool

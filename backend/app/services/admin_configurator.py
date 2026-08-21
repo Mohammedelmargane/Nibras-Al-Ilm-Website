@@ -1,0 +1,225 @@
+"""Admin configurator-inventory write service (SPEC §11) — web-agnostic; the router stays thin.
+
+Runs the ORM writes for the T1 configurator inventory (``StoleBase`` / ``VinylColor`` /
+``DesignFont``) and raises domain errors that the router maps to machine ``{"code": …}``
+responses (same shape as ``services/admin_catalogue``). These rows *are* the §5.1 rule-engine
+data (Rule 4): no hardcoded colours/methods/prices — every value comes from the validated request.
+No pricing math (Rule 2); money stays integer minor units.
+
+Rows are **soft-deleted** (``is_active = False``), never hard-deleted — the same as the catalogue,
+and required because ``Design.stole_base_id`` is ``RESTRICT`` (a design must always resolve its
+stole). Font ``family_name`` is DB-unique, so its create/update guard uniqueness two ways: an
+explicit pre-check for a clear error code, backed by a catch on ``IntegrityError`` so a race still
+fails safely rather than 500-ing (mirrors the catalogue ``SlugTaken``/``SkuTaken`` handling).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.configurator import DesignFont, StoleBase, VinylColor
+from app.schemas.admin_configurator import (
+    FontUpdate,
+    StoleCreate,
+    StoleUpdate,
+    VinylColorCreate,
+    VinylColorUpdate,
+)
+
+
+class AdminConfiguratorError(Exception):
+    """Base class for admin configurator-inventory domain errors."""
+
+
+class StoleNotFound(AdminConfiguratorError):
+    """No stole base with the given id."""
+
+
+class VinylColorNotFound(AdminConfiguratorError):
+    """No vinyl colour with the given id."""
+
+
+class FontNotFound(AdminConfiguratorError):
+    """No design font with the given id."""
+
+
+class FontFamilyTaken(AdminConfiguratorError):
+    """Another font already uses the requested family name."""
+
+
+# --- Stoles -----------------------------------------------------------------
+
+
+async def list_stoles(db: AsyncSession) -> Sequence[StoleBase]:
+    """All stole bases, active and inactive, ordered by id (admin view)."""
+    result = await db.execute(select(StoleBase).order_by(StoleBase.id))
+    return result.scalars().all()
+
+
+async def get_stole(db: AsyncSession, stole_id: int) -> StoleBase:
+    stole = await db.get(StoleBase, stole_id)
+    if stole is None:
+        raise StoleNotFound
+    return stole
+
+
+def _stole_fields(data: StoleCreate | StoleUpdate, *, partial: bool) -> dict:
+    """Model dump with ``allowed_methods`` coerced to plain strings for the JSONB column."""
+    fields = data.model_dump(exclude_unset=partial)
+    if "allowed_methods" in fields and fields["allowed_methods"] is not None:
+        fields["allowed_methods"] = [str(m) for m in fields["allowed_methods"]]
+    return fields
+
+
+async def create_stole(db: AsyncSession, data: StoleCreate) -> StoleBase:
+    stole = StoleBase(**_stole_fields(data, partial=False))
+    db.add(stole)
+    await db.commit()
+    await db.refresh(stole)
+    return stole
+
+
+async def update_stole(db: AsyncSession, stole_id: int, data: StoleUpdate) -> StoleBase:
+    stole = await get_stole(db, stole_id)
+    for key, value in _stole_fields(data, partial=True).items():
+        setattr(stole, key, value)
+    await db.commit()
+    await db.refresh(stole)
+    return stole
+
+
+async def deactivate_stole(db: AsyncSession, stole_id: int) -> StoleBase:
+    """Soft-delete: set ``is_active = False``; the public read layer then hides it."""
+    stole = await get_stole(db, stole_id)
+    stole.is_active = False
+    await db.commit()
+    await db.refresh(stole)
+    return stole
+
+
+# --- Vinyl colours ----------------------------------------------------------
+
+
+async def list_vinyl_colors(db: AsyncSession) -> Sequence[VinylColor]:
+    """All vinyl colours, active and inactive, ordered by id (admin view)."""
+    result = await db.execute(select(VinylColor).order_by(VinylColor.id))
+    return result.scalars().all()
+
+
+async def get_vinyl_color(db: AsyncSession, color_id: int) -> VinylColor:
+    color = await db.get(VinylColor, color_id)
+    if color is None:
+        raise VinylColorNotFound
+    return color
+
+
+async def create_vinyl_color(db: AsyncSession, data: VinylColorCreate) -> VinylColor:
+    color = VinylColor(**data.model_dump())
+    db.add(color)
+    await db.commit()
+    await db.refresh(color)
+    return color
+
+
+async def update_vinyl_color(db: AsyncSession, color_id: int, data: VinylColorUpdate) -> VinylColor:
+    color = await get_vinyl_color(db, color_id)
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(color, key, value)
+    await db.commit()
+    await db.refresh(color)
+    return color
+
+
+async def deactivate_vinyl_color(db: AsyncSession, color_id: int) -> VinylColor:
+    color = await get_vinyl_color(db, color_id)
+    color.is_active = False
+    await db.commit()
+    await db.refresh(color)
+    return color
+
+
+# --- Fonts ------------------------------------------------------------------
+
+
+async def list_fonts(db: AsyncSession) -> Sequence[DesignFont]:
+    """All design fonts, active and inactive, ordered by family name (admin view)."""
+    result = await db.execute(select(DesignFont).order_by(DesignFont.family_name))
+    return result.scalars().all()
+
+
+async def get_font(db: AsyncSession, font_id: int) -> DesignFont:
+    font = await db.get(DesignFont, font_id)
+    if font is None:
+        raise FontNotFound
+    return font
+
+
+async def _family_conflict(
+    db: AsyncSession, family_name: str, *, exclude_id: int | None = None
+) -> bool:
+    stmt = select(DesignFont.id).where(DesignFont.family_name == family_name)
+    if exclude_id is not None:
+        stmt = stmt.where(DesignFont.id != exclude_id)
+    return await db.scalar(stmt) is not None
+
+
+async def create_font(
+    db: AsyncSession,
+    *,
+    family_name: str,
+    supports_arabic: bool,
+    google_font_name: str | None,
+    file_path: str,
+    file_sha256: str,
+) -> DesignFont:
+    """Persist a font row pointing at an already-uploaded ``file_path`` (never base64, §13.3)."""
+    if await _family_conflict(db, family_name):
+        raise FontFamilyTaken
+
+    font = DesignFont(
+        family_name=family_name,
+        supports_arabic=supports_arabic,
+        google_font_name=google_font_name,
+        file_path=file_path,
+        file_sha256=file_sha256,
+        is_active=True,
+    )
+    db.add(font)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise FontFamilyTaken from exc
+    await db.refresh(font)
+    return font
+
+
+async def update_font(db: AsyncSession, font_id: int, data: FontUpdate) -> DesignFont:
+    font = await get_font(db, font_id)
+    fields = data.model_dump(exclude_unset=True)
+    if "family_name" in fields and await _family_conflict(
+        db, fields["family_name"], exclude_id=font_id
+    ):
+        raise FontFamilyTaken
+
+    for key, value in fields.items():
+        setattr(font, key, value)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise FontFamilyTaken from exc
+    await db.refresh(font)
+    return font
+
+
+async def deactivate_font(db: AsyncSession, font_id: int) -> DesignFont:
+    font = await get_font(db, font_id)
+    font.is_active = False
+    await db.commit()
+    await db.refresh(font)
+    return font

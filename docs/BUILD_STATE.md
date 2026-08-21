@@ -6,15 +6,75 @@ all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 �
 Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
 is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
 (`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T3 (Phase 3) — Configurator inventory public read API + seed data (public
-`GET /configurator/{stoles,vinyl-colors,fonts}` over the T1 inventory + the configurator seed rows
-incl. a dark stole whose `allowed_methods` excludes sublimation, an out-of-stock vinyl, Arabic+Latin
-fonts, and the Q4/Q8/Q9 `Setting` rows; read-only + seed, no admin CRUD/validator/pricing;
-`make lint`/`make test` [215] green + a live scratch walkthrough; deps: T1).
-Next task: Phase 3 — T4 (Configurator inventory admin CRUD). Do not begin it unprompted. Read
-`docs/SPEC.md` and the T4 section of `docs/phases/phase-3.md` before starting.
+Last completed task: T4 (Phase 3) — Admin configurator-inventory CRUD (admin-only
+`/admin/configurator/{stoles,vinyl-colors,fonts}` create/list/get/update/deactivate over the T1
+inventory; font create is a magic-byte-validated multipart upload → `StorageBackend` URL +
+`file_sha256`, never base64; deactivate removes a row from the T3 public read API; backend-only, no
+admin UI/validator/pricing; `make lint`/`make test` [225] green + a live scratch walkthrough; deps: T1).
+Next task: Phase 3 — T5 (Design validator + configured-stole pricing + design quote path). Do not
+begin it unprompted. Read `docs/SPEC.md` and the T5 section of `docs/phases/phase-3.md` before starting.
 
 ## Completed tasks
+- **T4 (Phase 3) — Admin configurator-inventory CRUD** (2026-08-22). The admin write surface over
+  the T1 configurator inventory — the missing half of T3's read layer: stoles, vinyl colours and
+  fonts could previously only change via the seed script or hand-edited DB rows. These rows **are**
+  the §5.1 rule-engine data (Rule 4), so this is what lets an admin add a stole colour and have it
+  reach the storefront with **no code deploy** (§15). **Backend-only — no admin UI (not in T4's file
+  list; Verify is pytest-only), no validator/pricing (T5), no `ClipArt`/templates (Phase 5); the
+  215-test suite grows to 225.** deps: T1 (verified). Mirrors the Phase-1 catalogue admin CRUD
+  (`api/admin/products` + `services/admin_catalogue` + `schemas/admin_catalogue`) exactly: router
+  thin, service web-agnostic, domain errors → machine `{"code": …}`. Four new files + one wire.
+  **`core/fonttype.py`** (new): the font twin of `core/imagetype` — `sniff_font(data)` recognises the
+  sfnt/WOFF magic bytes (`\x00\x01\x00\x00`/`true`/`ttcf` → ttf; `OTTO` → otf; `wOFF` → woff; `wOF2`
+  → woff2), returning `(content_type, extension)` or `None`; the one place §13.6 is enforced for font
+  uploads. **`schemas/admin_configurator.py`** (new): the **bilingual passthrough** admin contract
+  (both `*_ar`/`*_en`, `is_active`, raw stock — *not* the locale-resolved public schema) —
+  `StoleCreate`/`StoleUpdate`(all-optional)/`StoleOut` (`allowed_methods: list[PrintMethod]` — the
+  structural enum validates the strings, Rule 4; a shared `_Hex` `#RRGGBB(AA)` pattern; money `ge=0`
+  integer dirham, Rule 2), `VinylColorCreate/Update/Out` (`finish: VinylFinish`), and for fonts a
+  metadata-only `FontUpdate` + `FontOut` (exposes `file_path` + `file_sha256`); **font create has no
+  request schema** — its fields arrive as multipart `Form` parts (same note as the products image
+  upload). Reuses `PrintMethod`/`VinylFinish` from `models/configurator`. **`services/admin_
+  configurator.py`** (new): `list/get/create/update/deactivate` for each of stole/vinyl/font;
+  **soft-delete only** (`is_active=False`, never hard-delete — the catalogue precedent, and required
+  because T2 made `Design.stole_base_id` RESTRICT); `_stole_fields` coerces `allowed_methods` to plain
+  strings for the JSONB column; font `family_name` uniqueness guarded **two ways** (explicit pre-check
+  → `FontFamilyTaken`, backed by an `IntegrityError` catch on the unique index, race-safe, exactly like
+  `SlugTaken`/`SkuTaken`); domain errors `AdminConfiguratorError`/`StoleNotFound`/`VinylColorNotFound`/
+  `FontNotFound`/`FontFamilyTaken`; no pricing math (Rule 2). **`api/admin/configurator.py`** (new):
+  `APIRouter(prefix="/admin/configurator", dependencies=[require_role(admin), require_csrf])` (same
+  guard stack as `api/admin/products`), error map → `admin.stole_not_found`/`admin.vinyl_color_not_
+  found`/`admin.font_not_found` 404 + `admin.font_family_taken` 409; `GET/POST /stoles`,
+  `GET/PATCH/DELETE /stoles/{id}` (+ the vinyl-colors mirror), `GET /fonts` + `GET/PATCH/DELETE
+  /fonts/{id}`, and **`POST /fonts`** (multipart) — reads a capped body (`_MAX_FONT_BYTES` 10 MiB →
+  413 `admin.font_too_large`), `sniff_font` → 415 `admin.unsupported_font_type` (no storage touched),
+  `file_sha256 = sha256(data)`, `storage.save("fonts/{uuid}.{ext}")` → the URL persisted as `file_path`
+  (never base64, §13.3), and on a late `FontFamilyTaken` deletes the just-saved object before re-raising
+  (orphan cleanup, exactly like the image handler). Wired in `main.py` next to `admin_orders`.
+  **Design decisions:** font update is **metadata-only** — the binary + its `file_sha256`/`file_path`
+  are fixed at create (a replacement binary is effectively a new font: family + hash identity); no
+  Verify step needs re-upload. Deactivate never hard-deletes (soft-delete + `is_active`, like the
+  catalogue). `allowed_methods`/`finish` are structural enums (Q10) while the *data* they gate (which
+  colours/methods exist) stays DB rows (Rule 4). **Tests:** `tests/test_admin_configurator.py` (new, 10
+  cases — RBAC + CSRF (unauth 401 / customer 403 / missing-CSRF 403); stole create → **appears in the
+  public `GET /configurator/stoles`** and deactivate → **disappears from it** (the §11/§15 proof) +
+  unknown-id 404; vinyl create → public list + patch stock to 0 (still active) + deactivate removes it;
+  font multipart upload with a WOFF2 magic header → 201 with an `http…` URL (not `data:`), a 64-char
+  `file_sha256`, bytes on disk under `tmp_path`, and presence in the public font list; a bad-magic
+  upload → 415 + storage untouched; a duplicate `family_name` → 409 with only the first object left).
+  **Deferred:** the design validator + configured-stole pricing consuming the T3 `Setting` rates (T5);
+  design save/resume/share + add-configured-to-cart (T6); font binaries + `file_sha256` in the seed
+  (T7); the admin configurator **UI** (later); `ClipArt`/template CRUD (Phase 5). Verified: `make lint`
+  green (ruff + `ruff format --check` [105 files] + eslint); `make test` **225 green** (+10; existing
+  215 unchanged); **live scratch walkthrough** on a freshly `scratch-reset` `nibras_scratch` driving
+  the real endpoints as admin (`admin@nibras.ly`) — `POST /admin/configurator/stoles {Emerald}` → 201,
+  `GET /configurator/stoles?locale=en` → `[…,'Emerald']` (**no code change**, §15), `DELETE` → Emerald
+  **gone** from the public list; `POST /admin/configurator/vinyl-colors {Teal}` → 201 + public list,
+  `PATCH stock_length_mm:0` → still active; **font upload** (multipart WOFF2) → 201 with a
+  `http://…/media/fonts/…woff2` URL + a 64-hex `file_sha256`, appears in `GET /configurator/fonts?
+  supports_arabic=true`; a **non-font payload** → 415, a **duplicate family** → 409
+  `admin.font_family_taken`; create **without** `X-CSRF-Token` → 403, as a **guest** → 401. No admin
+  UI, no validator/pricing.
 - **T3 (Phase 3) — Configurator inventory public read API + seed data** (2026-08-22). The read +
   seed layer that makes the T1 configurator inventory browsable and drives the §5.1 rule engine:
   **pure DB reads + seed rows only — no admin CRUD (T4), no validator/pricing (T5), no design/cart
