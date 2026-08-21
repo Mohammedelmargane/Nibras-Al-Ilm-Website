@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     # a known order number (§13.8).
     order_lookup_rate_limit_max: int = 10
     order_lookup_rate_limit_window_seconds: int = 60
+    # Fixed-window rate limit for design saves — POST/PUT /designs (per client IP, §13.4).
+    design_save_rate_limit_max: int = 30
+    design_save_rate_limit_window_seconds: int = 60
 
     # --- Storage (StorageBackend abstraction, SPEC §1/§13.3) ----------------
     storage_backend: str = "local"

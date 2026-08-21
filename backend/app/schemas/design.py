@@ -1,0 +1,65 @@
+"""Design wire contract for the ``/designs`` routes (SPEC §3, §5.3, §13).
+
+A ``Design`` is a **first-class row** enabling save/resume/share (§3). The create request carries
+the same three columns the T5 validator + PricingService consume (``stole_base_id`` + ``method`` +
+``canvas_json``) so a saved design re-prices through the identical design path; autosave (§5.3, Q7)
+is a bare ``canvas_json`` update. ``canvas_json`` is ``canvas.toJSON()`` — a re-editing record,
+**never a print file** (Rule 1).
+
+Thumbnails arrive as an optional ``data:`` URL (the browser's ``canvas.toDataURL()`` output); the
+router decodes + stores the bytes and persists **only the URL** — base64 is never stored in the DB
+or returned in a response (§13.3). ``DesignOut`` therefore exposes ``thumbnail_url``, never bytes.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, Field
+
+from app.models.configurator import PrintMethod
+
+# Cap the accepted data-URL string so a huge body can't exhaust memory before the router's decoded
+# size guard runs (§13.6). ~2.8 MiB of base64 ≈ ~2 MiB decoded, matching _MAX_THUMBNAIL_BYTES.
+_MAX_THUMBNAIL_DATA_URL = 3 * 1024 * 1024
+
+
+class DesignCreateRequest(BaseModel):
+    """Create a design: the stole it is built on, its print method, and the canvas state.
+
+    Validated server-side by the T5 design validator before the row is written (Rule 3) — the
+    stole must exist and be active, the method must be in its ``allowed_methods``, and any objects
+    already on the canvas must satisfy the §5.8 / bounds rules.
+    """
+
+    stole_base_id: int = Field(..., ge=1)
+    method: PrintMethod
+    canvas_json: dict = Field(default_factory=dict)
+    thumbnail_data_url: str | None = Field(default=None, max_length=_MAX_THUMBNAIL_DATA_URL)
+
+
+class DesignUpdateRequest(BaseModel):
+    """Autosave a design's canvas (§5.3, Q7) — a bare ``canvas_json`` update, optionally a new
+    thumbnail. A draft may be mid-edit, so this is **not** re-validated; the Rule-3 gate is
+    cart-add / checkout (§13.1)."""
+
+    canvas_json: dict = Field(default_factory=dict)
+    thumbnail_data_url: str | None = Field(default=None, max_length=_MAX_THUMBNAIL_DATA_URL)
+
+
+class DesignOut(BaseModel):
+    """A saved design: identity, its configuration, the re-editing canvas, and the share token.
+
+    ``thumbnail_url`` is a **stored URL, never base64** (§13.3). ``share_token`` is the resume/share
+    credential — the owner can build a shareable link with it (the self-service form is Phase 6).
+    """
+
+    id: uuid.UUID
+    stole_base_id: int
+    method: str
+    canvas_json: dict
+    thumbnail_url: str | None
+    share_token: str
+    created_at: datetime
+    updated_at: datetime

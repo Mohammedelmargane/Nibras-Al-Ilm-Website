@@ -18,6 +18,7 @@ from app.api import (
     catalogue,
     checkout,
     configurator,
+    designs,
     health,
     meta,
     orders,
@@ -60,6 +61,7 @@ app.include_router(catalogue.router)
 app.include_router(configurator.router)
 app.include_router(pricing.router)
 app.include_router(cart.router)
+app.include_router(designs.router)
 app.include_router(shipping.router)
 app.include_router(checkout.router)
 app.include_router(orders.router)

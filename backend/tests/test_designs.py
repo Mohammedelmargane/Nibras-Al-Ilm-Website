@@ -1,0 +1,357 @@
+"""Design save / resume / share API + add-configured-item-to-cart (SPEC §3, §5.3, §13, §15).
+
+Exercises the T6 surface against the throwaway ``nibras_test`` database (rolled back per test):
+create → resume by id (owner-scoped) and by ``share_token`` (cross-session); autosave via ``PUT``;
+the Rule-3 gate rejecting an invalid design at **create** and again at **cart-add** (a design that
+bypassed create); a valid design becoming a cart line whose ``unit_price`` came from the
+PricingService (Rule 2); the §13.4 save rate limit (429); and thumbnail storage as a **URL, never
+base64** (§13.3), with a bad-magic thumbnail rejected by content (§13.6).
+
+A guest session is established over HTTP so the cookie + CSRF token round-trip like a browser's;
+``get_redis_client`` and ``get_session_store`` share one ``fakeredis``.
+"""
+
+from __future__ import annotations
+
+import base64
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+
+import pytest
+from app.api.deps import get_redis_client, get_session_store
+from app.core.config import settings
+from app.core.session import SessionStore
+from app.db.session import get_session
+from app.main import app
+from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor, VinylFinish
+from app.models.design import Design
+from app.models.setting import Setting
+from fakeredis import aioredis as fake_aioredis
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+pytestmark = pytest.mark.db
+
+_CSRF = settings.csrf_header_name
+
+# The smallest valid PNG (1×1 transparent), base64-encoded — a real magic-byte-passing thumbnail.
+_PNG_1PX = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+    "+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+@dataclass
+class DesignSeed:
+    normal_stole_id: int  # allowed_methods = ["sublimation", "vinyl"], base 120_000
+    dark_stole_id: int  # allowed_methods = ["vinyl"] only
+
+
+async def _seed(db: AsyncSession) -> DesignSeed:
+    def stole(name: str, methods: list[str]) -> StoleBase:
+        return StoleBase(
+            name_ar=f"وشاح-{name}",
+            name_en=name,
+            hex="#111111",
+            fabric_type="polyester",
+            allowed_methods=methods,
+            print_area_width_mm=250,
+            print_area_height_mm=1600,
+            base_price=120_000,
+            stock_qty=10,
+            is_active=True,
+        )
+
+    normal = stole("normal", ["sublimation", "vinyl"])
+    dark = stole("dark", ["vinyl"])
+    db.add_all([normal, dark])
+    db.add(
+        VinylColor(
+            name_ar="أبيض",
+            name_en="White",
+            hex="#FFFFFF",
+            finish=VinylFinish.standard,
+            price_per_press=5_000,
+            stock_length_mm=20_000,
+        )
+    )
+    db.add(DesignFont(family_name="Cairo", supports_arabic=True, file_path="fonts/cairo.woff2"))
+    db.add_all(
+        [
+            Setting(key="currency.code", value="LYD"),
+            Setting(key="currency.minor_unit_scale", value="1000"),
+            Setting(key="tax.rate_percent", value="0"),
+            Setting(key="configurator.max_vinyl_colors", value="4"),
+            Setting(key="pricing.method_surcharge.sublimation", value="3000"),
+            Setting(key="pricing.setup_fee", value="0"),
+        ]
+    )
+    await db.flush()
+    return DesignSeed(normal_stole_id=normal.id, dark_stole_id=dark.id)
+
+
+@pytest.fixture
+async def seed(db_session: AsyncSession) -> DesignSeed:
+    return await _seed(db_session)
+
+
+def _make_client(db_session: AsyncSession) -> AsyncClient:
+    """A fresh ASGI client sharing the test DB session + one fakeredis (distinct guest session)."""
+    fake_redis = fake_aioredis.FakeRedis(decode_responses=True)
+
+    async def _override_session() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    async def _override_store() -> AsyncIterator[SessionStore]:
+        yield SessionStore(fake_redis)
+
+    async def _override_redis() -> AsyncIterator[object]:
+        yield fake_redis
+
+    app.dependency_overrides[get_session] = _override_session
+    app.dependency_overrides[get_session_store] = _override_store
+    app.dependency_overrides[get_redis_client] = _override_redis
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+@pytest.fixture
+async def design_client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
+    async with _make_client(db_session) as ac:
+        try:
+            yield ac
+        finally:
+            app.dependency_overrides.clear()
+
+
+async def _guest(client: AsyncClient) -> dict[str, str]:
+    resp = await client.post("/auth/guest")
+    assert resp.status_code == 200, resp.text
+    return {_CSRF: resp.json()["csrf_token"]}
+
+
+def _canvas() -> dict:
+    """A small in-bounds text object (mm) that passes the validator."""
+    return {"objects": [{"type": "textbox", "text": "Grad", "fontSize": 40, "left": 20, "top": 20}]}
+
+
+# --- Create + resume --------------------------------------------------------------------------
+
+
+async def test_create_then_get_returns_same_canvas(design_client, seed):
+    headers = await _guest(design_client)
+    canvas = _canvas()
+    create = await design_client.post(
+        "/designs",
+        json={
+            "stole_base_id": seed.normal_stole_id,
+            "method": "sublimation",
+            "canvas_json": canvas,
+        },
+        headers=headers,
+    )
+    assert create.status_code == 201, create.text
+    body = create.json()
+    assert body["canvas_json"] == canvas
+    assert body["method"] == "sublimation"
+    assert body["share_token"]  # a resume/share credential was generated
+    assert body["thumbnail_url"] is None
+
+    got = await design_client.get(f"/designs/{body['id']}")
+    assert got.status_code == 200, got.text
+    assert got.json()["canvas_json"] == canvas
+
+
+async def test_other_session_cannot_resume_by_id(design_client, db_session, seed):
+    headers = await _guest(design_client)
+    create = await design_client.post(
+        "/designs",
+        json={"stole_base_id": seed.normal_stole_id, "method": "sublimation", "canvas_json": {}},
+        headers=headers,
+    )
+    design_id = create.json()["id"]
+
+    async with _make_client(db_session) as other:
+        await _guest(other)  # a different guest session
+        resp = await other.get(f"/designs/{design_id}")
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"]["code"] == "design.not_found"
+
+
+async def test_resume_by_share_token_crosses_sessions(design_client, db_session, seed):
+    headers = await _guest(design_client)
+    canvas = _canvas()
+    create = await design_client.post(
+        "/designs",
+        json={
+            "stole_base_id": seed.normal_stole_id,
+            "method": "sublimation",
+            "canvas_json": canvas,
+        },
+        headers=headers,
+    )
+    token = create.json()["share_token"]
+
+    async with _make_client(db_session) as other:
+        await _guest(other)
+        resp = await other.get(f"/designs/shared/{token}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["canvas_json"] == canvas
+
+
+async def test_put_autosaves_canvas(design_client, seed):
+    headers = await _guest(design_client)
+    create = await design_client.post(
+        "/designs",
+        json={"stole_base_id": seed.normal_stole_id, "method": "sublimation", "canvas_json": {}},
+        headers=headers,
+    )
+    design_id = create.json()["id"]
+
+    updated = _canvas()
+    put = await design_client.put(
+        f"/designs/{design_id}", json={"canvas_json": updated}, headers=headers
+    )
+    assert put.status_code == 200, put.text
+    assert put.json()["canvas_json"] == updated
+    # Persisted — a fresh GET reflects the autosaved state.
+    got = await design_client.get(f"/designs/{design_id}")
+    assert got.json()["canvas_json"] == updated
+
+
+# --- Rule 3: server-side re-validation (§13.1) ------------------------------------------------
+
+
+async def test_create_rejects_method_not_allowed(design_client, seed):
+    """A dark stole (vinyl-only) with sublimation is rejected at save with a specific code."""
+    headers = await _guest(design_client)
+    resp = await design_client.post(
+        "/designs",
+        json={"stole_base_id": seed.dark_stole_id, "method": "sublimation", "canvas_json": {}},
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "design.method_not_allowed"
+
+
+async def test_add_invalid_design_to_cart_is_rejected(design_client, db_session, seed):
+    """Rule 3 at the **cart boundary**: a design that bypassed create validation (inserted with a
+    disallowed method) is still rejected at add-time, not only at save."""
+    headers = await _guest(design_client)
+    session_id = design_client.cookies.get(settings.session_cookie_name)
+
+    design = Design(
+        session_id=session_id,
+        stole_base_id=seed.dark_stole_id,  # allows vinyl only
+        method=PrintMethod.sublimation,  # disallowed — would never pass create
+        canvas_json={},
+        share_token="test-token-cart-reject",
+    )
+    db_session.add(design)
+    await db_session.flush()
+
+    resp = await design_client.post(
+        "/cart/items",
+        json={"design_id": str(design.id), "quantity": 1},
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "design.method_not_allowed"
+
+
+async def test_add_valid_design_to_cart_prices_via_service(design_client, seed):
+    """A valid design becomes a cart line whose unit_price is the server formula, not the client."""
+    headers = await _guest(design_client)
+    create = await design_client.post(
+        "/designs",
+        json={
+            "stole_base_id": seed.normal_stole_id,
+            "method": "sublimation",
+            "canvas_json": _canvas(),
+        },
+        headers=headers,
+    )
+    design_id = create.json()["id"]
+
+    resp = await design_client.post(
+        "/cart/items", json={"design_id": design_id, "quantity": 2}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert len(body["items"]) == 1
+    line = body["items"][0]
+    assert line["item_type"] == "design"
+    assert line["design_id"] == design_id
+    assert line["method"] == "sublimation"
+    # base 120_000 + sublimation surcharge 3_000 (both from DB rows) — server-computed.
+    assert line["unit_price"] == 123_000
+    assert line["line_total"] == 246_000
+    assert body["subtotal"] == 246_000
+
+
+async def test_add_unowned_design_to_cart_404(design_client, db_session, seed):
+    headers = await _guest(design_client)
+    other = Design(
+        session_id="someone-else",
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json={},
+        share_token="test-token-unowned",
+    )
+    db_session.add(other)
+    await db_session.flush()
+
+    resp = await design_client.post(
+        "/cart/items", json={"design_id": str(other.id), "quantity": 1}, headers=headers
+    )
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"]["code"] == "cart.design_unavailable"
+
+
+# --- Rate limit (§13.4) + thumbnails (§13.3 / §13.6) -----------------------------------------
+
+
+async def test_save_spam_trips_rate_limiter(design_client, seed, monkeypatch):
+    monkeypatch.setattr(settings, "design_save_rate_limit_max", 2)
+    headers = await _guest(design_client)
+    payload = {"stole_base_id": seed.normal_stole_id, "method": "sublimation", "canvas_json": {}}
+    assert (await design_client.post("/designs", json=payload, headers=headers)).status_code == 201
+    assert (await design_client.post("/designs", json=payload, headers=headers)).status_code == 201
+    resp = await design_client.post("/designs", json=payload, headers=headers)
+    assert resp.status_code == 429, resp.text
+    assert resp.json()["detail"]["code"] == "design.rate_limited"
+
+
+async def test_thumbnail_stored_as_url_not_base64(design_client, seed, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "storage_local_root", str(tmp_path))
+    headers = await _guest(design_client)
+    resp = await design_client.post(
+        "/designs",
+        json={
+            "stole_base_id": seed.normal_stole_id,
+            "method": "sublimation",
+            "canvas_json": {},
+            "thumbnail_data_url": f"data:image/png;base64,{_PNG_1PX}",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    url = resp.json()["thumbnail_url"]
+    assert url and url.startswith("http")
+    assert "base64" not in url and not url.startswith("data:")
+
+
+async def test_thumbnail_bad_magic_rejected(design_client, seed):
+    headers = await _guest(design_client)
+    not_an_image = base64.b64encode(b"this is not an image").decode()
+    resp = await design_client.post(
+        "/designs",
+        json={
+            "stole_base_id": seed.normal_stole_id,
+            "method": "sublimation",
+            "canvas_json": {},
+            "thumbnail_data_url": f"data:image/png;base64,{not_an_image}",
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 415, resp.text
+    assert resp.json()["detail"]["code"] == "design.thumbnail_unsupported_type"

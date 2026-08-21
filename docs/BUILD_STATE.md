@@ -6,18 +6,94 @@ all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 �
 Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
 is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
 (`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T5 (Phase 3) — Design validator + configured-stole pricing + design quote path
-(the Rule-3 server authority `services/design_validation.validate_design` [§13.1/§5.8 — stole active,
-method ∈ `allowed_methods`, fonts real, vinyl colours in stock, distinct-colour cap, conservative
-server-recomputed print-area bounds, the four Arabic structural rejections] + the shared
-`core/arabic.contains_arabic` [§5.8 item 7] + the §4 configured-stole terms on the quote path [`base +
-method_surcharge + press_pass_cost`, rates from `Setting` rows, banker's rounding]; `POST /pricing/quote`
-now prices a `design` line; backend-only, no cart/save (T6) or UI (T8–T10); `make lint`/`make test`
-[258] green + a live scratch design-quote walkthrough; deps: T1, T2).
-Next task: Phase 3 — T6 (Design save/resume API + add-configured-item-to-cart). Do not begin it
-unprompted. Read `docs/SPEC.md` and the T6 section of `docs/phases/phase-3.md` before starting.
+Last completed task: T6 (Phase 3) — Design save/resume API + add-configured-item-to-cart (the
+`/designs` CRUD [`POST` create validated by T5, `PUT` autosave, `GET /{id}` owner-scoped resume,
+`GET /shared/{token}` cross-session resume], thumbnails stored via `StorageBackend` as a URL never
+base64 [§13.3/§13.6], design saves rate-limited [§13.4], and `POST /cart/items` now accepts a
+`design_id` line that **re-validates + re-prices server-side** at the cart boundary [Rule 3/§13.1 +
+Rule 2]; `make lint`/`make test` [269] green + a live scratch walkthrough incl. cart-boundary
+re-validation via stole deactivation; deps: T5).
+Next task: Phase 3 — T7 (Design fonts + shared Arabic utilities + `TextShaper` interface, frontend).
+Do not begin it unprompted. Read `docs/SPEC.md` and the T7 section of `docs/phases/phase-3.md`
+before starting.
 
 ## Completed tasks
+- **T6 (Phase 3) — Design save/resume API + add-configured-item-to-cart** (2026-08-22). The
+  customer-facing save/resume/share surface over the T2 `Design` row + the T5 validator/pricing, and
+  the wiring that lets a configured stole become a **cart line re-validated and re-priced
+  server-side** — the §15 "saves the design, reloads the page, adds it to the cart" clause.
+  **Backend-only — no configurator UI (T8–T10), no frontend cart rendering of design lines (T10),
+  no font binaries (T7); the 258-test suite grows to 269 (+11).** deps: T5 (verified). Three new
+  files + five edits, mirroring the Phase-2 cart/orders precedents (router thin + CSRF-guarded,
+  service web-agnostic, domain errors → machine `{"code": …}`). **`schemas/design.py`** (new): the
+  wire contract — `DesignCreateRequest` (`stole_base_id`/`method: PrintMethod`/`canvas_json:
+  dict`/optional `thumbnail_data_url`), `DesignUpdateRequest` (bare `canvas_json` + optional
+  thumbnail — autosave), `DesignOut` (`id`/`stole_base_id`/`method`/`canvas_json`/`thumbnail_url`
+  [**URL only, never base64**, §13.3]/`share_token` [the resume/share credential]/timestamps).
+  **`services/design.py`** (new; web-agnostic): `DesignOwner(user_id, session_id)` (guest-or-user,
+  exactly like the cart, Q6); `create_design` **validates via the shared T5
+  `design_validation.validate_design` before writing** (Rule 3) and mints a `secrets.token_urlsafe`
+  `share_token`; `get_design` (owner-scoped — a design another owner holds returns the **same**
+  `DesignNotFound` as a missing one, anti-enumeration), `get_design_by_token` (cross-session resume
+  by the share credential), `update_design` (autosave — persists a possibly mid-edit draft, **not**
+  re-validated; the Rule-3 gate is cart-add/checkout, §13.1). **`api/designs.py`** (new): `APIRouter
+  (prefix="/designs", dependencies=[require_csrf])` (session on every method + CSRF on the writes,
+  the cart guard stack); `POST` (201) + `PUT` are **saves, IP-rate-limited** via `core/ratelimit`
+  under `ratelimit:design_save:{ip}` (§13.4, new `design_save_rate_limit_*` settings, default 30/60s
+  → 429 `design.rate_limited`); `GET /shared/{share_token}` is declared **before** `GET /{design_id}`
+  so "shared" isn't parsed as a UUID; **thumbnail handling** — `_store_thumbnail` decodes the `data:`
+  URL, caps decoded bytes (2 MiB → 413 `design.thumbnail_too_large`), sniffs magic bytes via the T4
+  `core/imagetype.sniff_image` (bad/undecodable → 415 `design.thumbnail_unsupported_type`, §13.6),
+  `storage.save("designs/{uuid}.{ext}")` → the URL persisted (never base64, §13.3); maps
+  `DesignValidationError`→422 (specific `design.*` code) and `DesignNotFound`→404 `design.not_found`;
+  the `PUT` handler `db.refresh`es the row after commit so the server-computed `updated_at`
+  (`onupdate`) doesn't lazy-load in the sync serializer (MissingGreenlet). **Edits:**
+  `schemas/cart.py` — `AddItemRequest` now takes `variant_id | design_id` with an **exactly-one
+  validator** (XOR); `CartItemOut` gains `item_type` + optional design fields (`design_id`/
+  `stole_base_id`/`method`/`thumbnail_url`) and makes the variant fields optional (variant lines
+  still populate them — the Phase-2 Zod mirror is unbroken). `services/cart.py` — eager-loads
+  `items→design→stole_base`; `add_design_item` (owner-checked → `DesignUnavailable`, merges a repeat
+  add like variants; the design is **not** re-validated here — `price_cart`'s quote path is the
+  single Rule-3 gate); `_quote_request` now emits a `QuoteDesignLineRequest` per design line;
+  `price_cart` **zips a stable-sorted item list with the priced breakdown by position** (design lines
+  can't be keyed by `variant_id`) and builds a `design`-typed `CartItemOut` (locale-resolved stole
+  name). `api/cart.py` — `add_item` routes to `add_design_item` when `design_id` is set; `_respond`
+  gains `except DesignUnavailable → 404 cart.design_unavailable` and **`except
+  DesignValidationError → 422 {code}`** (Rule 3 at the cart boundary). `core/config.py` +
+  `.env.example` — the two `design_save_rate_limit_*` keys. `main.py` — wires the `designs` router.
+  **Design decisions:** create validates but autosave does not (a draft may be legitimately
+  mid-edit; the authoritative gate is cart-add/checkout per §13.1); thumbnails accepted as a `data:`
+  URL and decoded+stored (never persisted/returned as base64, §13.3); design saves rate-limited by
+  client IP (matching the quote/lookup limiters); the cart re-validates every design line on **every**
+  cart response through the existing T5 quote path, so a design that was valid at save can still be
+  rejected at add-time if DB state changed since. **Tests:** `tests/test_designs.py` (new, 11
+  `@pytest.mark.db` — create→GET returns the same `canvas_json` + a `share_token`; a different
+  session gets 404 on GET-by-id; resume by `share_token` crosses sessions; PUT autosaves; create of
+  a dark-stole+sublimation design → 422 `design.method_not_allowed`; a **directly-inserted**
+  dark+sublimation design added to cart → 422 (Rule 3 at the cart boundary, independent of save-time
+  validation); a valid design → a `design` cart line whose `unit_price` is the server formula
+  (base + method_surcharge); an unowned design → 404 `cart.design_unavailable`; save spam → 429; a
+  PNG thumbnail stored as an `http…` URL not base64; a bad-magic thumbnail → 415). **Deferred:**
+  font binaries + the shared frontend Arabic utils + `TextShaper` (T7); the Zustand store + Fabric
+  canvas + inventory queries (T8); the rule-engine UI + live quote (T9); the text tool + Arabic
+  gating + save/resume/add-to-cart **UI** incl. the 30 s autosave timer + `navigator.sendBeacon`
+  (T10, §5.3 — this task ships only the PUT mechanism); the self-service share-link **form** (Phase 6,
+  §7 — the token + resume-by-token exist now); signed/expiring thumbnail URLs + a media-serving
+  route (Phase-7 hardening, §13.5). Verified: `make lint` green (ruff + `ruff format --check` [113
+  files] + eslint); `make test` **269 green** (+11; existing 258 unchanged); **live scratch
+  walkthrough** on a freshly `scratch-reset` `nibras_scratch` (mutations via a scratch-DB-bound API,
+  never `dev-api`/`nibras_dev`, CONVENTIONS §3) — a guest creates a valid `White`+`sublimation`
+  design (`share_token` minted, thumbnail null), `GET /designs/{id}` returns the same Arabic
+  `canvas_json`, `PUT` autosaves a new canvas (GET reflects it), a **second** guest session resumes
+  it by `share_token` (**200**) but gets **404** on GET-by-id; adding it to the cart yields a
+  `design` line unit **130000** (`base 120000` + `method_surcharge 10000`, from `Setting` rows —
+  Rule 2), subtotal **260000** at qty 2; `Black` (vinyl-only) + `sublimation` → **422**
+  `design.method_not_allowed` at save; **the cart-boundary proof** — a design valid on `Royal Blue`
+  at save is added to cart **after** an admin `DELETE /admin/configurator/stoles/3` and is rejected
+  **422** `design.stole_inactive` (Rule 3 re-validates current DB state, §13.1); a PNG `data:` URL →
+  a stored `http://…/media/designs/…png` URL (not base64), a non-image payload → **415**
+  `design.thumbnail_unsupported_type`, and the **31st** save in the window → **429**
+  `design.rate_limited`. No configurator UI, no font binaries, no design-line cart rendering.
 - **T5 (Phase 3) — Design validator + configured-stole pricing + design quote path** (2026-08-22).
   The **Rule-3 server authority** (never trust the design payload) + the **§4 configured-stole
   pricing** — the two backend concerns the storefront (T8–T10) needs before it can quote a live

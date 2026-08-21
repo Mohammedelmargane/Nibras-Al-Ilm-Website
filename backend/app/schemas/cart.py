@@ -14,16 +14,25 @@ from __future__ import annotations
 
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.pricing import CurrencyOut, PriceComponent
 
 
 class AddItemRequest(BaseModel):
-    """Add a variant line (or increase an existing line by ``quantity``)."""
+    """Add a line: **exactly one** of a ``variant_id`` (standard product) or a ``design_id``
+    (configured stole, Phase 3), plus a ``quantity``. Adding the same variant/design again merges
+    into the existing line (the service bumps its quantity)."""
 
-    variant_id: int = Field(..., ge=1)
+    variant_id: int | None = Field(default=None, ge=1)
+    design_id: uuid.UUID | None = None
     quantity: int = Field(1, ge=1)
+
+    @model_validator(mode="after")
+    def _exactly_one_target(self) -> AddItemRequest:
+        if (self.variant_id is None) == (self.design_id is None):
+            raise ValueError("exactly one of variant_id or design_id is required")
+        return self
 
 
 class UpdateItemRequest(BaseModel):
@@ -41,22 +50,34 @@ class ApplyCouponRequest(BaseModel):
 class CartItemOut(BaseModel):
     """One priced cart line: identity, locale-resolved display, and its itemised components.
 
+    A **variant** line carries ``variant_id``/``product_id``/``product_slug``/``variant_sku``/
+    ``variant_attributes``; a **design** line (Phase 3) carries ``design_id``/``stole_base_id``/
+    ``method``/``thumbnail_url`` instead (the other side is ``None``). ``item_type`` says which;
+    ``product_name`` is the locale-resolved product/stole name in both cases.
+
     ``unit_price``/``line_total`` are the server-computed values persisted onto the ``CartItem``
     as a display cache (never trusted — checkout re-prices, Rule 2). ``components`` sum to
     ``unit_price`` (§4).
     """
 
     id: uuid.UUID
-    variant_id: int
-    product_id: int
-    product_slug: str
+    item_type: str = "standard"
     product_name: str | None
-    variant_sku: str
-    variant_attributes: dict
     quantity: int
     unit_price: int
     line_total: int
     components: list[PriceComponent]
+    # Variant lines (standard products).
+    variant_id: int | None = None
+    product_id: int | None = None
+    product_slug: str | None = None
+    variant_sku: str | None = None
+    variant_attributes: dict | None = None
+    # Design lines (configured stoles, Phase 3).
+    design_id: uuid.UUID | None = None
+    stole_base_id: int | None = None
+    method: str | None = None
+    thumbnail_url: str | None = None
 
 
 class CartOut(BaseModel):

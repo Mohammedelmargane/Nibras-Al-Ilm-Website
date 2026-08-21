@@ -25,9 +25,15 @@ from sqlalchemy.orm import selectinload
 from app.models.cart import Cart, CartItem
 from app.models.catalogue import ProductType, ProductVariant
 from app.models.commerce import Coupon
+from app.models.design import Design
 from app.schemas.cart import CartItemOut, CartOut
 from app.schemas.catalogue import Locale
-from app.schemas.pricing import CurrencyOut, QuoteLineRequest, QuoteRequest
+from app.schemas.pricing import (
+    CurrencyOut,
+    QuoteDesignLineRequest,
+    QuoteLineRequest,
+    QuoteRequest,
+)
 from app.services import pricing
 from app.services.catalogue import _pick
 
@@ -60,6 +66,10 @@ class InsufficientStock(CartError):
     """The requested quantity exceeds the variant's stock."""
 
 
+class DesignUnavailable(CartError):
+    """The design does not exist, or is not owned by this cart's owner (Phase 3)."""
+
+
 class EmptyCart(CartError):
     """A coupon cannot be applied to a cart with no lines."""
 
@@ -79,6 +89,8 @@ async def get_or_create_cart(db: AsyncSession, owner: CartOwner) -> Cart:
             selectinload(Cart.items)
             .selectinload(CartItem.variant)
             .selectinload(ProductVariant.product),
+            # Design lines (Phase 3): the stole resolves the display name + is the pricing input.
+            selectinload(Cart.items).selectinload(CartItem.design).selectinload(Design.stole_base),
             selectinload(Cart.coupon),
         )
         .execution_options(populate_existing=True)
@@ -121,13 +133,33 @@ async def _validate_variant(
     return variant
 
 
+def _sorted_items(cart: Cart) -> list[CartItem]:
+    """Cart lines in a stable display order (creation time, id tiebreak).
+
+    The pricing request is built in this order and :func:`pricing.quote` preserves line order, so
+    the priced breakdown zips back to these items by position — robust for both variant and design
+    lines (design lines can't be keyed by ``variant_id``).
+    """
+    return sorted(cart.items, key=lambda i: (i.created_at, str(i.id)))
+
+
+def _quote_line(item: CartItem) -> QuoteLineRequest | QuoteDesignLineRequest:
+    """The pricing request for one cart line — a variant line or a configured-design line."""
+    if item.design_id is not None:
+        design = item.design
+        return QuoteDesignLineRequest(
+            stole_base_id=design.stole_base_id,
+            method=design.method,
+            canvas_json=design.canvas_json,
+            quantity=item.quantity,
+        )
+    return QuoteLineRequest(variant_id=item.product_variant_id, quantity=item.quantity)
+
+
 def _quote_request(cart: Cart, *, coupon_code: str | None) -> QuoteRequest:
-    """Build a pricing request from the cart's variant lines (all variant-based in Phase 2)."""
+    """Build a pricing request from the cart's lines (variant and/or configured-design)."""
     return QuoteRequest(
-        lines=[
-            QuoteLineRequest(variant_id=item.product_variant_id, quantity=item.quantity)
-            for item in cart.items
-        ],
+        lines=[_quote_line(item) for item in _sorted_items(cart)],
         coupon_code=coupon_code,
     )
 
@@ -147,6 +179,44 @@ async def add_item(db: AsyncSession, owner: CartOwner, variant_id: int, quantity
         existing.quantity = target_qty
     else:
         db.add(CartItem(cart_id=cart.id, product_variant_id=variant_id, quantity=quantity))
+    await db.flush()
+    return await get_or_create_cart(db, owner)
+
+
+async def _design_for_owner(db: AsyncSession, owner: CartOwner, design_id: uuid.UUID) -> Design:
+    """Load a design this cart's owner may add, or raise :class:`DesignUnavailable`.
+
+    A guest can only add a design owned by its own session; a registered user only their own. A
+    design owned by someone else is indistinguishable from a missing one (anti-enumeration).
+    """
+    design = await db.get(Design, design_id)
+    if design is None:
+        raise DesignUnavailable(str(design_id))
+    if owner.user_id is not None:
+        owns = design.user_id == owner.user_id
+    else:
+        owns = design.user_id is None and design.session_id == owner.session_id
+    if not owns:
+        raise DesignUnavailable(str(design_id))
+    return design
+
+
+async def add_design_item(
+    db: AsyncSession, owner: CartOwner, design_id: uuid.UUID, quantity: int
+) -> Cart:
+    """Add a configured-design line, merging into an existing line for the same design (Phase 3).
+
+    The design must be owned by this cart's owner. It is **not** re-validated here — the single
+    Rule-3 gate is :func:`price_cart`, which re-prices every line through the T5 design validator
+    (§13.1); an invalid design raises there and the request rolls back with nothing persisted.
+    """
+    cart = await get_or_create_cart(db, owner)
+    await _design_for_owner(db, owner, design_id)
+    existing = next((item for item in cart.items if item.design_id == design_id), None)
+    if existing is not None:
+        existing.quantity += quantity
+    else:
+        db.add(CartItem(cart_id=cart.id, design_id=design_id, quantity=quantity))
     await db.flush()
     return await get_or_create_cart(db, owner)
 
@@ -232,31 +302,49 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
         )
 
     coupon_code = cart.coupon.code if cart.coupon is not None else None
+    items = _sorted_items(cart)
     breakdown = await pricing.quote(
         db, redis, _quote_request(cart, coupon_code=coupon_code), use_cache=False
     )
-    priced_by_variant = {line.variant_id: line for line in breakdown.lines}
-
+    # quote() preserves line order, so the priced lines align with ``items`` by position.
     items_out: list[CartItemOut] = []
-    for item in sorted(cart.items, key=lambda i: (i.created_at, str(i.id))):
-        line = priced_by_variant[item.product_variant_id]
+    for item, line in zip(items, breakdown.lines, strict=True):
         item.unit_price = line.unit_price
         item.line_total = line.line_total
+        if item.design_id is not None:
+            design = item.design
+            stole = design.stole_base
+            items_out.append(
+                CartItemOut(
+                    id=item.id,
+                    item_type="design",
+                    product_name=_pick(stole.name_ar, stole.name_en, locale),
+                    quantity=item.quantity,
+                    unit_price=line.unit_price,
+                    line_total=line.line_total,
+                    components=line.components,
+                    design_id=design.id,
+                    stole_base_id=design.stole_base_id,
+                    method=design.method.value,
+                    thumbnail_url=design.thumbnail_url,
+                )
+            )
+            continue
         variant = item.variant
         product = variant.product
         items_out.append(
             CartItemOut(
                 id=item.id,
-                variant_id=variant.id,
-                product_id=product.id,
-                product_slug=product.slug,
                 product_name=_pick(product.name_ar, product.name_en, locale),
-                variant_sku=variant.sku,
-                variant_attributes=variant.attributes,
                 quantity=item.quantity,
                 unit_price=line.unit_price,
                 line_total=line.line_total,
                 components=line.components,
+                variant_id=variant.id,
+                product_id=product.id,
+                product_slug=product.slug,
+                variant_sku=variant.sku,
+                variant_attributes=variant.attributes,
             )
         )
     await db.flush()

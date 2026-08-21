@@ -25,7 +25,7 @@ from app.models.cart import Cart
 from app.schemas.cart import AddItemRequest, ApplyCouponRequest, CartOut, UpdateItemRequest
 from app.schemas.catalogue import Locale
 from app.services import cart as cart_service
-from app.services import pricing
+from app.services import design_validation, pricing
 from app.services.cart import CartOwner
 
 router = APIRouter(prefix="/cart", tags=["cart"], dependencies=[Depends(require_csrf)])
@@ -74,6 +74,18 @@ async def _respond(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "cart.insufficient_stock"},
         ) from exc
+    except cart_service.DesignUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "cart.design_unavailable"},
+        ) from exc
+    except design_validation.DesignValidationError as exc:
+        # Rule 3 at the cart boundary: a saved design re-validated at add-time can be rejected even
+        # if it was valid when saved (the stole/colours/DB state may have changed since, §13.1).
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
     except cart_service.CartItemNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -109,9 +121,12 @@ async def add_item(
     db: AsyncSession = Depends(get_session),
     redis: Redis = Depends(get_redis_client),
 ) -> CartOut:
-    return await _respond(
-        db, redis, locale, cart_service.add_item(db, owner, payload.variant_id, payload.quantity)
-    )
+    # Exactly one of variant_id / design_id is set (enforced by AddItemRequest).
+    if payload.design_id is not None:
+        load_cart = cart_service.add_design_item(db, owner, payload.design_id, payload.quantity)
+    else:
+        load_cart = cart_service.add_item(db, owner, payload.variant_id, payload.quantity)
+    return await _respond(db, redis, locale, load_cart)
 
 
 @router.patch("/items/{item_id}")
