@@ -10,7 +10,8 @@
     "languageSwitch": "Switch language",
     "loading": "Loading…",
     "cart": "Cart",
-    "trackOrder": "Track order"
+    "trackOrder": "Track order",
+    "designStole": "Design a stole"
   },
   "Home": {
     "title": "Shop by category",
@@ -60,7 +61,9 @@
     "couponApplied": "Coupon {code} applied",
     "components": {
       "base": "Base price",
-      "variant": "Option"
+      "variant": "Option",
+      "method_surcharge": "Print method",
+      "press_pass": "Colour press passes"
     },
     "errors": {
       "generic": "Something went wrong. Please try again.",
@@ -367,8 +370,47 @@
     }
   },
   "Configurator": {
+    "title": "Design your stole",
     "canvasLoading": "Loading the designer…",
     "canvasLabel": "Design area for {stole}",
-    "selectStolePrompt": "Choose a stole to start designing."
+    "selectStolePrompt": "Choose a stole to start designing.",
+    "stolePicker": {
+      "title": "Stole",
+      "loading": "Loading stoles…",
+      "error": "Couldn't load stoles. Please try again."
+    },
+    "methodSelector": {
+      "title": "Print method"
+    },
+    "method": {
+      "sublimation": "Sublimation",
+      "vinyl": "Vinyl"
+    },
+    "methodSwitched": "Switched to {method} — the previous method isn't available for this stole.",
+    "color": {
+      "title": "Colour",
+      "pick": "Pick a colour",
+      "hex": "Hex colour value"
+    },
+    "sublimation": {
+      "note": "Screen colours are approximate and may differ from the printed result."
+    },
+    "vinyl": {
+      "title": "Vinyl colours",
+      "counter": "Colours used: {count}",
+      "counterNote": "Each colour adds a press pass.",
+      "max": "Maximum {max} colours reached.",
+      "outOfStock": "Out of stock"
+    },
+    "pricePanel": {
+      "title": "Price",
+      "loading": "Calculating…",
+      "unitPrice": "Unit price",
+      "total": "Total"
+    },
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "pricing_rate_limited": "Too many price checks. Please wait a moment."
+    }
   }
 }

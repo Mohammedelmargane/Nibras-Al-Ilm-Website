@@ -19,10 +19,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_session
 from app.schemas.catalogue import Locale
-from app.schemas.configurator import FontOut, StoleListOut, VinylColorListOut
+from app.schemas.configurator import (
+    ConfiguratorConfigOut,
+    FontOut,
+    StoleListOut,
+    VinylColorListOut,
+)
 from app.services import configurator as configurator_service
 
 router = APIRouter(prefix="/configurator", tags=["configurator"])
+
+
+@router.get("/config")
+async def get_config(
+    locale: Locale = Query(default="ar"),
+    db: AsyncSession = Depends(get_session),
+) -> ConfiguratorConfigOut:
+    return await configurator_service.get_config(db, locale)
 
 
 @router.get("/stoles")

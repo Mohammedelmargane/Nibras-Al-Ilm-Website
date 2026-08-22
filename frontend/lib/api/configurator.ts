@@ -53,6 +53,14 @@ export const vinylColorListSchema = z.object({
   locale: z.enum(["ar", "en"]),
 });
 
+// The §5.1 rule-engine config the UI can't derive from a stole row (Rule 4): the vinyl-colour cap
+// (Q8) and the locale-resolved per-method disabled-reason tooltips (Q9), keyed by method value.
+export const configSchema = z.object({
+  max_vinyl_colors: z.number().int(),
+  method_disabled_reasons: z.record(z.string(), z.string()),
+  locale: z.enum(["ar", "en"]),
+});
+
 export const fontSchema = z.object({
   id: z.number().int(),
   // A family identifier, not translated content — matches the pinned DesignFont / Fabric fontFamily.
@@ -67,10 +75,15 @@ export type StoleList = z.infer<typeof stoleListSchema>;
 export type VinylColor = z.infer<typeof vinylColorSchema>;
 export type VinylColorList = z.infer<typeof vinylColorListSchema>;
 export type DesignFont = z.infer<typeof fontSchema>;
+export type ConfiguratorConfig = z.infer<typeof configSchema>;
 
 // Typed fetchers for the T3 public read endpoints (unauthenticated, active-only, locale-resolved).
 export function getStoles(locale: Locale): Promise<StoleList> {
   return apiFetch(`/configurator/stoles${queryString({ locale })}`, stoleListSchema);
+}
+
+export function getConfig(locale: Locale): Promise<ConfiguratorConfig> {
+  return apiFetch(`/configurator/config${queryString({ locale })}`, configSchema);
 }
 
 export function getVinylColors(locale: Locale): Promise<VinylColorList> {

@@ -13,16 +13,24 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.configurator import DesignFont, StoleBase, VinylColor
+from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor
+from app.models.setting import Setting
 from app.schemas.catalogue import Locale
 from app.schemas.configurator import (
+    ConfiguratorConfigOut,
     FontOut,
     StoleListOut,
     StoleOut,
     VinylColorListOut,
     VinylColorOut,
 )
+from app.services.design_validation import MAX_VINYL_COLORS_SETTING
 from app.services.pricing import resolve_currency
+
+# Rule-4 config Setting keys (Q8/Q9). The cap key is shared with the T5 validator so the UI gate and
+# the server check can never read different caps. The reasons are per-method, bilingual.
+_DEFAULT_MAX_VINYL_COLORS = 4
+_METHOD_DISABLED_REASON_PREFIX = "configurator.method_disabled_reason"
 
 
 def _pick(ar: str | None, en: str | None, locale: str) -> str | None:
@@ -87,6 +95,38 @@ async def list_vinyl_colors(db: AsyncSession, locale: Locale) -> VinylColorListO
     return VinylColorListOut(
         colors=[_vinyl_out(c, locale) for c in colors],
         currency=await resolve_currency(db),
+        locale=locale,
+    )
+
+
+async def _setting(db: AsyncSession, key: str) -> str | None:
+    return await db.scalar(select(Setting.value).where(Setting.key == key))
+
+
+async def get_config(db: AsyncSession, locale: Locale) -> ConfiguratorConfigOut:
+    """The §5.1 rule-engine config: the vinyl-colour cap + per-method disabled-reason tooltips.
+
+    Both come from ``Setting`` rows (Rule 4). The cap falls back to the seed default when unset or
+    unparseable; each reason resolves bilingually with the same ``_pick`` fallback as the names
+    (SPEC §12), and a method with no reason set is simply omitted from the map.
+    """
+    raw_max = await _setting(db, MAX_VINYL_COLORS_SETTING)
+    try:
+        max_vinyl_colors = int(raw_max) if raw_max is not None else _DEFAULT_MAX_VINYL_COLORS
+    except ValueError:
+        max_vinyl_colors = _DEFAULT_MAX_VINYL_COLORS
+
+    reasons: dict[str, str] = {}
+    for method in (PrintMethod.sublimation.value, PrintMethod.vinyl.value):
+        ar = await _setting(db, f"{_METHOD_DISABLED_REASON_PREFIX}.{method}.ar")
+        en = await _setting(db, f"{_METHOD_DISABLED_REASON_PREFIX}.{method}.en")
+        resolved = _pick(ar, en, locale)
+        if resolved:
+            reasons[method] = resolved
+
+    return ConfiguratorConfigOut(
+        max_vinyl_colors=max_vinyl_colors,
+        method_disabled_reasons=reasons,
         locale=locale,
     )
 

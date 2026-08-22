@@ -6,20 +6,85 @@ all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 �
 Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
 is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
 (`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T8 (Phase 3) — Zustand configurator store + inventory queries + Fabric canvas
-(frontend): `fabric` bumped 6.5.4 → **6.9.1** (the ADR-verified build, Q1) + `zustand` added; the
-§5.2 session store [`lib/store/configurator.ts` — session state only, server data stays in TanStack];
-Zod mirrors + fetchers for the T3 inventory read API [`lib/api/configurator.ts` + 3 query factories];
-and the SSR-safe Fabric canvas [`components/configurator/{StoleCanvas,ConfiguratorCanvas}.tsx`,
-`dynamic(ssr:false)`, 1 unit = 1 mm, dashed print-area rect from `print_area_*_mm`, `object:*`/
-`text:changed` → 300 ms debounce → canvas→store `usedColors`/`isDirty`, re-init via React `key` not a
-state→Fabric effect — Rule 6]; `make lint`/`make test` [269] green, `tsc`/`next build` clean,
-`deriveUsedColors` pure check + read-only `/configurator/*` key-parity proven; deps: T3, T7.
-Next task: Phase 3 — T9 (Rule-engine UI + method/colour selection + live price quote, frontend).
-Do not begin it unprompted. Read `docs/SPEC.md` and the T9 section of `docs/phases/phase-3.md`
+Last completed task: T9 (Phase 3) — Rule-engine UI + method/colour selection + live price quote
+(frontend + a small backend addition): the §5.1 rule engine on the T8 canvas — `GET
+/configurator/config` exposes the Rule-4 `disabled_reason`/`max_vinyl_colors` Settings (Q8/Q9); the
+frontend `StolePicker`/`MethodSelector` (`allowed_methods` gate + bilingual disabled tooltip +
+auto-select + toast)/`SublimationColor` (hex picker)/`VinylPalette` (in-stock swatches + counter +
+cap)/`PricePanel` (live `POST /pricing/quote`, display-only — Rule 2); the store gains
+`canvasJson`/`designRevision`/`activeColor` (the canvas sync becomes `syncDesign`, feeding the quote);
+and the hosting page `app/[locale]/configure/page.tsx` (approved) makes the rule engine live-verifiable
+now (T10 extends it). `make lint`/`make test` [270] green, `tsc`/`next build` clean, `/config` +
+design-quote (Black+vinyl 200 `125000`; Black+sublimation 422 `design.method_not_allowed`) proven;
+deps: T8, T5.
+Next task: Phase 3 — T10 (Text tool + Arabic gating + save/resume + add-to-cart, frontend).
+Do not begin it unprompted. Read `docs/SPEC.md` and the T10 section of `docs/phases/phase-3.md`
 before starting.
 
 ## Completed tasks
+- **T9 (Phase 3) — Rule-engine UI + method/colour selection + live price quote (frontend)**
+  (2026-08-22). The **§5.1 rule engine** on the T8 canvas — pick a stole, choose a method (data-driven
+  from `allowed_methods`, disabled methods explained), pick a colour (sublimation hex picker vs the
+  in-stock vinyl swatch grid), and see a **live itemised quote** from `POST /pricing/quote` (§4) — plus
+  the hosting page. This is where the §15 acceptance becomes visible (dark stole → sublimation disabled
+  with a reason; a DB stole row reaches the UI with no code deploy). **One small backend addition +
+  frontend; the suite grows 269 → 270 (+1 `/config` test).** deps: T8 (store/canvas/queries) + T5
+  (validator/pricing/quote), both verified. **Backend — `GET /configurator/config`:** the Q9
+  `disabled_reason` tooltips + the Q8 `max_vinyl_colors` cap are seeded Rule-4 `Setting` rows exposed
+  by **no endpoint**, so `services/configurator.get_config` reads them (the cap via the **same**
+  `MAX_VINYL_COLORS_SETTING` key the T5 validator reads — no drift; each method's reason resolved
+  bilingually via the existing `_pick` §12 fallback) → `ConfiguratorConfigOut { max_vinyl_colors,
+  method_disabled_reasons: {sublimation, vinyl}, locale }`, served by a thin public `GET /config`
+  (`test_configurator_api.py` +1: cap 4 + English reasons, `?locale=ar` proving the vinyl `.ar`-absent
+  → en fallback). **Frontend API:** `configSchema`/`getConfig` + `configQuery`; **`lib/api/pricing.ts`**
+  (new) `quoteConfiguredDesign` → `POST /pricing/quote` with a `design` line (`item_type/quantity/
+  stole_base_id/method/canvas_json`), a **design-aware `designQuoteSchema`** (a design line returns
+  `variant_id`/`product_id` **null** with `stole_base_id`/`method` set — the checkout `priceBreakdownSchema`
+  requires them as ints, so it can't be reused) parsed off the unauthenticated/no-CSRF endpoint;
+  `designQuoteQuery` keys on `designRevision` + the config inputs and reads `canvasJson` in the queryFn
+  (no payload hashing in the key). **Store (`lib/store/configurator.ts`, small edits):** adds
+  `canvasJson`/`designRevision`/`activeColor`; the canvas sync becomes one `syncDesign(usedColors,
+  canvasJson)` (bumps `designRevision` so the quote re-fetches); `StoleCanvas` now calls it with
+  `canvas.toJSON()` (scaffold is `excludeFromExport` → clean design payload, Rule 1). Still no Fabric
+  refs / no state→Fabric writes (Rule 6). **Components (`components/configurator/`):** `StolePicker`
+  (T3 stole list; swatch = the stole's own `hex` inline style); `MethodSelector` (renders both Q10
+  structural-enum methods from `printMethodSchema.options`, one absent from `allowed_methods` is
+  `disabled`+`aria-disabled` with the `method_disabled_reasons[method]` `title`; an effect keyed on
+  primitives auto-selects the first allowed method on an invalidating stole change + shows a
+  non-blocking `aria-live` toast **only** when a previously-valid method was dropped); `SublimationColor`
+  (`<input type=color>` + hex, the persistent "screen colours are approximate" note); `VinylPalette`
+  (**hex hidden**; `stock_length_mm>0` swatches selectable → `setActiveColor`, out-of-stock greyed;
+  "Colours used: N" counter from `usedColors`; the `max_vinyl_colors` message when at cap — server/T5
+  authoritative); `PricePanel` (the live quote, itemised **components** labelled from the shared
+  `Cart.components` bag prefix-stripped like `CartLineItem`, `formatMoney` — display only, Rule 2);
+  `ConfiguratorView` shell (composes the controls + the T8 canvas in a logical flex row that mirrors
+  under RTL while canvas geometry is fixed, §12). **Page + nav:** `app/[locale]/configure/page.tsx`
+  (server component — `isValidLocale`→`notFound`, `setRequestLocale`, no route param; StolePicker drives
+  selection) + a `SiteHeader` "Design a stole" link (`Common.designStole`). **Messages:** a full
+  `Configurator` namespace + `Cart.components` gains `method_surcharge`/`press_pass` (both locales; the
+  same server codes design lines carry) — no literals in components (§12). **Design decisions:** the
+  live quote is keyed on a `designRevision` counter (reads the payload in the queryFn — bounded cache,
+  no big-object hashing); `canvasJson` in the store is a *debounced serialized snapshot* for the quote
+  (and T10 save/add-to-cart), not the reactive editing surface, so §5.2's "geometry not in the store"
+  intent holds (no render loop); the config cap key is shared with the validator so the UI gate and the
+  server can never disagree (Rule 4); the method auto-switch "toast" is a lightweight `aria-live` banner
+  (no new dependency); the hosting page ships in T9 (approved) so the rule engine is verifiable now —
+  T10 extends the same page. **Deferred:** the text tool + Arabic UI gating + bounds snap-back + min
+  thresholds + autosave/`sendBeacon` + add-to-cart + per-stole deep-link route (T10); undo/redo + layered
+  preview (Phase 5); the Safari/iOS spike gate (T11). Because there is **no text tool yet**, `usedColors`
+  stays empty in T9 alone, so the "price rises as colours are added" + "5th colour blocked" clauses are
+  exercised end-to-end in **T10/T11** — T9 wires the mechanism and proves the quote/counter/cap logic.
+  Verified: `make lint` green (ruff + `ruff format --check` [113 files] + eslint); `cd frontend && npx
+  tsc --noEmit` clean; `make build` compiles + **prerenders** `/[locale]/configure` (ar+en, SSR-safe);
+  `make test` **270 green** (+1); **read-only API proofs** on a running scratch API — `GET
+  /configurator/config?locale=en` → `max_vinyl_colors 4` + the English reasons, `?locale=ar` → the
+  Arabic reasons (vinyl `.ar` absent → en fallback, §12); `POST /pricing/quote` with a `design` line on
+  the dark `Black` stole + `vinyl` (empty `canvas_json`) → **200** `base 120000` + `method_surcharge
+  5000` = unit **125000**, **0 press passes**, and `Black` + `sublimation` → **422**
+  `design.method_not_allowed` (the exact rule `MethodSelector` mirrors). **Live UI walkthrough deferred
+  to the user** (`make dev-web`): `/en/configure` — Black → sublimation disabled with its reason; vinyl
+  → hex hidden + stock grid (Silver greyed); `/ar/configure` → toolbar mirrored, canvas geometry fixed.
+  No text tool, no add-to-cart.
 - **T8 (Phase 3) — Zustand configurator store + inventory queries + Fabric canvas (frontend)**
   (2026-08-22). The **first interactive configurator surface** and the substrate T9 (rule/colour UI
   + live quote) and T10 (text tool + save/add-to-cart) build on: the §5.2 Zustand session store, the

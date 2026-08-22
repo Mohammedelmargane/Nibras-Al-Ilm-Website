@@ -70,6 +70,21 @@ class FontOut(BaseModel):
     file_path: str
 
 
+class ConfiguratorConfigOut(BaseModel):
+    """The §5.1 rule-engine config the UI needs but can't derive from a stole row (Rule 4).
+
+    ``max_vinyl_colors`` is the distinct-colour cap the vinyl palette enforces (Q8 — the same
+    ``configurator.max_vinyl_colors`` Setting the T5 validator reads). ``method_disabled_reasons``
+    maps each print method to its locale-resolved tooltip, shown when the method is absent from a
+    stole's ``allowed_methods`` (Q9 — a method is not a stored row, so the copy lives in bilingual
+    Setting rows the shop can reword without a deploy).
+    """
+
+    max_vinyl_colors: int
+    method_disabled_reasons: dict[str, str]
+    locale: Locale
+
+
 class StoleListOut(BaseModel):
     """Active stole bases plus the resolved locale and active currency."""
 

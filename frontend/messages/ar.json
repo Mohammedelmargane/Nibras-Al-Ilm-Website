@@ -10,7 +10,8 @@
     "languageSwitch": "تبديل اللغة",
     "loading": "جارٍ التحميل…",
     "cart": "السلة",
-    "trackOrder": "تتبّع الطلب"
+    "trackOrder": "تتبّع الطلب",
+    "designStole": "صمّم وشاحاً"
   },
   "Home": {
     "title": "تسوق حسب الفئة",
@@ -60,7 +61,9 @@
     "couponApplied": "تم تطبيق القسيمة {code}",
     "components": {
       "base": "السعر الأساسي",
-      "variant": "الخيار"
+      "variant": "الخيار",
+      "method_surcharge": "طريقة الطباعة",
+      "press_pass": "تمريرات ضغط الألوان"
     },
     "errors": {
       "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
@@ -367,8 +370,47 @@
     }
   },
   "Configurator": {
+    "title": "صمّم وشاحك",
     "canvasLoading": "جارٍ تحميل المصمّم…",
     "canvasLabel": "منطقة تصميم {stole}",
-    "selectStolePrompt": "اختر شالاً لبدء التصميم."
+    "selectStolePrompt": "اختر شالاً لبدء التصميم.",
+    "stolePicker": {
+      "title": "الوشاح",
+      "loading": "جارٍ تحميل الأوشحة…",
+      "error": "تعذّر تحميل الأوشحة. حاول مرة أخرى."
+    },
+    "methodSelector": {
+      "title": "طريقة الطباعة"
+    },
+    "method": {
+      "sublimation": "التسامي",
+      "vinyl": "الفينيل"
+    },
+    "methodSwitched": "تم التحويل إلى {method} — الطريقة السابقة غير متاحة لهذا الوشاح.",
+    "color": {
+      "title": "اللون",
+      "pick": "اختر لوناً",
+      "hex": "قيمة اللون الست عشرية"
+    },
+    "sublimation": {
+      "note": "ألوان الشاشة تقريبية وقد تختلف عن النتيجة المطبوعة."
+    },
+    "vinyl": {
+      "title": "ألوان الفينيل",
+      "counter": "الألوان المستخدمة: {count}",
+      "counterNote": "كل لون يضيف تمريرة ضغط.",
+      "max": "تم بلوغ الحد الأقصى {max} ألوان.",
+      "outOfStock": "غير متوفر"
+    },
+    "pricePanel": {
+      "title": "السعر",
+      "loading": "جارٍ الحساب…",
+      "unitPrice": "سعر الوحدة",
+      "total": "الإجمالي"
+    },
+    "errors": {
+      "generic": "حدث خطأ ما. حاول مرة أخرى.",
+      "pricing_rate_limited": "عدد كبير من عمليات التحقق من السعر. انتظر لحظة."
+    }
   }
 }

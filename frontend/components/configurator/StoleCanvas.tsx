@@ -114,9 +114,10 @@ export default function StoleCanvas({
     const scheduleSync = () => {
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
-        const store = useConfiguratorStore.getState();
-        store.setUsedColors(deriveUsedColors(canvas));
-        store.setDirty(true);
+        // One canvas → store push: the derived colours + the serialized design snapshot (scaffold
+        // is excludeFromExport, so toJSON() is the clean design payload). Bumps designRevision so
+        // the live quote re-fetches (§5.3).
+        useConfiguratorStore.getState().syncDesign(deriveUsedColors(canvas), canvas.toJSON());
       }, SYNC_DEBOUNCE_MS);
     };
 

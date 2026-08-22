@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 from app.models.configurator import DesignFont, StoleBase, VinylColor, VinylFinish
+from app.models.setting import Setting
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -95,6 +96,48 @@ async def test_stoles_list_active_with_allowed_methods(
     # Currency is echoed from the currency.* Settings (or the config fallback under test).
     assert set(body["currency"]) == {"code", "minor_unit_scale"}
     assert body["locale"] == "en"
+
+
+async def _seed_setting(db: AsyncSession, key: str, value: str) -> None:
+    db.add(Setting(key=key, value=value))
+    await db.flush()
+
+
+async def test_config_exposes_cap_and_locale_resolved_reasons(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    # The §5.1 config the UI can't derive from a stole row: the vinyl cap (Q8) + per-method
+    # disabled-reason tooltips (Q9), all Rule-4 Setting rows. Only the Arabic sublimation reason and
+    # the English vinyl reason are seeded, to prove the §12 bilingual fallback.
+    await _seed_setting(db_session, "configurator.max_vinyl_colors", "4")
+    await _seed_setting(
+        db_session,
+        "configurator.method_disabled_reason.sublimation.ar",
+        "التسامي لا يعمل على الأقمشة الداكنة",
+    )
+    await _seed_setting(
+        db_session,
+        "configurator.method_disabled_reason.sublimation.en",
+        "Sublimation does not work on dark fabrics",
+    )
+    await _seed_setting(
+        db_session, "configurator.method_disabled_reason.vinyl.en", "Vinyl is not available"
+    )
+
+    resp = await auth_client.get("/configurator/config", params={"locale": "en"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["max_vinyl_colors"] == 4  # the shared cap the T5 validator also reads (Rule 4)
+    reasons = body["method_disabled_reasons"]
+    assert reasons["sublimation"] == "Sublimation does not work on dark fabrics"
+    assert reasons["vinyl"] == "Vinyl is not available"
+    assert body["locale"] == "en"
+
+    # Arabic resolves the .ar sublimation row; vinyl has no .ar row, so it falls back to en (§12).
+    resp_ar = await auth_client.get("/configurator/config", params={"locale": "ar"})
+    reasons_ar = resp_ar.json()["method_disabled_reasons"]
+    assert reasons_ar["sublimation"] == "التسامي لا يعمل على الأقمشة الداكنة"
+    assert reasons_ar["vinyl"] == "Vinyl is not available"  # en fallback
 
 
 async def test_vinyl_colors_expose_stock_for_greying(

@@ -6,7 +6,10 @@ import type { AdminOrderFilters } from "./admin-orders";
 import { ensureSession, getMe } from "./auth";
 import { getCart } from "./cart";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
-import { getFonts, getStoles, getVinylColors } from "./configurator";
+import { getConfig, getFonts, getStoles, getVinylColors } from "./configurator";
+import type { PrintMethod } from "./configurator";
+import { quoteConfiguredDesign } from "./pricing";
+import { useConfiguratorStore } from "../store/configurator";
 import type { Locale } from "../../i18n/routing";
 
 // Query-option factories shared between server prefetch (`getQueryClient().prefetchQuery` /
@@ -77,6 +80,43 @@ export function fontsQuery(supportsArabic?: boolean) {
   return queryOptions({
     queryKey: ["configurator-fonts", supportsArabic ?? null] as const,
     queryFn: () => getFonts(supportsArabic),
+  });
+}
+
+// The §5.1 rule-engine config (the vinyl cap + method disabled-reason tooltips). Locale-scoped —
+// the reasons are locale-resolved server-side.
+export function configQuery(locale: Locale) {
+  return queryOptions({
+    queryKey: ["configurator-config", locale] as const,
+    queryFn: () => getConfig(locale),
+  });
+}
+
+// The live configured-stole quote (§4). Keyed on the config inputs **plus** `revision` — a counter
+// the canvas→store sync bumps when the design changes — so the quote re-fetches on every canvas
+// edit without hashing the payload in the key; the queryFn reads the current `canvasJson` at fetch
+// time. Enabled only once a stole + method are chosen; `retry:false` because a 422 (invalid design)
+// or 429 (rate limit) is not transient.
+export function designQuoteQuery(params: {
+  stoleBaseId: number | null;
+  method: PrintMethod | null;
+  quantity: number;
+  revision: number;
+  couponCode?: string;
+}) {
+  const { stoleBaseId, method, quantity, revision, couponCode } = params;
+  return queryOptions({
+    queryKey: ["design-quote", stoleBaseId, method, quantity, couponCode ?? null, revision] as const,
+    queryFn: () =>
+      quoteConfiguredDesign({
+        stoleBaseId: stoleBaseId as number,
+        method: method as PrintMethod,
+        quantity,
+        canvasJson: useConfiguratorStore.getState().canvasJson ?? {},
+        couponCode,
+      }),
+    enabled: stoleBaseId !== null && method !== null,
+    retry: false,
   });
 }
 
