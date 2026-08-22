@@ -3,6 +3,19 @@ import { create } from "zustand";
 import type { PrintMethod } from "../api/configurator";
 import type { DesignQuote } from "../api/pricing";
 
+// The editable text object currently selected on the canvas, pushed one-way by the canvas
+// (selection/text:changed). The TextTool reads it to render the §5.8 gated controls; it never
+// writes back through state — edits go through the imperative canvas controller (Rule 6).
+export interface ActiveText {
+  id: string | null;
+  text: string;
+  fontFamily: string;
+  fontSize: number;
+  fill: string;
+  charSpacing: number;
+  textAlign: string;
+}
+
 // The configurator's **client session state** (SPEC §5.2). Server data — the stole/vinyl/font
 // inventory — is fetched with TanStack Query and never duplicated here (§5.2). This store is the
 // "configuration" half of Rule 6: the canvas pushes derived facts into it (one-way, debounced), and
@@ -19,6 +32,11 @@ export interface ConfiguratorState {
   selectedStoleId: number | null;
   selectedMethod: PrintMethod | null;
   activeObjectId: string | null;
+  // The selected text object's editable props (null when nothing / a non-text object is selected).
+  activeText: ActiveText | null;
+  // A saved design's `canvas_json` staged for the canvas to load on mount (resume, §5.3). StoleCanvas
+  // consumes and clears it; kept out of `canvasJson` so a resume can't be mistaken for a live edit.
+  pendingResumeJson: unknown | null;
   // Distinct object fills derived from the canvas, kept for the §5.1 vinyl-colour rule checks.
   usedColors: string[];
   // The colour the picker selected — what T10's text tool will paint with. Not a design object yet.
@@ -40,7 +58,10 @@ export interface ConfiguratorActions {
   selectMethod: (method: PrintMethod | null) => void;
   setDesignId: (id: string | null) => void;
   setActiveObjectId: (id: string | null) => void;
+  setActiveText: (activeText: ActiveText | null) => void;
   setActiveColor: (color: string | null) => void;
+  setPendingResume: (canvasJson: unknown) => void;
+  consumePendingResume: () => unknown | null;
   // The one-way canvas → store sync (§5.3): the derived colours + the serialized snapshot, marking
   // the design dirty and bumping the revision so the live quote re-fetches.
   syncDesign: (usedColors: string[], canvasJson: unknown) => void;
@@ -54,6 +75,8 @@ const initialState: ConfiguratorState = {
   selectedStoleId: null,
   selectedMethod: null,
   activeObjectId: null,
+  activeText: null,
+  pendingResumeJson: null,
   usedColors: [],
   activeColor: null,
   canvasJson: null,
@@ -63,16 +86,18 @@ const initialState: ConfiguratorState = {
   history: { canUndo: false, canRedo: false },
 };
 
-export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActions>((set) => ({
+export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActions>((set, get) => ({
   ...initialState,
 
   // Selecting a stole starts a fresh design surface: geometry/colours belong to the previous stole's
   // canvas, so clear the derived facts. The method is left to the picker, which auto-selects the
-  // first entry in the new stole's `allowed_methods` per §5.1.
+  // first entry in the new stole's `allowed_methods` per §5.1. (Resume sets `pendingResumeJson`
+  // *after* calling this, so it is intentionally not cleared here.)
   selectStole: (id) =>
     set({
       selectedStoleId: id,
       activeObjectId: null,
+      activeText: null,
       activeColor: null,
       usedColors: [],
       canvasJson: null,
@@ -82,7 +107,14 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
   selectMethod: (method) => set({ selectedMethod: method, isDirty: true }),
   setDesignId: (id) => set({ designId: id }),
   setActiveObjectId: (id) => set({ activeObjectId: id }),
+  setActiveText: (activeText) => set({ activeText }),
   setActiveColor: (color) => set({ activeColor: color }),
+  setPendingResume: (canvasJson) => set({ pendingResumeJson: canvasJson }),
+  consumePendingResume: () => {
+    const pending = get().pendingResumeJson;
+    if (pending !== null) set({ pendingResumeJson: null });
+    return pending;
+  },
   syncDesign: (usedColors, canvasJson) =>
     set((state) => ({
       usedColors,

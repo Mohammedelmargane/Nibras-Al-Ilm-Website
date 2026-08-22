@@ -78,6 +78,22 @@ export function addCartItem(
   );
 }
 
+// Add a configured-stole design line (Phase 3). The backend re-validates + re-prices the design
+// server-side at the cart boundary (Rule 3/2, §13.1) — an invalid design → 422 `design.*`, an
+// unowned/unavailable one → 404 `cart.design_unavailable`.
+export function addCartDesignItem(
+  designId: string,
+  quantity: number,
+  csrfToken: string,
+  locale: Locale,
+): Promise<Cart> {
+  return apiFetch(
+    `/cart/items${queryString({ locale })}`,
+    cartSchema,
+    jsonInit("POST", csrfToken, { design_id: designId, quantity }),
+  );
+}
+
 export function updateCartItem(
   itemId: string,
   quantity: number,

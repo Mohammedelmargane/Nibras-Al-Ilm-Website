@@ -6,22 +6,88 @@ all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 �
 Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
 is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
 (`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T9 (Phase 3) — Rule-engine UI + method/colour selection + live price quote
-(frontend + a small backend addition): the §5.1 rule engine on the T8 canvas — `GET
-/configurator/config` exposes the Rule-4 `disabled_reason`/`max_vinyl_colors` Settings (Q8/Q9); the
-frontend `StolePicker`/`MethodSelector` (`allowed_methods` gate + bilingual disabled tooltip +
-auto-select + toast)/`SublimationColor` (hex picker)/`VinylPalette` (in-stock swatches + counter +
-cap)/`PricePanel` (live `POST /pricing/quote`, display-only — Rule 2); the store gains
-`canvasJson`/`designRevision`/`activeColor` (the canvas sync becomes `syncDesign`, feeding the quote);
-and the hosting page `app/[locale]/configure/page.tsx` (approved) makes the rule engine live-verifiable
-now (T10 extends it). `make lint`/`make test` [270] green, `tsc`/`next build` clean, `/config` +
-design-quote (Black+vinyl 200 `125000`; Black+sublimation 422 `design.method_not_allowed`) proven;
-deps: T8, T5.
-Next task: Phase 3 — T10 (Text tool + Arabic gating + save/resume + add-to-cart, frontend).
-Do not begin it unprompted. Read `docs/SPEC.md` and the T10 section of `docs/phases/phase-3.md`
+Last completed task: T10 (Phase 3) — Text tool + Arabic gating + save/resume + add-to-cart
+(frontend): the configurator loop closes — a `TextTool` adds/edits an RTL `fabric.Textbox` through an
+imperative **canvas-controller** seam (Rule 6), the §5.8 Arabic constraints are gated in the UI **and**
+enforced on the canvas (letter-spacing hidden, justify + curve disabled with bilingual tooltip,
+charSpacing 0, uniform styling), out-of-bounds objects **snap back** (`lib/canvas/bounds.ts`, Arabic
+width via the T7 shaper — §5.4/§5.8-5), and `DesignActions` saves (create/autosave-30s/unload-keepalive)
++ resumes (`?design=`) + adds to cart (`POST /cart/items {design_id}`, re-validated + re-priced). **Also
+fixed a latent coordinate bug**: the canvas now places the print area at the **origin** `[0,w]×[0,h]`
+(the space the T5 validator checks) with display padding via the viewport, so `canvas.toJSON()` coords
+are print-area-relative. `make lint`/`make test` [270] green, `tsc`/`next build` clean, a pure bounds
+clamp check, and a live scratch lifecycle (create 201 → resume → add-to-cart unit **132000**
+[base+method+**press_pass** — the colour→price loop] → forced Arabic charSpacing **422**
+`design.arabic_char_spacing`) proven; deps: T9, T7, T6.
+Next task: Phase 3 — T11 (Phase-3 verification + cross-browser Arabic gate + docs + BUILD_STATE).
+Do not begin it unprompted. Read `docs/SPEC.md` and the T11 section of `docs/phases/phase-3.md`
 before starting.
 
 ## Completed tasks
+- **T10 (Phase 3) — Text tool + Arabic gating + save/resume + add-to-cart (frontend)** (2026-08-23).
+  Closes the configurator loop on the T9 `/configure` page: add Arabic/Latin text, the §5.8 Arabic
+  constraints gated in the UI (mirroring the T5 validator), out-of-bounds snap-back (§5.4), and
+  save/resume/add-to-cart through the T6 `/designs` + cart APIs — the §15 "adds Arabic text that
+  renders with correct joining → price updates as colours are added → saves → reloads → adds to cart"
+  acceptance. **Frontend only; the 270-test backend suite is unchanged.** deps: T9 + T7 (fonts/shaper)
+  + T6 (design/cart APIs), all verified. Six new files + several edits. **Canvas-controller seam:**
+  `lib/canvas/controller.ts` (a `CanvasController` interface — `addText`/`updateActiveText`/
+  `deleteActive`/`toThumbnailDataUrl`) + `components/configurator/CanvasControllerContext.tsx` (a
+  context holding a `MutableRefObject` + `useCanvasController()`) let the sibling toolbar operate the
+  Fabric instance StoleCanvas owns through **imperative event-handler calls** — never a `useEffect`
+  syncing store→Fabric (Rule 6, the render-loop failure mode). **`lib/canvas/bounds.ts`** (new, pure):
+  `clampDelta`/`isWithin` box math (unit-checkable off-DOM). **StoleCanvas refactor:** loads the pinned
+  fonts (T7 `loadDesignFonts`) then re-renders so Arabic shapes; registers the controller (`addText`
+  creates an RTL `Textbox` with default top-left origin + `enterEditing`, `updateActiveText` sets
+  object-level props — **never `styles`**, §5.8-1); **Arabic enforcement** on `text:changed` (direction
+  rtl, charSpacing 0, no justify — keeps Fabric's `fillText` fast path, ADR-001); **bounds snap-back**
+  on `object:moving`/`modified` via `clampDelta`, Arabic width from the T7 `shaper.measureWidth` (not
+  Fabric's ligature-wrong bbox, §5.8-5) + a warning-stroke flash; pushes `activeText` to the store on
+  selection/text change; **resume** by consuming `pendingResumeJson` (`loadFromJSON` then re-seat the
+  scaffold). **Coordinate fix (latent bug):** the print area now sits at the **origin** `[0,widthMm]×
+  [0,heightMm]` — the exact space the T5 validator bounds-checks — with display padding applied via
+  `setViewportTransform` (screen-px only, object coords unaffected), so `canvas.toJSON()` coordinates
+  are print-area-relative with no margin offset (the prior 24 mm margin would have shifted every saved
+  design's coords vs the server). **`TextTool`:** add text (fill = the T9 `activeColor`, closing the
+  colour→press-pass loop); font-family `<select>` filtered by `supports_arabic` when the text is Arabic
+  (§5.7); size; apply-colour; **letter-spacing hidden when Arabic** (§5.8-2); **justify disabled when
+  Arabic** (§5.8-3); a **curve control disabled** (Phase-5 feature) with the bilingual §5.8-4 tooltip
+  when Arabic; delete. **`DesignActions` + `lib/api/designs.ts`:** `createDesign`/`updateDesign`/
+  `getDesign` + `keepaliveUpdateDesign`; `lib/api/cart.ts` `addCartDesignItem`; save is create-or-update
+  (server-validated at create, Rule 3), **autosave every 30 s** when dirty, and an **unload save** via
+  `fetch(keepalive:true)` — *the spec says `navigator.sendBeacon`, but the `/designs` PUT is
+  CSRF-guarded and sendBeacon can't set the `X-CSRF-Token` header, so keepalive-fetch is the
+  CSRF-compatible unload-survival equivalent*; add-to-cart saves first then posts the `design_id` line
+  (T6 re-validates + re-prices, Rule 3/2). **Resume + page:** `ConfiguratorView` wraps the toolbar +
+  canvas in `CanvasControllerProvider`, adds TextTool + DesignActions, and a once-only resume effect
+  (`getDesign` → set stole/method/id + stage the canvas); `configure/page.tsx` reads `?design=`. **Store
+  (small edits):** `activeText` + `pendingResumeJson` (+ actions); no Fabric refs (Rule 6). **Messages:**
+  `Configurator.textTool.*`/`actions.*` + `errors.*` additions, both locales. **Design decisions:** the
+  imperative controller (not reactive state) is how the toolbar edits Fabric without a render loop;
+  print-area-at-origin so editor and server share one coordinate space; a modest 30 mm default text size
+  so typical Arabic fits the platen under the T5 conservative bounds estimate; keepalive-fetch over
+  sendBeacon for CSRF; the curve control is disabled in Phase 3 (curved text is Phase 5) but still
+  carries the §5.8-4 Arabic tooltip. **Deferred:** curved/arc text + outline + clip art + image upload +
+  templates + layered preview + undo/redo (Phase 5); bulk personalisation (Phase 6); **min text-height /
+  min vinyl-stroke thresholds (§5.4 — noted for T11)**; the Safari/iOS ADR spike gate (T11 — this task
+  *drives* it). Verified: `make lint` green (ruff + `ruff format --check` [113 files] + eslint); `cd
+  frontend && npx tsc --noEmit` clean; `make build` compiles + prerenders `/[locale]/configure`
+  (ar+en); `make test` **270 green** (backend unchanged); a **pure `bounds.ts` check** (inside → no
+  move; past each edge → correct snap delta; oversized → pins to the start edge); and a **live scratch
+  lifecycle** on a freshly `scratch-reset` `nibras_scratch` (mutations via `dev-api-scratch`, the exact
+  requests DesignActions issues) — a guest `POST /designs` (White + vinyl, one Arabic `مبروك` textbox
+  filled with the in-stock Gold vinyl hex, `fontSize 30` in bounds) → **201** with a `share_token`;
+  `GET /designs/{id}` → the same canvas (resume); `POST /cart/items {design_id}` → a **design** cart
+  line re-priced **server-side** to unit **132000** (`base 120000` + `method_surcharge 5000` +
+  **`press_pass 7000`** — the Gold colour becomes a press pass, the §15 colour→price proof); a
+  `fontSize 60` design → **422** `design.object_out_of_bounds` (the conservative bounds the snap-back
+  mirrors); and a **forced** Arabic `charSpacing 5` → **422** `design.arabic_char_spacing` (the UI hides
+  that control; the API rejects it if bypassed — the §5.8 "blocked in UI *and* rejected by API" clause).
+  **Live browser walkthrough deferred to the user + the T11 cross-browser gate** (Arabic shaping/joining
+  across Chromium/Firefox/Safari/iOS + `measureArabicText`-centred match are not headlessly checkable
+  here): `make dev-web` + a read-only API → `/en/configure` add Arabic text (renders joined/RTL), the
+  letter-spacing control is hidden + justify/curve disabled, drag past the dashed rect snaps back, Save
+  → reload `?design=<id>` restores → Add to cart; `/ar` mirrors the toolbar with canvas geometry fixed.
 - **T9 (Phase 3) — Rule-engine UI + method/colour selection + live price quote (frontend)**
   (2026-08-22). The **§5.1 rule engine** on the T8 canvas — pick a stole, choose a method (data-driven
   from `allowed_methods`, disabled methods explained), pick a colour (sublimation hex picker vs the

@@ -5,23 +5,31 @@ import { ConfiguratorView } from "../../../components/configurator/ConfiguratorV
 import { isValidLocale } from "../../../i18n/routing";
 
 type PageParams = { locale: string };
+type PageSearch = { design?: string };
 
 // The stole configurator (SPEC §5). Client-driven (Fabric canvas + TanStack inventory + Zustand
-// session state), so nothing is server-prefetched — the view fetches client-side. No route param:
-// the StolePicker drives selection (T10 may add per-stole deep links). This page validates the
-// locale and frames the view; T10 extends it with the text tool + save/add-to-cart.
-export default async function ConfigurePage({ params }: { params: Promise<PageParams> }) {
+// session state), so nothing is server-prefetched — the view fetches client-side. The StolePicker
+// drives selection; `?design=<id>` resumes a saved design (§5.3). This page validates the locale
+// and frames the view.
+export default async function ConfigurePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<PageParams>;
+  searchParams: Promise<PageSearch>;
+}) {
   const { locale } = await params;
   if (!isValidLocale(locale)) {
     notFound();
   }
   setRequestLocale(locale);
+  const { design } = await searchParams;
   const t = await getTranslations("Configurator");
 
   return (
     <main className="p-4">
       <h1 className="mx-auto max-w-5xl px-4 text-lg font-semibold">{t("title")}</h1>
-      <ConfiguratorView />
+      <ConfiguratorView resumeDesignId={design} />
     </main>
   );
 }

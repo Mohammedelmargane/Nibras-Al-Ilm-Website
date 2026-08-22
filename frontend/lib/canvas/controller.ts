@@ -1,0 +1,26 @@
+// The imperative bridge between the toolbar (TextTool / DesignActions) and the Fabric canvas that
+// StoleCanvas owns (SPEC §5.3). Toolbar controls call these methods from **event handlers** — a
+// user action, never a reactive `useEffect` syncing store→Fabric (Rule 6). StoleCanvas populates a
+// `CanvasController` into a shared ref on mount; consumers read it via `useCanvasController()`.
+
+// The editable, object-level text properties the tool can set. `styles` is deliberately absent —
+// text objects stay uniformly styled so Fabric keeps the single-`fillText` fast path (§5.8-1 / ADR-001).
+export interface TextProps {
+  fontFamily: string;
+  fontSize: number;
+  fill: string;
+  charSpacing: number;
+  textAlign: string;
+}
+
+export interface CanvasController {
+  // Add a new editable, RTL-capable text object at the print-area centre and start editing it.
+  addText(options: { fontFamily: string; fill: string }): void;
+  // Apply object-level props to the active text object (imperative; never writes `styles`).
+  updateActiveText(props: Partial<TextProps>): void;
+  // Remove the active object from the canvas.
+  deleteActive(): void;
+  // A small PNG preview of the current design for the saved thumbnail (Rule 1 — a preview, not a
+  // print file). Null on the server / before the canvas exists.
+  toThumbnailDataUrl(): string | null;
+}

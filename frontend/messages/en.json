@@ -408,9 +408,43 @@
       "unitPrice": "Unit price",
       "total": "Total"
     },
+    "textTool": {
+      "title": "Text",
+      "addText": "Add text",
+      "noSelection": "Select a text object to edit it, or add one.",
+      "font": "Font",
+      "size": "Size (mm)",
+      "applyColour": "Apply selected colour",
+      "letterSpacing": "Letter spacing",
+      "alignment": "Alignment",
+      "align": {
+        "left": "Left",
+        "center": "Centre",
+        "right": "Right",
+        "justify": "Justify"
+      },
+      "justifyDisabledArabic": "Justify is not available for Arabic text.",
+      "curve": "Curve",
+      "curveDisabled": "Curved text is coming soon.",
+      "curveDisabledArabic": "Curved text is not available for Arabic text.",
+      "delete": "Delete"
+    },
+    "actions": {
+      "title": "Design",
+      "save": "Save",
+      "saving": "Saving…",
+      "saved": "Design saved.",
+      "addToCart": "Add to cart",
+      "added": "Added to cart.",
+      "viewCart": "View cart"
+    },
     "errors": {
       "generic": "Something went wrong. Please try again.",
-      "pricing_rate_limited": "Too many price checks. Please wait a moment."
+      "pricing_rate_limited": "Too many price checks. Please wait a moment.",
+      "design_rate_limited": "Too many saves. Please wait a moment.",
+      "design_method_not_allowed": "That print method isn't available for this stole.",
+      "design_object_out_of_bounds": "Some text is outside the print area. Move it inside and try again.",
+      "cart_design_unavailable": "This design isn't available. Please save it again."
     }
   }
 }

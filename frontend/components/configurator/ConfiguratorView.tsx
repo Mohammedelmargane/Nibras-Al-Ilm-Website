@@ -1,38 +1,68 @@
 "use client";
 
+import { useEffect, useRef } from "react";
+
+import { printMethodSchema } from "../../lib/api/configurator";
+import { getDesign } from "../../lib/api/designs";
 import { useConfiguratorStore } from "../../lib/store/configurator";
+import { CanvasControllerProvider } from "./CanvasControllerContext";
 import { ConfiguratorCanvas } from "./ConfiguratorCanvas";
+import { DesignActions } from "./DesignActions";
 import { MethodSelector } from "./MethodSelector";
 import { PricePanel } from "./PricePanel";
 import { StolePicker } from "./StolePicker";
 import { SublimationColor } from "./SublimationColor";
+import { TextTool } from "./TextTool";
 import { VinylPalette } from "./VinylPalette";
 
-// The configurator shell (SPEC §5.1). Composes the rule-engine controls + the T8 canvas. Layout is
-// logical (a flex row), so under RTL the toolbar column and canvas column swap sides while the
-// canvas geometry itself never flips (§12 — the canvas/toolbar split). The colour control shown
-// follows the selected method (§5.1: sublimation → hex picker, vinyl → stock swatches). T10 extends
-// this with the text tool + save/add-to-cart.
-export function ConfiguratorView() {
+// The configurator shell (SPEC §5). Composes the rule-engine controls (T9) + the text tool +
+// save/add-to-cart (T10) + the T8 canvas. Layout is logical (a flex row), so under RTL the toolbar
+// and canvas columns swap sides while canvas geometry never flips (§12). CanvasControllerProvider
+// shares the imperative Fabric handle from StoleCanvas up to the toolbar (Rule 6 — imperative, not
+// reactive). `resumeDesignId` (the `?design=` param) restores a saved design.
+export function ConfiguratorView({ resumeDesignId }: { resumeDesignId?: string }) {
   const selectedStoleId = useConfiguratorStore((state) => state.selectedStoleId);
   const method = useConfiguratorStore((state) => state.selectedMethod);
+  const resumedRef = useRef(false);
+
+  // Resume once: fetch the saved design, set its stole/method/id, and stage its canvas for the canvas
+  // to load on mount (§5.3). Owner-scoped — a design this session can't see 404s and is ignored.
+  useEffect(() => {
+    if (!resumeDesignId || resumedRef.current) return;
+    resumedRef.current = true;
+    const store = useConfiguratorStore.getState();
+    void getDesign(resumeDesignId)
+      .then((design) => {
+        const parsedMethod = printMethodSchema.safeParse(design.method);
+        store.selectStole(design.stole_base_id);
+        store.selectMethod(parsedMethod.success ? parsedMethod.data : null);
+        store.setDesignId(design.id);
+        store.setPendingResume(design.canvas_json);
+        store.setDirty(false);
+      })
+      .catch(() => {});
+  }, [resumeDesignId]);
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-6 p-4 md:flex-row">
-      <div className="flex-1 space-y-6">
-        <StolePicker />
-        {selectedStoleId !== null && (
-          <>
-            <MethodSelector />
-            {method === "sublimation" && <SublimationColor />}
-            {method === "vinyl" && <VinylPalette />}
-            <PricePanel />
-          </>
-        )}
+    <CanvasControllerProvider>
+      <div className="mx-auto flex max-w-5xl flex-col gap-6 p-4 md:flex-row">
+        <div className="flex-1 space-y-6">
+          <StolePicker />
+          {selectedStoleId !== null && (
+            <>
+              <MethodSelector />
+              {method === "sublimation" && <SublimationColor />}
+              {method === "vinyl" && <VinylPalette />}
+              <TextTool />
+              <PricePanel />
+              <DesignActions />
+            </>
+          )}
+        </div>
+        <div className="flex-1">
+          <ConfiguratorCanvas />
+        </div>
       </div>
-      <div className="flex-1">
-        <ConfiguratorCanvas />
-      </div>
-    </div>
+    </CanvasControllerProvider>
   );
 }

@@ -408,9 +408,43 @@
       "unitPrice": "سعر الوحدة",
       "total": "الإجمالي"
     },
+    "textTool": {
+      "title": "النص",
+      "addText": "إضافة نص",
+      "noSelection": "اختر نصاً لتعديله، أو أضف نصاً جديداً.",
+      "font": "الخط",
+      "size": "الحجم (مم)",
+      "applyColour": "تطبيق اللون المحدد",
+      "letterSpacing": "تباعد الأحرف",
+      "alignment": "المحاذاة",
+      "align": {
+        "left": "يسار",
+        "center": "توسيط",
+        "right": "يمين",
+        "justify": "ضبط"
+      },
+      "justifyDisabledArabic": "الضبط غير متاح للنص العربي.",
+      "curve": "منحنى",
+      "curveDisabled": "النص المنحني قريباً.",
+      "curveDisabledArabic": "النص المنحني غير متاح للنص العربي.",
+      "delete": "حذف"
+    },
+    "actions": {
+      "title": "التصميم",
+      "save": "حفظ",
+      "saving": "جارٍ الحفظ…",
+      "saved": "تم حفظ التصميم.",
+      "addToCart": "أضف إلى السلة",
+      "added": "تمت الإضافة إلى السلة.",
+      "viewCart": "عرض السلة"
+    },
     "errors": {
       "generic": "حدث خطأ ما. حاول مرة أخرى.",
-      "pricing_rate_limited": "عدد كبير من عمليات التحقق من السعر. انتظر لحظة."
+      "pricing_rate_limited": "عدد كبير من عمليات التحقق من السعر. انتظر لحظة.",
+      "design_rate_limited": "عدد كبير من عمليات الحفظ. انتظر لحظة.",
+      "design_method_not_allowed": "طريقة الطباعة هذه غير متاحة لهذا الوشاح.",
+      "design_object_out_of_bounds": "بعض النص خارج منطقة الطباعة. حرّكه إلى الداخل وحاول مرة أخرى.",
+      "cart_design_unavailable": "هذا التصميم غير متاح. يرجى حفظه مرة أخرى."
     }
   }
 }

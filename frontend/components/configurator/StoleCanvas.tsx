@@ -1,48 +1,57 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Canvas, Rect, type FabricObject } from "fabric";
+import { Canvas, Rect, Textbox, type FabricObject } from "fabric";
 
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
+import { clampDelta, type Bounds, type Box } from "../../lib/canvas/bounds";
+import type { CanvasController } from "../../lib/canvas/controller";
+import { isArabic } from "../../lib/arabic";
+import { shaper } from "../../lib/shaper";
+import { loadDesignFonts } from "../../lib/fonts/design-fonts";
 import { useConfiguratorStore } from "../../lib/store/configurator";
+import { useCanvasController } from "./CanvasControllerContext";
 
-// The Fabric.js editor surface (SPEC §5.3/§5.4). Loaded via `dynamic(…, { ssr: false })` from
+// The Fabric.js editor surface (SPEC §5.3/§5.4/§5.8). Loaded via `dynamic(…, { ssr: false })` from
 // ConfiguratorCanvas because Fabric touches `window` at import time and crashes the server render.
 //
-// Rule 6 / §5.3: Fabric owns geometry; this component reads its scene *once* from props on mount
-// and pushes derived facts (usedColors, isDirty, activeObjectId) into the Zustand store, debounced,
-// one-way. There is deliberately no effect that writes Fabric object properties from store state —
-// that is the render-loop failure mode the spec calls out. A stole change remounts this component
-// (ConfiguratorCanvas keys it on the stole id), so the scene re-inits cleanly from fresh props.
+// Rule 6 / §5.3: Fabric owns geometry. The canvas pushes derived facts (usedColors, activeText,
+// canvasJson) into the store one-way + debounced. The toolbar edits objects through the imperative
+// `CanvasController` this component registers (event-handler calls, never a store→Fabric useEffect —
+// the render-loop failure mode). A stole change remounts this component (ConfiguratorCanvas keys it
+// on the stole id), so the scene re-inits cleanly.
 //
-// §5.4: the internal coordinate system is millimetres (1 unit = 1 mm); the viewport is scaled for
-// display via `setZoom`. Design geometry stays in true physical units so the server pipeline
-// (Phase 4) reads real dimensions, never an arbitrary pixel space.
+// §5.4: **1 canvas unit = 1 mm and the print area sits at the origin `[0,widthMm]×[0,heightMm]`** —
+// the exact space the T5 server validator bounds-checks, so `canvas.toJSON()` coordinates are
+// print-area-relative with no offset. The viewport is scaled for display and given a small screen-px
+// padding (so the dashed border is visible) via `setViewportTransform`, which does not move object
+// coordinates. §5.8: text objects are uniformly styled (we never write `styles`) and, when Arabic,
+// forced into Fabric's `fillText` fast path (charSpacing 0, no justify, direction rtl); text uses
+// Fabric's default top-left origin so its serialized `left/top` match the validator's origin.
 
 type StoleCanvasProps = {
   widthMm: number;
   heightMm: number;
-  // The stole fabric colour — a simple hex backdrop (§5.6 / Q12; the layered multiply overlay is
-  // Phase 5).
   backdropHex: string;
   label: string;
 };
 
-// Display box the print area is scaled to fit (CSS px). The stole platen is tall and narrow, so
-// height usually binds.
 const MAX_DISPLAY_WIDTH = 360;
 const MAX_DISPLAY_HEIGHT = 640;
-// Millimetres of margin drawn around the print area so the dashed rect is fully visible.
-const MARGIN_MM = 24;
-// Debounce for the canvas → store sync (§5.3).
+// Screen-px padding around the print area so the dashed border is fully visible (viewport-only —
+// does not affect object coordinates).
+const VIEWPORT_PAD_PX = 12;
 const SYNC_DEBOUNCE_MS = 300;
-// UI-chrome colour for the print-area guide (presentational, not a stole/vinyl colour — Rule 4).
+// Default height (mm) of a new text object — modest so typical Arabic text fits the platen width
+// under the T5 conservative bounds estimate (the user can grow it and drag).
+const DEFAULT_FONT_SIZE_MM = 30;
 const PRINT_GUIDE_STROKE = "#64748b";
+// Transient stroke flashed on the print-area rect when an object is snapped back (§5.4).
+const WARNING_STROKE = "#dc2626";
+const WARNING_FLASH_MS = 600;
 
-// App-level object ids are a convention (T10 assigns them); read defensively without assuming the
-// property is typed on FabricObject.
-function readObjectId(object: FabricObject | undefined): string | null {
-  const id = (object as { id?: unknown } | undefined)?.id;
+function readObjectId(object: FabricObject | undefined | null): string | null {
+  const id = (object as { id?: unknown } | undefined | null)?.id;
   return typeof id === "string" ? id : null;
 }
 
@@ -53,47 +62,44 @@ export default function StoleCanvas({
   label,
 }: StoleCanvasProps) {
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
+  const controllerRef = useCanvasController();
 
   useEffect(() => {
     const element = canvasElementRef.current;
     if (!element) return;
+    const store = useConfiguratorStore;
+    let disposed = false;
 
-    // mm → px display scale; fit the print area plus its margin into the display box.
-    const sceneWidthMm = widthMm + MARGIN_MM * 2;
-    const sceneHeightMm = heightMm + MARGIN_MM * 2;
-    const scale = Math.min(
-      MAX_DISPLAY_WIDTH / sceneWidthMm,
-      MAX_DISPLAY_HEIGHT / sceneHeightMm,
-    );
+    // mm → px display scale; the print area is [0,widthMm]×[0,heightMm] in object space.
+    const scale = Math.min(MAX_DISPLAY_WIDTH / widthMm, MAX_DISPLAY_HEIGHT / heightMm);
 
     const canvas = new Canvas(element, {
-      width: sceneWidthMm * scale,
-      height: sceneHeightMm * scale,
+      width: widthMm * scale + VIEWPORT_PAD_PX * 2,
+      height: heightMm * scale + VIEWPORT_PAD_PX * 2,
       preserveObjectStacking: true,
       selection: true,
     });
-    // 1 unit = 1 mm internally; the viewport is scaled for display (§5.4).
-    canvas.setZoom(scale);
+    // Scale for display + pad by screen px; object coordinates stay in print-area-relative mm.
+    canvas.setViewportTransform([scale, 0, 0, scale, VIEWPORT_PAD_PX, VIEWPORT_PAD_PX]);
 
-    // Scene scaffolding: the stole-coloured backdrop and the dashed print-area rect. Both are
-    // excluded from export (they are not design content, Rule 1) and non-interactive, so they never
-    // count toward usedColors and cannot be selected or dragged.
+    // Scene scaffolding (Rule 1 — not design content): the stole backdrop + the dashed print-area
+    // rect, both at the origin, non-interactive and excludeFromExport so they never enter usedColors
+    // or toJSON(). Stroke widths/dashes are in mm (scaled by the viewport), divided by scale for a
+    // constant on-screen thickness.
     const backdrop = new Rect({
       left: 0,
       top: 0,
-      width: sceneWidthMm,
-      height: sceneHeightMm,
+      width: widthMm,
+      height: heightMm,
       fill: backdropHex,
       selectable: false,
       evented: false,
       excludeFromExport: true,
       hoverCursor: "default",
     });
-    // Stroke widths/dashes are in mm (scaled by zoom), so divide by scale to keep them a constant
-    // on-screen thickness regardless of stole size.
     const printArea = new Rect({
-      left: MARGIN_MM,
-      top: MARGIN_MM,
+      left: 0,
+      top: 0,
       width: widthMm,
       height: heightMm,
       fill: "transparent",
@@ -105,44 +111,201 @@ export default function StoleCanvas({
       evented: false,
       excludeFromExport: true,
     });
-    canvas.add(backdrop, printArea);
+    const addScaffold = () => {
+      canvas.add(backdrop, printArea);
+      canvas.sendObjectToBack(printArea);
+      canvas.sendObjectToBack(backdrop);
+    };
+    addScaffold();
     canvas.renderAll();
 
-    // canvas → store, debounced (§5.3). Reading the store's actions via getState() keeps them out of
-    // the effect deps (they are stable) so this effect only re-runs when the stole dimensions change.
+    // Pinned design fonts must be registered before Arabic shapes correctly (§5.8-6 / ADR-001).
+    void loadDesignFonts().then(() => {
+      if (!disposed) canvas.requestRenderAll();
+    });
+
+    // The print-area bounds in object (mm) space — the same box the server checks (§5.4).
+    const bounds: Bounds = { left: 0, top: 0, right: widthMm, bottom: heightMm };
+
+    // canvas → store, debounced (§5.3). Actions read via getState() so they stay out of the effect
+    // deps (they are stable); the effect re-runs only when the stole dimensions/colour change.
     let syncTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleSync = () => {
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
-        // One canvas → store push: the derived colours + the serialized design snapshot (scaffold
-        // is excludeFromExport, so toJSON() is the clean design payload). Bumps designRevision so
-        // the live quote re-fetches (§5.3).
-        useConfiguratorStore.getState().syncDesign(deriveUsedColors(canvas), canvas.toJSON());
+        store.getState().syncDesign(deriveUsedColors(canvas), canvas.toJSON());
       }, SYNC_DEBOUNCE_MS);
     };
 
-    // Selection is immediate (cheap, and the toolbar needs it now); geometry/colour changes are
-    // debounced.
-    const syncSelection = () =>
-      useConfiguratorStore.getState().setActiveObjectId(readObjectId(canvas.getActiveObject()));
-    const clearSelection = () => useConfiguratorStore.getState().setActiveObjectId(null);
+    // §5.8 (items 1–3): keep a text object inside Fabric's single-`fillText` fast path so the browser
+    // shapes Arabic correctly. Never writes `styles`; forces charSpacing 0 + no justify for Arabic.
+    const enforceArabic = (textbox: Textbox) => {
+      const arabic = isArabic(textbox.text ?? "");
+      textbox.set("direction", arabic ? "rtl" : "ltr");
+      if (arabic) {
+        if (textbox.charSpacing !== 0) textbox.set("charSpacing", 0);
+        if (textbox.textAlign === "justify") textbox.set("textAlign", "right");
+      }
+    };
+
+    const pushActiveText = () => {
+      const active = canvas.getActiveObject();
+      if (active instanceof Textbox) {
+        store.getState().setActiveText({
+          id: readObjectId(active),
+          text: active.text ?? "",
+          fontFamily: active.fontFamily ?? "",
+          fontSize: active.fontSize ?? 0,
+          fill: typeof active.fill === "string" ? active.fill : "",
+          charSpacing: active.charSpacing ?? 0,
+          textAlign: active.textAlign ?? "left",
+        });
+        store.getState().setActiveObjectId(readObjectId(active));
+      } else {
+        store.getState().setActiveText(null);
+        store.getState().setActiveObjectId(readObjectId(active));
+      }
+    };
+
+    // The object's axis-aligned box in mm (Fabric's default top-left origin). For Arabic text, width
+    // comes from the T7 shaper's whole-string native measure — Fabric's bbox over-measures ligatures
+    // (§5.8-5).
+    const boxOf = (object: FabricObject): Box => {
+      const height = object.getScaledHeight();
+      let width = object.getScaledWidth();
+      if (object instanceof Textbox && isArabic(object.text ?? "")) {
+        const measured = shaper.measureWidth(object.text ?? "", {
+          family: object.fontFamily || "sans-serif",
+          sizePx: (object.fontSize ?? 0) * (object.scaleY ?? 1),
+        });
+        if (measured > 0) width = measured;
+      }
+      return { left: object.left ?? 0, top: object.top ?? 0, width, height };
+    };
+
+    // Snap an object back inside the print area (§5.4). Returns whether it had to move.
+    const constrain = (object: FabricObject): boolean => {
+      const { dx, dy } = clampDelta(boxOf(object), bounds);
+      if (dx === 0 && dy === 0) return false;
+      object.set({ left: (object.left ?? 0) + dx, top: (object.top ?? 0) + dy });
+      object.setCoords();
+      return true;
+    };
+
+    let flashTimer: ReturnType<typeof setTimeout> | null = null;
+    const flashWarning = () => {
+      printArea.set("stroke", WARNING_STROKE);
+      canvas.requestRenderAll();
+      if (flashTimer) clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => {
+        printArea.set("stroke", PRINT_GUIDE_STROKE);
+        canvas.requestRenderAll();
+      }, WARNING_FLASH_MS);
+    };
+
+    const onModified = (event: { target?: FabricObject }) => {
+      if (event.target) {
+        if (event.target instanceof Textbox) enforceArabic(event.target);
+        if (constrain(event.target)) flashWarning();
+        canvas.requestRenderAll();
+      }
+      pushActiveText();
+      scheduleSync();
+    };
+    const onMoving = (event: { target?: FabricObject }) => {
+      if (event.target) constrain(event.target);
+    };
+    const onTextChanged = (event: { target?: FabricObject }) => {
+      if (event.target instanceof Textbox) enforceArabic(event.target);
+      pushActiveText();
+      scheduleSync();
+    };
 
     canvas.on("object:added", scheduleSync);
-    canvas.on("object:modified", scheduleSync);
     canvas.on("object:removed", scheduleSync);
-    canvas.on("text:changed", scheduleSync);
-    canvas.on("selection:created", syncSelection);
-    canvas.on("selection:updated", syncSelection);
-    canvas.on("selection:cleared", clearSelection);
+    canvas.on("object:modified", onModified);
+    canvas.on("object:moving", onMoving);
+    canvas.on("object:scaling", onMoving);
+    canvas.on("text:changed", onTextChanged);
+    canvas.on("selection:created", pushActiveText);
+    canvas.on("selection:updated", pushActiveText);
+    canvas.on("selection:cleared", pushActiveText);
+
+    // The imperative bridge the toolbar drives (Rule 6 — user actions, not reactive sync).
+    const controller: CanvasController = {
+      addText: ({ fontFamily, fill }) => {
+        const textbox = new Textbox("", {
+          left: widthMm * 0.1,
+          top: heightMm * 0.4,
+          width: widthMm * 0.6,
+          direction: "rtl",
+          textAlign: "right",
+          fontFamily,
+          fill,
+          fontSize: DEFAULT_FONT_SIZE_MM,
+          editable: true,
+          splitByGrapheme: true,
+        });
+        (textbox as { id?: string }).id = crypto.randomUUID();
+        canvas.add(textbox);
+        canvas.setActiveObject(textbox);
+        textbox.enterEditing();
+        canvas.requestRenderAll();
+        pushActiveText();
+        scheduleSync();
+      },
+      updateActiveText: (props) => {
+        const active = canvas.getActiveObject();
+        if (!(active instanceof Textbox)) return;
+        active.set(props);
+        enforceArabic(active);
+        constrain(active);
+        canvas.requestRenderAll();
+        pushActiveText();
+        scheduleSync();
+      },
+      deleteActive: () => {
+        const active = canvas.getActiveObject();
+        if (!active || (active as { excludeFromExport?: boolean }).excludeFromExport) return;
+        canvas.remove(active);
+        canvas.discardActiveObject();
+        canvas.requestRenderAll();
+        pushActiveText();
+        scheduleSync();
+      },
+      toThumbnailDataUrl: () => {
+        try {
+          return canvas.toDataURL({ format: "png", multiplier: 0.5 });
+        } catch {
+          return null;
+        }
+      },
+    };
+    controllerRef.current = controller;
+
+    // Resume (§5.3): a saved design's canvas_json holds only design objects (scaffold is excluded),
+    // so load them, then re-seat the scaffold at the back and re-sync.
+    const pending = store.getState().consumePendingResume();
+    if (pending) {
+      void canvas.loadFromJSON(pending).then(() => {
+        if (disposed) return;
+        addScaffold();
+        canvas.requestRenderAll();
+        scheduleSync();
+      });
+    }
 
     return () => {
+      disposed = true;
       if (syncTimer) clearTimeout(syncTimer);
+      if (flashTimer) clearTimeout(flashTimer);
+      if (controllerRef.current === controller) controllerRef.current = null;
       void canvas.dispose();
     };
-  }, [widthMm, heightMm, backdropHex]);
+  }, [widthMm, heightMm, backdropHex, controllerRef]);
 
   // The canvas element is not mirrored under RTL — canvas geometry never flips (§12); only the
-  // (later) toolbar mirrors. The wrapper uses logical centring only.
+  // toolbar mirrors. The wrapper uses logical centring only.
   return (
     <div className="flex justify-center">
       <canvas ref={canvasElementRef} aria-label={label} />
