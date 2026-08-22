@@ -6,18 +6,77 @@ all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 �
 Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
 is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
 (`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T6 (Phase 3) — Design save/resume API + add-configured-item-to-cart (the
-`/designs` CRUD [`POST` create validated by T5, `PUT` autosave, `GET /{id}` owner-scoped resume,
-`GET /shared/{token}` cross-session resume], thumbnails stored via `StorageBackend` as a URL never
-base64 [§13.3/§13.6], design saves rate-limited [§13.4], and `POST /cart/items` now accepts a
-`design_id` line that **re-validates + re-prices server-side** at the cart boundary [Rule 3/§13.1 +
-Rule 2]; `make lint`/`make test` [269] green + a live scratch walkthrough incl. cart-boundary
-re-validation via stole deactivation; deps: T5).
-Next task: Phase 3 — T7 (Design fonts + shared Arabic utilities + `TextShaper` interface, frontend).
-Do not begin it unprompted. Read `docs/SPEC.md` and the T7 section of `docs/phases/phase-3.md`
+Last completed task: T7 (Phase 3) — Design fonts + shared Arabic utilities + `TextShaper` interface
+(frontend): the four pinned `DesignFont` `.woff2` binaries shipped under `frontend/public/fonts/`
+(Cairo/Amiri/Tajawal Arabic+Latin, Roboto Latin) with their sha256 recorded in the seed [§5.8-6],
+a canvas `FontFace` loader [`lib/fonts/design-fonts.ts`, not `next/font`], the shared `isArabic()`
+twin of `backend/app/core/arabic.py` + `measureArabicText()` [`lib/arabic.ts`, §5.8-5/-7], and the
+ADR-001 `TextShaper` seam with `NativeShaper` the only impl [`lib/shaper/`]; `make lint`/`make test`
+[269] green, `tsc`/`next build` clean, isArabic parity vs the backend on all 12 strings + font-hash
+parity proven; deps: T1 (`DesignFont` schema).
+Next task: Phase 3 — T8 (Zustand configurator store + inventory queries + Fabric canvas, frontend).
+Do not begin it unprompted. Read `docs/SPEC.md` and the T8 section of `docs/phases/phase-3.md`
 before starting.
 
 ## Completed tasks
+- **T7 (Phase 3) — Design fonts + shared Arabic utilities + `TextShaper` interface (frontend)**
+  (2026-08-22). The **frontend half of the two-tier Arabic architecture** (ADR-001) that every
+  downstream configurator task (T8 canvas, T9 rule UI, T10 text tool) needs: the pinned font
+  binaries the editor shapes from (and Phase 4's server shapes the *same bytes* from), the shared
+  `isArabic()` twin so the UI gates on exactly the detection the T5 validator enforces, the
+  ligature-safe `measureArabicText()`, and the `TextShaper` abstraction seam. **Frontend assets +
+  utilities + one seed/test edit — no configurator UI (T8–T10), no server shaper/outlines (Phase 4);
+  the 269-test suite is unchanged (the flipped seed assertion keeps the count).** deps: T1 (the
+  `DesignFont` schema/hash column, verified). Seven new frontend files + two backend edits. **Font
+  binaries** (`frontend/public/fonts/{cairo,amiri,tajawal,roboto}.woff2`): the four seeded
+  `DesignFont` families — Cairo/Amiri/Tajawal (`supports_arabic=true`, Arabic **and** Latin cmap
+  coverage so mixed strings shape) + Roboto (Latin-only), sourced from `google/fonts` (Cairo/Roboto
+  variable → instanced to the Regular master `wght=400`; Amiri/Tajawal static Regular), converted
+  TTF→**woff2** with `fontTools` (no subsetting — full coverage; ~288 KB total, §14 "fonts light"),
+  all SIL OFL 1.1 with the copyright + license carried in each binary's `name` table (nameID 0/13/14,
+  satisfying OFL §2 — so **no bundled `OFL.txt`**, provenance documented in
+  `frontend/public/fonts/README.md`). **`lib/fonts/design-fonts.ts`** (new): the canvas loader —
+  **not `next/font`** (that self-hosts DOM chrome; Fabric shapes on a `<canvas>` that only sees a
+  family once its `FontFace` is `document.fonts.add`-ed), SSR-safe (`typeof document` guard →
+  resolves on the server) and deduped per family+url in a module `Map`; a `BUNDLED_DESIGN_FONTS`
+  manifest of the four shipped assets (a deployment manifest like `app/fonts.ts`, not Rule-4 data)
+  + `loadDesignFont`/`loadDesignFonts` (T8 awaits before Fabric init; can also be fed API-derived
+  `{family,url}` from the T3 `GET /configurator/fonts` rows). **`lib/arabic.ts`** (new): `isArabic`
+  — the **exact twin** of `backend/app/core/arabic.py`, the same five inclusive code-point ranges
+  (0600–06FF/0750–077F/08A0–08FF/FB50–FDFF/FE70–FEFF) as integer pairs compiled to a `u`-flag
+  `RegExp` (parity by construction, §5.8-7) — plus `measureArabicText(text, font, ctx?)` (§5.8-5):
+  the **whole-string** native `ctx.measureText().width` on a lazily-created shared offscreen canvas
+  (SSR → 0), never Fabric's pairwise sum that mis-measures `الله` by +8.7%; exports a `TextFont`
+  type + `cssFont()` shorthand. **`lib/shaper/`** (new): the ADR-001 boundary — `types.ts`
+  (`interface TextShaper { id; measureWidth(text, font) }` — measurement is all the editor tier
+  needs; outlines are the server's Phase-4 job, Rule 1), `native.ts` (`NativeShaper` delegating to
+  `measureArabicText` — the single measurement home) and `index.ts` exposing `shaper: TextShaper =
+  nativeShaper` (swapping in a `HarfbuzzShaper` is a one-line change here). **Edits:**
+  `backend/scripts/seed.py` — `_upsert_font` gains a `file_sha256` param and the font loop supplies
+  each shipped binary's sha256 from a `file_hashes` map (§5.8-6: a font's two-tier identity is its
+  hash; regenerating a binary means re-recording it); `backend/tests/test_seed.py` — the stale
+  `all(file_sha256 is None)` assertion flips to assert every font carries a 64-char lowercase-hex
+  hash. **Design decisions:** woff2 Regular, full glyph coverage (a customer's Arabic string must
+  print identically to the preview — subsetting would silently drop glyphs on both tiers); license
+  satisfied via embedded name-table metadata rather than a bundled file; the shaped-fonts manifest
+  is bundled-asset config, distinct from the DB-driven `DesignFont` rows (which the loader can also
+  consume); **no frontend unit-test harness** (standing project convention, user-confirmed) — the
+  isArabic parity is proven by compiling the real `arabic.ts` and running it over the backend string
+  set, and `measureArabicText`/the four ADR spike strings are inherently the **T11 cross-browser
+  gate** (they need a real canvas). **Deferred:** the Zustand store + Fabric canvas + inventory
+  queries (T8); the rule-engine/colour/method UI + live quote (T9); the text tool + Arabic UI gating
+  + save/resume/add-to-cart UI (T10); the cross-browser spike-string acceptance + `measureArabicText`
+  visual-centre proof (T11, ADR-001 open item); the harfbuzz server shaper → glyph outlines
+  (Phase 4). Verified: `make lint` green (ruff + `ruff format --check` [113 files] + eslint);
+  `cd frontend && npx tsc --noEmit` clean; `make build` (`next build`) compiles every route + serves
+  the woff2 as static `/fonts/*` assets; `make test` **269 green** (unchanged; `test_seed` now
+  asserts 64-hex hashes); **isArabic parity** — the compiled `lib/arabic.ts` matches the backend
+  `contains_arabic` on all 12 `test_arabic.py` strings (six Arabic/mixed → true, six
+  Latin/digit/punct/empty → false); **font-hash parity** — `sha256sum frontend/public/fonts/*.woff2`
+  equals the four seed constants; and a **live scratch proof** on a freshly `scratch-reset`
+  `nibras_scratch` (seed reports 4 fonts) — the seeded `design_font` rows carry those exact hashes
+  (`Amiri/Cairo/Tajawal` `supports_arabic=t`, `Roboto` `f`), each `file_path` under the media base.
+  No configurator UI, no server shaper.
 - **T6 (Phase 3) — Design save/resume API + add-configured-item-to-cart** (2026-08-22). The
   customer-facing save/resume/share surface over the T2 `Design` row + the T5 validator/pricing, and
   the wiring that lets a configured stole become a **cart line re-validated and re-priced

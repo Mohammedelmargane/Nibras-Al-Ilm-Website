@@ -516,6 +516,7 @@ async def _upsert_font(
     supports_arabic: bool,
     file_path: str,
     google_font_name: str | None,
+    file_sha256: str | None,
 ) -> None:
     row = await db.scalar(select(DesignFont).where(DesignFont.family_name == family_name))
     if row is None:
@@ -524,8 +525,10 @@ async def _upsert_font(
     row.supports_arabic = supports_arabic
     row.file_path = file_path
     row.google_font_name = google_font_name
-    # file_sha256 stays NULL until T7 ships the pinned binaries + their hashes (§5.8 item 6).
-    row.file_sha256 = None
+    # The sha256 of the pinned binary (§5.8 item 6 / ADR-001): the frontend bundle and the
+    # server must shape from the *same* bytes, so the identity of a font is its hash. T7 ships
+    # the binaries under frontend/public/fonts/; this is the hash of each shipped .woff2.
+    row.file_sha256 = file_sha256
     row.is_active = True
     await db.flush()
 
@@ -575,8 +578,9 @@ async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
             stock_length_mm=stock_mm,
         )
 
-    # Fonts: Arabic-supporting families (the §5.7 filter) + one Latin-only. Binaries + hashes
-    # ship in T7; file_path points under the media base for when they do.
+    # Fonts: Arabic-supporting families (the §5.7 filter) + one Latin-only. The pinned .woff2
+    # binaries ship with T7 under frontend/public/fonts/ (the same bytes the server shapes from
+    # in Phase 4); file_path points under the media base for the server copy.
     # (family_name, supports_arabic, google_font_name)
     fonts: list[tuple[str, bool, str]] = [
         ("Cairo", True, "Cairo"),
@@ -584,6 +588,14 @@ async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
         ("Tajawal", True, "Tajawal"),
         ("Roboto", False, "Roboto"),
     ]
+    # sha256 of each shipped frontend/public/fonts/<family>.woff2 — a font's two-tier identity
+    # (§5.8 item 6 / ADR-001). Regenerating a binary means re-recording its hash here.
+    file_hashes = {
+        "Cairo": "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5",
+        "Amiri": "8f4a9e621ca328439dfe83e25ac9016f7e5b56a497512fd83da14b82f5401747",
+        "Tajawal": "16d0f64bf7276f9d1dabe6a37ab7f01dcad1e931fb1db8406cb140f17499af9e",
+        "Roboto": "e899ddffc224cb5db4f6c31eb9e3f08adf691a02c0284d2ccad853cce619d138",
+    }
     for family_name, supports_arabic, google in fonts:
         await _upsert_font(
             db,
@@ -591,6 +603,7 @@ async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
             supports_arabic=supports_arabic,
             file_path=f"{_MEDIA}/fonts/{family_name.lower()}.woff2",
             google_font_name=google,
+            file_sha256=file_hashes[family_name],
         )
 
     return len(stoles), len(vinyls), len(fonts)

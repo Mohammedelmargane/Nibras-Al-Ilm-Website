@@ -172,11 +172,16 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
     assert any(v.stock_length_mm > 0 for v in vinyls)
     assert all(isinstance(v.price_per_press, int) for v in vinyls)
 
-    # Fonts span Arabic-supporting and Latin-only (the §5.7 filter). Hashes ship in T7.
+    # Fonts span Arabic-supporting and Latin-only (the §5.7 filter). T7 ships the pinned binaries,
+    # so every font now records the sha256 of its shipped .woff2 (§5.8 item 6 / ADR-001).
     fonts = (await db_session.scalars(select(DesignFont))).all()
     assert any(f.supports_arabic for f in fonts)
     assert any(not f.supports_arabic for f in fonts)
-    assert all(f.file_sha256 is None for f in fonts)
+    _HEX = set("0123456789abcdef")
+    assert all(
+        f.file_sha256 is not None and len(f.file_sha256) == 64 and set(f.file_sha256) <= _HEX
+        for f in fonts
+    )
 
     # Rule-4 config Setting rows: the vinyl-colour cap (Q8), the bilingual disabled reasons (Q9),
     # and the Phase-3 pricing rates (Q4).
