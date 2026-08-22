@@ -6,19 +6,90 @@ all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 �
 Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
 is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
 (`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T7 (Phase 3) — Design fonts + shared Arabic utilities + `TextShaper` interface
-(frontend): the four pinned `DesignFont` `.woff2` binaries shipped under `frontend/public/fonts/`
-(Cairo/Amiri/Tajawal Arabic+Latin, Roboto Latin) with their sha256 recorded in the seed [§5.8-6],
-a canvas `FontFace` loader [`lib/fonts/design-fonts.ts`, not `next/font`], the shared `isArabic()`
-twin of `backend/app/core/arabic.py` + `measureArabicText()` [`lib/arabic.ts`, §5.8-5/-7], and the
-ADR-001 `TextShaper` seam with `NativeShaper` the only impl [`lib/shaper/`]; `make lint`/`make test`
-[269] green, `tsc`/`next build` clean, isArabic parity vs the backend on all 12 strings + font-hash
-parity proven; deps: T1 (`DesignFont` schema).
-Next task: Phase 3 — T8 (Zustand configurator store + inventory queries + Fabric canvas, frontend).
-Do not begin it unprompted. Read `docs/SPEC.md` and the T8 section of `docs/phases/phase-3.md`
+Last completed task: T8 (Phase 3) — Zustand configurator store + inventory queries + Fabric canvas
+(frontend): `fabric` bumped 6.5.4 → **6.9.1** (the ADR-verified build, Q1) + `zustand` added; the
+§5.2 session store [`lib/store/configurator.ts` — session state only, server data stays in TanStack];
+Zod mirrors + fetchers for the T3 inventory read API [`lib/api/configurator.ts` + 3 query factories];
+and the SSR-safe Fabric canvas [`components/configurator/{StoleCanvas,ConfiguratorCanvas}.tsx`,
+`dynamic(ssr:false)`, 1 unit = 1 mm, dashed print-area rect from `print_area_*_mm`, `object:*`/
+`text:changed` → 300 ms debounce → canvas→store `usedColors`/`isDirty`, re-init via React `key` not a
+state→Fabric effect — Rule 6]; `make lint`/`make test` [269] green, `tsc`/`next build` clean,
+`deriveUsedColors` pure check + read-only `/configurator/*` key-parity proven; deps: T3, T7.
+Next task: Phase 3 — T9 (Rule-engine UI + method/colour selection + live price quote, frontend).
+Do not begin it unprompted. Read `docs/SPEC.md` and the T9 section of `docs/phases/phase-3.md`
 before starting.
 
 ## Completed tasks
+- **T8 (Phase 3) — Zustand configurator store + inventory queries + Fabric canvas (frontend)**
+  (2026-08-22). The **first interactive configurator surface** and the substrate T9 (rule/colour UI
+  + live quote) and T10 (text tool + save/add-to-cart) build on: the §5.2 Zustand session store, the
+  TanStack fetchers for the T3 inventory read API, and the Fabric.js canvas itself with its **mm
+  coordinate system, print-area rectangle, and one-way canvas → store sync** (Rule 6). **Frontend
+  only — no design tools, no live quote, no hosting page, no artefact (Rule 1); the 269-test backend
+  suite is unchanged (frontend has no runner).** deps: T3 (inventory API) + T7 (fonts/shaper), both
+  verified. Four new files + three edits. **Dependency bump (Q1):** `frontend/package.json` bumps
+  `fabric` `6.5.4` → **`6.9.1`** — the exact build ADR-001 verified the Arabic `shortCut` fast path +
+  the four §5.8 breakages on (the spike file embeds 6.9.1); the pin now matches the verified build,
+  and the full Safari/iOS cross-browser re-run stays the **T11** gate (Q2). Adds **`zustand`**
+  (5.0.x — the app's first store). **`lib/api/configurator.ts`** (new): Zod mirrors of the T3
+  `schemas/configurator.py` contract, following `lib/api/catalogue.ts` (money integer dirham straight
+  through, Rule 2) — `stoleSchema` (incl. `print_area_width_mm`/`print_area_height_mm` — the dashed
+  rect's dims — and `allowed_methods` kept as raw strings so an unknown future method never fails the
+  parse, Rule 4), `stoleListSchema`/`vinylColorListSchema` (`{ …, currency, locale }`, reusing
+  `currencySchema` from `cart.ts`), `vinylColorSchema` (`stock_length_mm` — the §5.1 `> 0` swatch
+  rule), `fontSchema` (**`GET /fonts` returns a bare array**, no wrapper), and
+  `printMethodSchema = z.enum(["sublimation","vinyl"])` + `PrintMethod` (the Q10 structural enum
+  shared with the store + T9); fetchers `getStoles`/`getVinylColors`/`getFonts` via `apiFetch` +
+  `queryString`. `lib/api/queries.ts` gains `stolesQuery`/`vinylColorsQuery` (locale-scoped keys) +
+  `fontsQuery(supportsArabic?)` (the filter in the key), mirroring `categoriesQuery`. **`lib/store/
+  configurator.ts`** (new): `create<ConfiguratorState & Actions>()` — the §5.2 shape **verbatim**
+  (`designId`, `selectedStoleId`, `selectedMethod: PrintMethod | null`, `activeObjectId`,
+  `usedColors: string[]`, `isDirty`, `lastQuote: PriceBreakdown | null` [reusing the type from
+  `checkout.ts`; T9 populates it], `history: {canUndo,canRedo}`) — **session state only, no server
+  data, no Fabric refs**; minimal setter actions the canvas→store sync (and later the pickers) call
+  (`selectStole` clears the previous stole's derived facts, `selectMethod`, `setUsedColors`,
+  `setDirty`, `setActiveObjectId`, `setQuote`, `reset`). The undo/redo **flags** exist but the
+  bounded serialized stack is deferred to Phase 5 (Q13). **`lib/canvas/used-colors.ts`** (new): a
+  **pure, Fabric-decoupled** `deriveUsedColors(canvas)` (distinct lowercase string fills of
+  non-scaffold objects, first-seen order — scaffolding carries `excludeFromExport: true`) — one home
+  for the §5.1 "colours used" rule, unit-checkable off-DOM. **`components/configurator/
+  StoleCanvas.tsx`** (new, default export for `dynamic`): a single mount `useEffect` (deps: the
+  dimension/hex props only) that creates `new Canvas`, sets `setZoom(scale)` so **1 unit = 1 mm**
+  internally while the element is display-scaled (§5.4), draws the **hex backdrop** (§5.6/Q12) + the
+  **dashed print-area rect** (both `excludeFromExport`/non-interactive), subscribes
+  `object:added/modified/removed` + `text:changed` → **300 ms debounce** → `setUsedColors` +
+  `setDirty` and `selection:*` → `setActiveObjectId` (immediate), reading store actions via
+  `getState()` so they stay out of the deps; cleanup disposes the canvas + clears the timer. **No
+  effect writes Fabric object props from store state** (Rule 6). **`components/configurator/
+  ConfiguratorCanvas.tsx`** (new, host): resolves the active stole from the store's `selectedStoleId`
+  + `useQuery(stolesQuery(locale))` (server data in TanStack, not copied into Zustand — §5.2) and
+  renders `dynamic(() => import("./StoleCanvas"), { ssr:false })` (Fabric crashes SSR, §5.3) with
+  **`key={stole.id}`** so a stole change **remounts** the canvas (clean re-init from props, not a
+  state→Fabric effect); localized loading/no-stole notices. `messages/{ar,en}.json` gain a
+  `Configurator` namespace (`canvasLoading`/`canvasLabel`/`selectStolePrompt` — no literals in
+  components, §12). **Design decisions:** `key`-remount instead of a sync effect is how Rule 6 is
+  honoured without a render loop; updating `usedColors`/`isDirty` **is** the re-quote trigger (T9's
+  PricePanel keys its quote off the store — T8 wires no network quote); `deriveUsedColors` extracted
+  to a pure module so the colour rule has one testable home; `excludeFromExport` (a real Fabric
+  property) tags scene scaffolding out of both `usedColors` and any future `toJSON` (Rule 1); the
+  print-area guide stroke is UI chrome, not a stole/vinyl colour (Rule 4). **Deferred:** StolePicker/
+  MethodSelector/colour pickers/PricePanel + the live `POST /pricing/quote` fetch (T9); TextTool +
+  Arabic UI gating + bounds snap-back + min text/stroke thresholds + autosave/`sendBeacon` +
+  add-to-cart + the hosting `app/[locale]/configure/[stoleSlug]/page.tsx` (T10); undo/redo stack +
+  layered multiply preview (Phase 5); the Safari/iOS ADR spike gate (T11). Verified: `make lint`
+  green (ruff + `ruff format --check` [113 files] + eslint); `cd frontend && npx tsc --noEmit` clean;
+  `make build` (`next build`) compiles green with `fabric@6.9.1` + the new modules (nothing broken);
+  `make test` **269 green** (unchanged); the **`deriveUsedColors` pure check** — two objects
+  `#ABCDEF`/`#abcdef` + a scaffold `#111111` + a null fill + a gradient collapse to
+  `["#abcdef","#22cc33"]` (case-folded, scaffold/non-string excluded, first-seen order); and a
+  **read-only `/configurator/*` key-parity** check against a running scratch API — `GET
+  /configurator/stoles?locale=en` returns the seeded stoles at **250×1600 mm** (the exact dims the
+  dashed rect consumes) + `currency LYD/1000`, and the stole/vinyl/font response keys match the Zod
+  mirrors one-for-one (fonts a bare array, `?supports_arabic=true` → `[Amiri,Cairo,Tajawal]`, no
+  Roboto). **Live canvas walkthrough deferred to T10/T11 by design** (T8 owns no route — the hosting
+  page + text tool are T10 files; the Safari/iOS spike is the T11 gate): the print-rect-vs-mm, the
+  drag→`usedColors`/no-render-loop, and the `/ar` toolbar-mirror-with-fixed-canvas checks run once
+  T10 mounts the page + a tool. No design tools, no live quote, no hosting page.
 - **T7 (Phase 3) — Design fonts + shared Arabic utilities + `TextShaper` interface (frontend)**
   (2026-08-22). The **frontend half of the two-tier Arabic architecture** (ADR-001) that every
   downstream configurator task (T8 canvas, T9 rule UI, T10 text tool) needs: the pinned font

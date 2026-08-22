@@ -6,6 +6,7 @@ import type { AdminOrderFilters } from "./admin-orders";
 import { ensureSession, getMe } from "./auth";
 import { getCart } from "./cart";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
+import { getFonts, getStoles, getVinylColors } from "./configurator";
 import type { Locale } from "../../i18n/routing";
 
 // Query-option factories shared between server prefetch (`getQueryClient().prefetchQuery` /
@@ -50,6 +51,32 @@ export function cartQuery(locale: Locale) {
   return queryOptions({
     queryKey: ["cart", locale] as const,
     queryFn: () => getCart(locale),
+  });
+}
+
+// --- Configurator inventory (public read; locale-scoped) --------------------
+// The T3 read API drives the §5.1 rule engine. Locale-scoped keys (names + currency are resolved
+// per locale). Server data lives here in TanStack, never duplicated into the Zustand store (§5.2).
+export function stolesQuery(locale: Locale) {
+  return queryOptions({
+    queryKey: ["configurator-stoles", locale] as const,
+    queryFn: () => getStoles(locale),
+  });
+}
+
+export function vinylColorsQuery(locale: Locale) {
+  return queryOptions({
+    queryKey: ["configurator-vinyl-colors", locale] as const,
+    queryFn: () => getVinylColors(locale),
+  });
+}
+
+// The `supports_arabic` filter (§5.7) is part of the key so the filtered and unfiltered lists are
+// distinct cache entries. Not locale-scoped — a font family is not translated content.
+export function fontsQuery(supportsArabic?: boolean) {
+  return queryOptions({
+    queryKey: ["configurator-fonts", supportsArabic ?? null] as const,
+    queryFn: () => getFonts(supportsArabic),
   });
 }
 

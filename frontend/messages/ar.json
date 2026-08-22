@@ -365,5 +365,10 @@
       "auth_not_authenticated": "يرجى تسجيل الدخول للمتابعة.",
       "auth_csrf_invalid": "انتهت جلستك. يرجى التحديث والمحاولة مرة أخرى."
     }
+  },
+  "Configurator": {
+    "canvasLoading": "جارٍ تحميل المصمّم…",
+    "canvasLabel": "منطقة تصميم {stole}",
+    "selectStolePrompt": "اختر شالاً لبدء التصميم."
   }
 }

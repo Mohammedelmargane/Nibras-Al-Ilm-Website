@@ -365,5 +365,10 @@
       "auth_not_authenticated": "Please sign in to continue.",
       "auth_csrf_invalid": "Your session expired. Please refresh and try again."
     }
+  },
+  "Configurator": {
+    "canvasLoading": "Loading the designer…",
+    "canvasLabel": "Design area for {stole}",
+    "selectStolePrompt": "Choose a stole to start designing."
   }
 }
