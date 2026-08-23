@@ -3,30 +3,107 @@
 ## Current position
 Phase: 4 — Production Pipeline is **in progress** (planned in `docs/phases/phase-4.md`, 13 tasks; Q1/Q3/
 Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `printed_area_cost` added,
-`proof_token` on `Order`, §5.4 min-thresholds added; **Q2/Q5 confirmed at T7** — cairosvg for the
-true-size vector PDFs, and a two-layer correction table [measured swatch map first, then a per-channel
-gain/offset curve]; **Q10 confirmed at T8** — a four-corner registration-mark set at `Setting`-driven mm
-offsets, asserted by re-parsing the emitted SVG; Q7–Q9/Q11 stand at recommended defaults). Phase 3 —
-Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the
-ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green,
-`make test` **343** green, `make build` green.
-Last completed task: T8 (Phase 4) — the **vinyl cut files + weeding guide**, the second of the three §6
-output families: a new `services/render/vinyl.py` (`render_vinyl_cut_files` → one `VinylCutFile` SVG per
-distinct colour in press order, `render_weeding_guide_pdf`, `VinylProfile`/`load_vinyl_profile`) that
-separates a T6 `Scene` by colour (`subset_by_color`), **mirrors each cut sheet on X** for heat-transfer
-vinyl (a `Setting`, default on — HTV is cut mirrored and pressed face-down), and stamps a **four-corner
-registration-mark set in sheet coordinates so every layer's marks are byte-identical** (that identity is
-how the operator stacks the layers). The weeding guide composites every colour **unmirrored** — the
-operator's picture of the finished stole — over an optional stole-colour backdrop, with a
-**language-neutral** numbered legend (swatch + press order + hex) whose numerals are themselves
-**shaped to outlines**, so Rule 1 holds for the pipeline's own labels too. A small
-`services/render/settings.py` now holds the shared `Setting`-reading mechanics (T7 refactored onto it,
-behaviour unchanged). `make lint`/`make test` [**343**, +14 `test_vinyl.py`] green; no HTTP/DB mutation,
-so no scratch walkthrough. deps: T6 (verified). Next task: Phase 4 — T9 (bilingual proof PDF + job
-sheet, ReportLab per Q2). Do not begin it unprompted. Read `docs/SPEC.md` §6 (proof + job sheet) + §5.5
-+ Rule 5, and the T9 section of `docs/phases/phase-4.md` before starting.
+`proof_token` on `Order`, §5.4 min-thresholds added; **Q5 confirmed at T7** (two-layer sublimation
+correction table), **Q10 confirmed at T8** (four-corner registration marks at `Setting`-driven mm
+offsets); **Q2 partly REVISED at T9** — cairosvg stays for the true-size vector artefacts, but the
+proof + job sheet do **not** use ReportLab: it performs no Arabic shaping (measured — see the T9 entry),
+so both documents go through the same harfbuzz→outlines pipeline; Q7–Q9/Q11 stand at recommended
+defaults). Phase 3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on
+Chromium/Firefox, the ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2
+complete. `make lint` green, `make test` **358** green, `make build` green.
+Last completed task: T9 (Phase 4) — the **bilingual proof PDF + job sheet**, the third and last output
+family and the two documents *people* read: new `services/render/proof.py` (`build_proof_scene`/
+`render_proof_pdf` — the §6 composed mockup + order number, customer, stole, method, quantity and the
+per-unit personalisation list, plus the §5.5 authority note) and `services/render/jobsheet.py`
+(`render_job_sheet_pdf` — one A4 page with the operator's fields and the **vinyl layer order taken from
+`Scene.colors()`, the same order T8 numbers the cut files in**), both composed from a shared page kit
+in `services/render/document.py` (`OrderFacts`, A4 geometry, `text_path` anchoring on the **harfbuzz
+advance**, `metadata_row`, `mockup_paths`, `fit_paths`) with all copy in `services/render/labels/
+{ar,en}.json` (no user-facing literals in Python, §12 fallback). **Q2's ReportLab default was measured
+and rejected for these two**: it emits Arabic as isolated cmap glyphs in logical order, so the customer's
+approval document would carry exactly the broken letterforms ADR-001 forbids. Every glyph on both pages
+— the customer's text *and* the pipeline's own labels — is harfbuzz-shaped to outlines (Rule 1), and the
+pages run two mirrored columns with Arabic end-anchored right (Rule 5). `make lint`/`make test`
+[**358**, +10 `test_proof.py`, +5 `test_jobsheet.py`] green; no HTTP/DB mutation, so no scratch
+walkthrough. deps: T6 (verified). Next task: Phase 4 — T10 (production-file generation job + admin
+endpoint + ZIP, proof-gated). Do not begin it unprompted. Read `docs/SPEC.md` §6 (endpoint) + §8, and
+the T10 section of `docs/phases/phase-4.md` before starting.
 
 ## Completed tasks
+- **T9 (Phase 4) — Bilingual proof PDF + job sheet (backend)** (2026-08-23). The third §6 output
+  family and the only one aimed at **people**: §6 requires a proof showing the composed mockup plus the
+  order number, customer name, stole colour, method, quantity and the per-unit personalisation list,
+  and a job sheet with "everything the press operator needs on one page". The proof is the
+  load-bearing one — §8 gates production on the customer approving it, and §5.5 makes it the artefact
+  that surfaces editor/server shaping divergence **before** material is consumed. **Backend only — the
+  PDF bytes; storing them + the `ProductionFile` rows is T10; the suite grows 343 → 358 (+15).** deps:
+  T6 (verified). **Q2 partly REVISED (measured, then confirmed with the product owner).** Q2's default
+  routed these two documents through ReportLab "for easier bilingual text blocks". Tested against the
+  shipped Amiri before planning: ReportLab renders `الله` as glyphs **[55, 84, 84, 87]** — the
+  **isolated** cmap forms, in logical order — while harfbuzz shapes the same four codepoints to
+  **[1348, 6128, 1346, 55]**, contextual forms including the lam-alef ligature, in visual RTL order.
+  **ReportLab performs no Arabic shaping**, so the customer's approval document would have carried
+  exactly the disconnected, reversed letterforms ADR-001 was written to prevent. Both documents
+  therefore use the **same harfbuzz → outlines → SVG → cairosvg pipeline as T6–T8** — which also makes
+  the proof shaped by the *same engine as the print*, so it genuinely surfaces divergence instead of
+  inventing its own. §6's implementation note permits either library, so this stays within spec; Q2's
+  cairosvg half is unchanged. **`services/render/document.py`** (new — the shared page kit, so the two
+  pages don't each grow a copy): A4 constants, `PRODUCTION_CHROME` (moved from `vinyl.py`),
+  `OrderFacts` (the frozen order facts both documents print, built by T10 from the `Order` row +
+  `OrderItem.product_snapshot`, never a live row — Rule 3), `rect`/`rect_path`, **`text_path`** (shapes
+  through T5 and anchors `start`/`end`/`middle` on the **exact harfbuzz advance** — `end` is what makes
+  an Arabic line sit flush to a right margin, measured rather than estimated, §5.8-5), `fit_paths` (a
+  250 × 1600 mm design reduced into a page box, aspect preserved, **returning the scale** so the page
+  can state its own reduction), `hairline`/`title_row`/`metadata_row`/`mockup_paths`/
+  `design_text_lines`. **`services/render/labels/{ar,en}.json` + `labels.py`** (new): every word on
+  both pages, keyed flat, with the §12 graceful fallback to the default (Arabic) locale and a loud
+  `UnknownLabel` when a key exists nowhere — mirroring the `notifications/templates` precedent, because
+  CONVENTIONS §3 forbids user-facing copy inline in Python (Rule 4/5). **`services/render/proof.py`**
+  (new): title band, the **composed mockup** (the design over the stole's own colour) with its **true
+  size and reduction factor printed** (a mockup that doesn't say it is not to scale invites someone to
+  measure it), the §6 metadata block, the personalisation list (the design's own lines, from
+  `ScenePath.text`), and the §5.5 authority note. **`services/render/jobsheet.py`** (new): one A4 page
+  — order number, customer, quantity, method, stole + swatch, print area at true size, then the **layer
+  order from `Scene.colors()`** (so the sheet and T8's numbered cut files agree *by construction*, not
+  by coincidence) or a single-transfer line for sublimation, plus the text lines and a thumbnail.
+  **Bilingual layout (Rule 5):** both pages run **two mirrored columns** — English start-anchored on the
+  left, Arabic **end-anchored on the right** — so each language reads outward from its own margin rather
+  than one being bolted onto the other. Crucially, an Arabic row's **label and value are separate
+  runs**: a single harfbuzz run is shaped in one direction, so an Arabic label concatenated with a Latin
+  order number would come out **reversed** (T5's documented single-run limitation) — placing them
+  separately is what a bidi engine would do and keeps every run single-script. For the same reason the
+  stole colour is a **swatch**, not a hex string trapped inside an Arabic line. **Refactors:** `vinyl.py`
+  moved onto the shared `rect`/`text_path`/`PRODUCTION_CHROME` (its 14 tests unchanged); the page kit
+  was hoisted into `document.py` when `jobsheet.py` would otherwise have imported privates from
+  `proof.py`. **Design decisions:** `label_font` is injected and must cover **both** scripts (the seeded
+  Cairo/Amiri/Tajawal do; Roboto is Latin-only) — T10 passes Cairo; the personalisation lines are
+  printed **once, centred**, rather than duplicated per column; the job sheet's mockup is a thumbnail
+  (the operator is checking identity, not approving artwork). **Tests:** `tests/test_proof.py` (new,
+  +10) and `tests/test_jobsheet.py` (new, +5), re-parsing the emitted documents — the proof's Arabic
+  title outlines **match independently `shape_text`-produced outlines** *and* are **materially narrower
+  than per-character shaping** (the joining proof: 43.76 mm shaped vs 62.14 mm isolated — the exact
+  failure a non-shaping text layer produces); the two columns are flush to their own margins and stay in
+  their own halves; an Arabic row's Latin value is a **separate run sitting left of its label**; all six
+  §6 fields plus both design text lines are present; the mockup is inside its box with **aspect
+  preserved** and the true size + reduction printed; the §5.5 note appears in both languages; the proof
+  is **one A4 page with no `/Font` and no `Tj`/`TJ`** and no `<text>` in the SVG; a design with no text
+  still renders; labels resolve per locale with the §12 fallback (probed, then restored) and raise on a
+  missing key; a Latin-only label font demonstrably cannot produce the Arabic outlines. The job sheet is
+  **exactly one page** with every run inside the margins; the operator fields are present; the **layer
+  list equals the T8 cut files' `layer_index`/`color` pairs** (asserted against
+  `render_vinyl_cut_files`); a sublimation job shows the single-transfer line and **no** layer list; and
+  no live text reaches it either. **Deferred:** the generation job + admin endpoint + ZIP +
+  `ProductionFile` rows + storage (T10); the proof token/mint/approve flow and the tokenised
+  `/proof/{token}` page this PDF is served from (T11/T12); per-unit *lists* for bulk personalisation
+  (Phase 6 — Phase 4 renders a single design); full bidi itemisation within one run (T5's standing
+  deferral, sidestepped here by run-splitting). Verified: `make lint` green (ruff + `ruff format
+  --check` [138 files] + eslint); `make test` **358 green** (+15; existing 343 unchanged); and a
+  spot-check rendering both documents for the real Arabic+Latin design — each **1 page, 210.0 × 297.0
+  mm**, `/Font: False`, `text ops: False`, the Arabic title spanning `151.52 → 194.47` mm (flush to the
+  195 mm right margin) against the English `15.59 → 52.51` mm (flush to the 15 mm left margin), and the
+  joining check `shaped 43.76 mm < isolated 62.14 mm`. **Handed to the user (visual, not headlessly
+  checkable):** open `proof.pdf` / `job_sheet.pdf` — the Arabic must read joined and right-to-left. No
+  endpoint, no stored file.
 - **T8 (Phase 4) — Vinyl cut SVGs + weeding guide (backend)** (2026-08-23). The second §6 output
   family, and the one the seeded catalogue leans on (press-pass pricing, the `VinylColor` stock table,
   the §5.1 colour cap). A vinyl job is **not one file**: the cutter cuts one sheet per colour, the

@@ -38,10 +38,10 @@ from typing import TYPE_CHECKING
 import cairosvg
 from fontTools.misc.transform import Transform
 
+from app.services.render.document import PRODUCTION_CHROME, rect, text_path
 from app.services.render.fonts import ResolvedFont
 from app.services.render.scene import Scene, ScenePath
 from app.services.render.settings import load_setting_values, to_bool, to_float
-from app.services.render.shaping import shape_text
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,10 +55,6 @@ MARK_INSET_SETTING = "production.vinyl.registration_mark_inset_mm"
 DEFAULT_MIRROR_CUT = True
 DEFAULT_MARK_SIZE_MM = 6.0
 DEFAULT_MARK_INSET_MM = 5.0
-
-# ``ScenePath.object_index`` for geometry the pipeline adds rather than the customer: registration
-# marks and the guide's legend. Design objects are indexed from 0, so -1 never collides.
-PRODUCTION_CHROME = -1
 
 # Weeding-guide legend layout, in mm. Document chrome, not business rules (Rule 4 governs colours,
 # methods and prices) — the same standing as the editor's print-area guide stroke.
@@ -206,11 +202,6 @@ def render_vinyl_cut_files(scene: Scene, *, profile: VinylProfile) -> tuple[Viny
 # --- Weeding guide ------------------------------------------------------------------------------
 
 
-def _rect_path(left: float, top: float, width: float, height: float) -> str:
-    right, bottom = left + width, top + height
-    return f"M{left:g} {top:g} L{right:g} {top:g} L{right:g} {bottom:g} L{left:g} {bottom:g} Z"
-
-
 def _label_paths(
     text: str,
     label_font: ResolvedFont,
@@ -221,23 +212,10 @@ def _label_paths(
     fill: str = LEGEND_INK,
 ) -> list[ScenePath]:
     """A legend label as glyph outlines — the pipeline's own text obeys Rule 1 too."""
-    shaped = shape_text(text, label_font, font_size_mm=size_mm, direction="ltr")
-    if not shaped.path_d:
-        return []
-    placed = Scene(
-        width_mm=0.0,
-        height_mm=0.0,
-        paths=(
-            ScenePath(
-                path_d=shaped.path_d,
-                fill=fill,
-                object_index=PRODUCTION_CHROME,
-                text=text,
-                area_mm2=shaped.extent.area_mm2,
-            ),
-        ),
-    ).transformed(Transform().translate(left_mm, baseline_mm))
-    return list(placed.paths)
+    placed = text_path(
+        text, label_font, x_mm=left_mm, baseline_mm=baseline_mm, size_mm=size_mm, fill=fill
+    )
+    return [placed] if placed is not None else []
 
 
 def weeding_guide_scene(
@@ -258,15 +236,7 @@ def weeding_guide_scene(
 
     backdrop: list[ScenePath] = []
     if background_hex:
-        backdrop.append(
-            ScenePath(
-                path_d=_rect_path(0.0, 0.0, scene.width_mm, scene.height_mm),
-                fill=background_hex.lower(),
-                object_index=PRODUCTION_CHROME,
-                text="",
-                area_mm2=scene.width_mm * scene.height_mm,
-            )
-        )
+        backdrop.append(rect(0.0, 0.0, scene.width_mm, scene.height_mm, background_hex))
 
     legend: list[ScenePath] = _label_paths(
         LEGEND_HEADING,
@@ -279,28 +249,15 @@ def weeding_guide_scene(
         row_top = scene.height_mm + LEGEND_TOP_PAD_MM + index * LEGEND_ROW_MM
         # A dark plate behind the swatch, so a white or pale vinyl still reads as a swatch.
         legend.append(
-            ScenePath(
-                path_d=_rect_path(
-                    LEGEND_MARGIN_MM - 0.5,
-                    row_top - 0.5,
-                    LEGEND_SWATCH_MM + 1.0,
-                    LEGEND_SWATCH_MM + 1.0,
-                ),
-                fill=LEGEND_INK,
-                object_index=PRODUCTION_CHROME,
-                text="",
-                area_mm2=(LEGEND_SWATCH_MM + 1.0) ** 2,
+            rect(
+                LEGEND_MARGIN_MM - 0.5,
+                row_top - 0.5,
+                LEGEND_SWATCH_MM + 1.0,
+                LEGEND_SWATCH_MM + 1.0,
+                LEGEND_INK,
             )
         )
-        legend.append(
-            ScenePath(
-                path_d=_rect_path(LEGEND_MARGIN_MM, row_top, LEGEND_SWATCH_MM, LEGEND_SWATCH_MM),
-                fill=color,
-                object_index=PRODUCTION_CHROME,
-                text="",
-                area_mm2=LEGEND_SWATCH_MM**2,
-            )
-        )
+        legend.append(rect(LEGEND_MARGIN_MM, row_top, LEGEND_SWATCH_MM, LEGEND_SWATCH_MM, color))
         legend.extend(
             _label_paths(
                 f"{index + 1}   {color}",

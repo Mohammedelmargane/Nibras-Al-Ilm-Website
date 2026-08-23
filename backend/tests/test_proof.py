@@ -1,0 +1,275 @@
+"""The customer proof PDF (SPEC §6, §5.5, Phase-4 T9).
+
+The proof is the artefact the §8 gate turns on, so its Arabic has to be *right*, not merely present.
+These tests assert that by re-parsing the emitted document: the Arabic label outlines are compared
+against independently harfbuzz-shaped outlines, and against the isolated-letterform rendering a
+non-shaping PDF text layer would have produced — the exact failure ADR-001 exists to prevent.
+"""
+
+from __future__ import annotations
+
+import io
+from xml.etree import ElementTree
+
+import pytest
+from app.services.render import fonts as render_fonts
+from app.services.render.document import (
+    A4_HEIGHT_MM,
+    A4_WIDTH_MM,
+    MARGIN_MM,
+    OrderFacts,
+)
+from app.services.render.labels import label
+from app.services.render.proof import (
+    MOCKUP_HEIGHT_MM,
+    MOCKUP_TOP_MM,
+    build_proof_scene,
+    render_proof_pdf,
+)
+from app.services.render.scene import Scene, ScenePath, build_scene
+from app.services.render.shaping import shape_text
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.svgLib import parse_path
+from pypdf import PdfReader
+
+SVG_NS = "{http://www.w3.org/2000/svg}"
+PT_PER_MM = 72.0 / 25.4
+
+STOLE_WIDTH_MM = 250.0
+STOLE_HEIGHT_MM = 1600.0
+GOLD = "#c9a227"
+
+CAIRO_SHA = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
+AMIRI_SHA = "8f4a9e621ca328439dfe83e25ac9016f7e5b56a497512fd83da14b82f5401747"
+ROBOTO_SHA = "e899ddffc224cb5db4f6c31eb9e3f08adf691a02c0284d2ccad853cce619d138"
+
+FACTS = OrderFacts(
+    order_number="NB-2026-0001",
+    customer_name="Ahmed Salem",
+    stole_name_ar="كحلي",
+    stole_name_en="Navy",
+    stole_hex="#1b2a4a",
+    method="vinyl",
+    quantity=3,
+)
+
+
+@pytest.fixture(scope="module")
+def label_font() -> render_fonts.ResolvedFont:
+    # Cairo covers Arabic *and* Latin — a bilingual document needs both scripts from one face.
+    return render_fonts.resolve_font("Cairo", CAIRO_SHA)
+
+
+@pytest.fixture(scope="module")
+def design() -> Scene:
+    font = render_fonts.resolve_font("Amiri", AMIRI_SHA)
+    return build_scene(
+        {
+            "objects": [
+                {
+                    "type": "Textbox",
+                    "text": "مبروك",
+                    "fontFamily": "Amiri",
+                    "fontSize": 30,
+                    "fill": GOLD,
+                    "left": 20,
+                    "top": 100,
+                    "width": 150,
+                    "direction": "rtl",
+                    "textAlign": "right",
+                },
+                {
+                    "type": "Textbox",
+                    "text": "Class of 2026",
+                    "fontFamily": "Amiri",
+                    "fontSize": 20,
+                    "fill": "#ffffff",
+                    "left": 20,
+                    "top": 300,
+                    "width": 200,
+                    "direction": "ltr",
+                },
+            ]
+        },
+        width_mm=STOLE_WIDTH_MM,
+        height_mm=STOLE_HEIGHT_MM,
+        fonts={"Amiri": font},
+    )
+
+
+def _bbox(path_d: str) -> tuple[float, float, float, float]:
+    pen = BoundsPen(None)
+    parse_path(path_d, pen)
+    assert pen.bounds is not None
+    return pen.bounds
+
+
+def _by_text(scene: Scene, text: str) -> ScenePath:
+    matches = [path for path in scene.paths if path.text == text]
+    assert matches, f"no placed run carries {text!r}"
+    return matches[0]
+
+
+def test_arabic_labels_are_shaped_and_joined_not_isolated_letterforms(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """Rule 5 / §5.5: the proof's Arabic is harfbuzz-shaped, so it joins — the whole point."""
+    page = build_proof_scene(design, facts=FACTS, label_font=label_font)
+    arabic_title = label("proof.title", "ar")
+    placed = _by_text(page, arabic_title)
+
+    # It is exactly what shaping the same string produces (same outlines, merely translated).
+    shaped = shape_text(arabic_title, label_font, font_size_mm=7.0)
+    assert _bbox(placed.path_d)[2] - _bbox(placed.path_d)[0] == pytest.approx(
+        _bbox(shaped.path_d)[2] - _bbox(shaped.path_d)[0], abs=1e-6
+    )
+
+    # And it is NOT the isolated-letterform rendering a non-shaping PDF text layer would emit:
+    # joining/ligatures make the shaped run materially narrower than per-character shaping.
+    isolated = sum(
+        shape_text(char, label_font, font_size_mm=7.0).extent.advance_mm for char in arabic_title
+    )
+    assert shaped.extent.advance_mm < isolated
+
+
+def test_the_two_language_columns_read_outward_from_their_own_margins(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """Rule 5: Arabic is end-anchored on the right, English start-anchored on the left."""
+    page = build_proof_scene(design, facts=FACTS, label_font=label_font)
+
+    arabic = _bbox(_by_text(page, label("proof.title", "ar")).path_d)
+    english = _bbox(_by_text(page, label("proof.title", "en")).path_d)
+
+    assert english[0] == pytest.approx(MARGIN_MM, abs=1.0)  # flush to the left margin
+    assert arabic[2] == pytest.approx(A4_WIDTH_MM - MARGIN_MM, abs=1.0)  # flush to the right
+    assert arabic[0] > A4_WIDTH_MM / 2  # the Arabic column stays in the right half
+    assert english[2] < A4_WIDTH_MM / 2
+
+
+def test_an_arabic_row_keeps_its_latin_value_in_its_own_run(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """A Latin order number inside an Arabic run would be reversed; it gets its own run instead."""
+    page = build_proof_scene(design, facts=FACTS, label_font=label_font)
+
+    arabic_label = _bbox(_by_text(page, f"{label('proof.order_number', 'ar')}:").path_d)
+
+    # The Arabic column places the value as its own run; the English column may safely concatenate
+    # (label and value are both Latin there, so a single LTR run is correct).
+    bare_value_runs = [path for path in page.paths if path.text == FACTS.order_number]
+    assert len(bare_value_runs) == 1
+    arabic_value = _bbox(bare_value_runs[0].path_d)
+    assert arabic_value[0] > A4_WIDTH_MM / 2  # it lives in the Arabic column
+    assert arabic_value[2] < arabic_label[0]  # and sits to the *left* of its Arabic label
+    assert any(
+        path.text == f"{label('proof.order_number', 'en')}: {FACTS.order_number}"
+        for path in page.paths
+    )
+
+
+def test_every_section_6_proof_field_is_on_the_page(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    page = build_proof_scene(design, facts=FACTS, label_font=label_font)
+    texts = {path.text for path in page.paths}
+
+    assert FACTS.order_number in texts
+    assert any(FACTS.customer_name in text for text in texts)
+    assert any(FACTS.stole_name_en in text for text in texts)  # stole, named per column
+    assert FACTS.stole_name_ar in texts
+    assert any(label("method.vinyl", "en") in text for text in texts)  # method
+    assert any(str(FACTS.quantity) == text or text.endswith(str(FACTS.quantity)) for text in texts)
+    # The per-unit personalisation list: the design's own lines.
+    assert "مبروك" in texts and "Class of 2026" in texts
+    # The stole colour is a swatch, not a hex string trapped in a bilingual line.
+    assert any(path.fill == FACTS.stole_hex for path in page.paths)
+
+
+def test_the_mockup_is_reduced_into_its_box_and_says_so(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """A 1600 mm stole cannot print at 1:1, so the page states the true size and the reduction."""
+    page = build_proof_scene(design, facts=FACTS, label_font=label_font)
+
+    backdrop = next(path for path in page.paths if path.fill == FACTS.stole_hex)
+    min_x, min_y, max_x, max_y = _bbox(backdrop.path_d)
+    assert min_x >= MARGIN_MM - 0.01 and max_x <= A4_WIDTH_MM - MARGIN_MM + 0.01
+    assert min_y >= MOCKUP_TOP_MM - 0.01 and max_y <= MOCKUP_TOP_MM + MOCKUP_HEIGHT_MM + 0.01
+
+    # Aspect preserved: the stole is 6.4× taller than wide, and so is its mockup.
+    assert (max_y - min_y) / (max_x - min_x) == pytest.approx(
+        STOLE_HEIGHT_MM / STOLE_WIDTH_MM, rel=1e-6
+    )
+    assert any("250 × 1600 mm" in path.text for path in page.paths)
+    assert any(label("proof.scaled_note", "en") in path.text for path in page.paths)
+
+
+def test_the_proof_carries_the_section_5_5_authority_note(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    page = build_proof_scene(design, facts=FACTS, label_font=label_font)
+    texts = {path.text for path in page.paths}
+
+    assert label("proof.authority_note", "ar") in texts
+    assert label("proof.authority_note", "en") in texts
+
+
+def test_the_proof_pdf_is_one_a4_page_of_outlines(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """Rule 1 / §6: no live text object, no embedded font — the labels are outlines too."""
+    pdf = render_proof_pdf(design, facts=FACTS, label_font=label_font)
+    reader = PdfReader(io.BytesIO(pdf))
+
+    assert len(reader.pages) == 1
+    page = reader.pages[0]
+    assert float(page.mediabox.width) / PT_PER_MM == pytest.approx(A4_WIDTH_MM, abs=1e-3)
+    assert float(page.mediabox.height) / PT_PER_MM == pytest.approx(A4_HEIGHT_MM, abs=1e-3)
+
+    content = page.get_contents().get_data().decode("latin-1")
+    assert "/Font" not in str(page.get("/Resources"))
+    assert "Tj" not in content and "TJ" not in content
+
+    svg = build_proof_scene(design, facts=FACTS, label_font=label_font).to_svg()
+    root = ElementTree.fromstring(svg)
+    assert root.findall(f".//{SVG_NS}text") == []
+
+
+def test_a_design_with_no_text_still_renders(label_font: render_fonts.ResolvedFont) -> None:
+    empty = Scene(width_mm=STOLE_WIDTH_MM, height_mm=STOLE_HEIGHT_MM, paths=())
+    pdf = render_proof_pdf(empty, facts=FACTS, label_font=label_font)
+
+    assert pdf.startswith(b"%PDF")
+    page = build_proof_scene(empty, facts=FACTS, label_font=label_font)
+    assert label("proof.order_number", "ar") + ":" in {path.text for path in page.paths}
+
+
+def test_labels_are_data_with_a_graceful_locale_fallback() -> None:
+    """§12/Rule 4: user-facing copy lives in the label files, and a gap falls back, never blanks."""
+    from app.services.render import labels as label_module
+
+    assert label("proof.title", "ar") != label("proof.title", "en")
+    assert label("method.sublimation", "ar") and label("method.sublimation", "en")
+
+    # Arabic-primary with a graceful fallback to the default locale (§12), exactly as the
+    # notification templates resolve: a key missing from `en` still prints, in Arabic.
+    label_module._LABELS["ar"]["proof.__probe__"] = "مجس"
+    try:
+        assert label_module.label("proof.__probe__", "en") == "مجس"
+    finally:
+        del label_module._LABELS["ar"]["proof.__probe__"]
+
+    with pytest.raises(label_module.UnknownLabel):
+        label("proof.__missing__", "en")
+
+
+def test_a_latin_only_label_font_is_the_callers_responsibility() -> None:
+    """Documented contract: Cairo/Amiri/Tajawal cover both scripts, Roboto does not."""
+    roboto = render_fonts.resolve_font("Roboto", ROBOTO_SHA)
+    arabic = shape_text(label("proof.title", "ar"), roboto, font_size_mm=7.0)
+    cairo = render_fonts.resolve_font("Cairo", CAIRO_SHA)
+    shaped = shape_text(label("proof.title", "ar"), cairo, font_size_mm=7.0)
+
+    # Roboto has no Arabic coverage, so it cannot produce the same outlines Cairo does.
+    assert arabic.path_d != shaped.path_d

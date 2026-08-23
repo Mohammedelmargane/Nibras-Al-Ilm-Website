@@ -1,0 +1,297 @@
+"""Page-layout primitives for the text-bearing production documents (SPEC §6, Rules 1/5).
+
+The weeding guide (T8) and the proof + job sheet (T9) are pages rather than pure machine input:
+they carry labels, swatches, rules and a scaled-down view of the design. They are still built the
+same way as every other artefact in this pipeline — as a T6
+:class:`~app.services.render.scene.Scene` of outline paths — because §6 allows **no output artefact
+to contain a live text object**, and that has no carve-out for the pipeline's own words.
+
+That constraint is also what makes the documents *correct*: text placed here is shaped by
+:func:`~app.services.render.shaping.shape_text`, the same harfbuzz path that renders the print, so
+Arabic joins properly and a right-aligned Arabic line is anchored on its **exact** advance rather
+than an estimate. A PDF library's built-in text layer would have neither property — it would emit
+isolated, logically-ordered Arabic letterforms, which is the failure ADR-001 exists to prevent.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from fontTools.misc.transform import Transform
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.svgLib import parse_path
+
+from app.services.render.fonts import ResolvedFont
+from app.services.render.labels import label
+from app.services.render.scene import Scene, ScenePath
+from app.services.render.shaping import shape_text
+
+# ISO A4 portrait, in mm — the page every operator and customer document is printed on.
+A4_WIDTH_MM = 210.0
+A4_HEIGHT_MM = 297.0
+
+# ``ScenePath.object_index`` for geometry the pipeline adds rather than the customer: registration
+# marks, labels, rules, swatches. Design objects are indexed from 0, so -1 never collides.
+PRODUCTION_CHROME = -1
+
+Anchor = Literal["start", "end", "middle"]
+
+
+@dataclass(frozen=True)
+class OrderFacts:
+    """The frozen order facts both documents print (§6's proof field list).
+
+    Built by the caller (T10) from the ``Order`` row and the ``OrderItem.product_snapshot`` frozen
+    at checkout — never from a live ``StoleBase``/``Design`` row (Rule 3). The stole carries both
+    names so each language column can print its own (§12).
+    """
+
+    order_number: str
+    customer_name: str
+    stole_name_ar: str
+    stole_name_en: str
+    stole_hex: str
+    method: str  # the PrintMethod value; its label is looked up per locale (Rule 4)
+    quantity: int
+
+    def stole_name(self, locale: str) -> str:
+        return self.stole_name_ar if locale == "ar" else self.stole_name_en
+
+
+def rect_path(left: float, top: float, width: float, height: float) -> str:
+    """A closed axis-aligned rectangle as an SVG path (swatches, rules, plates, backdrops)."""
+    right, bottom = left + width, top + height
+    return f"M{left:g} {top:g} L{right:g} {top:g} L{right:g} {bottom:g} L{left:g} {bottom:g} Z"
+
+
+def rect(
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+    fill: str,
+    *,
+    text: str = "",
+) -> ScenePath:
+    """A filled rectangle as a chrome :class:`ScenePath`."""
+    return ScenePath(
+        path_d=rect_path(left, top, width, height),
+        fill=fill.lower(),
+        object_index=PRODUCTION_CHROME,
+        text=text,
+        area_mm2=width * height,
+    )
+
+
+def text_path(
+    text: str,
+    font: ResolvedFont,
+    *,
+    x_mm: float,
+    baseline_mm: float,
+    size_mm: float,
+    fill: str,
+    anchor: Anchor = "start",
+) -> ScenePath | None:
+    """One line of document text, shaped to outlines and placed (``None`` when nothing inks).
+
+    ``anchor`` positions the run against ``x_mm`` using its **harfbuzz advance**: ``"start"`` puts
+    the run's left edge there, ``"end"`` its right edge, ``"middle"`` its centre. ``"end"`` is what
+    makes an Arabic line sit flush to a right margin — measured, not estimated (§5.8 item 5).
+
+    The font must cover the string's script: the seeded Cairo/Amiri/Tajawal cover Arabic *and*
+    Latin, Roboto is Latin-only.
+    """
+    shaped = shape_text(text, font, font_size_mm=size_mm)
+    if not shaped.path_d:
+        return None
+    offsets = {
+        "start": 0.0,
+        "end": -shaped.extent.advance_mm,
+        "middle": -shaped.extent.advance_mm / 2,
+    }
+    placed = Scene(
+        width_mm=0.0,
+        height_mm=0.0,
+        paths=(
+            ScenePath(
+                path_d=shaped.path_d,
+                fill=fill.lower(),
+                object_index=PRODUCTION_CHROME,
+                text=text,
+                area_mm2=shaped.extent.area_mm2,
+            ),
+        ),
+    ).transformed(Transform().translate(x_mm + offsets[anchor], baseline_mm))
+    return placed.paths[0]
+
+
+def fit_paths(
+    scene: Scene,
+    *,
+    left: float,
+    top: float,
+    width: float,
+    height: float,
+) -> tuple[float, list[ScenePath]]:
+    """Scale a design into a preview box, preserving aspect; returns ``(scale, placed paths)``.
+
+    A stole's print area is 250 × 1600 mm and a page is 210 × 297 mm, so a document can only ever
+    show the design *reduced*. The scale factor is returned so the caller can print what the
+    reduction is — a mockup that does not say it is not to scale invites someone to measure it.
+    """
+    if scene.width_mm <= 0 or scene.height_mm <= 0:
+        return 1.0, []
+    scale = min(width / scene.width_mm, height / scene.height_mm)
+    offset_x = left + (width - scene.width_mm * scale) / 2
+    offset_y = top + (height - scene.height_mm * scale) / 2
+    placed = scene.transformed(Transform().translate(offset_x, offset_y).scale(scale, scale))
+    return scale, list(placed.paths)
+
+
+# --- Shared page kit ----------------------------------------------------------------------------
+# Geometry in mm and document ink for the two operator/customer pages. Layout chrome, not business
+# rules — Rule 4 governs the colours, methods and prices that come from DB rows, not the weight of a
+# hairline on a form.
+MARGIN_MM = 15.0
+INK = "#111111"
+MUTED_INK = "#555555"
+RULE_INK = "#999999"
+PAPER = "#ffffff"
+
+TITLE_SIZE_MM = 7.0
+LABEL_SIZE_MM = 4.2
+NOTE_SIZE_MM = 3.4
+ROW_MM = 8.0
+SWATCH_MM = 4.0
+GAP_MM = 3.0
+
+# (locale, x, anchor) for the two mirrored columns: each language reads outward from its own margin,
+# which is what makes the page bilingual rather than English with Arabic bolted on (Rule 5).
+COLUMNS: tuple[tuple[str, float, Anchor], ...] = (
+    ("en", MARGIN_MM, "start"),
+    ("ar", A4_WIDTH_MM - MARGIN_MM, "end"),
+)
+
+
+def bounds(path: ScenePath) -> tuple[float, float, float, float]:
+    """The placed path's bbox — used to flow an RTL row leftwards from its label."""
+    pen = BoundsPen(None)
+    parse_path(path.path_d, pen)
+    return pen.bounds or (0.0, 0.0, 0.0, 0.0)
+
+
+def hairline(top_mm: float) -> ScenePath:
+    """A separator rule across the text column."""
+    return rect(MARGIN_MM, top_mm, A4_WIDTH_MM - 2 * MARGIN_MM, 0.3, RULE_INK)
+
+
+def add(paths: list[ScenePath], placed: ScenePath | None) -> None:
+    """Append a placed run, skipping one that inked nothing (an empty or space-only string)."""
+    if placed is not None:
+        paths.append(placed)
+
+
+def title_row(
+    key: str, font: ResolvedFont, *, baseline_mm: float, size_mm: float
+) -> list[ScenePath]:
+    """One bilingual heading: English from the left margin, Arabic from the right."""
+    paths: list[ScenePath] = []
+    for locale, x_mm, anchor in COLUMNS:
+        add(
+            paths,
+            text_path(
+                label(key, locale),
+                font,
+                x_mm=x_mm,
+                baseline_mm=baseline_mm,
+                size_mm=size_mm,
+                fill=INK,
+                anchor=anchor,
+            ),
+        )
+    return paths
+
+
+def metadata_row(
+    key: str,
+    value_ar: str,
+    value_en: str,
+    *,
+    baseline_mm: float,
+    font: ResolvedFont,
+) -> list[ScenePath]:
+    """One label/value row: English reading outward from the left, Arabic from the right.
+
+    The Arabic label and its value are placed as **separate runs**. A single harfbuzz run is shaped
+    in one direction, so an Arabic label concatenated with a Latin order number would come out
+    reversed (T5's documented single-run limitation); placing them separately is what a bidi engine
+    would do and keeps every run single-script.
+    """
+    paths: list[ScenePath] = []
+    add(
+        paths,
+        text_path(
+            f"{label(key, 'en')}: {value_en}",
+            font,
+            x_mm=MARGIN_MM,
+            baseline_mm=baseline_mm,
+            size_mm=LABEL_SIZE_MM,
+            fill=INK,
+        ),
+    )
+
+    right = A4_WIDTH_MM - MARGIN_MM
+    arabic_label = text_path(
+        f"{label(key, 'ar')}:",
+        font,
+        x_mm=right,
+        baseline_mm=baseline_mm,
+        size_mm=LABEL_SIZE_MM,
+        fill=INK,
+        anchor="end",
+    )
+    if arabic_label is not None:
+        paths.append(arabic_label)
+        right = bounds(arabic_label)[0] - GAP_MM
+    add(
+        paths,
+        text_path(
+            value_ar,
+            font,
+            x_mm=right,
+            baseline_mm=baseline_mm,
+            size_mm=LABEL_SIZE_MM,
+            fill=INK,
+            anchor="end",
+        ),
+    )
+    return paths
+
+
+def design_text_lines(scene: Scene) -> list[str]:
+    """The design's own text lines — §6's per-unit personalisation list."""
+    return [path.text for path in scene.paths if path.object_index >= 0 and path.text.strip()]
+
+
+def mockup_paths(
+    scene: Scene,
+    background_hex: str,
+    *,
+    top_mm: float,
+    height_mm: float,
+) -> tuple[float, list[ScenePath]]:
+    """The design composited over the stole's colour and reduced to fit the page width."""
+    composed = Scene(
+        width_mm=scene.width_mm,
+        height_mm=scene.height_mm,
+        paths=(rect(0.0, 0.0, scene.width_mm, scene.height_mm, background_hex),) + scene.paths,
+    )
+    return fit_paths(
+        composed,
+        left=MARGIN_MM,
+        top=top_mm,
+        width=A4_WIDTH_MM - 2 * MARGIN_MM,
+        height=height_mm,
+    )

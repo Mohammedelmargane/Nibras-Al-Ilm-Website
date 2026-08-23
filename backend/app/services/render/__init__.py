@@ -11,17 +11,23 @@ outline geometry at true millimetres (:mod:`app.services.render.scene`) — the 
 output family (T7-T9) consumes. T7 renders the first of those families: the sublimation transfer
 PDF (:mod:`app.services.render.sublimation`) — true size + bleed, mirrored, colour-corrected. T8
 renders the second: the per-colour vinyl cut files + weeding guide
-(:mod:`app.services.render.vinyl`).
+(:mod:`app.services.render.vinyl`). T9 renders the two documents people read — the bilingual
+customer proof (:mod:`app.services.render.proof`) and the press operator's job sheet
+(:mod:`app.services.render.jobsheet`), built from the same outline pipeline so their Arabic is
+correct.
 """
 
 from __future__ import annotations
 
+from app.services.render.document import OrderFacts
 from app.services.render.fonts import (
     FontResolutionError,
     ResolvedFont,
     resolve_design_font,
     resolve_font,
 )
+from app.services.render.jobsheet import render_job_sheet_pdf
+from app.services.render.proof import render_proof_pdf
 from app.services.render.scene import (
     Scene,
     SceneError,
@@ -51,6 +57,7 @@ from app.services.render.vinyl import (
 __all__ = [
     "ColorCorrection",
     "FontResolutionError",
+    "OrderFacts",
     "ResolvedFont",
     "Scene",
     "SceneError",
@@ -63,6 +70,8 @@ __all__ = [
     "build_scene",
     "load_sublimation_profile",
     "load_vinyl_profile",
+    "render_job_sheet_pdf",
+    "render_proof_pdf",
     "render_sublimation_pdf",
     "render_vinyl_cut_files",
     "render_weeding_guide_pdf",
