@@ -114,9 +114,12 @@ async def place_order(
     if not cart.items:
         raise cart_service.EmptyCart()
 
-    # Re-validate every line against fresh DB state (§13.1) — pricing does not check stock.
+    # Re-validate every line against fresh DB state (§13.1) — pricing does not check variant stock.
+    # Design lines carry no variant; they are re-validated inside ``pricing.quote`` below (the T5
+    # design validator, Rule 3), so they are skipped here.
     for item in cart.items:
-        await cart_service._validate_variant(db, item.product_variant_id, item.quantity)
+        if item.design_id is None:
+            await cart_service._validate_variant(db, item.product_variant_id, item.quantity)
 
     # Resolve the delivery zone + the chosen rate (Rule 4 — all from DB rows).
     zone = await shipping.resolve_zone(
@@ -161,9 +164,39 @@ async def place_order(
     )
     db.add(order)
 
-    priced_by_variant = {line.variant_id: line for line in breakdown.lines}
-    for item in cart.items:
-        line = priced_by_variant[item.product_variant_id]
+    # The request is built from ``_sorted_items`` and ``quote()`` preserves order, so priced lines
+    # align with the sorted items by position — robust for design lines, which can't be keyed by
+    # ``variant_id`` (both carry ``None``). Mirrors ``cart.price_cart``.
+    for item, line in zip(cart_service._sorted_items(cart), breakdown.lines, strict=True):
+        if item.design_id is not None:
+            # Configured-design line: freeze the design as the Phase-4 render source (§6). The
+            # ``design_json`` snapshot is a re-editing record only (Rule 1) — never rendered here.
+            design = item.design
+            stole = design.stole_base
+            order.items.append(
+                OrderItem(
+                    product_variant_id=None,
+                    design_id=design.id,
+                    product_snapshot={
+                        "type": "configured_stole",
+                        "stole_base_id": design.stole_base_id,
+                        "stole_name_ar": stole.name_ar,
+                        "stole_name_en": stole.name_en,
+                        "hex": stole.hex,
+                        "method": design.method.value,
+                    },
+                    design_json={
+                        "canvas_json": design.canvas_json,
+                        "stole_base_id": design.stole_base_id,
+                        "method": design.method.value,
+                    },
+                    price_breakdown=line.model_dump(),
+                    quantity=item.quantity,
+                    unit_price=line.unit_price,
+                    line_total=line.line_total,
+                )
+            )
+            continue
         variant = item.variant
         product = variant.product
         order.items.append(

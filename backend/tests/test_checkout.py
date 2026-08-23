@@ -24,6 +24,7 @@ from app.db.session import get_session
 from app.main import app
 from app.models.catalogue import Category, PriceTier, Product, ProductType, ProductVariant
 from app.models.commerce import ShippingRate, ShippingRateType, ShippingZone
+from app.models.configurator import StoleBase
 from app.models.order import Order, OrderStatus, PaymentStatus
 from app.models.setting import Setting
 from app.services import checkout as checkout_service
@@ -45,6 +46,7 @@ class CheckoutSeed:
     tripoli_flat_rate_id: int  # flat 15_000, city Tripoli
     tripoli_pickup_rate_id: int  # pickup 0
     lowcap_flat_rate_id: int  # flat 5_000, city Lowcap, tiny COD cap
+    stole_base_id: int  # White stole, allows sublimation+vinyl, base_price 120_000
 
 
 async def _seed(db: AsyncSession) -> CheckoutSeed:
@@ -129,6 +131,23 @@ async def _seed(db: AsyncSession) -> CheckoutSeed:
     )
     db.add_all([tripoli_flat, tripoli_pickup, lowcap_flat])
 
+    # A configurator stole so a configured-design line can be checked out (Phase-4 T1). No pricing
+    # Settings for the method surcharge / setup fee → they default to 0 (Rule 4), so a sublimation
+    # design with an empty canvas prices at its base_price.
+    stole_base = StoleBase(
+        name_ar="أبيض",
+        name_en="White",
+        hex="#FFFFFF",
+        fabric_type="polyester",
+        allowed_methods=["sublimation", "vinyl"],
+        print_area_width_mm=250,
+        print_area_height_mm=1600,
+        base_price=120_000,
+        stock_qty=50,
+        is_active=True,
+    )
+    db.add(stole_base)
+
     db.add_all(
         [
             Setting(key="currency.code", value="LYD"),
@@ -147,6 +166,7 @@ async def _seed(db: AsyncSession) -> CheckoutSeed:
         tripoli_flat_rate_id=tripoli_flat.id,
         tripoli_pickup_rate_id=tripoli_pickup.id,
         lowcap_flat_rate_id=lowcap_flat.id,
+        stole_base_id=stole_base.id,
     )
 
 
@@ -190,6 +210,36 @@ async def _add_navy(
 ) -> None:
     resp = await client.post(
         "/cart/items", json={"variant_id": variant_id, "quantity": qty}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+
+
+async def _create_design(
+    client: AsyncClient,
+    headers: dict[str, str],
+    stole_base_id: int,
+    *,
+    method: str = "sublimation",
+    canvas_json: dict | None = None,
+) -> str:
+    resp = await client.post(
+        "/designs",
+        json={
+            "stole_base_id": stole_base_id,
+            "method": method,
+            "canvas_json": canvas_json or {},
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+async def _add_design(
+    client: AsyncClient, headers: dict[str, str], design_id: str, qty: int = 1
+) -> None:
+    resp = await client.post(
+        "/cart/items", json={"design_id": design_id, "quantity": qty}, headers=headers
     )
     assert resp.status_code == 201, resp.text
 
@@ -496,3 +546,92 @@ async def test_checkout_requires_csrf(checkout_client, seed):
     )
     assert resp.status_code == 403, resp.text
     assert resp.json()["detail"]["code"] == "auth.csrf_invalid"
+
+
+# --- Configured-design lines (Phase-4 T1) -----------------------------------------------------
+
+
+async def test_checkout_freezes_configured_design_snapshot(checkout_client, seed, db_session):
+    headers = await _guest(checkout_client)
+    design_id = await _create_design(checkout_client, headers, seed.stole_base_id)
+    await _add_design(checkout_client, headers, design_id, qty=1)
+
+    # base 120_000; sublimation surcharge / setup fee default 0 → subtotal 120_000; flat 15_000.
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id, city="Tripoli", region="Tripoli", grand_total=135_000
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+    order = await db_session.scalar(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.order_number == resp.json()["order_number"])
+    )
+    assert len(order.items) == 1
+    item = order.items[0]
+    # The frozen design snapshot the Phase-4 renderer reads (§6 / Rule 1).
+    assert item.product_variant_id is None
+    assert str(item.design_id) == design_id
+    assert item.design_json == {
+        "canvas_json": {},
+        "stole_base_id": seed.stole_base_id,
+        "method": "sublimation",
+    }
+    assert item.product_snapshot["type"] == "configured_stole"
+    assert item.product_snapshot["stole_name_en"] == "White"
+    assert item.unit_price == 120_000
+
+
+async def test_checkout_rejects_design_invalidated_after_add(checkout_client, seed, db_session):
+    headers = await _guest(checkout_client)
+    design_id = await _create_design(checkout_client, headers, seed.stole_base_id)
+    await _add_design(checkout_client, headers, design_id, qty=1)
+
+    # The stole is deactivated after the design is in the cart — Rule 3 re-validates at checkout.
+    stole = await db_session.get(StoleBase, seed.stole_base_id)
+    stole.is_active = False
+    await db_session.flush()
+
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id, city="Tripoli", region="Tripoli", grand_total=135_000
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "design.stole_inactive"
+    # No order written (the transaction rolled back — the §13.1 cart-boundary parity).
+    assert await db_session.scalar(select(Order.id)) is None
+
+
+async def test_checkout_mixed_variant_and_design_cart(checkout_client, seed, db_session):
+    headers = await _guest(checkout_client)
+    await _add_navy(checkout_client, headers, seed.navy_variant_id, 1)  # qty 1 → 75_000 tier
+    design_id = await _create_design(checkout_client, headers, seed.stole_base_id)
+    await _add_design(checkout_client, headers, design_id, qty=1)  # 120_000
+
+    # subtotal 75_000 + 120_000 = 195_000; flat 15_000 → 210_000.
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id, city="Tripoli", region="Tripoli", grand_total=210_000
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+    order = await db_session.scalar(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.order_number == resp.json()["order_number"])
+    )
+    assert len(order.items) == 2
+    kinds = {(i.product_variant_id is not None, i.design_id is not None) for i in order.items}
+    assert kinds == {(True, False), (False, True)}
+    design_item = next(i for i in order.items if i.design_id is not None)
+    assert design_item.design_json["method"] == "sublimation"

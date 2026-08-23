@@ -1,28 +1,69 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 3 — Configurator MVP is **complete** (all 11 tasks; planned in `docs/phases/phase-3.md`, all 13
-ambiguities resolved to their recommended answers 2026-08-20). The SPEC §15 Phase-3 acceptance is
-**verified end to end on Chromium/Firefox**, with **one gate explicitly left open and handed to the
-shop: the ADR-001 Safari desktop + Safari on iOS cross-browser check** (no Apple hardware in the build
-environment — see Deviations; `HarfbuzzShaper` escalation ready via the `TextShaper` seam). Phase 2 —
-Cart, Pricing and Checkout is complete (all 15 tasks). Phase 1 is complete (all 11 tasks). `make lint`
-green, `make test` **270** green (incl. the non-negotiable rule-engine/validator tests), `make build`
-green. **Next: Phase 4 — Production Pipeline (not started).**
-Last completed task: T11 (Phase 3) — Phase-3 verification + cross-browser Arabic gate + docs +
-BUILD_STATE (**no feature code**): the phase-closing task — recorded the realised Phase-3 conventions
-(`CONVENTIONS.md` §6: the Fabric/Zustand one-way sync + imperative canvas-controller, the
-print-area-at-origin mm coordinate space, the shared Arabic utility + `TextShaper` seam, the
-configured-stole pricing components, keepalive-fetch autosave), resolved the ADR-001 open item (editor
-built + guardrails enforced; Chromium/Firefox verified; **Safari/iOS handed to the shop**), seeded
-`docs/ARCHITECTURE.md` (§16 — the Fabric/Zustand boundary + two-tier Arabic + design data flow), and
-marked Phase 3 complete. `.env.example`/`Makefile` audited — **no drift**. `make lint`/`make test`
-[**270**]/`make build` green; a **live §15 acceptance curl pass** on a fresh `scratch-reset`
-`nibras_scratch` proved every server-side clause; deps: all of T1–T10.
-Next task: **Phase 4 — Production Pipeline** (not started). Read `docs/SPEC.md` §6/§8 and plan the phase
-(`/phase`) before starting. Do not begin it unprompted.
+Phase: 4 — Production Pipeline is **in progress** (planned in `docs/phases/phase-4.md`, 13 tasks; Q1/Q3/
+Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `printed_area_cost` added,
+`proof_token` on `Order`, §5.4 min-thresholds added; Q2/Q5/Q7–Q11 stand at recommended defaults). Phase
+3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the
+ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green,
+`make test` **273** green, `make build` green.
+Last completed task: T1 (Phase 4) — Checkout prices + freezes the configured-design snapshot (backend):
+`services/checkout.py` now handles a configured-design cart line — it re-validates the design through the
+T5 quote path (Rule 3), and freezes `OrderItem.design_json = {canvas_json, stole_base_id, method}` +
+`design_id` + a `configured_stole` `product_snapshot` (§3/§6 — the Phase-4 render source), replacing the
+variant-keyed line lookup (which KeyError'd on a design line) with the positional `zip(_sorted_items,
+breakdown.lines)` that `cart.price_cart` already uses; `api/checkout.py` maps `DesignValidationError` →
+**422** (invalid at checkout → no order written). `make lint`/`make test` [**273**, +3] green + a live
+scratch proof (design checkout → `NB-2026-0001` with a frozen `design_json`; a deactivated stole → 422
+`design.stole_inactive`, no order written; a wrong `expected_grand_total` → 409, proving the price guard
+covers design lines too); deps: Phase-3 T6 + T5.
+Next task: Phase 4 — T2 (`ProductionFile` + proof model + migration). Do not begin it unprompted. Read
+`docs/SPEC.md` §3/§8 and the T2 section of `docs/phases/phase-4.md` before starting.
 
 ## Completed tasks
+- **T1 (Phase 4) — Checkout prices + freezes the configured-design snapshot (backend)** (2026-08-23).
+  The first Phase-4 task and a prerequisite for the whole production pipeline: Phase 3 let a customer add
+  a configured design to the cart, but **checkout could not process that line** — `services/checkout.py`
+  re-validated every item as a variant (`_validate_variant(item.product_variant_id=None, …)`) and keyed
+  the priced lines by `variant_id` (`priced_by_variant[None]`), so a design line **KeyError'd**. §15
+  Phase-4 ("an order placed in Phase 3 produces a ZIP") needs the order to **carry** the design so the
+  renderer (T4–T10) has an authoritative source. **Backend only — 3 files, no migration (`OrderItem.
+  design_json` already exists); the suite grows 270 → 273 (+3).** deps: Phase-3 T6 (design cart lines) +
+  T5 (design quote path), both verified. **`services/checkout.py`:** the re-validation loop now guards
+  `_validate_variant` behind `if item.design_id is None` (design lines are re-validated **inside**
+  `pricing.quote`, which routes a `QuoteDesignLineRequest` through the T5 `design_validation.
+  validate_design` — Rule 3); the pricing call was already `_quote_request(cart, …)`-based (handles
+  design lines) so an invalidated design raises `DesignValidationError` **before** any order row is
+  added; and the `OrderItem` construction replaces the `priced_by_variant` dict + `cart.items` loop with
+  the **positional `zip(cart_service._sorted_items(cart), breakdown.lines, strict=True)`** (the request is
+  built from `_sorted_items` and `quote()` preserves order, so design lines — which can't be keyed by
+  `variant_id` — align by position; **the exact pattern `cart.price_cart` already uses**), branching on
+  `item.design_id`: a design line freezes `product_variant_id=None`, `design_id=design.id`, a
+  `product_snapshot={"type":"configured_stole","stole_base_id","stole_name_ar/en","hex","method"}`, and
+  the key new field **`design_json={"canvas_json": design.canvas_json, "stole_base_id": …, "method": …}`**
+  (the Phase-4 render source — a re-editing snapshot, Rule 1, never rendered here) + `price_breakdown`/
+  `quantity`/`unit_price`/`line_total`; the variant path is unchanged (its `design_id`/`design_json` stay
+  `None`). **`api/checkout.py`:** `except design_validation.DesignValidationError → 422 {"code":
+  exc.code}` (mirrors the cart-add boundary), so an invalid design at checkout surfaces its specific
+  `design.*` code and the transaction rolls back with **no order written** (§13.1). **Design decisions:**
+  reuse the proven `_sorted_items`/positional-zip pattern rather than a second alignment scheme;
+  re-validation of design lines rides `pricing.quote` (one Rule-3 gate for both cart-add and checkout)
+  rather than a separate call; the `design_json` snapshot is stored, never rendered (Rule 1's output half
+  stays T4+). **Tests:** `tests/test_checkout.py` (+3, +a `StoleBase` in `_seed`) — a configured checkout
+  freezes an `OrderItem` with `product_variant_id is None`, `design_id`, and `design_json == {canvas_json,
+  stole_base_id, method}`; a design invalidated after add (stole `is_active=False`) → **422**
+  `design.stole_inactive` with **no `Order` row**; a mixed variant+design cart → 201 with two correct
+  `OrderItem`s. **Deferred:** `ProductionFile`/proof model (T2); the RQ worker (T3); the renderer (T4–T9);
+  generation + proof gate (T10–T11). Verified: `make lint` green (ruff + `ruff format --check` + eslint);
+  `make test` **273 green** (+3; existing 270 unchanged — the positional zip is behaviour-preserving for
+  variant-only carts, being exactly what `price_cart` does in production); **live scratch walkthrough** on
+  a freshly `scratch-reset` `nibras_scratch` (mutations via `dev-api-scratch`) — a guest creates a valid
+  `White`+`sublimation` design, adds it, checks out → **`NB-2026-0001`** whose `order_item.design_json`
+  carries the frozen `canvas_json`/`stole_base_id=2`/`method=sublimation` + a `configured_stole` snapshot
+  at `unit_price 130000` (`base 120000` + seeded `method_surcharge 10000`); a **wrong**
+  `expected_grand_total` → **409** `checkout.price_changed` (the Rule-2 price guard covers design lines
+  too); and the **§13.1 proof** — a second design whose stole is then admin-**deactivated** →
+  checkout **422** `design.stole_inactive` with the order count **unchanged** (no order written).
 - **T11 (Phase 3) — Phase-3 verification + cross-browser Arabic gate + docs + BUILD_STATE**
   (2026-08-23). The **phase-closing task — no feature code**: record the Phase-3 conventions, resolve
   the ADR-001 cross-browser open item, seed `ARCHITECTURE.md` (§16), mark Phase 3 complete, and run the

@@ -23,7 +23,7 @@ from app.db.session import get_session
 from app.schemas.checkout import CheckoutRequest, CheckoutResponse, PriceChangedResponse
 from app.services import cart as cart_service
 from app.services import checkout as checkout_service
-from app.services import pricing, shipping
+from app.services import design_validation, pricing, shipping
 from app.services.cart import CartOwner
 from app.services.payments import CardGatewayNotConfigured, OrderCapExceeded
 
@@ -55,6 +55,13 @@ async def create_order(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "checkout.item_not_purchasable"},
+        ) from exc
+    except design_validation.DesignValidationError as exc:
+        # A configured design that no longer validates at checkout (Rule 3, §13.1) — surface the
+        # specific `design.*` code; the transaction rolls back with no order written.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
         ) from exc
     except cart_service.InsufficientStock as exc:
         raise HTTPException(
