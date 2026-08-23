@@ -6,21 +6,75 @@ Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `pri
 `proof_token` on `Order`, §5.4 min-thresholds added; Q2/Q5/Q7–Q11 stand at recommended defaults). Phase
 3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the
 ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green,
-`make test` **297** green, `make build` green.
-Last completed task: T4 (Phase 4) — server-side design fonts + the Python render stack: the
-**byte-identical** woff2 binaries shipped server-side under `backend/assets/fonts/` (same sha256 as the
-frontend bundle, §5.8-6), a new `services/render/` package with a hash-verifying font resolver
-(`fonts.py` — `resolve_font`/`resolve_design_font` → `ResolvedFont`, raising `FontResolutionError` on a
-missing/tampered/non-font binary; `ResolvedFont.sfnt_bytes()` lazily decompresses woff2→sfnt for the
-harfbuzz tier because **uharfbuzz cannot decode woff2 glyph tables**), the render deps added to
-`pyproject.toml` (`uharfbuzz`, `fonttools[woff]`, `svgwrite`, `cairosvg`, `reportlab`), a
-`render_fonts_dir` config key (+ `.env.example`). `make lint`/`make test` [**297**, +16
-`test_render_fonts.py`] green; no HTTP/DB mutation, so no scratch walkthrough. deps: Q1/Q2 (Python
-renderer, confirmed). Next task: Phase 4 — T5 (harfbuzz text shaping → glyph outlines). Do not begin it
-unprompted. Read `docs/SPEC.md` §6/§5.8-5/§5.5 and the T5 section of `docs/phases/phase-4.md` before
+`make test` **304** green, `make build` green.
+Last completed task: T5 (Phase 4) — harfbuzz text shaping → glyph outlines, the core render primitive:
+a new `services/render/shaping.py` (`shape_text` / `text_extent` → `ShapedText` / `TextExtent`) that
+shapes a `canvas_json` text run with **uharfbuzz** (from the T4 `ResolvedFont.sfnt_bytes()`) and
+extracts glyph **outline contours at true mm** via `fontTools` pens (`SVGPathPen` for the `d` string +
+`BoundsPen`/`AreaPen` for the exact extent), each glyph through a per-glyph `TransformPen` that scales
+font units→mm, flips to y-down, and offsets by the harfbuzz pen position; carries the harfbuzz-exact
+advance/ink-bbox/area (§5.8-5, replacing the Phase-3 conservative estimate — feeds later Q6 min-size +
+Q4 area cost) and hhea ascent/descent for T6 baseline placement; **no live text object in the output**
+(Rule 1). Single-run shaping in the object's declared direction; full Unicode-Bidi itemisation for
+mixed-direction lines **deferred** (user-confirmed; §5.5 editor-tier + proof gate). `make lint`/`make
+test` [**304**, +7 `test_shaping.py`] green; no HTTP/DB mutation, so no scratch walkthrough. deps: T4
+(verified). Next task: Phase 4 — T6 (`canvas_json` → SVG scene reconstruction). Do not begin it
+unprompted. Read `docs/SPEC.md` §6 (+ Rule 1/3) and the T6 section of `docs/phases/phase-4.md` before
 starting.
 
 ## Completed tasks
+- **T5 (Phase 4) — Harfbuzz text shaping → glyph outlines (backend, the core render primitive)**
+  (2026-08-23). The primitive every downstream output (T6 scene → T7–T9) consumes: §6 mandates that
+  **all text is shaped server-side with harfbuzz and converted to glyph outlines** — no output artefact
+  may contain a live text object (Rule 1) — and §5.8-5 requires bounds recomputed with **exact harfbuzz
+  metrics**, never the client-supplied widths (Fabric's bbox is wrong for Arabic ligatures; the Phase-3
+  validator only uses a conservative estimate). T5 builds that shaping-to-outline core. **Backend only —
+  no scene/placement, no output files (T6+); the suite grows 297 → 304 (+7).** deps: T4 (the verified
+  fonts + `ResolvedFont.sfnt_bytes()`). **Pipeline:** `uharfbuzz` shapes the string against the T4
+  font's decompressed sfnt (uharfbuzz can't decode woff2 glyphs), then each shaped glyph's outline is
+  drawn through `fontTools`' glyph set into an `SVGPathPen` (the combined `d` string), with a
+  `BoundsPen` + `AreaPen` alongside for the exact extent — **every glyph wrapped in a per-glyph
+  `TransformPen`** carrying `(scale, 0, 0, -scale, scale·pen_x, -scale·pen_y)` that scales font
+  units→mm (`scale = font_size_mm / face.upem`, handling upem 1000 and Roboto's 2048), flips to a
+  **y-down** space, and offsets by the accumulated harfbuzz pen position. **`services/render/shaping.py`**
+  (new): `Direction = Literal["rtl","ltr","auto"]`; `TextExtent` (frozen dataclass — `advance_mm` [the
+  harfbuzz pen advance = true width], the ink bbox `ink_min/max_x/y_mm` relative to the baseline origin,
+  `area_mm2` [filled outline area, holes subtracted by `AreaPen` winding], + `ink_width_mm`/
+  `ink_height_mm` properties); `ShapedText` (frozen — `path_d` [one SVG path, mm/baseline-origin/y-down,
+  `""` when nothing inked], `extent`, `ascent_mm`/`descent_mm` from `hhea` scaled, so T6 can place the
+  baseline); `shape_text(text, font, *, font_size_mm, direction="auto")` (empty text → empty result;
+  `hb.Buffer` with the declared direction set explicitly for rtl/ltr then `guess_segment_properties`
+  filling script/language [and direction for "auto"]; `hb.shape`; iterate
+  `glyph_infos`+`glyph_positions` `strict=True`, draw each glyph by `glyph_order[gid]`); `text_extent(…)`
+  (thin wrapper → `shape_text(...).extent`, the metrics-only entry point the later Q6/Q4 rules call so
+  the editor gate and server never disagree); and a module `_FONT_CACHE: dict[str, _ShapingFont]` keyed
+  on `ResolvedFont.sha256` (parses the ~430 KB sfnt + builds the `hb.Font`/glyph set once per family —
+  a pure function of the bytes, so no invalidation concern). **`services/render/__init__.py`** (edit):
+  re-exports `shape_text`/`text_extent`/`ShapedText`/`TextExtent` alongside the T4 font API.
+  **Coordinate contract (T6 relies on it):** outlines in mm, baseline at `y=0`, run start at `x=0`,
+  y-down; placement (`left`/`top`/`angle`/`scale`, multi-line stacking) is **T6's** job, not the
+  primitive's. **Design decisions:** single-run harfbuzz shaping in the object's declared direction —
+  full Unicode-Bidi itemisation for mixed Arabic/Latin lines **deferred** (user-confirmed: §5.5 makes
+  bidi an editor-tier concern, the proof gate surfaces divergence, and single-script lines — the common
+  stole case — are fully correct; no `python-bidi` dep); the y-down/baseline-origin local space chosen
+  so T6 places runs with a plain translate/rotate; `area_mm2` via `AreaPen` (exact, holes subtracted)
+  rather than a bbox approximation, since the exact filled area is what Q4 area-pricing wants; the sfnt
+  context cached per sha256 because a render shapes several lines of one family. **Tests:**
+  `tests/test_shaping.py` (new, +7, DB-free; every geometric claim re-parses the emitted vector, the
+  §14-non-negotiable rule) — `الله` (Amiri) outlines with SVG path commands + **no `<text>`**, its
+  `advance_mm` equals an **independently recomputed** harfbuzz `Σx_advance × scale` **and** is materially
+  **below** the Phase-3 `len×size×0.7` conservative estimate (the §5.8-5 shaping gain), ink height >
+  font size (lam ascenders), area > 0; a Latin (Roboto) and a mixed (Amiri) string each outline to a
+  non-empty `path_d`; `font_size` **scales advance ×2 / area ×4** on doubling; empty string → empty
+  path + zero extent (but ascent/descent still populated); `direction` rtl vs ltr both outline (param
+  honoured); `text_extent == shape_text(...).extent`; and the sfnt context is **cached** (same object on
+  the second call). **Deferred:** the SVG scene + object placement + multiline layout (T6,
+  `services/render/scene.py`); sublimation/vinyl/proof/job-sheet outputs (T7–T9); wiring `text_extent`
+  into the Q6 min-size validator rules + the Q4 `printed_area_cost` pricing (their own later tasks); full
+  bidi itemisation. Verified: `make lint` green (ruff + `ruff format --check` [124 files] + eslint);
+  `make test` **304 green** (+7; existing 297 unchanged); a shaping spot-check (`shape_text("الله", …,
+  40, "rtl")` → advance ≈ 38.16 mm, non-empty `path_d`, `"<text" not in path_d`). No HTTP/DB mutation,
+  so no scratch walkthrough. No scene, no placement, no output file.
 - **T4 (Phase 4) — Server-side design fonts + the Python render stack (backend)** (2026-08-23). The
   foundation the whole server-side renderer (T5–T10) stands on: Phase 4 renders manufacturing artefacts
   from the frozen `OrderItem.design_json` **server-side** (Rule 1), and §5.8-6/ADR-001 require the
