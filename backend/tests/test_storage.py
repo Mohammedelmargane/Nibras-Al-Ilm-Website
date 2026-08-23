@@ -39,3 +39,14 @@ def test_key_traversal_rejected(tmp_path: Path) -> None:
     backend = _backend(tmp_path)
     with pytest.raises(ValueError):
         backend.save("../escape.txt", b"nope")
+
+
+def test_read_returns_the_stored_bytes(tmp_path) -> None:
+    """The §6 ZIP download reads artefacts back through the interface, never off a rebuilt path."""
+    backend = LocalStorageBackend(str(tmp_path), "http://testserver/media")
+    backend.save("production/NB-2026-0001/1/cut_1.svg", b"<svg/>", "image/svg+xml")
+
+    assert backend.read("production/NB-2026-0001/1/cut_1.svg") == b"<svg/>"
+
+    with pytest.raises(FileNotFoundError):
+        backend.read("production/NB-2026-0001/1/absent.svg")

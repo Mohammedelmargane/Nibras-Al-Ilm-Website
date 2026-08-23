@@ -1,0 +1,374 @@
+"""Production-file generation (SPEC §6, §8, Phase-4 T10).
+
+The service that turns a placed order into the manufacturing artefact set. Two things are load
+bearing here and both are asserted directly: the **§8 hard gate** (no files, no material, before the
+customer has approved a proof) and **Rule 3** (every render comes from the frozen snapshot, so a
+later catalogue edit cannot change what an existing order prints). Stored bytes are re-parsed rather
+than trusted — a row pointing at a corrupt file is worse than no row.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from xml.etree import ElementTree
+
+import pytest
+from app.core.storage import LocalStorageBackend
+from app.models.configurator import DesignFont, StoleBase
+from app.models.order import Order, OrderItem, OrderStatus, PaymentMethod, PaymentStatus
+from app.models.production import ProductionFile, ProductionFileKind
+from app.models.setting import Setting
+from app.services import production as service
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+pytestmark = pytest.mark.db
+
+WIDTH_MM = 250
+HEIGHT_MM = 1600
+GOLD = "#c9a227"
+WHITE = "#ffffff"
+
+# The seeded font hashes (T4) — the binaries the renderer verifies against.
+FONT_HASHES = {
+    "Cairo": "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5",
+    "Amiri": "8f4a9e621ca328439dfe83e25ac9016f7e5b56a497512fd83da14b82f5401747",
+}
+
+
+def _canvas(*, fill: str = GOLD, family: str = "Amiri", second_fill: str | None = None) -> dict:
+    objects = [
+        {
+            "type": "Textbox",
+            "text": "مبروك",
+            "fontFamily": family,
+            "fontSize": 30,
+            "fill": fill,
+            "left": 20,
+            "top": 100,
+            "width": 150,
+            "direction": "rtl",
+            "textAlign": "right",
+        }
+    ]
+    if second_fill:
+        objects.append(
+            {
+                "type": "Textbox",
+                "text": "Class of 2026",
+                "fontFamily": family,
+                "fontSize": 20,
+                "fill": second_fill,
+                "left": 20,
+                "top": 300,
+                "width": 200,
+                "direction": "ltr",
+            }
+        )
+    return {"objects": objects}
+
+
+async def _seed_fonts(db: AsyncSession) -> None:
+    for family, sha in FONT_HASHES.items():
+        db.add(
+            DesignFont(
+                family_name=family,
+                supports_arabic=True,
+                file_path=f"/media/fonts/{family.lower()}.woff2",
+                file_sha256=sha,
+                is_active=True,
+            )
+        )
+    db.add(
+        Setting(key=service.DOCUMENT_FONT_SETTING, value="Cairo", description="test"),
+    )
+    await db.flush()
+
+
+async def _seed_order(
+    db: AsyncSession,
+    *,
+    method: str = "vinyl",
+    canvas: dict | None = None,
+    approved: bool = True,
+    with_variant_line: bool = False,
+    print_area: tuple[int, int] = (WIDTH_MM, HEIGHT_MM),
+) -> Order:
+    """A placed order carrying one configured-design line, frozen exactly as checkout freezes it."""
+    stole = StoleBase(
+        name_ar="كحلي",
+        name_en="Navy",
+        hex="#1b2a4a",
+        fabric_type="polyester",
+        allowed_methods=["sublimation", "vinyl"],
+        print_area_width_mm=print_area[0],
+        print_area_height_mm=print_area[1],
+        base_price=120_000,
+        stock_qty=10,
+        is_active=True,
+    )
+    db.add(stole)
+    await db.flush()
+
+    order = Order(
+        order_number=f"NB-2026-{uuid.uuid4().int % 10000:04d}",
+        customer_name="Ahmed Salem",
+        customer_phone="0910000000",
+        language="ar",
+        status=OrderStatus.proof_approved if approved else OrderStatus.payment_confirmed,
+        payment_status=PaymentStatus.paid,
+        payment_method=PaymentMethod.cash_on_delivery,
+        subtotal=120_000,
+        discount=0,
+        tax=0,
+        shipping_total=0,
+        grand_total=120_000,
+        proof_approved_at=datetime.now(UTC) if approved else None,
+    )
+    db.add(order)
+    await db.flush()
+
+    snapshot = {
+        "type": "configured_stole",
+        "stole_base_id": stole.id,
+        "stole_name_ar": stole.name_ar,
+        "stole_name_en": stole.name_en,
+        "hex": stole.hex,
+        "method": method,
+    }
+    db.add(
+        OrderItem(
+            order_id=order.id,
+            design_id=uuid.uuid4(),
+            product_snapshot=snapshot,
+            design_json={
+                "canvas_json": canvas if canvas is not None else _canvas(),
+                "stole_base_id": stole.id,
+                "method": method,
+                "print_area_width_mm": print_area[0],
+                "print_area_height_mm": print_area[1],
+            },
+            price_breakdown={},
+            quantity=3,
+            unit_price=120_000,
+            line_total=360_000,
+        )
+    )
+    if with_variant_line:
+        db.add(
+            OrderItem(
+                order_id=order.id,
+                product_variant_id=1,
+                product_snapshot={"slug": "mug", "name_en": "Mug"},
+                design_json=None,
+                price_breakdown={},
+                quantity=1,
+                unit_price=20_000,
+                line_total=20_000,
+            )
+        )
+    await db.flush()
+    await db.refresh(order)
+    return order
+
+
+@pytest.fixture
+def storage(tmp_path) -> LocalStorageBackend:
+    return LocalStorageBackend(str(tmp_path / "media"), "http://testserver/media")
+
+
+async def _files(db: AsyncSession, order: Order) -> list[ProductionFile]:
+    rows = await db.execute(
+        select(ProductionFile)
+        .join(OrderItem, ProductionFile.order_item_id == OrderItem.id)
+        .where(OrderItem.order_id == order.id)
+    )
+    return list(rows.scalars().all())
+
+
+async def test_generation_is_blocked_until_the_proof_is_approved(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """§8's hard gate: no files and no material before the customer approves a rendered proof."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, approved=False)
+
+    with pytest.raises(service.ProofNotApproved) as exc:
+        await service.generate_for_order(db_session, order.id, storage=storage)
+
+    assert exc.value.code == "production.proof_not_approved"
+    assert await _files(db_session, order) == []  # nothing written, not even partially
+
+
+async def test_a_vinyl_order_yields_cut_files_a_guide_a_proof_and_a_job_sheet(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl", canvas=_canvas(second_fill=WHITE))
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    kinds = [row.kind for row in created]
+    assert kinds.count(ProductionFileKind.vinyl_cut) == 2  # one sheet per colour (§6)
+    assert kinds.count(ProductionFileKind.weeding_guide) == 1
+    assert kinds.count(ProductionFileKind.proof) == 1
+    assert kinds.count(ProductionFileKind.job_sheet) == 1
+    # Only the cut files name a colour; the whole-design artefacts do not (§3).
+    cut_colors = {row.color_hex for row in created if row.kind == ProductionFileKind.vinyl_cut}
+    assert cut_colors == {GOLD, WHITE}
+    assert all(row.color_hex is None for row in created if row.kind != ProductionFileKind.vinyl_cut)
+
+
+async def test_a_sublimation_order_yields_a_transfer_and_no_cut_files(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="sublimation")
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    kinds = [row.kind for row in created]
+    assert kinds.count(ProductionFileKind.sublimation_transfer) == 1
+    assert ProductionFileKind.vinyl_cut not in kinds
+    assert ProductionFileKind.weeding_guide not in kinds
+    assert kinds.count(ProductionFileKind.proof) == 1
+    assert kinds.count(ProductionFileKind.job_sheet) == 1
+
+
+async def test_every_stored_artefact_reads_back_and_parses(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """A row pointing at a corrupt or absent file is worse than no row at all."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl")
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    for row in created:
+        data = storage.read(row.storage_key)
+        assert data, row.storage_key
+        if row.storage_key.endswith(".pdf"):
+            assert data.startswith(b"%PDF")
+        else:
+            assert b"<svg" in data
+        # §13.3: the public URL is stored, never the bytes.
+        assert row.file_url.startswith("http://testserver/media/")
+        assert row.storage_key in row.file_url
+
+
+async def test_a_cut_file_measures_at_the_frozen_print_area(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """§15: the ZIP's members must measure correctly in vector software."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl")
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    cut = next(row for row in created if row.kind == ProductionFileKind.vinyl_cut)
+
+    root = ElementTree.fromstring(storage.read(cut.storage_key).decode("utf-8"))
+    assert root.get("width") == "250mm"
+    assert root.get("height") == "1600mm"
+    assert root.get("viewBox") == "0 0 250 1600"
+
+
+async def test_the_frozen_print_area_wins_over_a_later_catalogue_edit(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Rule 3: production renders the snapshot, not whatever the stole row says today."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl")
+
+    # The shop re-measures its platen after the order was placed and paid for.
+    stole = await db_session.scalar(select(StoleBase))
+    assert stole is not None
+    stole.print_area_width_mm = 400
+    stole.print_area_height_mm = 900
+    await db_session.flush()
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    cut = next(row for row in created if row.kind == ProductionFileKind.vinyl_cut)
+    root = ElementTree.fromstring(storage.read(cut.storage_key).decode("utf-8"))
+
+    assert root.get("width") == "250mm"  # the frozen platen, not the edited one
+
+
+async def test_regeneration_replaces_rather_than_duplicates(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl", canvas=_canvas(second_fill=WHITE))
+
+    first = await service.generate_for_order(db_session, order.id, storage=storage)
+    first_keys = {row.storage_key for row in first}
+    # A superseded artefact: it must not survive the next run.
+    stale_key = f"production/{order.order_number}/1/cut_9_deadbe.svg"
+    storage.save(stale_key, b"<svg/>", "image/svg+xml")
+    db_session.add(
+        ProductionFile(
+            order_item_id=first[0].order_item_id,
+            kind=ProductionFileKind.vinyl_cut,
+            color_hex="#deadbe",
+            file_url=storage.url_for(stale_key),
+            storage_key=stale_key,
+        )
+    )
+    await db_session.flush()
+
+    second = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    rows = await _files(db_session, order)
+    assert len(rows) == len(second)  # no accumulation across runs
+    assert {row.storage_key for row in rows} == first_keys
+    assert not storage.exists(stale_key)  # and the orphan is gone from storage too
+
+
+async def test_only_the_configured_line_of_a_mixed_order_is_manufactured(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl", with_variant_line=True)
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    rows = await db_session.execute(
+        select(OrderItem).where(OrderItem.order_id == order.id, OrderItem.design_id.is_not(None))
+    )
+    design_item_ids = {item.id for item in rows.scalars().all()}
+    assert design_item_ids  # the order really does carry both kinds of line
+    assert {row.order_item_id for row in created} == design_item_ids
+
+
+async def test_an_order_without_a_configured_line_raises(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session)
+    items = await db_session.execute(select(OrderItem).where(OrderItem.order_id == order.id))
+    for item in items.scalars().all():
+        item.design_id = None
+    await db_session.flush()
+
+    with pytest.raises(service.NoConfiguredItems):
+        await service.generate_for_order(db_session, order.id, storage=storage)
+
+
+async def test_an_unresolvable_font_fails_loudly_without_writing_files(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """§13.1: half a set on disk is worse than none — nobody can tell which half is missing."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, canvas=_canvas(family="Comic Sans"))
+
+    with pytest.raises(service.RenderFailed):
+        await service.generate_for_order(db_session, order.id, storage=storage)
+
+    assert await _files(db_session, order) == []
+
+
+async def test_a_missing_order_raises(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    with pytest.raises(service.OrderNotFound):
+        await service.generate_for_order(db_session, uuid.uuid4(), storage=storage)

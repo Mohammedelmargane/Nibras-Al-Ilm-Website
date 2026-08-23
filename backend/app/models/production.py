@@ -76,6 +76,10 @@ class ProductionFile(IntPKMixin, Base):
     color_hex: Mapped[str | None] = mapped_column(String(9), nullable=True)
     # A stored URL, never base64 (§13.3), like Design.thumbnail_url.
     file_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # The StorageBackend key the artefact lives under — the internal handle the §6 ZIP download
+    # reads back and regeneration deletes. `file_url` is the public address and cannot be reversed
+    # into an object once storage is S3 (signed URLs), so the key is recorded alongside it.
+    storage_key: Mapped[str] = mapped_column(String(1024), nullable=False)
     # The one timestamp §3 names; a rendered artefact is immutable once written.
     generated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

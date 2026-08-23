@@ -27,6 +27,7 @@ from app.api import (
 )
 from app.api.admin import configurator as admin_configurator
 from app.api.admin import orders as admin_orders
+from app.api.admin import production as admin_production
 from app.api.admin import products as admin_products
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
@@ -68,3 +69,4 @@ app.include_router(orders.router)
 app.include_router(admin_products.router)
 app.include_router(admin_orders.router)
 app.include_router(admin_configurator.router)
+app.include_router(admin_production.router)

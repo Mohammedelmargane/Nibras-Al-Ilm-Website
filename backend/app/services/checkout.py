@@ -189,6 +189,11 @@ async def place_order(
                         "canvas_json": design.canvas_json,
                         "stole_base_id": design.stole_base_id,
                         "method": design.method.value,
+                        # The platen the design was validated against (§5.4). Frozen, not looked up
+                        # at render time: a later edit to the stole's print area must not change
+                        # what an already-placed order prints (Rule 3, Phase-4 T10).
+                        "print_area_width_mm": stole.print_area_width_mm,
+                        "print_area_height_mm": stole.print_area_height_mm,
                     },
                     price_breakdown=line.model_dump(),
                     quantity=item.quantity,

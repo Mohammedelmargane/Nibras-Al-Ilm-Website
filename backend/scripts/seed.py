@@ -238,6 +238,13 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "5",
         "Inset of each registration mark from the sheet edges, in mm (§6).",
     ),
+    # The font the §6 proof + job sheet are labelled in. Must cover Arabic and Latin (the seeded
+    # Cairo/Amiri/Tajawal do; Roboto is Latin-only), so the documents stay bilingual (Rule 5).
+    (
+        "production.document_font",
+        "Cairo",
+        "DesignFont family the proof + job sheet labels are set in; must cover Arabic (§6/§12).",
+    ),
 ]
 # Per-channel sublimation correction curve applied to any colour absent from the swatch map:
 # channel = clamp(gain * channel + offset). Identity (gain 1.0, offset 0) until calibrated (§6).

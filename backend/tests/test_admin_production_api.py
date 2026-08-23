@@ -1,0 +1,286 @@
+"""Admin production-file endpoints (SPEC §6, §8, §11, Phase-4 T10).
+
+The staff surface over the manufacturing artefacts: enqueue generation, list what exists, download
+the ZIP. The §8 hard gate is asserted at the boundary here (a specific 409 before any work is
+queued); the service-side re-check that actually guarantees it lives in ``test_production.py``.
+"""
+
+from __future__ import annotations
+
+import io
+import zipfile
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+
+import pytest
+from app.api.deps import get_redis_client, get_session_store
+from app.core.config import settings
+from app.core.security import hash_password
+from app.core.session import SessionStore
+from app.core.storage import LocalStorageBackend
+from app.db.session import get_session
+from app.main import app
+from app.models.order import Order
+from app.models.production import ProductionFileKind
+from app.models.user import User, UserRole
+from app.services import production as service
+from fakeredis import aioredis as fake_aioredis
+from httpx import ASGITransport, AsyncClient
+from pypdf import PdfReader
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tests.test_production import _seed_fonts, _seed_order
+
+pytestmark = pytest.mark.db
+
+_CSRF = settings.csrf_header_name
+PT_PER_MM = 72.0 / 25.4
+
+
+@pytest.fixture
+async def client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
+    fake_redis = fake_aioredis.FakeRedis(decode_responses=True)
+
+    async def _override_session() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    async def _override_store() -> AsyncIterator[SessionStore]:
+        yield SessionStore(fake_redis)
+
+    async def _override_redis() -> AsyncIterator[object]:
+        yield fake_redis
+
+    app.dependency_overrides[get_session] = _override_session
+    app.dependency_overrides[get_session_store] = _override_store
+    app.dependency_overrides[get_redis_client] = _override_redis
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            yield ac
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def _login(
+    db: AsyncSession, client: AsyncClient, *, role: UserRole = UserRole.admin
+) -> dict[str, str]:
+    db.add(
+        User(
+            email=f"{role.value}@nibras.test",
+            full_name=role.value,
+            phone=None,
+            password_hash=hash_password("staff-pw-123"),
+            role=role,
+            is_active=True,
+        )
+    )
+    await db.commit()
+    resp = await client.post(
+        "/auth/login", json={"email": f"{role.value}@nibras.test", "password": "staff-pw-123"}
+    )
+    assert resp.status_code == 200, resp.text
+    return {_CSRF: resp.json()["csrf_token"]}
+
+
+class _FakeJob:
+    """Stands in for the RQ job the endpoint enqueues (the worker is not running in tests)."""
+
+    id = "job-123"
+
+    def get_status(self, refresh: bool = True) -> str:
+        return "queued"
+
+
+@pytest.fixture
+def captured_enqueue(monkeypatch) -> list[tuple]:
+    """Capture the enqueue instead of reaching Redis, as the T3 notification tests do."""
+    calls: list[tuple] = []
+
+    def _fake_enqueue(func, *args, **kwargs):
+        calls.append((func, args, kwargs))
+        return _FakeJob()
+
+    monkeypatch.setattr("app.api.admin.production.queue.enqueue", _fake_enqueue)
+    return calls
+
+
+@pytest.fixture
+def storage(tmp_path, monkeypatch) -> LocalStorageBackend:
+    """Point the endpoint's storage at a temp root so the ZIP reads real bytes."""
+    backend = LocalStorageBackend(str(tmp_path / "media"), "http://testserver/media")
+    monkeypatch.setattr("app.api.admin.production.get_storage", lambda: backend)
+    return backend
+
+
+async def test_generation_requires_staff(client, db_session) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session)
+
+    resp = await client.post(f"/admin/orders/{order.order_number}/production-files")
+    assert resp.status_code == 401, resp.text
+    assert resp.json()["detail"]["code"] == "auth.not_authenticated"
+
+    headers = await _login(db_session, client, role=UserRole.viewer)
+    resp = await client.post(
+        f"/admin/orders/{order.order_number}/production-files", headers=headers
+    )
+    assert resp.status_code == 403, resp.text  # §11: viewer may look, not manufacture
+
+
+async def test_generation_is_refused_until_the_proof_is_approved(
+    client, db_session, captured_enqueue
+) -> None:
+    """§8's gate at the boundary: a specific 409, and nothing queued."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, approved=False)
+    headers = await _login(db_session, client)
+
+    resp = await client.post(
+        f"/admin/orders/{order.order_number}/production-files", headers=headers
+    )
+
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "production.proof_not_approved"
+    assert captured_enqueue == []  # no job may be created for an unapproved order
+
+
+async def test_generation_enqueues_a_job_for_an_approved_order(
+    client, db_session, captured_enqueue
+) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session)
+    headers = await _login(db_session, client)
+
+    resp = await client.post(
+        f"/admin/orders/{order.order_number}/production-files", headers=headers
+    )
+
+    assert resp.status_code == 202, resp.text
+    body = resp.json()
+    assert body["order_number"] == order.order_number
+    assert body["job_id"] == "job-123"
+
+    # §6: the *worker* generates; the request only queues it, against this order's id.
+    func, args, _ = captured_enqueue[0]
+    assert func is service.generate_production_files_job
+    assert args == (str(order.id),)
+
+
+async def test_an_unknown_order_is_404(client, db_session, captured_enqueue) -> None:
+    headers = await _login(db_session, client)
+    resp = await client.post("/admin/orders/NB-2026-9999/production-files", headers=headers)
+
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"]["code"] == "production.order_not_found"
+
+
+async def test_the_file_list_reports_what_was_generated(client, db_session, storage) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl")
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(f"/admin/orders/{order.order_number}/production-files", headers=headers)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    kinds = [file["kind"] for file in body["files"]]
+    assert ProductionFileKind.vinyl_cut.value in kinds
+    assert ProductionFileKind.proof.value in kinds
+    assert ProductionFileKind.job_sheet.value in kinds
+    # §13.3: the client gets a URL; the storage key stays server-side.
+    assert all(file["file_url"].startswith("http") for file in body["files"])
+    assert all("storage_key" not in file for file in body["files"])
+
+
+async def test_the_zip_carries_every_artefact_and_they_measure_correctly(
+    client, db_session, storage
+) -> None:
+    """§15's Phase-4 acceptance, in miniature: the ZIP's members measure at true size."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl")
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(
+        f"/admin/orders/{order.order_number}/production-files.zip", headers=headers
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"] == "application/zip"
+    assert order.order_number in resp.headers["content-disposition"]
+
+    archive = zipfile.ZipFile(io.BytesIO(resp.content))
+    names = archive.namelist()
+    assert len(names) == len(created)
+    assert any(name.endswith("proof.pdf") for name in names)
+    assert any(name.endswith("job_sheet.pdf") for name in names)
+    assert any(name.endswith("weeding_guide.pdf") for name in names)
+    assert any("cut_" in name and name.endswith(".svg") for name in names)
+
+    # A member re-parses to a real A4 document — the ZIP carries artefacts, not stubs.
+    proof = next(name for name in names if name.endswith("proof.pdf"))
+    page = PdfReader(io.BytesIO(archive.read(proof))).pages[0]
+    assert float(page.mediabox.width) / PT_PER_MM == pytest.approx(210.0, abs=1e-3)
+    assert float(page.mediabox.height) / PT_PER_MM == pytest.approx(297.0, abs=1e-3)
+
+
+async def test_the_zip_is_404_before_anything_is_generated(client, db_session, storage) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(
+        f"/admin/orders/{order.order_number}/production-files.zip", headers=headers
+    )
+
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"]["code"] == "production.no_files"
+
+
+async def test_production_staff_may_generate(client, db_session, captured_enqueue) -> None:
+    """§11: `production_staff` is exactly the role this surface exists for."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session)
+    headers = await _login(db_session, client, role=UserRole.production_staff)
+
+    resp = await client.post(
+        f"/admin/orders/{order.order_number}/production-files", headers=headers
+    )
+    assert resp.status_code == 202, resp.text
+
+
+async def test_a_proof_approved_at_of_none_blocks_even_a_paid_order(client, db_session) -> None:
+    """The gate is the customer's approval, not the payment (§8)."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, approved=False)
+    assert order.proof_approved_at is None
+
+    with pytest.raises(service.ProofNotApproved):
+        await service.generate_for_order(db_session, order.id)
+
+
+async def test_approval_can_be_revoked_between_enqueue_and_render(
+    client, db_session, storage
+) -> None:
+    """Why the service re-checks: a queued job must not render an order whose approval is gone."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session)
+
+    # The job is queued while approved, then the approval is withdrawn (T11's re-proof path).
+    order.proof_approved_at = None
+    await db_session.flush()
+
+    with pytest.raises(service.ProofNotApproved):
+        await service.generate_for_order(db_session, order.id, storage=storage)
+
+
+async def test_generated_at_is_recorded(client, db_session, storage) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session)
+    before = datetime.now(UTC)
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    await db_session.refresh(created[0])
+
+    assert created[0].generated_at >= before.replace(microsecond=0)
+    assert isinstance(await db_session.get(Order, order.id), Order)

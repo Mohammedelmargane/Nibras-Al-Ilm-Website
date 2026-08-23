@@ -2,34 +2,102 @@
 
 ## Current position
 Phase: 4 — Production Pipeline is **in progress** (planned in `docs/phases/phase-4.md`, 13 tasks; Q1/Q3/
-Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `printed_area_cost` added,
-`proof_token` on `Order`, §5.4 min-thresholds added; **Q5 confirmed at T7** (two-layer sublimation
-correction table), **Q10 confirmed at T8** (four-corner registration marks at `Setting`-driven mm
-offsets); **Q2 partly REVISED at T9** — cairosvg stays for the true-size vector artefacts, but the
-proof + job sheet do **not** use ReportLab: it performs no Arabic shaping (measured — see the T9 entry),
-so both documents go through the same harfbuzz→outlines pipeline; Q7–Q9/Q11 stand at recommended
-defaults). Phase 3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on
-Chromium/Firefox, the ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2
-complete. `make lint` green, `make test` **362** green, `make build` green.
-Last completed task: T9 (Phase 4) — the **bilingual proof PDF + job sheet**, the third and last output
-family and the two documents *people* read: new `services/render/proof.py` (`build_proof_scene`/
-`render_proof_pdf` — the §6 composed mockup + order number, customer, stole, method, quantity and the
-per-unit personalisation list, plus the §5.5 authority note) and `services/render/jobsheet.py`
-(`render_job_sheet_pdf` — one A4 page with the operator's fields and the **vinyl layer order taken from
-`Scene.colors()`, the same order T8 numbers the cut files in**), both composed from a shared page kit
-in `services/render/document.py` (`OrderFacts`, A4 geometry, `text_path` anchoring on the **harfbuzz
-advance**, `metadata_row`, `mockup_paths`, `fit_paths`) with all copy in `services/render/labels/
-{ar,en}.json` (no user-facing literals in Python, §12 fallback). **Q2's ReportLab default was measured
-and rejected for these two**: it emits Arabic as isolated cmap glyphs in logical order, so the customer's
-approval document would carry exactly the broken letterforms ADR-001 forbids. Every glyph on both pages
-— the customer's text *and* the pipeline's own labels — is harfbuzz-shaped to outlines (Rule 1), and the
-pages run two mirrored columns with Arabic end-anchored right (Rule 5). `make lint`/`make test`
-[**362**, +13 `test_proof.py`, +6 `test_jobsheet.py`] green; no HTTP/DB mutation, so no scratch
-walkthrough. deps: T6 (verified). Next task: Phase 4 — T10 (production-file generation job + admin
-endpoint + ZIP, proof-gated). Do not begin it unprompted. Read `docs/SPEC.md` §6 (endpoint) + §8, and
-the T10 section of `docs/phases/phase-4.md` before starting.
+Q4/Q6 resolved 2026-08-23; **Q5 confirmed at T7**, **Q10 at T8**, **Q2 partly REVISED at T9** — cairosvg
+for the vector artefacts, but the proof + job sheet do not use ReportLab, which performs no Arabic
+shaping; Q7–Q9/Q11 stand at recommended defaults). Phase 3 — Configurator MVP is **complete** (all 11
+tasks; §15 acceptance verified on Chromium/Firefox, the ADR-001 Safari/iOS gate handed to the shop —
+see Deviations). Phases 1–2 complete. `make lint` green, `make test` **385** green, `make build` green.
+Last completed task: T10 (Phase 4) — the **production-file generation job + admin endpoint + ZIP**, the
+wiring that turns T7–T9 from a library with no consumer into the §6 shop tool: a new
+`services/production.py` (`generate_for_order` + the sync RQ job `generate_production_files_job`) that
+rebuilds each configured item's scene from the **frozen** `design_json`, renders the method's full
+artefact set, stores each through the `StorageBackend` and records a `ProductionFile` row; and
+`api/admin/production.py` (`POST /admin/orders/{order_number}/production-files` → **409
+`production.proof_not_approved`** unless the customer has approved a proof, else **202 + a job id**;
+`GET …/production-files` lists the rows; `GET …/production-files.zip` streams the ZIP). **§8's hard
+gate is enforced twice on purpose** — at the boundary for a fast, specific 409, and again inside the
+service, because approval can be revoked while the job sits on the queue. Two gaps closed on the way:
+checkout now **freezes the print area** into `design_json` (a later platen edit cannot change an
+existing order's print — Rule 3), and `StorageBackend` gained `read()` alongside a new
+`ProductionFile.storage_key` column (migration `e2f3a4b5c6d7`) so the ZIP reads artefacts back through
+the abstraction rather than rebuilding a filesystem path. `make lint`/`make test` [**385**, +11
+`test_production.py`, +11 `test_admin_production_api.py`, +1 `test_storage.py`] green; **live scratch
+walkthrough passed end-to-end with a real RQ worker**. deps: T2/T3/T7/T8/T9 (verified). Next task:
+Phase 4 — T11 (configured-order lifecycle + proof gate + tokenised link + inventory). Do not begin it
+unprompted. Read `docs/SPEC.md` §8 + §11 + §10, and the T11 section of `docs/phases/phase-4.md` before
+starting.
 
 ## Completed tasks
+- **T10 (Phase 4) — Production-file generation job + admin endpoint + ZIP (backend)** (2026-08-24).
+  The wiring that makes the renderer real: T7–T9 could each render an artefact, but **nothing called
+  them** — no endpoint, no worker job, no stored file, no `ProductionFile` row anywhere in the system.
+  §6 specifies the shape (`POST …/production-files` "enqueues generation, returns a job id"; files
+  "stored as `ProductionFile` rows and downloadable from the admin order view as a ZIP"), and §8
+  supplies the rule the whole phase exists for: **"no production files are generated and no material is
+  consumed until the customer has explicitly approved a rendered proof."** **Backend — service +
+  endpoints + one migration; the suite grows 362 → 385 (+23).** deps: T2/T3/T7/T8/T9 (verified).
+  **Two gaps closed first (both confirmed with the product owner):** (1) the renderer needs the stole's
+  print area, but T1 froze only `{canvas_json, stole_base_id, method}` — the dimensions lived on the
+  **live** `StoleBase` row, so a platen re-measure would silently change what an already-placed order
+  prints. `services/checkout.py` now freezes `print_area_width_mm`/`print_area_height_mm` alongside the
+  canvas (Rule 3), and the renderer reads only the frozen values. (2) `StorageBackend` was write-only
+  (`save`/`delete`/`exists`/`url_for`) and `ProductionFile` recorded only `file_url`, so the ZIP had no
+  way to get bytes back — a signed S3 URL cannot be reversed into an object. Added **`read(key)`** to
+  the interface + local backend, and a **`storage_key`** column (migration **`e2f3a4b5c6d7`**, additive
+  on head `d1a2b3c4e5f6`; no production files existed anywhere, so it lands NOT NULL without a
+  backfill). **`services/production.py`** (new): `ProductionError` + `OrderNotFound`/`ProofNotApproved`/
+  `NoConfiguredItems`/`RenderFailed` (machine codes, Rule 5); `generate_for_order(db, order_id, *,
+  storage=None, fonts_dir=None)` — checks the §8 gate on `Order.proof_approved_at`, then for each
+  `OrderItem` with a `design_id` rebuilds the scene (`build_scene` over the frozen canvas + frozen
+  platen, each `fontFamily` resolved through `resolve_design_font` so the shipped binary is **hash
+  verified** against its `DesignFont` row), renders by method (**sublimation** → the T7 transfer;
+  **vinyl** → the T8 per-colour cut files + weeding guide) plus the T9 proof + job sheet for both,
+  stores each under `production/{order_number}/{item}/{filename}` and writes a `ProductionFile` row;
+  and `generate_production_files_job(order_id)` — the sync RQ job, which unlike T3's DB-free dispatch
+  job opens its **own** `SessionLocal` (the worker has no request scope) and commits. **Everything is
+  rendered before anything is written**, and regeneration **deletes the item's previous artefacts from
+  storage *and* the DB first**, so a re-run after a design fix leaves no orphans and no stale duplicates
+  in the ZIP. **`api/admin/production.py`** (new): the three routes under the existing
+  `require_role(admin | production_staff)` + `require_csrf` admin router — POST (409 → 202 + job id),
+  GET list (rows + the status of a job id the client passes back; the server keeps no job bookkeeping
+  of its own), and the ZIP (`Content-Disposition: {order_number}-production.zip`, members named by the
+  storage key minus its `production/` prefix, **404 `production.no_files`** when nothing exists).
+  **The §8 gate is enforced twice deliberately** — at the boundary so staff get an immediate specific
+  409 rather than a job that fails silently in the worker, and again in the service, because approval
+  can be revoked while the job sits on the queue; the boundary check is a courtesy, the service check
+  is the guarantee. **`schemas/production.py`** + `main.py` wiring; **`scripts/seed.py`**:
+  `production.document_font = "Cairo"` (Rule 4 — the family the §6 documents are labelled in, changeable
+  without a deploy). **Design decisions:** orders are addressed by **`order_number`**, the key the rest
+  of the admin surface uses and the identifier staff actually hold (§6 writes `{order_id}`; same
+  resource, established key — noted as a deviation); `file_url` *and* `storage_key` are both stored
+  (§13.3 wants the public URL; the key is the internal handle); the ZIP is built in memory (these are
+  small vector files) rather than streamed from disk. **Tests:** `tests/test_production.py` (new, +11,
+  DB) — the gate blocks and **writes zero rows**; a vinyl order yields one cut file per colour (with
+  `color_hex` set, and null on the whole-design artefacts) + guide + proof + job sheet, a sublimation
+  order yields the transfer and **no** cut files; every stored artefact **reads back and parses**
+  (`%PDF` / `<svg`) with the URL stored, not the bytes; a cut file **measures 250 × 1600 mm**;
+  **the frozen platen wins over a later catalogue edit** (Rule 3, asserted by editing the `StoleBase`
+  row mid-test); regeneration replaces rather than accumulates **and removes the superseded storage
+  object**; only the design line of a mixed order is manufactured; an unresolvable font fails loudly
+  **with no partial write**. `tests/test_admin_production_api.py` (new, +11, DB+HTTP) — 401 for a
+  guest, **403 for `viewer`**, 202 for `production_staff`; 409 + **nothing enqueued** before approval;
+  202 enqueues `generate_production_files_job` with the order's id; 404 for an unknown order; the list
+  endpoint returns kinds + URLs and **never leaks `storage_key`**; the ZIP carries every artefact and a
+  member **re-parses to a real A4 page**; 404 before generation. `tests/test_storage.py` (+1) covers
+  `read`. **Deferred:** the lifecycle graph, the proof mint/send/approve/reject flow and the tokenised
+  `/proof/{token}` link that will *set* `proof_approved_at` (T11 — T10 gates on the column T2 added);
+  inventory decrement (T11); the admin/customer UI (T12); S3 storage (Phase 7). Verified: `make lint`
+  green (ruff + `ruff format --check` [141 files] + eslint); `make test` **385 green** (+23; existing
+  362 unchanged); a **migration round-trip** on scratch (`downgrade base` → `upgrade head` →
+  `downgrade base`, clean both ways); and a **live scratch walkthrough with a real RQ worker** (fresh
+  `make scratch-reset`, mutations via `make dev-api-scratch`, CONVENTIONS §3) — a guest configured a
+  Gold-vinyl Arabic design on the White stole, checked out **NB-2026-0001** (396 000 dirham), staff
+  `POST …/production-files` → **409 `production.proof_not_approved`** and the ZIP → **404
+  `production.no_files`**; after approving the proof → **202** with a job id, the **worker rendered and
+  stored 4 `ProductionFile` rows** (`vinyl_cut #c9a227`, `weeding_guide`, `proof`, `job_sheet`), the ZIP
+  downloaded with all four members, the cut SVG measured **`width=250mm height=1600mm viewBox="0 0 250
+  1600"` with `live text present: False`** (the §15 clause), and a **second generation left the row
+  count at 4**. No UI, no lifecycle transitions, no inventory.
 - **T9 (Phase 4) — Bilingual proof PDF + job sheet (backend)** (2026-08-23). The third §6 output
   family and the only one aimed at **people**: §6 requires a proof showing the composed mockup plus the
   order number, customer name, stole colour, method, quantity and the per-unit personalisation list,

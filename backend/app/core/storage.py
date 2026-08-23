@@ -26,6 +26,16 @@ class StorageBackend(ABC):
         """Persist ``data`` under ``key`` and return its public URL."""
 
     @abstractmethod
+    def read(self, key: str) -> bytes:
+        """Return the bytes stored under ``key``; raise ``FileNotFoundError`` if absent.
+
+        The pipeline that writes an artefact is not the one that serves it: the Phase-4 ZIP
+        download (§6) assembles previously stored production files, and it must do so through this
+        interface rather than reconstructing a filesystem path — an S3 URL cannot be reversed into
+        an object.
+        """
+
+    @abstractmethod
     def delete(self, key: str) -> None:
         """Remove the object stored under ``key`` (no error if absent)."""
 
@@ -65,6 +75,9 @@ class LocalStorageBackend(StorageBackend):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
         return self.url_for(key)
+
+    def read(self, key: str) -> bytes:
+        return self._path_for(key).read_bytes()
 
     def delete(self, key: str) -> None:
         self._path_for(key).unlink(missing_ok=True)
