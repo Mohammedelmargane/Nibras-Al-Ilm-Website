@@ -8,10 +8,18 @@ page, the operator's fields on it, the vinyl layer order matching the order T8 c
 from __future__ import annotations
 
 import io
+import re
 
 import pytest
+from app.core.arabic import contains_arabic
 from app.services.render import fonts as render_fonts
-from app.services.render.document import A4_HEIGHT_MM, A4_WIDTH_MM, MARGIN_MM, OrderFacts
+from app.services.render.document import (
+    A4_HEIGHT_MM,
+    A4_WIDTH_MM,
+    MARGIN_MM,
+    PRODUCTION_CHROME,
+    OrderFacts,
+)
 from app.services.render.jobsheet import build_job_sheet_scene, render_job_sheet_pdf
 from app.services.render.labels import label
 from app.services.render.scene import Scene, ScenePath
@@ -154,3 +162,16 @@ def test_the_job_sheet_carries_no_live_text(label_font: render_fonts.ResolvedFon
     assert (
         "<text" not in build_job_sheet_scene(_design(), facts=FACTS, label_font=label_font).to_svg()
     )
+
+
+def test_no_job_sheet_run_mixes_arabic_with_latin(label_font: render_fonts.ResolvedFont) -> None:
+    """The same invariant as the proof: one harfbuzz run, one script (see test_proof.py)."""
+    scene = build_job_sheet_scene(_design(), facts=FACTS, label_font=label_font)
+    mixed = [
+        path.text
+        for path in scene.paths
+        if path.object_index == PRODUCTION_CHROME
+        and contains_arabic(path.text)
+        and re.search(r"[A-Za-z]", path.text)
+    ]
+    assert mixed == []

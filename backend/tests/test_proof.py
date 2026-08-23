@@ -9,20 +9,24 @@ non-shaping PDF text layer would have produced — the exact failure ADR-001 exi
 from __future__ import annotations
 
 import io
+import re
 from xml.etree import ElementTree
 
 import pytest
+from app.core.arabic import contains_arabic
 from app.services.render import fonts as render_fonts
 from app.services.render.document import (
     A4_HEIGHT_MM,
     A4_WIDTH_MM,
     MARGIN_MM,
+    PRODUCTION_CHROME,
     OrderFacts,
 )
 from app.services.render.labels import label
 from app.services.render.proof import (
     MOCKUP_HEIGHT_MM,
     MOCKUP_TOP_MM,
+    NOTE_SIZE_MM,
     build_proof_scene,
     render_proof_pdf,
 )
@@ -273,3 +277,75 @@ def test_a_latin_only_label_font_is_the_callers_responsibility() -> None:
 
     # Roboto has no Arabic coverage, so it cannot produce the same outlines Cairo does.
     assert arabic.path_d != shaped.path_d
+
+
+def _mixed_script_runs(scene: Scene) -> list[str]:
+    """Pipeline-placed runs that mix Arabic with Latin letters — always a rendering bug.
+
+    A harfbuzz run is shaped in one script and one direction. A label that concatenates Arabic with
+    a Latin value gets shaped as whichever script wins, so the other half comes out unjoined and in
+    logical order — the disconnected, reversed Arabic ADR-001 forbids. Every bilingual line must
+    therefore be built from separate single-script runs.
+
+    Only the pipeline's own chrome is held to this: the *customer's* design lines may legitimately
+    mix scripts, and splitting those needs full bidi itemisation (T5's standing deferral).
+    """
+    return [
+        path.text
+        for path in scene.paths
+        if path.object_index == PRODUCTION_CHROME
+        and contains_arabic(path.text)
+        and re.search(r"[A-Za-z]", path.text)
+    ]
+
+
+def test_no_document_run_mixes_arabic_with_latin(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """The regression guard for the true-size caption, which shipped as one mixed run."""
+    page = build_proof_scene(design, facts=FACTS, label_font=label_font)
+    assert _mixed_script_runs(page) == []
+
+
+def test_the_true_size_caption_is_split_into_single_script_runs(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """The Arabic caption label and the Latin measurement are separate runs, correctly ordered."""
+    page = build_proof_scene(design, facts=FACTS, label_font=label_font)
+
+    arabic_label = _by_text(page, f"{label('proof.true_size', 'ar')}:")
+    assert not re.search(r"[A-Za-z]", arabic_label.text)  # pure Arabic, so it shapes as Arabic
+
+    # Its outlines are exactly what shaping the Arabic alone produces...
+    shaped = shape_text(arabic_label.text, label_font, font_size_mm=NOTE_SIZE_MM)
+    label_box = _bbox(arabic_label.path_d)
+    assert label_box[2] - label_box[0] == pytest.approx(
+        _bbox(shaped.path_d)[2] - _bbox(shaped.path_d)[0], abs=1e-6
+    )
+    # ...and joined, not the isolated letterforms a mixed run would have produced.
+    isolated = sum(
+        shape_text(char, label_font, font_size_mm=NOTE_SIZE_MM).extent.advance_mm
+        for char in arabic_label.text
+    )
+    assert shaped.extent.advance_mm < isolated
+
+    # The measurement is its own run, sitting to the left of the Arabic label.
+    measurement = [
+        path
+        for path in page.paths
+        if path.text == "250 × 1600 mm" and _bbox(path.path_d)[0] > A4_WIDTH_MM / 2
+    ]
+    assert len(measurement) == 1
+    assert _bbox(measurement[0].path_d)[2] < label_box[0]
+
+
+def test_the_reduction_note_appears_in_both_languages(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """Rule 5: an English-only line on a bilingual document is a gap, not a shortcut."""
+    page = build_proof_scene(design, facts=FACTS, label_font=label_font)
+    texts = {path.text for path in page.paths}
+
+    assert label("proof.scaled_note", "ar") in texts
+    assert label("proof.scaled_note", "en") in texts
+    assert any(text.endswith("×") and text[0].isdigit() for text in texts)  # the factor, alone

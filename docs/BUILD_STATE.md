@@ -10,7 +10,7 @@ proof + job sheet do **not** use ReportLab: it performs no Arabic shaping (measu
 so both documents go through the same harfbuzz→outlines pipeline; Q7–Q9/Q11 stand at recommended
 defaults). Phase 3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on
 Chromium/Firefox, the ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2
-complete. `make lint` green, `make test` **358** green, `make build` green.
+complete. `make lint` green, `make test` **362** green, `make build` green.
 Last completed task: T9 (Phase 4) — the **bilingual proof PDF + job sheet**, the third and last output
 family and the two documents *people* read: new `services/render/proof.py` (`build_proof_scene`/
 `render_proof_pdf` — the §6 composed mockup + order number, customer, stole, method, quantity and the
@@ -24,7 +24,7 @@ and rejected for these two**: it emits Arabic as isolated cmap glyphs in logical
 approval document would carry exactly the broken letterforms ADR-001 forbids. Every glyph on both pages
 — the customer's text *and* the pipeline's own labels — is harfbuzz-shaped to outlines (Rule 1), and the
 pages run two mirrored columns with Arabic end-anchored right (Rule 5). `make lint`/`make test`
-[**358**, +10 `test_proof.py`, +5 `test_jobsheet.py`] green; no HTTP/DB mutation, so no scratch
+[**362**, +13 `test_proof.py`, +6 `test_jobsheet.py`] green; no HTTP/DB mutation, so no scratch
 walkthrough. deps: T6 (verified). Next task: Phase 4 — T10 (production-file generation job + admin
 endpoint + ZIP, proof-gated). Do not begin it unprompted. Read `docs/SPEC.md` §6 (endpoint) + §8, and
 the T10 section of `docs/phases/phase-4.md` before starting.
@@ -102,8 +102,18 @@ the T10 section of `docs/phases/phase-4.md` before starting.
   mm**, `/Font: False`, `text ops: False`, the Arabic title spanning `151.52 → 194.47` mm (flush to the
   195 mm right margin) against the English `15.59 → 52.51` mm (flush to the 15 mm left margin), and the
   joining check `shaped 43.76 mm < isolated 62.14 mm`. **Handed to the user (visual, not headlessly
-  checkable):** open `proof.pdf` / `job_sheet.pdf` — the Arabic must read joined and right-to-left. No
-  endpoint, no stored file.
+  checkable):** open `proof.pdf` / `job_sheet.pdf` — the Arabic must read joined and right-to-left.
+  **Post-review fix (same day):** the user's visual check caught the one line that bypassed the
+  run-splitting rule — the true-size caption was built as a single mixed string
+  (`"250 × 1600 mm :المقاس الحقيقي"`), whose first strong character is Latin, so harfbuzz shaped the
+  whole run as Latin and the Arabic printed **disconnected and reversed** (55.79 mm unjoined vs
+  25.18 mm shaped). It now goes through `metadata_row` like every other bilingual line, with the
+  measurement as its own run and the reduction factor as a third; the English-only "not to scale"
+  note became bilingual at the same time (Rule 5). Guarded by a new **invariant test on both
+  documents** — *no pipeline-placed run may contain both Arabic and Latin letters* — which flags the
+  old string and passes the new one; the customer's own design lines are exempt, since splitting
+  those needs full bidi itemisation (T5's standing deferral). Suite **358 → 362**. No endpoint, no
+  stored file.
 - **T8 (Phase 4) — Vinyl cut SVGs + weeding guide (backend)** (2026-08-23). The second §6 output
   family, and the one the seeded catalogue leans on (press-pass pricing, the `VinylColor` stock table,
   the §5.1 colour cap). A vinyl job is **not one file**: the cutter cuts one sheet per colour, the

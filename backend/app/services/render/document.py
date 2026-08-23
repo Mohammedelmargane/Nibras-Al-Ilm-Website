@@ -194,7 +194,12 @@ def add(paths: list[ScenePath], placed: ScenePath | None) -> None:
 
 
 def title_row(
-    key: str, font: ResolvedFont, *, baseline_mm: float, size_mm: float
+    key: str,
+    font: ResolvedFont,
+    *,
+    baseline_mm: float,
+    size_mm: float,
+    fill: str = INK,
 ) -> list[ScenePath]:
     """One bilingual heading: English from the left margin, Arabic from the right."""
     paths: list[ScenePath] = []
@@ -207,7 +212,7 @@ def title_row(
                 x_mm=x_mm,
                 baseline_mm=baseline_mm,
                 size_mm=size_mm,
-                fill=INK,
+                fill=fill,
                 anchor=anchor,
             ),
         )
@@ -221,13 +226,17 @@ def metadata_row(
     *,
     baseline_mm: float,
     font: ResolvedFont,
+    size_mm: float = LABEL_SIZE_MM,
+    fill: str = INK,
 ) -> list[ScenePath]:
     """One label/value row: English reading outward from the left, Arabic from the right.
 
     The Arabic label and its value are placed as **separate runs**. A single harfbuzz run is shaped
-    in one direction, so an Arabic label concatenated with a Latin order number would come out
-    reversed (T5's documented single-run limitation); placing them separately is what a bidi engine
-    would do and keeps every run single-script.
+    in one direction *and in one script*, so an Arabic label concatenated with a Latin value would
+    be shaped as Latin — no joining, logical order — which is the disconnected, reversed rendering
+    ADR-001 forbids. Splitting them is what a bidi engine would do, and it keeps every run
+    single-script. **Every bilingual line on these pages must be built this way**; concatenating a
+    measurement or an order number onto an Arabic label is the one mistake this layout can make.
     """
     paths: list[ScenePath] = []
     add(
@@ -237,8 +246,8 @@ def metadata_row(
             font,
             x_mm=MARGIN_MM,
             baseline_mm=baseline_mm,
-            size_mm=LABEL_SIZE_MM,
-            fill=INK,
+            size_mm=size_mm,
+            fill=fill,
         ),
     )
 
@@ -248,8 +257,8 @@ def metadata_row(
         font,
         x_mm=right,
         baseline_mm=baseline_mm,
-        size_mm=LABEL_SIZE_MM,
-        fill=INK,
+        size_mm=size_mm,
+        fill=fill,
         anchor="end",
     )
     if arabic_label is not None:
@@ -262,8 +271,8 @@ def metadata_row(
             font,
             x_mm=right,
             baseline_mm=baseline_mm,
-            size_mm=LABEL_SIZE_MM,
-            fill=INK,
+            size_mm=size_mm,
+            fill=fill,
             anchor="end",
         ),
     )

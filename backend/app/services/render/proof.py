@@ -82,28 +82,33 @@ def build_proof_scene(
     # A reduced mockup has to say so, and say what the real thing measures (§5.4).
     caption_baseline = MOCKUP_TOP_MM + MOCKUP_HEIGHT_MM + 6.0
     true_size = f"{scene.width_mm:g} × {scene.height_mm:g} mm"
-    for locale, x_mm, anchor in COLUMNS:
-        text = (
-            f"{label('proof.true_size', locale)}: {true_size}"
-            if locale == "en"
-            else f"{true_size} :{label('proof.true_size', locale)}"
+    # Through `metadata_row`, so the Arabic label and the Latin measurement stay separate runs — a
+    # single mixed run would be shaped as Latin and print the Arabic disconnected and reversed.
+    paths.extend(
+        metadata_row(
+            "proof.true_size",
+            true_size,
+            true_size,
+            baseline_mm=caption_baseline,
+            font=label_font,
+            size_mm=NOTE_SIZE_MM,
+            fill=MUTED_INK,
         )
-        add(
-            paths,
-            text_path(
-                text,
-                label_font,
-                x_mm=x_mm,
-                baseline_mm=caption_baseline,
-                size_mm=NOTE_SIZE_MM,
-                fill=MUTED_INK,
-                anchor=anchor,
-            ),
+    )
+    paths.extend(
+        title_row(
+            "proof.scaled_note",
+            label_font,
+            baseline_mm=caption_baseline + 5.0,
+            size_mm=NOTE_SIZE_MM,
+            fill=MUTED_INK,
         )
+    )
+    # The reduction factor is Latin, so it is its own centred run rather than appended to either.
     add(
         paths,
         text_path(
-            f"{label('proof.scaled_note', 'en')} ({scale:.2f}×)",
+            f"{scale:.2f}×",
             label_font,
             x_mm=A4_WIDTH_MM / 2,
             baseline_mm=caption_baseline + 5.0,
