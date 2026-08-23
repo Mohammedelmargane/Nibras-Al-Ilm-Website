@@ -20,6 +20,15 @@ dependencies = [
     "argon2-cffi>=23.1",
     "python-multipart>=0.0.9",
     "structlog>=24.1",
+    # --- Production render stack (SPEC §6, Phase 4; Python route per phase-4 Q1/Q2) ---
+    # harfbuzz shaping (T5), glyph-outline extraction + woff2->sfnt decompression (T4/T5;
+    # the [woff] extra pulls brotli, which fontTools needs to decode the shipped woff2),
+    # the SVG scene (T6) and the true-size vector/PDF artefacts (T7-T9).
+    "uharfbuzz>=0.39",
+    "fonttools[woff]>=4.50",
+    "svgwrite>=1.4",
+    "cairosvg>=2.7",
+    "reportlab>=4.0",
 ]
 
 [project.optional-dependencies]

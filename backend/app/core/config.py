@@ -79,6 +79,13 @@ class Settings(BaseSettings):
     storage_local_root: str = "./storage"
     storage_local_base_url: str = "http://localhost:8000/media"
 
+    # --- Production render pipeline (SPEC §5.8-6 / §6, Phase 4) --------------
+    # Directory holding the server-side design-font binaries — the *byte-identical* copies of the
+    # frontend bundle's fonts (ADR-001 two-tier split). The render font resolver
+    # (app/services/render/fonts.py) verifies each against its DesignFont.file_sha256. Anchored to
+    # an absolute path so it resolves regardless of the working directory, like `_ENV_FILE` above.
+    render_fonts_dir: str = str(Path(__file__).resolve().parents[2] / "assets" / "fonts")
+
     # --- Currency (money as integer minor units — never floats, SPEC §2) ----
     currency_code: str = "LYD"
     # Minor-unit scale factor: 1 LYD = 1000 dirham. Single source of truth for the

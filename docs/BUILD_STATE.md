@@ -6,23 +6,72 @@ Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `pri
 `proof_token` on `Order`, §5.4 min-thresholds added; Q2/Q5/Q7–Q11 stand at recommended defaults). Phase
 3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the
 ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green,
-`make test` **281** green, `make build` green.
-Last completed task: T3 (Phase 4) — RQ worker + queue infrastructure (backend + deploy): a new
-`core/queue.py` (a **sync** RQ `Queue`/`enqueue`/`get_job_status` over its own sync Redis connection —
-RQ is synchronous, distinct from the app's async `redis.asyncio` client) + `app/worker.py` entrypoint
-(`python -m app.worker`); Phase-2 notification dispatch **moved behind the queue** (Q8) — a new
-`services/notifications/dispatch.py` (`enqueue_notification` + the importable sync job
-`deliver_notification`, which bridges to the async channel via `asyncio.run`, preserving the §10
-registry), with `checkout.py`/`admin_orders.py` now enqueuing instead of awaiting delivery inline;
-`deploy/nibras-worker.service` (systemd, §16), `Makefile dev-worker`, `.env.example` queue keys, and
-config keys (`queue_name`/`queue_is_async`/`queue_default_timeout`). `make lint`/`make test` [**281**,
-+3 `test_queue.py`; the two notification tests retargeted to assert the enqueue] green + a live worker
-smoke (worker boots, listens on `nibras`, runs `deliver_notification` → FINISHED). deps: none (infra).
-Next task: Phase 4 — T4 (server-side design fonts + the Python render stack). Do not begin it
-unprompted. Read `docs/SPEC.md` §5.5/§5.8/§6 and the T4 section of `docs/phases/phase-4.md` (+ Q1/Q2)
-before starting.
+`make test` **297** green, `make build` green.
+Last completed task: T4 (Phase 4) — server-side design fonts + the Python render stack: the
+**byte-identical** woff2 binaries shipped server-side under `backend/assets/fonts/` (same sha256 as the
+frontend bundle, §5.8-6), a new `services/render/` package with a hash-verifying font resolver
+(`fonts.py` — `resolve_font`/`resolve_design_font` → `ResolvedFont`, raising `FontResolutionError` on a
+missing/tampered/non-font binary; `ResolvedFont.sfnt_bytes()` lazily decompresses woff2→sfnt for the
+harfbuzz tier because **uharfbuzz cannot decode woff2 glyph tables**), the render deps added to
+`pyproject.toml` (`uharfbuzz`, `fonttools[woff]`, `svgwrite`, `cairosvg`, `reportlab`), a
+`render_fonts_dir` config key (+ `.env.example`). `make lint`/`make test` [**297**, +16
+`test_render_fonts.py`] green; no HTTP/DB mutation, so no scratch walkthrough. deps: Q1/Q2 (Python
+renderer, confirmed). Next task: Phase 4 — T5 (harfbuzz text shaping → glyph outlines). Do not begin it
+unprompted. Read `docs/SPEC.md` §6/§5.8-5/§5.5 and the T5 section of `docs/phases/phase-4.md` before
+starting.
 
 ## Completed tasks
+- **T4 (Phase 4) — Server-side design fonts + the Python render stack (backend)** (2026-08-23). The
+  foundation the whole server-side renderer (T5–T10) stands on: Phase 4 renders manufacturing artefacts
+  from the frozen `OrderItem.design_json` **server-side** (Rule 1), and §5.8-6/ADR-001 require the
+  **byte-identical** font binaries on both tiers (a version mismatch is invisible until the print is
+  wrong) — but the binaries lived **only** in `frontend/public/fonts/`, no render libs were installed, and
+  nothing verified a server font against its `DesignFont.file_sha256`. T4 ships the binaries server-side,
+  adds the hash-verifying resolver, and installs the render deps. **Backend only — no shaping, no output
+  files (that is T5+); the suite grows 281 → 297 (+16).** deps: Q1/Q2 (Python renderer + `svgwrite`/
+  `cairosvg`/ReportLab, confirmed). **Key empirical finding (drove the design):** `uharfbuzz` loads a
+  `.woff2` blob but shapes **all `.notdef` (glyph id 0)** — the wheels lack woff2 glyph decoding.
+  Decompressing woff2 → plain sfnt in-memory with `fontTools` (`TTFont(...).save()`, `flavor=None`) makes
+  it shape **real glyph ids + ligatures** (verified on `الله`). So the **shipped** server binary stays the
+  byte-identical woff2 (same sha256 as the frontend → §5.8-6, verified against `DesignFont.file_sha256`)
+  and the resolver exposes a lazy sfnt view for the harfbuzz tier — decompression is lossless (same
+  outlines), so shaping is identical. **Files:** `backend/assets/fonts/{cairo,amiri,tajawal,roboto}.woff2`
+  (byte-identical copies of the four seeded families — sha256 confirmed equal to the frontend bundle +
+  `seed.py file_hashes`) + a provenance `README.md` (mirror of the frontend bundle; regenerating a binary
+  means re-recording its hash in `seed.py`); **`app/services/render/`** (new package) — `__init__.py`
+  re-exporting the resolver API + `fonts.py`: `FontResolutionError` (raised **loudly** on a missing/
+  tampered/non-font binary — never a silent fall-through, §5.8-6), a `ResolvedFont` dataclass
+  (`family_name`/`supports_arabic`/`path`/`sha256`/`data` [the verified woff2] + a memoised `sfnt_bytes()`
+  that decompresses woff2→sfnt via a **lazily-imported** `fontTools` so the hot verify path stays light),
+  `resolve_font(family_name, expected_sha256, *, fonts_dir=None)` (locates `<family>.lower().woff2`,
+  content-sniffs it via the existing `core/fonttype.sniff_font` [§13.6], requires sha256 ==
+  `expected_sha256`), and `resolve_design_font(font, *, fonts_dir=None)` (takes a `DesignFont` row —
+  imported under `TYPE_CHECKING` to avoid pulling the ORM into a pure resolver — carries `supports_arabic`,
+  raises if the row's hash is null); `pyproject.toml` (render deps in `[project].dependencies`:
+  `uharfbuzz>=0.39`, `fonttools[woff]>=4.50` [the `[woff]` extra pulls `brotli`, which fontTools needs to
+  decode woff2], `svgwrite>=1.4`, `cairosvg>=2.7`, `reportlab>=4.0`); `core/config.py` +
+  `.env.example` (`render_fonts_dir`, defaulting to the absolute `backend/assets/fonts`, anchored via
+  `parents[2]` like `_ENV_FILE`; the resolver reads it when `fonts_dir` is not injected — tests inject).
+  **Design decisions:** woff2 shipped server-side (byte-identity over convenience) with in-memory sfnt
+  decompression, rather than shipping a second sfnt copy that could drift; the resolver verifies by
+  **content hash**, not filename/extension (a tampered binary that keeps the woff2 magic still fails the
+  hash); `fontTools` imported lazily inside `sfnt_bytes()` so merely resolving/verifying a font does not
+  pay for the shaping stack; `render_fonts_dir` a `Setting`-free config key (a fixed shipped-asset
+  location, like `storage_local_root`) not a DB row (Rule 4 is about business rules, not asset paths).
+  **Tests:** `tests/test_render_fonts.py` (new, +16, DB-free) — all four families resolve with
+  `ResolvedFont.sha256` == the seed hash constant (the on-disk guard twinning `test_seed`'s DB-row guard);
+  a **tampered** binary (woff2 magic + wrong bytes) → `FontResolutionError` `hash mismatch`; a **missing**
+  family → `not found`; **non-font** content → `not a recognised font`; `sfnt_bytes()` yields a valid
+  reopenable sfnt (`sniff_font` → `ttf`, glyph count survives the round-trip, memoised) for all four; a
+  **harfbuzz stack-wiring smoke** — the sfnt of each Arabic family shapes `الله` to **non-`.notdef`** glyph
+  ids (proving binary + decompression + uharfbuzz work end-to-end); and `resolve_design_font` carries
+  `supports_arabic` + rejects a null-hash row. **Deferred:** harfbuzz shaping → glyph outlines +
+  `harfbuzz_extent` for exact Arabic bounds/area (T5); the SVG scene (T6); the sublimation/vinyl/proof/
+  job-sheet outputs (T7–T9); the generation job + admin endpoint + ZIP (T10); no `Setting` rows, no
+  migration, no endpoint here. Verified: `make lint` green (ruff + `ruff format --check` [122 files] +
+  eslint); `make test` **297 green** (+16; existing 281 unchanged); an import smoke (`resolve_font('Amiri',
+  <hash>)` → 149196 woff2 bytes → 431116 sfnt bytes). No HTTP/DB mutation, so no scratch walkthrough. No
+  shaping, no scene, no output file.
 - **T3 (Phase 4) — RQ worker + queue infrastructure (backend + deploy)** (2026-08-23). The
   independent-infra task that stands up the background worker the whole pipeline runs on: §1 names an
   RQ-over-Redis worker for **renders, thumbnails and notification dispatch**, but `rq`/`redis`/`fakeredis`
