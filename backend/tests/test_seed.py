@@ -9,6 +9,8 @@ read layer bands availability against. Re-running the seed is idempotent (no dup
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from app.core.security import verify_password
 from app.models.catalogue import (
@@ -184,7 +186,7 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
     )
 
     # Rule-4 config Setting rows: the vinyl-colour cap (Q8), the bilingual disabled reasons (Q9),
-    # and the Phase-3 pricing rates (Q4).
+    # the Phase-3 pricing rates (Q4), and the Phase-4 sublimation output calibration (T7/Q5).
     keys = {
         "configurator.max_vinyl_colors",
         "configurator.method_disabled_reason.sublimation.ar",
@@ -194,6 +196,12 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
         "pricing.method_surcharge.sublimation",
         "pricing.method_surcharge.vinyl",
         "pricing.setup_fee",
+        "production.sublimation.bleed_mm",
+        "production.sublimation.correction.swatches",
+    } | {
+        f"production.sublimation.correction.{channel}_{kind}"
+        for channel in ("r", "g", "b")
+        for kind in ("gain", "offset")
     }
     rows = (await db_session.scalars(select(Setting).where(Setting.key.in_(keys)))).all()
     assert {row.key for row in rows} == keys
@@ -201,6 +209,17 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
         select(Setting.value).where(Setting.key == "configurator.max_vinyl_colors")
     )
     assert cap is not None and int(cap) == 4
+
+    # The §6 sublimation correction table ships **identity** — "no calibration measured yet", not
+    # "this press needs none" — so a transfer is correct-by-construction before anyone calibrates.
+    bleed = await db_session.scalar(
+        select(Setting.value).where(Setting.key == "production.sublimation.bleed_mm")
+    )
+    assert bleed is not None and float(bleed) == 3.0
+    swatches = await db_session.scalar(
+        select(Setting.value).where(Setting.key == "production.sublimation.correction.swatches")
+    )
+    assert swatches is not None and json.loads(swatches) == {}
 
 
 async def test_seed_is_idempotent(db_session: AsyncSession) -> None:

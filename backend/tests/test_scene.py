@@ -20,6 +20,7 @@ from app.services.render.scene import (
     build_scene,
 )
 from app.services.render.shaping import text_extent
+from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib import parse_path
 
@@ -269,3 +270,44 @@ def test_empty_and_invisible_content_yields_an_empty_scene(fonts: dict) -> None:
     assert _scene(fonts, _text_object(text="   ")).paths == ()
     # …and an unsupported object that is hidden never even reaches the type check.
     assert _scene(fonts, {"type": "Image", "visible": False}).paths == ()
+
+
+def test_transformed_bakes_the_transform_and_can_resize_the_page(fonts: dict) -> None:
+    """The hook the sublimation output mirrors through (T7); coordinates, not group transforms."""
+    scene = _scene(fonts, _text_object(text="Nibras", left=10, top=20))
+    flat = _bbox(scene.paths[0].path_d)
+
+    bleed = 3.0
+    mirrored = scene.transformed(
+        Transform().translate(bleed + WIDTH_MM, bleed).scale(-1.0, 1.0),
+        width_mm=WIDTH_MM + 2 * bleed,
+        height_mm=HEIGHT_MM + 2 * bleed,
+    )
+    turned = _bbox(mirrored.paths[0].path_d)
+
+    # x → bleed + (width - x), y → bleed + y.
+    assert turned[0] == pytest.approx(bleed + WIDTH_MM - flat[2], abs=1e-6)
+    assert turned[2] == pytest.approx(bleed + WIDTH_MM - flat[0], abs=1e-6)
+    assert turned[1] == pytest.approx(bleed + flat[1], abs=1e-6)
+    assert mirrored.width_mm == WIDTH_MM + 2 * bleed
+    assert mirrored.height_mm == HEIGHT_MM + 2 * bleed
+    # Everything but the geometry rides along unchanged.
+    assert mirrored.paths[0].fill == scene.paths[0].fill
+    assert mirrored.paths[0].text == scene.paths[0].text
+    assert mirrored.paths[0].object_index == scene.paths[0].object_index
+    # The page size is optional — omitting it keeps the current one.
+    assert scene.transformed(Transform()).width_mm == WIDTH_MM
+
+
+def test_recolored_maps_every_fill(fonts: dict) -> None:
+    """The hook the §6 sublimation colour correction applies through (T7)."""
+    scene = _scene(
+        fonts,
+        _text_object(text="one", fill=GOLD),
+        _text_object(text="two", fill=WHITE, top=100),
+    )
+    corrected = scene.recolored(lambda fill: "#B8930F" if fill == GOLD else fill)
+
+    assert corrected.colors() == ("#b8930f", WHITE)  # mapped, and normalised to lowercase
+    # Geometry is untouched — only the colour changed.
+    assert [path.path_d for path in corrected.paths] == [path.path_d for path in scene.paths]

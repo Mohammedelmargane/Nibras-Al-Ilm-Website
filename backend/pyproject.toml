@@ -40,6 +40,10 @@ dev = [
     "mypy>=1.10",
     # In-memory Redis for the session-store tests — keeps a live Redis out of `make test`.
     "fakeredis>=2.21",
+    # Reads back the emitted production PDFs (media box, content-stream geometry, absence of any
+    # font/text operator) — §14 requires those claims to be re-parsed from the artefact, not eyed.
+    # Test-only: the renderer writes PDFs, it never reads them.
+    "pypdf>=4.0",
 ]
 
 [tool.setuptools.packages.find]

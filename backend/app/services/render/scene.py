@@ -44,8 +44,8 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from math import radians
 
 import svgwrite
@@ -129,6 +129,36 @@ class Scene:
             width_mm=self.width_mm,
             height_mm=self.height_mm,
             paths=tuple(path for path in self.paths if path.fill == wanted),
+        )
+
+    def transformed(
+        self,
+        transform: Transform,
+        *,
+        width_mm: float | None = None,
+        height_mm: float | None = None,
+    ) -> Scene:
+        """The same design re-emitted through ``transform``, optionally on a new page size.
+
+        The transform is baked into each path's coordinates, exactly as ``build_scene`` bakes an
+        object's placement, so the result carries no group transform for a downstream consumer (a
+        cutter, a PDF converter) to misinterpret. Used by the sublimation output to mirror the scene
+        on X and inset it by the bleed (§6).
+        """
+        return Scene(
+            width_mm=self.width_mm if width_mm is None else float(width_mm),
+            height_mm=self.height_mm if height_mm is None else float(height_mm),
+            paths=tuple(
+                replace(path, path_d=_transform_path(path.path_d, transform)) for path in self.paths
+            ),
+        )
+
+    def recolored(self, correct: Callable[[str], str]) -> Scene:
+        """The same geometry with every fill mapped through ``correct`` (§6 colour correction)."""
+        return Scene(
+            width_mm=self.width_mm,
+            height_mm=self.height_mm,
+            paths=tuple(replace(path, fill=correct(path.fill).lower()) for path in self.paths),
         )
 
     def to_svg(self) -> str:

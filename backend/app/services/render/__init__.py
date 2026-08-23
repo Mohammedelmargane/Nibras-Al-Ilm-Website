@@ -8,7 +8,8 @@ T4 lays the foundation: the byte-identical server-side design fonts and the reso
 them (:mod:`app.services.render.fonts`). T5 adds the core primitive — harfbuzz shaping → glyph
 outlines (:mod:`app.services.render.shaping`). T6 reconstructs a whole frozen ``canvas_json`` as
 outline geometry at true millimetres (:mod:`app.services.render.scene`) — the shared scene every
-output family (T7-T9) consumes.
+output family (T7-T9) consumes. T7 renders the first of those families: the sublimation transfer
+PDF (:mod:`app.services.render.sublimation`) — true size + bleed, mirrored, colour-corrected.
 """
 
 from __future__ import annotations
@@ -31,16 +32,26 @@ from app.services.render.shaping import (
     shape_text,
     text_extent,
 )
+from app.services.render.sublimation import (
+    ColorCorrection,
+    SublimationProfile,
+    load_sublimation_profile,
+    render_sublimation_pdf,
+)
 
 __all__ = [
+    "ColorCorrection",
     "FontResolutionError",
     "ResolvedFont",
     "Scene",
     "SceneError",
     "ScenePath",
     "ShapedText",
+    "SublimationProfile",
     "TextExtent",
     "build_scene",
+    "load_sublimation_profile",
+    "render_sublimation_pdf",
     "resolve_design_font",
     "resolve_font",
     "shape_text",

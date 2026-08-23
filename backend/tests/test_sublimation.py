@@ -1,0 +1,297 @@
+"""Sublimation transfer PDF (SPEC §6, Phase-4 T7).
+
+The §14-non-negotiable coverage for the first output family: every geometric and colour claim is
+asserted by **re-parsing the emitted PDF** — its media box and its content-stream operators — never
+by eye. Getting the size or the mirror wrong wastes a stole and a sheet of transfer paper per unit,
+and a live text object in a production artefact violates Rule 1 / §6, so both are checked directly.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+
+import pytest
+from app.models.setting import Setting
+from app.services.render import fonts as render_fonts
+from app.services.render.scene import Scene, ScenePath, build_scene
+from app.services.render.sublimation import (
+    BLEED_MM_SETTING,
+    CORRECTION_PREFIX,
+    CORRECTION_SWATCHES_SETTING,
+    ColorCorrection,
+    SublimationProfile,
+    load_sublimation_profile,
+    render_sublimation_pdf,
+    sublimation_scene,
+)
+from pypdf import PdfReader
+from scripts.seed import seed_all
+from sqlalchemy.ext.asyncio import AsyncSession
+
+WIDTH_MM = 250.0
+HEIGHT_MM = 1600.0
+BLEED_MM = 3.0
+GOLD = "#c9a227"
+
+PT_PER_MM = 72.0 / 25.4
+
+# The seeded Amiri hash (T4) — the one real shaped scene, for the Rule-1 claim.
+AMIRI_SHA = "8f4a9e621ca328439dfe83e25ac9016f7e5b56a497512fd83da14b82f5401747"
+
+
+def _scene(*paths: ScenePath, width_mm: float = WIDTH_MM, height_mm: float = HEIGHT_MM) -> Scene:
+    return Scene(width_mm=width_mm, height_mm=height_mm, paths=paths)
+
+
+def _rect(left: float, top: float, width: float, height: float, fill: str = GOLD) -> ScenePath:
+    """A synthetic closed path — exact coordinates make the mirror assertion unambiguous."""
+    right, bottom = left + width, top + height
+    return ScenePath(
+        path_d=f"M{left} {top} L{right} {top} L{right} {bottom} L{left} {bottom} Z",
+        fill=fill,
+        object_index=0,
+        text="",
+        area_mm2=width * height,
+    )
+
+
+def _page(pdf: bytes):
+    return PdfReader(io.BytesIO(pdf)).pages[0]
+
+
+def _content(pdf: bytes) -> str:
+    return _page(pdf).get_contents().get_data().decode("latin-1")
+
+
+def _media_box_mm(pdf: bytes) -> tuple[float, float]:
+    box = _page(pdf).mediabox
+    return float(box.width) / PT_PER_MM, float(box.height) / PT_PER_MM
+
+
+def _path_points_mm(pdf: bytes) -> list[tuple[float, float]]:
+    """Every path point in the content stream, in mm.
+
+    cairo opens the page with ``1 0 0 -1 0 <height> cm``, so the coordinates that follow are already
+    in a top-left-origin, y-down space — the same space the scene uses — and only need pt → mm.
+    """
+    points: list[tuple[float, float]] = []
+    numbers: list[float] = []
+    for token in _content(pdf).split():
+        try:
+            numbers.append(float(token))
+            continue
+        except ValueError:
+            pass
+        if token == "re" and len(numbers) >= 4:
+            # cairo collapses an axis-aligned rectangle to `x y w h re`; expand to its corners.
+            x, y, width, height = numbers[-4:]
+            operands = [x, y, x + width, y, x + width, y + height, x, y + height]
+        elif token in ("m", "l", "c"):
+            operands = numbers[-2 * (3 if token == "c" else 1) :]
+        else:
+            numbers.clear()
+            continue
+        points.extend(
+            (operands[i] / PT_PER_MM, operands[i + 1] / PT_PER_MM)
+            for i in range(0, len(operands), 2)
+        )
+        numbers.clear()
+    return points
+
+
+def _fill_colors(pdf: bytes) -> list[str]:
+    """Every non-stroking colour set in the content stream, as hex."""
+    colors: list[str] = []
+    numbers: list[float] = []
+    for token in _content(pdf).split():
+        try:
+            numbers.append(float(token))
+            continue
+        except ValueError:
+            pass
+        if token == "rg" and len(numbers) >= 3:
+            colors.append("#" + "".join(f"{round(c * 255):02x}" for c in numbers[-3:]))
+        numbers.clear()
+    return colors
+
+
+def test_media_box_is_true_physical_size_plus_bleed() -> None:
+    pdf = render_sublimation_pdf(_scene(_rect(10, 20, 30, 40)), profile=SublimationProfile())
+
+    width_mm, height_mm = _media_box_mm(pdf)
+    # True size (§5.4) with the §6 bleed on all four edges — the press prints this at 100%.
+    assert width_mm == pytest.approx(WIDTH_MM + 2 * BLEED_MM, abs=1e-3)
+    assert height_mm == pytest.approx(HEIGHT_MM + 2 * BLEED_MM, abs=1e-3)
+    assert pdf.startswith(b"%PDF")
+
+
+def test_the_scene_is_mirrored_on_x_and_only_on_x() -> None:
+    """Transfer paper is pressed face-down (§6): reversed on X, never flipped top-to-bottom."""
+    left, top, width, height = 10.0, 20.0, 30.0, 40.0
+    scene = _scene(_rect(left, top, width, height))
+    pdf = render_sublimation_pdf(scene, profile=SublimationProfile())
+
+    xs = [x for x, _ in _path_points_mm(pdf)]
+    ys = [y for _, y in _path_points_mm(pdf)]
+    # x → bleed + (width - x): the rect's left edge becomes its right edge on the sheet.
+    assert min(xs) == pytest.approx(BLEED_MM + WIDTH_MM - (left + width), abs=1e-3)
+    assert max(xs) == pytest.approx(BLEED_MM + WIDTH_MM - left, abs=1e-3)
+    # y is only offset by the bleed — a design at the top of the stole stays at the top.
+    assert min(ys) == pytest.approx(BLEED_MM + top, abs=1e-3)
+    assert max(ys) == pytest.approx(BLEED_MM + top + height, abs=1e-3)
+
+
+def test_no_text_object_and_no_embedded_font_reach_the_artefact() -> None:
+    """Rule 1 / §6 'Both': the glyphs arrive outlined from T5/T6; nothing live is emitted."""
+    font = render_fonts.resolve_font("Amiri", AMIRI_SHA)
+    scene = build_scene(
+        {
+            "objects": [
+                {
+                    "type": "Textbox",
+                    "text": "مبروك",
+                    "fontFamily": "Amiri",
+                    "fontSize": 30,
+                    "fill": GOLD,
+                    "left": 20,
+                    "top": 100,
+                    "width": 150,
+                    "direction": "rtl",
+                    "textAlign": "right",
+                }
+            ]
+        },
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        fonts={"Amiri": font},
+    )
+    pdf = render_sublimation_pdf(scene, profile=SublimationProfile())
+
+    content = _content(pdf)
+    assert " BT" not in content and content.split()[0] != "BT"  # no text object begins
+    assert "Tj" not in content and "TJ" not in content  # nothing is shown as text
+    assert "/Font" not in str(_page(pdf).get("/Resources"))  # no font is embedded
+    assert _path_points_mm(pdf), "the Arabic outlines are present as vector path geometry"
+
+
+def test_a_correction_setting_shifts_the_printed_colour() -> None:
+    scene = _scene(_rect(10, 20, 30, 40, fill=GOLD))
+
+    identity = _fill_colors(render_sublimation_pdf(scene, profile=SublimationProfile()))
+    assert identity == [GOLD]  # uncalibrated: the design's colour, unchanged
+
+    swatched = _fill_colors(
+        render_sublimation_pdf(
+            scene,
+            profile=SublimationProfile(correction=ColorCorrection(swatches={GOLD: "#b8930f"})),
+        )
+    )
+    assert swatched == ["#b8930f"]  # the shop's measured value for this exact colour
+
+    curved = _fill_colors(
+        render_sublimation_pdf(
+            scene,
+            profile=SublimationProfile(correction=ColorCorrection(offsets=(0.0, 0.0, -20.0))),
+        )
+    )
+    assert curved == ["#c9a213"]  # blue channel pulled down 20: 0x27 → 0x13
+
+
+def test_color_correction_layers_swatches_over_the_channel_curve() -> None:
+    correction = ColorCorrection(
+        swatches={GOLD: "#b8930f"}, gains=(1.0, 1.0, 0.5), offsets=(0.0, 0.0, 0.0)
+    )
+    # A measured swatch wins outright — the curve never touches it.
+    assert correction.apply(GOLD) == "#b8930f"
+    assert correction.apply(GOLD.upper()) == "#b8930f"
+    # Anything unmeasured runs through the curve.
+    assert correction.apply("#ffffff") == "#ffff80"
+
+    # Results clamp into range rather than wrapping or raising.
+    assert ColorCorrection(offsets=(300.0, 0.0, 0.0)).apply("#808080") == "#ff8080"
+    assert ColorCorrection(gains=(-5.0, 1.0, 1.0)).apply("#808080") == "#008080"
+
+    # Identity is the shipped state, and unparseable input is passed through untouched.
+    assert ColorCorrection().is_identity
+    assert not correction.is_identity
+    assert ColorCorrection().apply("#c9a227") == GOLD
+    assert ColorCorrection().apply("rgb(1,2,3)") == "rgb(1,2,3)"
+
+
+def test_bleed_is_a_profile_value_not_a_constant() -> None:
+    scene = _scene(_rect(10, 20, 30, 40))
+    pdf = render_sublimation_pdf(scene, profile=SublimationProfile(bleed_mm=10.0))
+
+    width_mm, height_mm = _media_box_mm(pdf)
+    assert width_mm == pytest.approx(WIDTH_MM + 20.0, abs=1e-3)
+    assert height_mm == pytest.approx(HEIGHT_MM + 20.0, abs=1e-3)
+    left_edge = min(x for x, _ in _path_points_mm(pdf))
+    assert left_edge == pytest.approx(10.0 + WIDTH_MM - 40.0, abs=1e-3)
+
+
+def test_the_mirrored_scene_keeps_true_size_and_stacking_order() -> None:
+    scene = _scene(_rect(0, 0, 10, 10, fill=GOLD), _rect(50, 50, 10, 10, fill="#ffffff"))
+    imaged = sublimation_scene(scene, profile=SublimationProfile())
+
+    assert imaged.width_mm == WIDTH_MM + 2 * BLEED_MM
+    assert imaged.height_mm == HEIGHT_MM + 2 * BLEED_MM
+    assert len(imaged.paths) == 2
+    assert imaged.colors() == (GOLD, "#ffffff")  # order preserved, so layering is unchanged
+
+
+def test_an_empty_design_still_renders_a_correctly_sized_page() -> None:
+    pdf = render_sublimation_pdf(_scene(), profile=SublimationProfile())
+
+    width_mm, height_mm = _media_box_mm(pdf)
+    assert width_mm == pytest.approx(WIDTH_MM + 2 * BLEED_MM, abs=1e-3)
+    assert height_mm == pytest.approx(HEIGHT_MM + 2 * BLEED_MM, abs=1e-3)
+    assert _path_points_mm(pdf) == []
+
+
+@pytest.mark.db
+async def test_seeded_profile_is_identity_and_reflects_calibration(
+    db_session: AsyncSession,
+) -> None:
+    """Rule 4: the bleed and the correction table are DB rows, and the seed ships them identity."""
+    await seed_all(db_session)
+
+    profile = await load_sublimation_profile(db_session)
+    assert profile.bleed_mm == BLEED_MM  # §6's 3 mm, from the Setting row
+    assert profile.correction.is_identity  # uncalibrated until a test print says otherwise
+
+    # A shop calibrates: one measured swatch + a blue-channel curve, no deploy involved.
+    await db_session.merge(
+        Setting(
+            key=CORRECTION_SWATCHES_SETTING,
+            value=json.dumps({GOLD: "#b8930f"}),
+            description="",
+        )
+    )
+    await db_session.merge(Setting(key=f"{CORRECTION_PREFIX}.b_gain", value="0.5", description=""))
+    await db_session.merge(Setting(key=BLEED_MM_SETTING, value="5", description=""))
+    await db_session.flush()
+
+    calibrated = await load_sublimation_profile(db_session)
+    assert calibrated.bleed_mm == 5.0
+    assert not calibrated.correction.is_identity
+    assert calibrated.correction.apply(GOLD) == "#b8930f"
+    assert calibrated.correction.apply("#ffffff") == "#ffff80"
+
+
+@pytest.mark.db
+async def test_a_malformed_calibration_row_falls_back_to_identity(
+    db_session: AsyncSession,
+) -> None:
+    """A typo must not take production down — nor may it silently skew the printed colour."""
+    await seed_all(db_session)
+    await db_session.merge(
+        Setting(key=CORRECTION_SWATCHES_SETTING, value="not json", description="")
+    )
+    await db_session.merge(Setting(key=f"{CORRECTION_PREFIX}.r_gain", value="abc", description=""))
+    await db_session.merge(Setting(key=BLEED_MM_SETTING, value="", description=""))
+    await db_session.flush()
+
+    profile = await load_sublimation_profile(db_session)
+    assert profile.bleed_mm == BLEED_MM
+    assert profile.correction.is_identity

@@ -200,7 +200,43 @@ _SETTINGS: list[tuple[str, str, str]] = [
         str(_dirham(0)),
         "Flat per-configured-order setup fee (dirham); a T5 pricing input (§4).",
     ),
+    # --- Sublimation output calibration (Phase 4 T7; §6, Rule 4 — data, not code) ----------
+    # Every value below ships as an IDENTITY default, so the transfer is correct-by-construction
+    # before anyone calibrates. §6 requires the correction table to be calibrated against a
+    # physical test print: print a swatch chart on the real press/paper/stole, measure what each
+    # colour actually prints as, then record it here — either as an exact swatch mapping or as a
+    # per-channel gain/offset curve. Until then these rows mean "no correction measured yet".
+    (
+        "production.sublimation.bleed_mm",
+        "3",
+        "Bleed added to every edge of the sublimation PDF, in mm (§6 specifies 3).",
+    ),
+    (
+        "production.sublimation.correction.swatches",
+        "{}",
+        (
+            "Sublimation correction: JSON map of design hex -> hex that prints correctly, from a "
+            "physical test print (§6). Consulted before the per-channel curve. {} = uncalibrated."
+        ),
+    ),
 ]
+# Per-channel sublimation correction curve applied to any colour absent from the swatch map:
+# channel = clamp(gain * channel + offset). Identity (gain 1.0, offset 0) until calibrated (§6).
+for _channel in ("r", "g", "b"):
+    _SETTINGS.append(
+        (
+            f"production.sublimation.correction.{_channel}_gain",
+            "1.0",
+            f"Sublimation correction: {_channel.upper()} channel gain; 1.0 = uncalibrated (§6).",
+        )
+    )
+    _SETTINGS.append(
+        (
+            f"production.sublimation.correction.{_channel}_offset",
+            "0",
+            f"Sublimation correction: {_channel.upper()} channel offset; 0 = uncalibrated (§6).",
+        )
+    )
 
 
 async def _upsert_setting(db: AsyncSession, key: str, value: str, description: str) -> None:

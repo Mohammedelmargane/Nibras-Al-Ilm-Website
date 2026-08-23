@@ -3,28 +3,101 @@
 ## Current position
 Phase: 4 — Production Pipeline is **in progress** (planned in `docs/phases/phase-4.md`, 13 tasks; Q1/Q3/
 Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `printed_area_cost` added,
-`proof_token` on `Order`, §5.4 min-thresholds added; Q2/Q5/Q7–Q11 stand at recommended defaults). Phase
-3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the
-ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green,
-`make test` **317** green, `make build` green.
-Last completed task: T6 (Phase 4) — `canvas_json` → SVG scene reconstruction, the shared scene T7–T9
-consume: a new `services/render/scene.py` (`build_scene` → `Scene`/`ScenePath`, `SceneError`) that
-reconstructs the **frozen** `canvas_json` as **absolute-millimetre glyph-outline paths** — placement,
-alignment, multi-line stacking and Textbox wrapping all mirrored from the pinned `fabric@6.9.1`
-(`_fontSizeMult 1.13`, alphabetic baseline, direction-independent alignment, `_wrapLine`'s greedy
-token loop) so the server render agrees with what the customer composed, while every extent comes from
-**harfbuzz**, never a client `width` (Rule 3 / §5.8-5). Pure + DB-free (print area and verified fonts
-injected by the caller); anything unreconstructable — unknown font, non-text object, non-hex fill,
-flip, stroke — raises `SceneError` loudly rather than printing something else (§13.1). T5's
-`shape_text`/`text_extent` gained an additive `letter_spacing_mm` (Fabric's `charSpacing`, kerning
-preserved, trailing gap excluded per `measureLine`), and a new `core/fabric.py` gives the validator and
-the renderer one shared reader for Fabric objects. `make lint`/`make test` [**317**, +12
-`test_scene.py`, +1 `test_shaping.py`] green; no HTTP/DB mutation, so no scratch walkthrough. deps: T5
-(verified). Next task: Phase 4 — T7 (sublimation PDF output: true size + 3 mm bleed, mirrored,
-colour-corrected). Do not begin it unprompted. Read `docs/SPEC.md` §6 (sublimation output, + Rule 1/4)
-and the T7 section of `docs/phases/phase-4.md` before starting.
+`proof_token` on `Order`, §5.4 min-thresholds added; **Q2/Q5 confirmed at T7** — cairosvg for the
+true-size vector PDFs, and a two-layer correction table [measured swatch map first, then a per-channel
+gain/offset curve]; Q7–Q11 stand at recommended defaults). Phase 3 — Configurator MVP is **complete**
+(all 11 tasks; §15 acceptance verified on Chromium/Firefox, the ADR-001 Safari/iOS gate handed to the
+shop — see Deviations). Phases 1–2 complete. `make lint` green, `make test` **329** green, `make build`
+green.
+Last completed task: T7 (Phase 4) — the **sublimation transfer PDF**, the first of the three §6 output
+families: a new `services/render/sublimation.py` (`render_sublimation_pdf`, `sublimation_scene`,
+`SublimationProfile`/`ColorCorrection`, `load_sublimation_profile`) turning a T6 `Scene` into a
+**vector PDF at true physical size + 3 mm bleed on every edge, horizontally mirrored** (transfer paper
+is pressed face-down), with every fill through the §6 **correction table** — all of it `Setting`-driven
+(Rule 4) and shipped **identity**, so output is correct-by-construction before anyone calibrates. The
+mirror + bleed is one affine transform baked into the path data via two new `Scene` hooks
+(`transformed`/`recolored`); no font is embedded and no text operator is emitted (Rule 1). `pypdf` was
+added to the **dev** extra so §14's "re-parse the artefact" rule holds for PDFs. `make lint`/`make
+test` [**329**, +10 `test_sublimation.py`, +2 `test_scene.py`] green; no HTTP/DB mutation, so no
+scratch walkthrough. deps: T6 (verified). Next task: Phase 4 — T8 (vinyl per-colour cut SVGs +
+weeding guide + registration marks). Do not begin it unprompted. Read `docs/SPEC.md` §6 (vinyl output,
++ Rule 1/4) and the T8 section of `docs/phases/phase-4.md` before starting.
 
 ## Completed tasks
+- **T7 (Phase 4) — Sublimation PDF output (backend)** (2026-08-23). The first **manufacturing
+  artefact** the platform emits: T6 reconstructs the design as outline geometry, but nothing turned it
+  into a file a press can use. §6 is specific about what a sublimation transfer must be, and each
+  property wastes a stole and a sheet of transfer paper per unit if it is wrong — **true physical
+  size** (the operator prints at 100%, no scaling dialogue in the loop, §5.4), **3 mm bleed**,
+  **horizontally mirrored** (the transfer is pressed face-down, so an unmirrored file prints the design
+  backwards on the fabric), **outlines only** (no embedded font, no live text object — Rule 1), and
+  every colour through a **configurable correction table** that §6 requires be calibrated against a
+  physical test print. **Backend only — the PDF bytes; storing them + the `ProductionFile` row is T10;
+  the suite grows 317 → 329 (+12).** deps: T6 (verified). **Q2 + Q5 confirmed at this task:** cairosvg
+  for the true-size vector PDF (verified to emit an exact media box — 256 mm → 725.669 pt — vector path
+  operators, and no text operators), and the correction table is **two-layered** (below). **Pipeline:**
+  `scene → transformed(mirror + bleed) → recolored(correction) → SVG → cairosvg → PDF bytes`, each step
+  reusing T6. **`services/render/sublimation.py`** (new): `ColorCorrection` (frozen — a `swatches` map
+  of design hex → the hex that *prints* as it [the direct output of calibrating against a test print],
+  consulted **first**, then a per-channel `gains`/`offsets` curve `clamp(gain·c + offset)` for
+  everything else — sublimation lets a customer pick **any** hex from the picker, so a swatch map alone
+  would leave most of the space uncorrected, while a curve alone could not pin a measured brand colour;
+  plus `apply()` and an `is_identity` property); `SublimationProfile` (`bleed_mm` + `correction`);
+  `load_sublimation_profile(db)` (the **only** DB-touching function — reads the eight `Setting` rows,
+  falling back to the identity default on a missing/unparseable row, in the established
+  `design_validation._max_vinyl_colors` style: an uncalibrated shop must still get a correct transfer,
+  and a typo in one channel must not take the pipeline down); `sublimation_scene(scene, *, profile)`
+  (mirror + bleed as **one** affine transform `translate(bleed + width, bleed)·scale(-1, 1)` baked into
+  the path coordinates — `x → bleed + (width − x)`, `y → bleed + y` — so the page carries no group
+  transform for a converter to misread, and because mirroring reverses every contour together the
+  nonzero-winding fills inside glyph counters survive); and `render_sublimation_pdf(scene, *, profile)
+  -> bytes` (pure: scene + profile in, bytes out). **`services/render/scene.py`** (T6, additive edit):
+  two shared hooks — `Scene.transformed(transform, *, width_mm=None, height_mm=None)` (re-emits every
+  path through the existing `_transform_path`, optionally re-sizing the page) and
+  `Scene.recolored(correct)` (maps each fill through a callable); both are T8/T9 infrastructure too.
+  **`scripts/seed.py`** (edit): eight Rule-4 rows, **all identity** — `production.sublimation.bleed_mm`
+  = `3` (§6's figure lives in a row so a different press/paper needs no deploy),
+  `…correction.swatches` = `{}`, and `…correction.{r,g,b}_{gain,offset}` = `1.0`/`0`; every
+  `description` carries the §6 calibration warning, and the module docstring states plainly that the
+  shipped table means *"no correction has been measured yet"*, not *"this printer needs none"*.
+  **`pyproject.toml`** (edit): `pypdf>=4.0` in the **dev** extra — §14 requires geometric claims be
+  re-parsed from the artefact, which for a PDF needs a reader (T9's proof/job sheet will reuse it);
+  test-only, the renderer writes PDFs and never reads them. **Design decisions:** bleed on **all four
+  edges** (`w + 2b`), which is what the phase-doc acceptance measures; **no trim or registration
+  marks** — §6 puts registration marks on the *vinyl* cut files (T8); the correction applied at
+  emission via `recolored` rather than inside `build_scene`, so the scene stays method-neutral and T8's
+  vinyl separation sees the *design's* colours (a cut file is a colour of physical vinyl, not an ink
+  mix); the renderer kept pure so T10 owns persistence. **Tests:** `tests/test_sublimation.py` (new,
+  +10; two `@pytest.mark.db`) — every claim re-parses the emitted PDF through `pypdf` with a small
+  content-stream walker (cairo opens the page `1 0 0 -1 0 H cm`, so its operands are already in the
+  scene's top-left/y-down space and need only pt → mm; the walker also expands cairo's `x y w h re`
+  rectangle shorthand, which it emits for axis-aligned paths): the **media box == (w + 6) × (h + 6)
+  mm**; the design **mirrored on X and only on X** (the rect's left edge lands at `bleed + width −
+  right`, while y is merely bleed-offset — the both-axes flip is the failure mode); **no `/Font`
+  resource, no `Tj`/`TJ`, no text object** on a real shaped-Arabic scene, with the outlines present as
+  path geometry (Rule 1); a correction change **shifting the printed `rg` colour** — identity emits the
+  design's exact colour, a measured swatch and a channel curve each move it; swatch-over-curve
+  precedence, clamping, identity, and passthrough of unparseable input; the **bleed coming from the
+  profile** (a 10 mm bleed changes both the media box and the mirrored x); stacking order preserved
+  through the mirror; an empty design still yielding a correctly-sized page; and — on the DB — the
+  **seeded rows loading to identity** plus a calibrated edit (`bleed 5`, a gold swatch, `b_gain 0.5`)
+  being reflected, and a **malformed** row (`"not json"`, `"abc"`, `""`) falling back to identity
+  rather than raising or skewing colour. `tests/test_scene.py` (+2): `transformed` bakes the transform,
+  resizes the page and carries fill/text/object_index along; `recolored` maps fills (normalised) and
+  leaves geometry byte-identical. `tests/test_seed.py` (edit): the new keys join the Rule-4 key set,
+  with the identity bleed/swatches asserted. **Deferred:** per-colour vinyl cut SVGs + registration
+  marks + weeding guide (T8); the bilingual proof + job sheet, which will use ReportLab per Q2 (T9);
+  the generation job + admin endpoint + ZIP + `ProductionFile` rows + storage (T10); the lifecycle/proof
+  gate (T11); an ICC-profile-based correction (the per-channel curve + swatch map is a documented
+  approximation — the honest answer for a shop calibrating with a test print and a colour meter).
+  Verified: `make lint` green (ruff + `ruff format --check` [129 files] + eslint); `make test` **329
+  green** (+12; existing 317 unchanged); and a spot-check rendering the real two-object Arabic+Latin
+  design (250 × 1600 mm) to a PDF — media box **256.00 × 1606.00 mm**, the scene's x range
+  `21.17 → 168.13` mm imaging to `84.85 → 231.83` mm (the mirror's predicted `84.87 → 231.83`, the
+  0.02 mm being Bézier control points lying just outside the tight bounds), colours `['#c9a227',
+  '#ffffff']` under identity and `['#b8930f', '#ffffff']` once the gold swatch is calibrated, and
+  `/Font: False` / `text ops: False`. The written PDF opens and reads **backwards** — which is the
+  artefact being correct. No endpoint, no stored file.
 - **T6 (Phase 4) — `canvas_json` → SVG scene reconstruction (backend)** (2026-08-23). The step
   between T5's single-run primitive and the three output families: §6 requires the artefact to be
   **reconstructed from the canvas JSON server-side** — never a browser screenshot, never a
