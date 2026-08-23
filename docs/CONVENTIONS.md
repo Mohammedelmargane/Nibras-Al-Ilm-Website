@@ -161,11 +161,54 @@ Fabric, Zustand, or design validation before then.
   with `dir`, the toolbar around it does** (SPEC §12) — a known bug source.
 - Arabic text handling follows ADR-001 and SPEC §5.8 when the configurator is built. Arabic
   detection is one shared utility, never a repeated inline regex (§5.8 item 7). Do not reopen
-  the two-tier shaping decision during implementation.
+  the two-tier shaping decision during implementation. The realised patterns are §6.
 
 ---
 
-## 6. Working agreement (process)
+## 6. Configurator (Phase 3) — realised patterns
+
+The conventions the Phase-3 configurator established. A change to `frontend/components/configurator/`,
+`frontend/lib/store/configurator.ts`, `frontend/lib/canvas/`, or the design/pricing flow must follow
+these; the fuller picture is `docs/ARCHITECTURE.md`.
+
+- **Fabric ↔ Zustand one-way sync (Rule 6).** Fabric owns object geometry; the Zustand store holds
+  *session configuration only* (never server data, never a Fabric ref). The canvas pushes derived
+  facts into the store **one-way, debounced 300 ms** (`syncDesign` → `usedColors` + the serialized
+  `canvas.toJSON()` snapshot + a `designRevision` tick). The toolbar edits objects through an
+  **imperative canvas controller** (`lib/canvas/controller.ts`, shared via a context ref that
+  `StoleCanvas` sets on mount) — called from event handlers, **never a `useEffect` that writes Fabric
+  properties from store state** (the render-loop failure mode). A stole change **remounts** the canvas
+  via a React `key`, not a sync effect. Scene scaffolding (backdrop, print-area rect) is
+  `excludeFromExport` so it never enters `usedColors` or `toJSON()`.
+- **Canvas coordinate space (§5.4).** 1 canvas unit = 1 mm, and **the print area is the origin
+  `[0, widthMm] × [0, heightMm]`** — the exact space the T5 validator bounds-checks — so
+  `canvas.toJSON()` coordinates are print-area-relative with no offset. Display scale + a small
+  screen-px padding are applied via `setViewportTransform` (viewport only; it never moves object
+  coordinates). Text objects use Fabric's default top-left origin so their serialized `left/top`
+  match the validator's origin.
+- **Shared Arabic detection + the shaper seam (§5.8 / ADR-001).** `frontend/lib/arabic.ts` `isArabic`
+  is the exact twin of `backend/app/core/arabic.py` (one detection utility, item 7 — same code-point
+  block list). `measureArabicText` (native `ctx.measureText` on the whole string, item 5) is the only
+  bounds/centring width for Arabic — never Fabric's ligature-wrong bbox. All shaping goes through the
+  `TextShaper` interface (`frontend/lib/shaper/`) with `NativeShaper` the only implementation; a
+  `HarfbuzzShaper` drops in there without touching the rest of the configurator. The §5.8 constraints
+  (uniform styling / no per-char `styles`, `charSpacing` 0, no justify, no curve) are enforced in the
+  **UI, on the canvas, and in the T5 validator** — the client is never the authority (Rule 3).
+- **Configured-stole pricing (§4).** `unit = base + method_surcharge + press_pass` (one press pass per
+  distinct vinyl colour), every term a `Setting` row (Rule 4) — no formula on the client. The component
+  codes `pricing.component.{base,method_surcharge,press_pass}` reuse the `Cart.components` message
+  labels. `POST /pricing/quote` is the only price source (Rule 2); the live quote re-fetches on the
+  `designRevision` tick. The configurator's Rule-4 config (the vinyl-colour cap + the bilingual method
+  `disabled_reason` tooltips) comes from `GET /configurator/config`, not hardcoded.
+- **Design save / resume / add-to-cart.** Saved through the CSRF-guarded `/designs` API (create is
+  server-validated, autosave is not); resume by id restores the design into a fresh canvas. **Add to
+  cart re-validates and re-prices the design server-side** (Rule 3/2). The unload autosave uses
+  `fetch(keepalive: true)` — **not** `navigator.sendBeacon`, which cannot set the `X-CSRF-Token`
+  header the endpoint requires.
+
+---
+
+## 7. Working agreement (process)
 
 - **One task per session.** Do not start the next task unprompted (`CLAUDE.md`).
 - Never scaffold placeholder files or tables for future phases.
@@ -179,7 +222,7 @@ Fabric, Zustand, or design validation before then.
 
 ---
 
-## 7. Commands
+## 8. Commands
 
 - API dev: `make dev-api`
 - Web dev: `make dev-web`

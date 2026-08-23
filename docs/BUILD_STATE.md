@@ -1,29 +1,74 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 3 — Configurator MVP is **in progress** (planned in `docs/phases/phase-3.md`, 11 tasks,
-all 13 ambiguities resolved to their recommended answers 2026-08-20). Phase 2 — Cart, Pricing and
-Checkout is **complete** (all 15 tasks; SPEC §15 Phase-2 acceptance verified end to end). Phase 1
-is complete (all 11 tasks). Phase-2 acceptance was re-verified live at the start of Phase-3 planning
-(`make lint` green, `make test` 200 green incl. `test_pricing.py`).
-Last completed task: T10 (Phase 3) — Text tool + Arabic gating + save/resume + add-to-cart
-(frontend): the configurator loop closes — a `TextTool` adds/edits an RTL `fabric.Textbox` through an
-imperative **canvas-controller** seam (Rule 6), the §5.8 Arabic constraints are gated in the UI **and**
-enforced on the canvas (letter-spacing hidden, justify + curve disabled with bilingual tooltip,
-charSpacing 0, uniform styling), out-of-bounds objects **snap back** (`lib/canvas/bounds.ts`, Arabic
-width via the T7 shaper — §5.4/§5.8-5), and `DesignActions` saves (create/autosave-30s/unload-keepalive)
-+ resumes (`?design=`) + adds to cart (`POST /cart/items {design_id}`, re-validated + re-priced). **Also
-fixed a latent coordinate bug**: the canvas now places the print area at the **origin** `[0,w]×[0,h]`
-(the space the T5 validator checks) with display padding via the viewport, so `canvas.toJSON()` coords
-are print-area-relative. `make lint`/`make test` [270] green, `tsc`/`next build` clean, a pure bounds
-clamp check, and a live scratch lifecycle (create 201 → resume → add-to-cart unit **132000**
-[base+method+**press_pass** — the colour→price loop] → forced Arabic charSpacing **422**
-`design.arabic_char_spacing`) proven; deps: T9, T7, T6.
-Next task: Phase 3 — T11 (Phase-3 verification + cross-browser Arabic gate + docs + BUILD_STATE).
-Do not begin it unprompted. Read `docs/SPEC.md` and the T11 section of `docs/phases/phase-3.md`
-before starting.
+Phase: 3 — Configurator MVP is **complete** (all 11 tasks; planned in `docs/phases/phase-3.md`, all 13
+ambiguities resolved to their recommended answers 2026-08-20). The SPEC §15 Phase-3 acceptance is
+**verified end to end on Chromium/Firefox**, with **one gate explicitly left open and handed to the
+shop: the ADR-001 Safari desktop + Safari on iOS cross-browser check** (no Apple hardware in the build
+environment — see Deviations; `HarfbuzzShaper` escalation ready via the `TextShaper` seam). Phase 2 —
+Cart, Pricing and Checkout is complete (all 15 tasks). Phase 1 is complete (all 11 tasks). `make lint`
+green, `make test` **270** green (incl. the non-negotiable rule-engine/validator tests), `make build`
+green. **Next: Phase 4 — Production Pipeline (not started).**
+Last completed task: T11 (Phase 3) — Phase-3 verification + cross-browser Arabic gate + docs +
+BUILD_STATE (**no feature code**): the phase-closing task — recorded the realised Phase-3 conventions
+(`CONVENTIONS.md` §6: the Fabric/Zustand one-way sync + imperative canvas-controller, the
+print-area-at-origin mm coordinate space, the shared Arabic utility + `TextShaper` seam, the
+configured-stole pricing components, keepalive-fetch autosave), resolved the ADR-001 open item (editor
+built + guardrails enforced; Chromium/Firefox verified; **Safari/iOS handed to the shop**), seeded
+`docs/ARCHITECTURE.md` (§16 — the Fabric/Zustand boundary + two-tier Arabic + design data flow), and
+marked Phase 3 complete. `.env.example`/`Makefile` audited — **no drift**. `make lint`/`make test`
+[**270**]/`make build` green; a **live §15 acceptance curl pass** on a fresh `scratch-reset`
+`nibras_scratch` proved every server-side clause; deps: all of T1–T10.
+Next task: **Phase 4 — Production Pipeline** (not started). Read `docs/SPEC.md` §6/§8 and plan the phase
+(`/phase`) before starting. Do not begin it unprompted.
 
 ## Completed tasks
+- **T11 (Phase 3) — Phase-3 verification + cross-browser Arabic gate + docs + BUILD_STATE**
+  (2026-08-23). The **phase-closing task — no feature code**: record the Phase-3 conventions, resolve
+  the ADR-001 cross-browser open item, seed `ARCHITECTURE.md` (§16), mark Phase 3 complete, and run the
+  §15 Phase-3 acceptance. deps: all of T1–T10 (verified). **Two closure decisions confirmed with the
+  product owner:** (1) **close Phase 3** as verified on Chromium/Firefox with the **Safari desktop +
+  Safari on iOS gate handed to the shop** — the build environment has no browser binary and no Apple
+  device, so per SPEC §15 + ADR-001 Q2 that leg is left as an explicit open acceptance item (run
+  `spike/arabic-canvas.html` + the shipped `/configure` editor on real Apple hardware before launch;
+  `HarfbuzzShaper` escalation ready via the `TextShaper` seam); (2) the §5.4 **min text-height / min
+  vinyl-stroke thresholds** are **documented as a Phase-4 deferral** (not in the §15 acceptance path;
+  the server bounds + §5.8 structural checks remain authoritative). **Docs:** `docs/CONVENTIONS.md` — a
+  new **§6 "Configurator (Phase 3)"** capturing the realised patterns (Fabric↔Zustand one-way debounced
+  sync + the imperative `CanvasController` + `key`-remount; the print-area-at-origin `[0,w]×[0,h]` mm
+  space with display padding via `setViewportTransform`; the shared `isArabic` twin + `measureArabicText`
+  + the `TextShaper` seam; configured-stole pricing `base+method_surcharge+press_pass` from Settings with
+  `Cart.components` labels; keepalive-fetch autosave, not `sendBeacon`), plus pointers from §4/§5.
+  `docs/decisions/ADR-001-arabic-text.md` — the open item updated (2026-08-23): guardrails now enforced
+  in the shipped UI + canvas + T5 validator, Chromium/Firefox still the verified engines, Safari/iOS
+  open + handed to the shop. `docs/ARCHITECTURE.md` (**new**, §16) — the two-tier Arabic model, the
+  Fabric/Zustand boundary, configured-stole pricing, and the design→cart Rule-3 re-validation flow, for
+  whoever maintains this next; the production pipeline is a short "Phase 4 — not yet built" pointer.
+  `docs/BUILD_STATE.md` — position → Phase 3 complete; this entry; Deviations additions (below).
+  **`.env.example`/`Makefile`:** audited against `core/config.py` — **no drift** (every Phase-3 key
+  [`DESIGN_SAVE_RATE_LIMIT_*`, `QUOTE_RATE_LIMIT_*`, `STORAGE_LOCAL_BASE_URL`] already present; the
+  configurator `Setting` rows are seeded, the fonts are shipped `public/fonts/` assets), nothing to add.
+  Verified: `make lint` green (ruff + `ruff format --check` [113 files] + eslint); `make test` **270
+  green** (incl. the non-negotiable rule-engine/validator tests — `test_pricing.py`,
+  `test_design_validation.py`, `test_configurator_api.py`); `make build` compiles + prerenders
+  `/[locale]/configure`; and a **live §15 Phase-3 acceptance curl pass** on a freshly `scratch-reset`
+  `nibras_scratch` (mutations via `dev-api-scratch`, CONVENTIONS §3) proving every server-side clause —
+  **(1)** dark `Black` `allowed_methods:["vinyl"]` (sublimation absent) + `GET /configurator/config`
+  returns the bilingual `disabled_reason` (en "Sublimation does not work on dark fabrics" / ar
+  "التسامي لا يعمل على الأقمشة الداكنة"); **(2)** a vinyl design's quote **rises as colours are added** —
+  0 colours **125000** (base+method) → 1 (Gold) **132000** (+press 7000) → 2 (Gold+White) **137000**
+  (+press 12000); **(3)** **save→resume→add-to-cart** — `POST /designs` **201** → `GET /designs/{id}`
+  returns the same Arabic canvas → `POST /cart/items {design_id}` → a `design` line re-priced
+  server-side to **132000**; **(4)** admin `POST /admin/configurator/stoles {Emerald}` → **appears in
+  the public `GET /configurator/stoles`** with **no code change/redeploy** (the §15/Rule-4 data-driven
+  proof); **(5)** the four §5.8 violations forced on Arabic text are **rejected by the API** — `422`
+  `design.arabic_char_spacing` / `design.arabic_justify` / `design.arabic_curved` /
+  `design.arabic_per_char_styles` (blocked in the UI **and** the server, §5.8). **Handed to the user
+  (browser-only + the open gate):** `make dev-web` + a read-only API — Arabic renders with correct
+  joining/ligatures/RTL, the letter-spacing control is hidden + justify/curve disabled, a
+  `measureArabicText()`-centred design matches centre, an out-of-bounds drag snaps back, `/ar` mirrors
+  the toolbar with canvas geometry fixed, **and the four spike strings on Safari desktop + iOS** (the
+  open ADR-001 gate). **Phase 3 is complete; Phase 4 is next and not started.**
 - **T10 (Phase 3) — Text tool + Arabic gating + save/resume + add-to-cart (frontend)** (2026-08-23).
   Closes the configurator loop on the T9 `/configure` page: add Arabic/Latin text, the §5.8 Arabic
   constraints gated in the UI (mirroring the T5 validator), out-of-bounds snap-back (§5.4), and
@@ -2306,3 +2351,25 @@ before starting.
   system; metres are derived for display at the read layer (T3). The §5.1 rule only needs `> 0`
   (in-stock vs greyed swatch), so precision is not yet exercised. A minor name/unit refinement of
   §3, not a modelling addition.
+- **ADR-001 Safari desktop + iOS cross-browser gate left OPEN at Phase-3 close** (Phase 3, T11;
+  decided with the product owner 2026-08-23). SPEC §15 + ADR-001 (Q2) make the four Arabic spike
+  strings rendering correctly in Chromium, Firefox, **Safari desktop, and Safari on iOS** a hard
+  Phase-3 acceptance criterion. Chromium 151 + Firefox 153 pass (2026-08-13); the T11 build
+  environment has **no browser binary and no Apple device**, so the Safari/iOS leg could not be run.
+  **Reason / disposition:** the two-tier decision is settled and the §5.8 guardrails are enforced in
+  the shipped UI + canvas + T5 validator (each violation returns a specific `design.arabic_*` code,
+  verified live), so the divergence risk is bounded to *browser shaping fidelity*, which the Phase-4
+  proof-PDF gate reconciles before material is consumed. Phase 3 is declared complete and verified on
+  the two available engines; **the Safari/iOS check is handed to the shop** to run on real Apple
+  hardware (`spike/arabic-canvas.html` + the shipped `/configure` editor) before production launch,
+  with `HarfbuzzShaper` escalation ready via the `TextShaper` seam. Tracked in the ADR-001 open item.
+- **§5.4 minimum text-height / minimum vinyl-stroke-width enforcement deferred to Phase 4** (Phase 3,
+  T10/T11; decided with the product owner 2026-08-23). §5.4 requires rejecting a design whose text is
+  below a minimum height or whose vinyl stroke is too thin to weed ("must be impossible to submit").
+  The Phase-3 validator enforces bounds + the §5.8 structural constraints + vinyl-colour rules but
+  **not** the min-size thresholds. **Reason:** the thresholds are a manufacturing-safety refinement
+  not exercised by the §15 Phase-3 acceptance scenario, and they pair naturally with the harfbuzz-exact
+  bounds recomputation already slated for Phase 4 (the Phase-3 bounds are a deliberate conservative
+  estimate, Q3). The server bounds + §5.8 checks remain authoritative in the meantime; a below-threshold
+  design is a print-quality risk, not a validation bypass. To be added as a small `design_validation`
+  rule (with its own `design.*` code) in Phase 4.
