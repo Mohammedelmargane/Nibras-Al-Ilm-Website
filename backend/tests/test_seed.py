@@ -198,6 +198,9 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
         "pricing.setup_fee",
         "production.sublimation.bleed_mm",
         "production.sublimation.correction.swatches",
+        "production.vinyl.mirror_cut",
+        "production.vinyl.registration_mark_size_mm",
+        "production.vinyl.registration_mark_inset_mm",
     } | {
         f"production.sublimation.correction.{channel}_{kind}"
         for channel in ("r", "g", "b")
@@ -220,6 +223,13 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
         select(Setting.value).where(Setting.key == "production.sublimation.correction.swatches")
     )
     assert swatches is not None and json.loads(swatches) == {}
+
+    # Heat-transfer vinyl is cut mirrored and pressed face-down, so mirroring ships **on**; a shop
+    # using adhesive vinyl flips this row rather than editing code (§6, Rule 4).
+    mirror = await db_session.scalar(
+        select(Setting.value).where(Setting.key == "production.vinyl.mirror_cut")
+    )
+    assert mirror == "true"
 
 
 async def test_seed_is_idempotent(db_session: AsyncSession) -> None:

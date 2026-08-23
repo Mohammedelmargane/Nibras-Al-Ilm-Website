@@ -36,10 +36,9 @@ from typing import TYPE_CHECKING
 
 import cairosvg
 from fontTools.misc.transform import Transform
-from sqlalchemy import select
 
-from app.models.setting import Setting
 from app.services.render.scene import Scene
+from app.services.render.settings import load_setting_values, to_float
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -109,15 +108,6 @@ class SublimationProfile:
     correction: ColorCorrection = field(default_factory=ColorCorrection)
 
 
-def _to_float(raw: str | None, default: float) -> float:
-    if raw is None:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        return default
-
-
 async def load_sublimation_profile(db: AsyncSession) -> SublimationProfile:
     """Read the bleed + correction table from ``Setting`` rows (§6, Rule 4).
 
@@ -131,8 +121,7 @@ async def load_sublimation_profile(db: AsyncSession) -> SublimationProfile:
         for channel in CHANNELS
         for kind in ("gain", "offset")
     ]
-    rows = await db.execute(select(Setting.key, Setting.value).where(Setting.key.in_(keys)))
-    values = dict(rows.all())
+    values = await load_setting_values(db, keys)
 
     swatches: dict[str, str] = {}
     raw_swatches = values.get(CORRECTION_SWATCHES_SETTING)
@@ -150,16 +139,16 @@ async def load_sublimation_profile(db: AsyncSession) -> SublimationProfile:
     correction = ColorCorrection(
         swatches=swatches,
         gains=tuple(  # type: ignore[arg-type]
-            _to_float(values.get(f"{CORRECTION_PREFIX}.{channel}_gain"), DEFAULT_GAIN)
+            to_float(values.get(f"{CORRECTION_PREFIX}.{channel}_gain"), DEFAULT_GAIN)
             for channel in CHANNELS
         ),
         offsets=tuple(  # type: ignore[arg-type]
-            _to_float(values.get(f"{CORRECTION_PREFIX}.{channel}_offset"), DEFAULT_OFFSET)
+            to_float(values.get(f"{CORRECTION_PREFIX}.{channel}_offset"), DEFAULT_OFFSET)
             for channel in CHANNELS
         ),
     )
     return SublimationProfile(
-        bleed_mm=_to_float(values.get(BLEED_MM_SETTING), DEFAULT_BLEED_MM),
+        bleed_mm=to_float(values.get(BLEED_MM_SETTING), DEFAULT_BLEED_MM),
         correction=correction,
     )
 

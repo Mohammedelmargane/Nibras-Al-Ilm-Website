@@ -1,0 +1,335 @@
+"""Vinyl cut files + weeding guide (SPEC §6, Phase-4 T8).
+
+The §14-non-negotiable coverage for the second output family. Every geometric claim is asserted by
+**re-parsing the emitted artefact** — the cut SVGs through an XML parser and a ``BoundsPen``, the
+weeding-guide PDF through ``pypdf`` — never by eye. The separation (one colour per file), the
+identical registration marks that let the layers be stacked, the heat-transfer mirror, and the
+absence of any live text (Rule 1, including the guide's own legend) are each checked directly.
+"""
+
+from __future__ import annotations
+
+import io
+from xml.etree import ElementTree
+
+import pytest
+from app.models.setting import Setting
+from app.services.render import fonts as render_fonts
+from app.services.render.scene import Scene, ScenePath, build_scene
+from app.services.render.vinyl import (
+    LEGEND_INK,
+    MARK_INSET_SETTING,
+    MARK_SIZE_SETTING,
+    MIRROR_CUT_SETTING,
+    PRODUCTION_CHROME,
+    VinylProfile,
+    load_vinyl_profile,
+    render_vinyl_cut_files,
+    render_weeding_guide_pdf,
+    weeding_guide_scene,
+)
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.svgLib import parse_path
+from pypdf import PdfReader
+from scripts.seed import seed_all
+from sqlalchemy.ext.asyncio import AsyncSession
+
+SVG_NS = "{http://www.w3.org/2000/svg}"
+PT_PER_MM = 72.0 / 25.4
+
+WIDTH_MM = 250.0
+HEIGHT_MM = 1600.0
+GOLD = "#c9a227"
+WHITE = "#ffffff"
+RED = "#c0392b"
+
+ROBOTO_SHA = "e899ddffc224cb5db4f6c31eb9e3f08adf691a02c0284d2ccad853cce619d138"
+AMIRI_SHA = "8f4a9e621ca328439dfe83e25ac9016f7e5b56a497512fd83da14b82f5401747"
+
+
+@pytest.fixture(scope="module")
+def label_font() -> render_fonts.ResolvedFont:
+    return render_fonts.resolve_font("Roboto", ROBOTO_SHA)
+
+
+def _rect(left: float, top: float, width: float, height: float, fill: str) -> ScenePath:
+    right, bottom = left + width, top + height
+    return ScenePath(
+        path_d=f"M{left} {top} L{right} {top} L{right} {bottom} L{left} {bottom} Z",
+        fill=fill,
+        object_index=0,
+        text="",
+        area_mm2=width * height,
+    )
+
+
+def _scene(*paths: ScenePath) -> Scene:
+    return Scene(width_mm=WIDTH_MM, height_mm=HEIGHT_MM, paths=paths)
+
+
+def _two_color_scene() -> Scene:
+    return _scene(
+        _rect(10, 20, 30, 40, GOLD),
+        _rect(60, 200, 20, 20, WHITE),
+        _rect(100, 400, 15, 15, GOLD),
+    )
+
+
+def _svg_paths(svg: str) -> list[tuple[str, str]]:
+    """Every emitted path as (fill, d) — re-parsed from the XML, not from our own data."""
+    root = ElementTree.fromstring(svg)
+    return [(str(node.get("fill")), str(node.get("d"))) for node in root.findall(f"{SVG_NS}path")]
+
+
+def _bbox(path_d: str) -> tuple[float, float, float, float]:
+    pen = BoundsPen(None)
+    parse_path(path_d, pen)
+    assert pen.bounds is not None
+    return pen.bounds
+
+
+def _mark_paths(svg: str, color: str) -> list[str]:
+    """The four registration marks: the only 12-point closed paths, in emission order."""
+    return [d for fill, d in _svg_paths(svg) if fill == color and d.count("L") == 11]
+
+
+def _design_paths(svg: str) -> list[str]:
+    """Everything that is not a registration mark — the customer's geometry.
+
+    (A transformed path comes back through ``SVGPathPen``, which uses ``H``/``V`` shorthand for
+    axis-aligned segments, so design paths are identified by *not* being a 12-point mark.)
+    """
+    return [d for _, d in _svg_paths(svg) if d.count("L") != 11]
+
+
+def test_each_distinct_colour_gets_its_own_cut_file_in_press_order() -> None:
+    files = render_vinyl_cut_files(_two_color_scene(), profile=VinylProfile())
+
+    # One sheet per colour (§6), in the design's stacking order = the order they are pressed.
+    assert [f.color for f in files] == [GOLD, WHITE]
+    assert [f.layer_index for f in files] == [1, 2]
+
+
+def test_a_cut_file_contains_only_its_own_colours_paths() -> None:
+    files = render_vinyl_cut_files(_two_color_scene(), profile=VinylProfile())
+
+    for cut in files:
+        fills = {fill for fill, _ in _svg_paths(cut.svg)}
+        assert fills == {cut.color}  # the §6 separation: nothing from another layer leaks in
+    # The gold sheet carries both gold shapes plus four marks; white carries one plus four.
+    assert len(_svg_paths(files[0].svg)) == 2 + 4
+    assert len(_svg_paths(files[1].svg)) == 1 + 4
+
+
+def test_registration_marks_are_identical_across_every_layer() -> None:
+    """The alignment claim: the operator stacks the layers by these, so they must coincide."""
+    files = render_vinyl_cut_files(_two_color_scene(), profile=VinylProfile())
+
+    boxes = [[_bbox(d) for d in _mark_paths(cut.svg, cut.color)] for cut in files]
+    assert all(len(marks) == 4 for marks in boxes)
+    assert boxes[0] == boxes[1]
+
+    # Four corners, each inset from its edges by the configured margin, marks fully on the sheet.
+    inset, size = VinylProfile().mark_inset_mm, VinylProfile().mark_size_mm
+    corners = {
+        (round(box[0], 6), round(box[1], 6), round(box[2], 6), round(box[3], 6)) for box in boxes[0]
+    }
+    assert corners == {
+        (inset, inset, inset + size, inset + size),
+        (WIDTH_MM - inset - size, inset, WIDTH_MM - inset, inset + size),
+        (inset, HEIGHT_MM - inset - size, inset + size, HEIGHT_MM - inset),
+        (WIDTH_MM - inset - size, HEIGHT_MM - inset - size, WIDTH_MM - inset, HEIGHT_MM - inset),
+    }
+
+
+def test_registration_marks_are_closed_outlines_sized_from_the_profile() -> None:
+    profile = VinylProfile(mark_size_mm=12.0, mark_inset_mm=8.0)
+    cut = render_vinyl_cut_files(_two_color_scene(), profile=profile)[0]
+
+    marks = _mark_paths(cut.svg, cut.color)
+    assert len(marks) == 4
+    for path_d in marks:
+        assert path_d.rstrip().endswith("Z")  # a cutter needs a closed outline, not a stroke
+        min_x, min_y, max_x, max_y = _bbox(path_d)
+        assert max_x - min_x == pytest.approx(12.0, abs=1e-9)
+        assert max_y - min_y == pytest.approx(12.0, abs=1e-9)
+    assert min(_bbox(d)[0] for d in marks) == pytest.approx(8.0, abs=1e-9)
+
+
+def test_cut_files_are_mirrored_for_heat_transfer_vinyl() -> None:
+    """HTV is cut in mirror image and pressed face-down; cutting it flat ruins the material."""
+    left, width = 10.0, 30.0
+    scene = _scene(_rect(left, 20, width, 40, GOLD))
+
+    mirrored = render_vinyl_cut_files(scene, profile=VinylProfile(mirror_cut=True))[0]
+    (design,) = _design_paths(mirrored.svg)
+    box = _bbox(design)
+    assert box[0] == pytest.approx(WIDTH_MM - (left + width), abs=1e-9)
+    assert box[2] == pytest.approx(WIDTH_MM - left, abs=1e-9)
+    assert (box[1], box[3]) == (20.0, 60.0)  # y is untouched — only X mirrors
+
+
+def test_mirroring_is_a_setting_and_the_marks_stay_put_either_way() -> None:
+    scene = _scene(_rect(10, 20, 30, 40, GOLD))
+
+    flat = render_vinyl_cut_files(scene, profile=VinylProfile(mirror_cut=False))[0]
+    (design,) = _design_paths(flat.svg)
+    assert _bbox(design)[0] == pytest.approx(10.0, abs=1e-9)  # adhesive vinyl: cut as designed
+
+    mirrored = render_vinyl_cut_files(scene, profile=VinylProfile(mirror_cut=True))[0]
+    # The marks are stamped in sheet coordinates, so they are unaffected by the mirror.
+    assert [_bbox(d) for d in _mark_paths(flat.svg, GOLD)] == [
+        _bbox(d) for d in _mark_paths(mirrored.svg, GOLD)
+    ]
+
+
+def test_no_cut_file_contains_a_live_text_object() -> None:
+    """Rule 1 / §6: a cutter cannot interpret text — the glyphs arrive outlined from T5/T6."""
+    font = render_fonts.resolve_font("Amiri", AMIRI_SHA)
+    scene = build_scene(
+        {
+            "objects": [
+                {
+                    "type": "Textbox",
+                    "text": "مبروك",
+                    "fontFamily": "Amiri",
+                    "fontSize": 30,
+                    "fill": GOLD,
+                    "left": 20,
+                    "top": 100,
+                    "width": 150,
+                    "direction": "rtl",
+                }
+            ]
+        },
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        fonts={"Amiri": font},
+    )
+    cut = render_vinyl_cut_files(scene, profile=VinylProfile())[0]
+
+    root = ElementTree.fromstring(cut.svg)
+    assert root.findall(f".//{SVG_NS}text") == []
+    assert root.findall(f".//{SVG_NS}tspan") == []
+    assert root.get("width") == "250mm"  # true size on the sheet (§6/§5.4)
+    assert len(_svg_paths(cut.svg)) > 4  # the outlines plus the four marks
+
+
+def test_an_empty_design_produces_no_cut_files(label_font: render_fonts.ResolvedFont) -> None:
+    empty = _scene()
+    assert render_vinyl_cut_files(empty, profile=VinylProfile()) == ()
+
+    # The guide still renders a valid, correctly-sized page rather than failing.
+    pdf = render_weeding_guide_pdf(empty, profile=VinylProfile(), label_font=label_font)
+    assert pdf.startswith(b"%PDF")
+
+
+def test_the_weeding_guide_composites_every_colour_unmirrored(
+    label_font: render_fonts.ResolvedFont,
+) -> None:
+    scene = _two_color_scene()
+    guide = weeding_guide_scene(scene, label_font=label_font)
+
+    # The page grows by a legend band; the design keeps its own orientation and position.
+    assert guide.width_mm == WIDTH_MM
+    assert guide.height_mm > HEIGHT_MM
+    design_paths = [path for path in guide.paths if path.object_index != PRODUCTION_CHROME]
+    assert [path.path_d for path in design_paths] == [path.path_d for path in scene.paths]
+    # Every colour is present, in press order, and each has a legend swatch.
+    assert guide.colors()[:2] == (GOLD, WHITE)
+    swatches = [
+        path
+        for path in guide.paths
+        if path.object_index == PRODUCTION_CHROME and path.area_mm2 == 100.0
+    ]
+    assert [path.fill for path in swatches] == [GOLD, WHITE]
+
+
+def test_the_weeding_guide_pdf_is_true_size_with_a_legend_band(
+    label_font: render_fonts.ResolvedFont,
+) -> None:
+    scene = _two_color_scene()
+    expected = weeding_guide_scene(scene, label_font=label_font)
+    pdf = render_weeding_guide_pdf(scene, profile=VinylProfile(), label_font=label_font)
+
+    box = PdfReader(io.BytesIO(pdf)).pages[0].mediabox
+    assert float(box.width) / PT_PER_MM == pytest.approx(WIDTH_MM, abs=1e-3)
+    assert float(box.height) / PT_PER_MM == pytest.approx(expected.height_mm, abs=1e-3)
+
+
+def test_the_weeding_guides_own_labels_are_outlines_too(
+    label_font: render_fonts.ResolvedFont,
+) -> None:
+    """Rule 1 has no carve-out for the pipeline's own text: the numerals are shaped to outlines."""
+    pdf = render_weeding_guide_pdf(
+        _two_color_scene(), profile=VinylProfile(), label_font=label_font
+    )
+    page = PdfReader(io.BytesIO(pdf)).pages[0]
+    content = page.get_contents().get_data().decode("latin-1")
+
+    assert "/Font" not in str(page.get("/Resources"))
+    assert "Tj" not in content and "TJ" not in content
+
+    # The legend ink and both vinyl colours all reach the sheet.
+    colors = set()
+    numbers: list[float] = []
+    for token in content.split():
+        try:
+            numbers.append(float(token))
+            continue
+        except ValueError:
+            pass
+        if token == "rg" and len(numbers) >= 3:
+            colors.add("#" + "".join(f"{round(c * 255):02x}" for c in numbers[-3:]))
+        numbers.clear()
+    assert {GOLD, WHITE, LEGEND_INK} <= colors
+
+
+def test_the_guide_can_paint_the_stole_colour_behind_the_design(
+    label_font: render_fonts.ResolvedFont,
+) -> None:
+    """A white layer on a white page is invisible; the backdrop is what makes the guide readable."""
+    scene = _scene(_rect(10, 20, 30, 40, WHITE))
+
+    plain = weeding_guide_scene(scene, label_font=label_font)
+    assert plain.paths[0].fill == WHITE  # the design itself is first — nothing behind it
+
+    backed = weeding_guide_scene(scene, label_font=label_font, background_hex="#1B2A4A")
+    backdrop = backed.paths[0]
+    assert backdrop.fill == "#1b2a4a"
+    assert _bbox(backdrop.path_d) == (0.0, 0.0, WIDTH_MM, HEIGHT_MM)  # design area only
+
+
+@pytest.mark.db
+async def test_the_seeded_vinyl_profile_loads_and_reflects_edits(db_session: AsyncSession) -> None:
+    """Rule 4: the mirror flag and mark geometry are DB rows a shop can change without a deploy."""
+    await seed_all(db_session)
+
+    profile = await load_vinyl_profile(db_session)
+    assert profile.mirror_cut is True  # heat-transfer vinyl is the shipped assumption
+    assert profile.mark_size_mm == 6.0
+    assert profile.mark_inset_mm == 5.0
+
+    # A shop switches to adhesive vinyl and a cutter with a bigger mark.
+    await db_session.merge(Setting(key=MIRROR_CUT_SETTING, value="false", description=""))
+    await db_session.merge(Setting(key=MARK_SIZE_SETTING, value="10", description=""))
+    await db_session.flush()
+
+    switched = await load_vinyl_profile(db_session)
+    assert switched.mirror_cut is False
+    assert switched.mark_size_mm == 10.0
+
+
+@pytest.mark.db
+async def test_a_malformed_vinyl_row_falls_back_to_the_safe_default(
+    db_session: AsyncSession,
+) -> None:
+    """A typo must not flip the mirror silently — that would ruin every sheet cut after it."""
+    await seed_all(db_session)
+    await db_session.merge(Setting(key=MIRROR_CUT_SETTING, value="maybe", description=""))
+    await db_session.merge(Setting(key=MARK_INSET_SETTING, value="", description=""))
+    await db_session.flush()
+
+    profile = await load_vinyl_profile(db_session)
+    assert profile.mirror_cut is True
+    assert profile.mark_inset_mm == 5.0

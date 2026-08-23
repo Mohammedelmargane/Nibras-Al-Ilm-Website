@@ -5,25 +5,103 @@ Phase: 4 — Production Pipeline is **in progress** (planned in `docs/phases/pha
 Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `printed_area_cost` added,
 `proof_token` on `Order`, §5.4 min-thresholds added; **Q2/Q5 confirmed at T7** — cairosvg for the
 true-size vector PDFs, and a two-layer correction table [measured swatch map first, then a per-channel
-gain/offset curve]; Q7–Q11 stand at recommended defaults). Phase 3 — Configurator MVP is **complete**
-(all 11 tasks; §15 acceptance verified on Chromium/Firefox, the ADR-001 Safari/iOS gate handed to the
-shop — see Deviations). Phases 1–2 complete. `make lint` green, `make test` **329** green, `make build`
-green.
-Last completed task: T7 (Phase 4) — the **sublimation transfer PDF**, the first of the three §6 output
-families: a new `services/render/sublimation.py` (`render_sublimation_pdf`, `sublimation_scene`,
-`SublimationProfile`/`ColorCorrection`, `load_sublimation_profile`) turning a T6 `Scene` into a
-**vector PDF at true physical size + 3 mm bleed on every edge, horizontally mirrored** (transfer paper
-is pressed face-down), with every fill through the §6 **correction table** — all of it `Setting`-driven
-(Rule 4) and shipped **identity**, so output is correct-by-construction before anyone calibrates. The
-mirror + bleed is one affine transform baked into the path data via two new `Scene` hooks
-(`transformed`/`recolored`); no font is embedded and no text operator is emitted (Rule 1). `pypdf` was
-added to the **dev** extra so §14's "re-parse the artefact" rule holds for PDFs. `make lint`/`make
-test` [**329**, +10 `test_sublimation.py`, +2 `test_scene.py`] green; no HTTP/DB mutation, so no
-scratch walkthrough. deps: T6 (verified). Next task: Phase 4 — T8 (vinyl per-colour cut SVGs +
-weeding guide + registration marks). Do not begin it unprompted. Read `docs/SPEC.md` §6 (vinyl output,
-+ Rule 1/4) and the T8 section of `docs/phases/phase-4.md` before starting.
+gain/offset curve]; **Q10 confirmed at T8** — a four-corner registration-mark set at `Setting`-driven mm
+offsets, asserted by re-parsing the emitted SVG; Q7–Q9/Q11 stand at recommended defaults). Phase 3 —
+Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the
+ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green,
+`make test` **343** green, `make build` green.
+Last completed task: T8 (Phase 4) — the **vinyl cut files + weeding guide**, the second of the three §6
+output families: a new `services/render/vinyl.py` (`render_vinyl_cut_files` → one `VinylCutFile` SVG per
+distinct colour in press order, `render_weeding_guide_pdf`, `VinylProfile`/`load_vinyl_profile`) that
+separates a T6 `Scene` by colour (`subset_by_color`), **mirrors each cut sheet on X** for heat-transfer
+vinyl (a `Setting`, default on — HTV is cut mirrored and pressed face-down), and stamps a **four-corner
+registration-mark set in sheet coordinates so every layer's marks are byte-identical** (that identity is
+how the operator stacks the layers). The weeding guide composites every colour **unmirrored** — the
+operator's picture of the finished stole — over an optional stole-colour backdrop, with a
+**language-neutral** numbered legend (swatch + press order + hex) whose numerals are themselves
+**shaped to outlines**, so Rule 1 holds for the pipeline's own labels too. A small
+`services/render/settings.py` now holds the shared `Setting`-reading mechanics (T7 refactored onto it,
+behaviour unchanged). `make lint`/`make test` [**343**, +14 `test_vinyl.py`] green; no HTTP/DB mutation,
+so no scratch walkthrough. deps: T6 (verified). Next task: Phase 4 — T9 (bilingual proof PDF + job
+sheet, ReportLab per Q2). Do not begin it unprompted. Read `docs/SPEC.md` §6 (proof + job sheet) + §5.5
++ Rule 5, and the T9 section of `docs/phases/phase-4.md` before starting.
 
 ## Completed tasks
+- **T8 (Phase 4) — Vinyl cut SVGs + weeding guide (backend)** (2026-08-23). The second §6 output
+  family, and the one the seeded catalogue leans on (press-pass pricing, the `VinylColor` stock table,
+  the §5.1 colour cap). A vinyl job is **not one file**: the cutter cuts one sheet per colour, the
+  operator weeds each sheet, then presses the layers in order — so §6 asks for **one SVG cut file per
+  distinct colour** (only that colour's paths, true size, **closed outlines** — a cutter cannot
+  interpret a text object), a **registration-mark set on each** for multi-layer alignment, and a
+  **`weeding_guide.pdf`** compositing all colours with the **layering order** for the operator. T6's
+  `colors()`/`subset_by_color()` were built for exactly this and had no consumer until now. **Backend
+  only — the SVG/PDF bytes; storing them + the `ProductionFile` rows is T10; the suite grows 329 → 343
+  (+14).** deps: T6 (verified). **Two decisions confirmed with the product owner:** (1) **cut files are
+  mirrored on X** — this shop presses *heat-transfer* vinyl, which is cut in mirror image and applied
+  face-down, so cutting one flat ruins the material; §6 mandates mirroring only for sublimation and is
+  silent here, so the flag is a `Setting` (`production.vinyl.mirror_cut`, **default on**) a shop moving
+  to adhesive vinyl flips without a deploy — while the **weeding guide is never mirrored**, being the
+  operator's picture of the finished stole rather than cutter input; (2) the guide's legend is
+  **language-neutral** (swatch + press-order numeral + hex) so nothing on it can be half-translated —
+  the bilingual operator copy belongs to T9's job sheet, which §6 names as the text-heavy document.
+  **`services/render/vinyl.py`** (new): `VinylProfile` (`mirror_cut`/`mark_size_mm`/`mark_inset_mm`,
+  all `Setting`-backed, Rule 4) + `load_vinyl_profile` (falls back to the **safe** default on a missing
+  or malformed row — a typo must not silently flip the mirror and ruin every sheet cut after it);
+  `vinyl_cut_scene`/`render_vinyl_cut_files` → a `VinylCutFile` per colour carrying `color`,
+  `layer_index` (**1-based press order = the design's stacking order**, so layer 1 ends up underneath)
+  and the SVG; `_plus_path`/`_registration_marks` (a **closed** 12-point plus at each corner, arms
+  `size/3` wide — a cutter cuts every path in the file, so a mark has to be a closed outline, not a
+  stroked cross — inset from both edges by the configured margin and **stamped in sheet coordinates
+  after the mirror**, so the four marks are identical in every colour's file: that identity *is* the
+  alignment feature); `weeding_guide_scene`/`render_weeding_guide_pdf` (the composited scene on a page
+  extended by a `12 + 14·N + 4` mm legend band, one row per colour — a dark plate behind a swatch so a
+  white vinyl still reads, the swatch, then the numeral+hex **shaped to outlines** via T5 `shape_text`
+  with an injected `label_font` — plus an optional `background_hex` painting the **stole's** colour
+  behind the design area, without which a white-on-white guide would show the operator nothing).
+  Registration marks and legend chrome reuse `ScenePath` with a documented `object_index =
+  PRODUCTION_CHROME (-1)` convention (design objects index from 0), so a cut file is *just a `Scene`*
+  and goes out through the existing `Scene.to_svg()`. **`services/render/settings.py`** (new, small
+  refactor): `load_setting_values`/`to_float`/`to_bool` — the shared `Setting`-reading mechanics, so
+  "a malformed calibration row falls back rather than raising" is written once (documented as narrow:
+  it applies to *calibration* values whose default is the no-op, **not** to the §13.1 posture for
+  customer input); `sublimation.py` refactored onto it, its 10 tests unchanged. **`scripts/seed.py`**
+  (edit): three Rule-4 rows (`production.vinyl.mirror_cut` = `true` with the HTV rationale in its
+  description, `…registration_mark_size_mm` = `6`, `…registration_mark_inset_mm` = `5`).
+  **Design decisions:** marks stamped after mirroring (not mirrored with the design) so the set is
+  positionally identical across layers; marks filled in the layer's own colour so a cut file stays
+  single-coloured and previewable; the guide's page grows rather than overlaying the legend on the
+  design; `render_weeding_guide_pdf` takes the profile for call-site symmetry but deliberately ignores
+  the mirror flag (documented in the docstring); no bleed on a cut sheet (bleed is a printing concept,
+  T7's). **Tests:** `tests/test_vinyl.py` (new, +14; two `@pytest.mark.db`) — every claim re-parses the
+  emitted SVG (`ElementTree` + `parse_path`/`BoundsPen`) or PDF (`pypdf`): an N-colour design → exactly
+  **N cut files** with `layer_index` 1..N in stacking order; each file's emitted fills are **exactly
+  its own colour** (the §6 separation — nothing leaks between layers) with the right path counts; the
+  **four marks are byte-identical across every layer** and sit at the configured inset from all four
+  corners; marks are **closed** (`Z`) and **sized from the profile** (12 mm when configured so); cut
+  files are **mirrored on X only** (y untouched) and `mirror_cut=false` cuts as designed **with the
+  marks unmoved either way**; a real shaped-Arabic design emits **no `<text>`/`<tspan>`** at
+  `width="250mm"`; an empty design yields **no** cut files but still a valid guide; the guide keeps the
+  design **unmirrored and byte-identical** to the scene, grows by the legend band, and carries one
+  swatch per colour in press order; the guide PDF's media box matches the extended page; the guide has
+  **no `/Font` and no `Tj`/`TJ`** while carrying both vinyl colours *and* the legend ink (Rule 1 for
+  our own labels); the optional stole backdrop covers exactly the design area; and on the DB, the
+  **seeded profile loads** (mirror on, 6 mm/5 mm), an edit is reflected, and a malformed row
+  (`"maybe"`, `""`) falls back to the safe default. `tests/test_seed.py` (edit): the three keys join
+  the Rule-4 set, with `mirror_cut == "true"` asserted. **Deferred:** the bilingual proof PDF + job
+  sheet via ReportLab (T9); the generation job + admin endpoint + ZIP + `ProductionFile` rows + storage
+  (T10); the lifecycle/proof gate + the Q7 vinyl-length inventory decrement, which will estimate
+  consumption from these same bounds (T11); cut-order/path optimisation for the cutter and material
+  nesting (not in §6 — a refinement if the shop asks). Verified: `make lint` green (ruff + `ruff format
+  --check` [130 files] + eslint); `make test` **343 green** (+14; existing 329 unchanged); and a
+  spot-check separating the real two-colour Arabic+Latin design (250 × 1600 mm) — **2 cut files**,
+  `layer 1 #c9a227` and `layer 2 #ffffff`, each with `fills=[its own colour]` and `5 paths (design 1 +
+  marks 4)`, the design's `21.17 → 168.13` mm span imaging to `81.87 → 137.95` (gold) and `108.31 →
+  228.83` (white) — together exactly the predicted mirrored `81.87 → 228.83` — `<text> present: False`
+  on both, **marks identical across layers** at `(5,5,11,11)`/`(239,5,245,11)`/`(5,1589,11,1595)`/
+  `(239,1589,245,1595)` mm, and a **250.00 × 1644.00 mm** weeding guide carrying
+  `['#000000', '#1b2a4a', '#c9a227', '#ffffff']` with `fonts: False` / `text ops: False`. The written
+  cut SVGs read **backwards** and the guide reads **forwards** — which is each artefact being correct.
+  No endpoint, no stored file.
 - **T7 (Phase 4) — Sublimation PDF output (backend)** (2026-08-23). The first **manufacturing
   artefact** the platform emits: T6 reconstructs the design as outline geometry, but nothing turned it
   into a file a press can use. §6 is specific about what a sublimation transfer must be, and each

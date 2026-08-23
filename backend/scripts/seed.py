@@ -219,6 +219,25 @@ _SETTINGS: list[tuple[str, str, str]] = [
             "physical test print (§6). Consulted before the per-channel curve. {} = uncalibrated."
         ),
     ),
+    # --- Vinyl cut output (Phase 4 T8; §6, Rule 4 — cutter parameters, not code) -----------
+    (
+        "production.vinyl.mirror_cut",
+        "true",
+        (
+            "Mirror vinyl cut files on X. True for heat-transfer vinyl, which is cut in mirror "
+            "image and pressed face-down; set false for adhesive vinyl applied face-up (§6)."
+        ),
+    ),
+    (
+        "production.vinyl.registration_mark_size_mm",
+        "6",
+        "Size of each corner registration mark on a vinyl cut file, in mm (§6 multi-layer align).",
+    ),
+    (
+        "production.vinyl.registration_mark_inset_mm",
+        "5",
+        "Inset of each registration mark from the sheet edges, in mm (§6).",
+    ),
 ]
 # Per-channel sublimation correction curve applied to any colour absent from the swatch map:
 # channel = clamp(gain * channel + offset). Identity (gain 1.0, offset 0) until calibrated (§6).
