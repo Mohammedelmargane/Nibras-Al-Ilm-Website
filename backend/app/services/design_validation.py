@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arabic import contains_arabic
+from app.core.fabric import fnum, is_text
 from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor
 from app.models.setting import Setting
 
@@ -58,9 +59,6 @@ _ADVANCE_FACTOR = 0.7  # per-character advance as a fraction of font size
 _LINE_HEIGHT_FACTOR = 1.4  # line box height as a fraction of font size
 _ARABIC_WIDTH_MARGIN = 1.3  # extra width headroom for Arabic shaping/ligatures (§5.8 item 5)
 
-# Fabric text object type tags (v6 emits lowercase); Phase 3 is text objects only (§15).
-_TEXT_TYPES = frozenset({"textbox", "text", "i-text", "itext"})
-
 
 class DesignValidationError(Exception):
     """A design failed server-side validation; ``code`` is the machine error key (§13.1)."""
@@ -85,27 +83,14 @@ class ValidatedDesign:
     press_pass_prices: list[int]
 
 
-def _f(obj: dict, key: str, default: float = 0.0) -> float:
-    """Read a numeric Fabric property tolerantly (missing/malformed → ``default``)."""
-    value = obj.get(key, default)
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def _is_text(obj: dict) -> bool:
-    return str(obj.get("type", "")).lower() in _TEXT_TYPES
-
-
 def _estimate_extent(obj: dict) -> tuple[float, float]:
     """Conservative (width, height) of an object in mm, recomputed — not client-trusted (§13.1)."""
     text = str(obj.get("text", "") or "")
-    font_size = _f(obj, "fontSize", 0.0)
-    scale_x = _f(obj, "scaleX", 1.0)
-    scale_y = _f(obj, "scaleY", 1.0)
+    font_size = fnum(obj, "fontSize", 0.0)
+    scale_x = fnum(obj, "scaleX", 1.0)
+    scale_y = fnum(obj, "scaleY", 1.0)
 
-    if _is_text(obj) and font_size > 0:
+    if is_text(obj) and font_size > 0:
         text_lines = text.split("\n") or [""]
         longest = max((len(line) for line in text_lines), default=0) or 1
         width = longest * font_size * _ADVANCE_FACTOR
@@ -116,7 +101,7 @@ def _estimate_extent(obj: dict) -> tuple[float, float]:
 
     # Non-text objects have no shaped metrics; fall back to the declared box (Phase 3 is text-only,
     # so this is defensive). Still scaled, never a print file (Rule 1).
-    return _f(obj, "width") * abs(scale_x), _f(obj, "height") * abs(scale_y)
+    return fnum(obj, "width") * abs(scale_x), fnum(obj, "height") * abs(scale_y)
 
 
 def _rotated_aabb(
@@ -154,8 +139,8 @@ def _check_bounds(objects: list[dict], stole: StoleBase) -> None:
     height_mm = stole.print_area_height_mm
     for obj in objects:
         est_w, est_h = _estimate_extent(obj)
-        min_x, min_y, max_x, max_y = _rotated_aabb(est_w, est_h, _f(obj, "angle", 0.0))
-        left, top = _f(obj, "left", 0.0), _f(obj, "top", 0.0)
+        min_x, min_y, max_x, max_y = _rotated_aabb(est_w, est_h, fnum(obj, "angle", 0.0))
+        left, top = fnum(obj, "left", 0.0), fnum(obj, "top", 0.0)
         if left + min_x < 0 or top + min_y < 0:
             raise DesignValidationError(OBJECT_OUT_OF_BOUNDS)
         if left + max_x > width_mm or top + max_y > height_mm:
@@ -165,7 +150,7 @@ def _check_bounds(objects: list[dict], stole: StoleBase) -> None:
 def _check_arabic_constraints(objects: list[dict]) -> None:
     """The §5.8 structural rejections for text objects whose content contains Arabic (§13.1)."""
     for obj in objects:
-        if not _is_text(obj):
+        if not is_text(obj):
             continue
         if not contains_arabic(str(obj.get("text", "") or "")):
             continue
@@ -174,7 +159,7 @@ def _check_arabic_constraints(objects: list[dict]) -> None:
         if styles:  # non-empty dict or list
             raise DesignValidationError(ARABIC_PER_CHAR_STYLES)
         # Item 2: charSpacing locked to 0 for Arabic.
-        if _f(obj, "charSpacing", 0.0) != 0:
+        if fnum(obj, "charSpacing", 0.0) != 0:
             raise DesignValidationError(ARABIC_CHAR_SPACING)
         # Item 3: justify disabled for Arabic.
         if str(obj.get("textAlign", "")).lower() == "justify":
@@ -186,7 +171,7 @@ def _check_arabic_constraints(objects: list[dict]) -> None:
 
 async def _check_fonts(db: AsyncSession, objects: list[dict]) -> None:
     families = {
-        str(obj.get("fontFamily")) for obj in objects if _is_text(obj) and obj.get("fontFamily")
+        str(obj.get("fontFamily")) for obj in objects if is_text(obj) and obj.get("fontFamily")
     }
     if not families:
         return

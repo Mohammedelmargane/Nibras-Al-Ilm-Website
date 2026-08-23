@@ -6,23 +6,116 @@ Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `pri
 `proof_token` on `Order`, §5.4 min-thresholds added; Q2/Q5/Q7–Q11 stand at recommended defaults). Phase
 3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the
 ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green,
-`make test` **304** green, `make build` green.
-Last completed task: T5 (Phase 4) — harfbuzz text shaping → glyph outlines, the core render primitive:
-a new `services/render/shaping.py` (`shape_text` / `text_extent` → `ShapedText` / `TextExtent`) that
-shapes a `canvas_json` text run with **uharfbuzz** (from the T4 `ResolvedFont.sfnt_bytes()`) and
-extracts glyph **outline contours at true mm** via `fontTools` pens (`SVGPathPen` for the `d` string +
-`BoundsPen`/`AreaPen` for the exact extent), each glyph through a per-glyph `TransformPen` that scales
-font units→mm, flips to y-down, and offsets by the harfbuzz pen position; carries the harfbuzz-exact
-advance/ink-bbox/area (§5.8-5, replacing the Phase-3 conservative estimate — feeds later Q6 min-size +
-Q4 area cost) and hhea ascent/descent for T6 baseline placement; **no live text object in the output**
-(Rule 1). Single-run shaping in the object's declared direction; full Unicode-Bidi itemisation for
-mixed-direction lines **deferred** (user-confirmed; §5.5 editor-tier + proof gate). `make lint`/`make
-test` [**304**, +7 `test_shaping.py`] green; no HTTP/DB mutation, so no scratch walkthrough. deps: T4
-(verified). Next task: Phase 4 — T6 (`canvas_json` → SVG scene reconstruction). Do not begin it
-unprompted. Read `docs/SPEC.md` §6 (+ Rule 1/3) and the T6 section of `docs/phases/phase-4.md` before
-starting.
+`make test` **317** green, `make build` green.
+Last completed task: T6 (Phase 4) — `canvas_json` → SVG scene reconstruction, the shared scene T7–T9
+consume: a new `services/render/scene.py` (`build_scene` → `Scene`/`ScenePath`, `SceneError`) that
+reconstructs the **frozen** `canvas_json` as **absolute-millimetre glyph-outline paths** — placement,
+alignment, multi-line stacking and Textbox wrapping all mirrored from the pinned `fabric@6.9.1`
+(`_fontSizeMult 1.13`, alphabetic baseline, direction-independent alignment, `_wrapLine`'s greedy
+token loop) so the server render agrees with what the customer composed, while every extent comes from
+**harfbuzz**, never a client `width` (Rule 3 / §5.8-5). Pure + DB-free (print area and verified fonts
+injected by the caller); anything unreconstructable — unknown font, non-text object, non-hex fill,
+flip, stroke — raises `SceneError` loudly rather than printing something else (§13.1). T5's
+`shape_text`/`text_extent` gained an additive `letter_spacing_mm` (Fabric's `charSpacing`, kerning
+preserved, trailing gap excluded per `measureLine`), and a new `core/fabric.py` gives the validator and
+the renderer one shared reader for Fabric objects. `make lint`/`make test` [**317**, +12
+`test_scene.py`, +1 `test_shaping.py`] green; no HTTP/DB mutation, so no scratch walkthrough. deps: T5
+(verified). Next task: Phase 4 — T7 (sublimation PDF output: true size + 3 mm bleed, mirrored,
+colour-corrected). Do not begin it unprompted. Read `docs/SPEC.md` §6 (sublimation output, + Rule 1/4)
+and the T7 section of `docs/phases/phase-4.md` before starting.
 
 ## Completed tasks
+- **T6 (Phase 4) — `canvas_json` → SVG scene reconstruction (backend)** (2026-08-23). The step
+  between T5's single-run primitive and the three output families: §6 requires the artefact to be
+  **reconstructed from the canvas JSON server-side** — never a browser screenshot, never a
+  client-generated file — with all text harfbuzz-shaped to **glyph outlines** so no output artefact
+  contains a live text object (Rule 1). T5 outlines one run at the origin and explicitly leaves
+  placement to T6; until this existed **nothing turned a whole design into a laid-out scene**, so
+  none of T7 (sublimation PDF), T8 (vinyl cut files + weeding guide) or T9 (proof + job sheet) —
+  which all consume **one shared scene** — could be built. **Backend only — the scene, no output
+  file, no `ProductionFile` row, no endpoint; the suite grows 304 → 317 (+13).** deps: T5 (verified).
+  **`services/render/scene.py`** (new): `SceneError` (raised loudly on anything unreconstructable);
+  `ScenePath` (frozen — `path_d` in **absolute print-area mm** with the object's placement already
+  baked in [so a consumer filters and re-emits paths with no group transform a cutter might misread],
+  normalised lowercase `fill`, `object_index` [the design's stacking order], the source `text` for
+  proof/job-sheet metadata, and the exact `area_mm2` that will feed the Q4 printed-area price);
+  `Scene` (frozen — `width_mm`/`height_mm`/`paths` + `colors()` [distinct fills in first-seen
+  stacking order — the §6 vinyl separation order], `subset_by_color()` [one cut file's paths at the
+  same true size] and `to_svg()` [svgwrite, mm size + 1:1 viewBox]); and `build_scene(canvas_json, *,
+  width_mm, height_mm, fonts)`. **Pure and DB-free (Rule 3):** the print area (§5.4) and the
+  **verified** fonts are *injected* by the caller (T10 passes the item's `StoleBase` dims +
+  `resolve_design_font` results) — no session, no live `Design` row, and **no client-supplied width
+  is ever an extent** (§5.8-5). **Geometry — a deliberate mirror of Fabric, verified against the
+  pinned `fabric@6.9.1` the editor ships** (`frontend/node_modules/fabric/dist/index.mjs`, read not
+  recalled): baseline of line *i* = `top + i·fontSize·1.13·lineHeight + fontSize·1.13`
+  (`_renderTextCommon` + `getHeightOfLineImpl`, with `ctx.textBaseline = 'alphabetic'` making that y
+  the baseline; Fabric's synthetic `_fontSizeMult` metrics are used **in preference to the font's
+  real ascent** precisely because the goal is agreeing with the editor preview); alignment collapses
+  to **direction-independent** visual alignment in the top-left local box (Fabric's RTL branch moves
+  the origin to the right edge *and* negates the offsets — the two cancel); placement =
+  `translate(left, top) · rotate(angle) · scale(scaleX, scaleY)`, which is exactly Fabric's
+  centre-origin transform over top-left local coordinates **and** the rotation-about-top-left the
+  Phase-3 validator's `_rotated_aabb` already assumes — one geometry model for both tiers. Line
+  advances are harfbuzz's. **Wrapping (user-confirmed):** Textbox wrapping is mirrored, not skipped —
+  a design the customer wrapped in the editor must not print as one overflowing line — following
+  `Textbox._wrapLine`'s greedy loop over *individually measured* tokens (graphemes when
+  `splitByGrapheme`, else words + a measured space infix) breaking at `max(box width, widest token)`
+  (the widest-token floor is what stops an unbreakable token wrapping forever); measurements are
+  harfbuzz's rather than the browser's summed per-character widths, so a boundary-case break point
+  can differ by one token — exactly what the §5.5 proof gate exists to surface. **Loud failures
+  (§13.1, never a silent substitution):** unknown/missing `fontFamily`, a non-text object type, a
+  fill that is not a hex colour (a gradient/named colour cannot be separated for vinyl or
+  colour-corrected for sublimation), `flipX`/`flipY`, and a real `stroke` each raise `SceneError`; an
+  object with `visible: false` is skipped before any of those checks. **A contradictory `direction`
+  is not obeyed** — the editor stamps `direction` per object, but the browser still applies bidi, so
+  Latin in an RTL-declared box would come out *reversed* if harfbuzz were handed the declaration
+  literally; a declaration that disagrees with the content's script falls back to harfbuzz's script
+  guess. **`services/render/shaping.py`** (T5, additive edit): `shape_text`/`text_extent` gain
+  `letter_spacing_mm = 0.0` — the server twin of Fabric's `charSpacing` (1/1000 em; §5.8-2 locks it
+  to 0 for Arabic, so it is a Latin-only concern, and the T10 TextTool exposes it). Applied **after**
+  shaping so kerning and ligatures survive (Fabric does the same, `kernedWidth += charSpacing`) with
+  the trailing gap excluded from `advance_mm` (Fabric's `measureLine` subtracts one) — a per-cluster
+  re-shape was tried first and rejected: it lost 0.39 mm of kerning on a 75 mm run. **`core/fabric.py`**
+  (new): `TEXT_TYPES`/`object_type`/`is_text`/`fnum` — one shared home for *how a server module reads
+  a Fabric object*, since the validator decides what is accepted and the renderer decides what is
+  printed and a drift between them means an accepted design that renders wrong (the §5.8-7 principle
+  already applied to `core/arabic`); dependency-free, so `render/` stays ORM-free.
+  **`services/design_validation.py`** (edit): uses the shared helpers, deleting its private
+  `_TEXT_TYPES`/`_f`/`_is_text` twins — behaviour identical (all 304 prior tests unchanged).
+  **`services/render/__init__.py`** (edit): re-exports `Scene`/`ScenePath`/`SceneError`/`build_scene`.
+  **Design decisions:** absolute baked coordinates over group transforms (cutter-safe, and per-colour
+  subsetting becomes a filter); a structured `Scene` rather than an SVG string, because T8 must
+  separate by colour and T9 needs the source text; Fabric's synthetic vertical metrics over the
+  font's real ascent (editor agreement); justified *stretching* deliberately not reproduced (Arabic
+  justify is rejected outright by the validator); the scene carries **design content only** — no
+  stole backdrop, no print-area rect (the transfer prints only the design; T9's proof composites the
+  backdrop). **Tests:** `tests/test_scene.py` (new, +12, DB-free; every geometric claim re-parses the
+  emitted vector through a `BoundsPen` or the SVG through an XML parser — the §14-non-negotiable
+  rule) — two objects → exactly two `<path>`, **zero `<text>`/`<tspan>`**, root `250mm × 1600mm` with
+  a 1:1 viewBox, each at its own mm position straddling its computed baseline; alignment (right −
+  left == `box − advance`, centre == half, a right-aligned run ending at the box edge); hard breaks
+  stacking by **exactly** `fontSize·1.13·lineHeight`; a long string in a 60 mm box wrapping to ≥3
+  lines each within the box, with no word invented or dropped; `angle: 90` mapping `(x,y) → (−y,x)`
+  about the origin; `scaleX/scaleY` scaling the bbox and the area; `colors()` first-seen + case-folded
+  and `subset_by_color` filtering at unchanged true size; **the Rule-3 proof** — an Arabic run in a
+  lying 240 mm box renders at the **harfbuzz** ink width (exact match to `text_extent`); a Latin run
+  in an RTL-declared box emitting a byte-identical path to the LTR one (not reversed); `charSpacing`
+  widening a Latin run by exactly 5 gaps; the five `SceneError` paths; and empty/invisible/
+  whitespace-only content yielding an empty-but-valid SVG. `tests/test_shaping.py` (+1): the
+  primitive's letter spacing adds exactly (glyphs − 1) gaps, grows the ink width, and leaves the
+  outline area unchanged. **Deferred:** the sublimation PDF — true size + 3 mm bleed, horizontal
+  mirroring, the `Setting`-driven colour-correction table (T7); per-colour cut SVGs + registration
+  marks + weeding guide (T8); the bilingual proof + job sheet (T9); the generation job + admin
+  endpoint + ZIP + `ProductionFile` rows (T10); the §5.4 min text-height / min vinyl-stroke
+  thresholds (Q6 — validator work, its own later task) and the Q4 `printed_area_cost` that will read
+  `ScenePath.area_mm2`; full Unicode-Bidi itemisation (T5's standing deferral); justified stretching;
+  non-text objects (clip art/images are Phase 5). Verified: `make lint` green (ruff + `ruff format
+  --check` [127 files] + eslint); `make test` **317 green** (+13; existing 304 unchanged); and a
+  scene spot-check writing a real two-object SVG (Amiri `مبروك` right-aligned in a 150 mm box at
+  `left 20` + Roboto `Class of 2026` at `left 20, top 300`, 250 × 1600 mm) — `"<text" not in svg`,
+  `colors() == ('#d4af37', '#ffffff')`, the Arabic ink spanning `112.05 → 168.13` mm (right edge just
+  inside the box's 170 mm edge, ink width **56.08 mm == `text_extent(...).ink_width_mm` exactly**)
+  and straddling its `100 + 30·1.13 = 133.9` mm baseline. No output file, no endpoint, no DB.
 - **T5 (Phase 4) — Harfbuzz text shaping → glyph outlines (backend, the core render primitive)**
   (2026-08-23). The primitive every downstream output (T6 scene → T7–T9) consumes: §6 mandates that
   **all text is shaped server-side with harfbuzz and converted to glyph outlines** — no output artefact

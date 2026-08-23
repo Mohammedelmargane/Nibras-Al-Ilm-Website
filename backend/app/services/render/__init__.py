@@ -6,8 +6,9 @@ job sheet — server-side from the *frozen* ``OrderItem.design_json`` snapshot (
 
 T4 lays the foundation: the byte-identical server-side design fonts and the resolver that verifies
 them (:mod:`app.services.render.fonts`). T5 adds the core primitive — harfbuzz shaping → glyph
-outlines (:mod:`app.services.render.shaping`). The SVG scene (T6) and the output families (T7-T9)
-build on top.
+outlines (:mod:`app.services.render.shaping`). T6 reconstructs a whole frozen ``canvas_json`` as
+outline geometry at true millimetres (:mod:`app.services.render.scene`) — the shared scene every
+output family (T7-T9) consumes.
 """
 
 from __future__ import annotations
@@ -17,6 +18,12 @@ from app.services.render.fonts import (
     ResolvedFont,
     resolve_design_font,
     resolve_font,
+)
+from app.services.render.scene import (
+    Scene,
+    SceneError,
+    ScenePath,
+    build_scene,
 )
 from app.services.render.shaping import (
     ShapedText,
@@ -28,8 +35,12 @@ from app.services.render.shaping import (
 __all__ = [
     "FontResolutionError",
     "ResolvedFont",
+    "Scene",
+    "SceneError",
+    "ScenePath",
     "ShapedText",
     "TextExtent",
+    "build_scene",
     "resolve_design_font",
     "resolve_font",
     "shape_text",

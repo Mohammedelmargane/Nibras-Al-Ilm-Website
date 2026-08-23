@@ -1,0 +1,437 @@
+"""``canvas_json`` → SVG scene reconstruction (SPEC §6, §5.4, §5.5, Rules 1/3).
+
+The shared scene every production output family consumes (T7 sublimation PDF, T8 vinyl cut files +
+weeding guide, T9 proof + job sheet). §6 requires the artefact to be **reconstructed from the canvas
+JSON server-side** — never a browser screenshot, never a client-generated file — with **all text
+harfbuzz-shaped and converted to glyph outlines** so that no output artefact contains a live text
+object (Rule 1). This module performs that reconstruction: it reads the *frozen*
+``OrderItem.design_json["canvas_json"]`` and emits absolute-millimetre outline paths.
+
+**Pure and DB-free (Rule 3).** The print-area dimensions and the verified fonts are *injected*
+by the caller (T10 passes the order item's ``StoleBase`` print area and
+:func:`~app.services.render.fonts.resolve_design_font` results); this module never opens a session,
+never dereferences a live ``Design`` row, and never trusts a client-supplied width — every line's
+extent comes from harfbuzz (§5.8 item 5). Anything it cannot reconstruct faithfully — an unknown
+font, an unsupported object type, a fill it cannot resolve to a colour — raises
+:class:`SceneError` rather than silently dropping or substituting content, because a quietly wrong
+print file is the failure this pipeline exists to prevent (§13.1).
+
+**Geometry — a deliberate mirror of Fabric's own layout** (verified against the pinned
+``fabric@6.9.1`` the editor ships, ``frontend/node_modules/fabric/dist/index.mjs``), so the server
+render matches what the customer composed. In an object's top-left local space (the origin
+``StoleCanvas`` uses)::
+
+    line advance   = harfbuzz-shaped advance (never the client `width`)
+    x_left(line)   = {left: 0, center: diff/2, right: diff}   with diff = box_width - advance
+    baseline(i)    = i * fontSize * 1.13 * lineHeight  +  fontSize * 1.13
+    placement      = translate(left, top) · rotate(angle) · scale(scaleX, scaleY)
+
+``1.13`` is Fabric's ``_fontSizeMult`` and the baseline is where ``fillText`` draws with
+``textBaseline = 'alphabetic'``. Fabric's synthetic vertical metrics are used **in preference to the
+font's real ascent** precisely because the goal is agreeing with the editor preview. Alignment is
+direction-independent in this space: Fabric's RTL branch shifts the origin to the right edge and
+negates the offsets, and the two cancel. ``translate(left, top) · R · S`` over top-left local
+coordinates is exactly Fabric's centre-origin transform, and it is the same rotation-about-top-left
+that the Phase-3 validator's bounds check assumes — one geometry model for both tiers.
+
+Where the two tiers can still disagree — line-break points, justified stretching, full Unicode-Bidi
+itemisation of mixed lines (T5's documented deferral) — the **server render is the authority**
+(§5.5) and the §8 proof gate is what surfaces the divergence to the customer before material is
+consumed.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from math import radians
+
+import svgwrite
+from fontTools.misc.transform import Transform
+from fontTools.pens.svgPathPen import SVGPathPen
+from fontTools.pens.transformPen import TransformPen
+from fontTools.svgLib import parse_path
+
+from app.core.arabic import contains_arabic
+from app.core.fabric import fnum, is_text, object_type
+from app.services.render.fonts import ResolvedFont
+from app.services.render.shaping import Direction, shape_text, text_extent
+
+# --- Fabric layout constants (read from the pinned fabric@6.9.1 build, not guessed) -------------
+# `_fontSizeMult` (textDefaultValues) — the multiplier between fontSize and a line's box height, and
+# the distance from a line's top to its alphabetic baseline (`_renderTextCommon` +
+# `getHeightOfLineImpl`). These are renderer geometry, not business rules (Rule 4 is about colours,
+# methods and prices), so they belong in code beside the model they mirror.
+FABRIC_FONT_SIZE_MULT = 1.13
+FABRIC_DEFAULT_LINE_HEIGHT = 1.16
+FABRIC_DEFAULT_FONT_SIZE = 40.0
+
+_TEXTBOX_TYPE = "textbox"  # the only Fabric text type that wraps at its box width
+
+# Fabric splits words on these (`Textbox._wordJoiners`) and re-joins with a single space.
+_WORD_JOINERS = re.compile(r"[ \t\r]")
+
+# Zero-width joiner/non-joiner and variation selectors bind to the preceding base character; so do
+# combining marks. Together they approximate grapheme clusters without a new dependency.
+_CLUSTER_JOINERS = frozenset({"\u200c", "\u200d"})  # ZWNJ, ZWJ
+_COMBINING_CATEGORIES = frozenset({"Mn", "Mc", "Me"})
+
+_HEX_FILL = re.compile(r"^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$")
+
+
+class SceneError(RuntimeError):
+    """A design could not be reconstructed faithfully — raised loudly, never worked around.
+
+    An unknown font, an unsupported object type or a fill that is not a resolvable colour would each
+    produce a print file that silently differs from the customer's design, so the render fails
+    instead (§13.1 — never silently correct).
+    """
+
+
+@dataclass(frozen=True)
+class ScenePath:
+    """One laid-out line of a design, as glyph outlines — never a live text object (Rule 1).
+
+    ``path_d`` is an SVG path ``d`` string in **absolute print-area millimetres** (origin at the
+    print area's top-left, y-down), with the object's placement already baked in — so a consumer can
+    filter and re-emit paths without carrying group transforms a cutter might misread.
+    """
+
+    path_d: str
+    fill: str  # normalised lowercase hex, e.g. "#d4af37"
+    object_index: int  # position in canvas_json["objects"] — the design's stacking order
+    text: str  # the source line (proof/job-sheet metadata; never emitted as text)
+    area_mm2: float  # exact filled outline area (feeds the later Q4 printed-area pricing)
+
+
+@dataclass(frozen=True)
+class Scene:
+    """A reconstructed design at true physical size — the shared input of every output family."""
+
+    width_mm: float
+    height_mm: float
+    paths: tuple[ScenePath, ...]
+
+    def colors(self) -> tuple[str, ...]:
+        """Distinct fills in first-seen (stacking) order — the §6 vinyl separation order."""
+        seen: list[str] = []
+        for path in self.paths:
+            if path.fill not in seen:
+                seen.append(path.fill)
+        return tuple(seen)
+
+    def subset_by_color(self, fill: str) -> Scene:
+        """The same scene keeping only one colour's paths — one cut file per colour (§6)."""
+        wanted = fill.lower()
+        return Scene(
+            width_mm=self.width_mm,
+            height_mm=self.height_mm,
+            paths=tuple(path for path in self.paths if path.fill == wanted),
+        )
+
+    def to_svg(self) -> str:
+        """Serialise to an SVG at true physical size (mm) with a 1:1 user-unit viewBox."""
+        return _to_svg(self.width_mm, self.height_mm, self.paths)
+
+
+def build_scene(
+    canvas_json: dict,
+    *,
+    width_mm: float,
+    height_mm: float,
+    fonts: Mapping[str, ResolvedFont],
+) -> Scene:
+    """Reconstruct the frozen ``canvas_json`` as outline geometry at true mm (§6).
+
+    ``width_mm``/``height_mm`` are the stole's print area (§5.4) and ``fonts`` maps a design font
+    family name to its **verified** server binary — both injected by the caller, so this stays a
+    pure function of the frozen snapshot (Rule 3).
+
+    Raises :class:`SceneError` on anything that cannot be reconstructed faithfully.
+    """
+    by_family = {family.lower(): font for family, font in fonts.items()}
+    paths: list[ScenePath] = []
+    for index, obj in enumerate(_objects(canvas_json)):
+        paths.extend(_object_paths(obj, index, by_family))
+    return Scene(width_mm=float(width_mm), height_mm=float(height_mm), paths=tuple(paths))
+
+
+# --- Reading the canvas -------------------------------------------------------------------------
+
+
+def _objects(canvas_json: dict) -> list[dict]:
+    raw = canvas_json.get("objects") if isinstance(canvas_json, dict) else None
+    if not isinstance(raw, list):
+        return []
+    return [obj for obj in raw if isinstance(obj, dict)]
+
+
+def _normalise_fill(obj: dict, index: int) -> str:
+    """Normalise an object's fill to a lowercase hex string, or raise.
+
+    A print file has to name a colour: vinyl separates by it (§6) and the sublimation correction
+    table is keyed on it. A gradient, a pattern, a named colour or a missing fill cannot be
+    separated, so the render fails rather than guessing black.
+    """
+    raw = obj.get("fill")
+    if not isinstance(raw, str) or not _HEX_FILL.match(raw.strip().lower()):
+        raise SceneError(f"object {index}: fill {raw!r} is not a hex colour; cannot separate it")
+    value = raw.strip().lower()
+    if len(value) in (4, 5):  # #rgb / #rgba shorthand
+        return "#" + "".join(char * 2 for char in value[1:])
+    return value
+
+
+def _font_for(obj: dict, index: int, by_family: Mapping[str, ResolvedFont]) -> ResolvedFont:
+    family = str(obj.get("fontFamily") or "").strip()
+    if not family:
+        raise SceneError(f"object {index}: text object has no fontFamily")
+    font = by_family.get(family.lower())
+    if font is None:
+        raise SceneError(f"object {index}: no verified server font for family {family!r}")
+    return font
+
+
+def _resolve_direction(text: str, declared: str) -> Direction:
+    """The direction to shape a run in — the declared one only when it fits the script.
+
+    The editor stamps ``direction`` on a text object, but the browser still applies bidi: Latin
+    inside an RTL-declared box renders left-to-right, and Arabic inside an LTR box renders
+    right-to-left. Honouring a contradictory declaration would reverse the run server-side (harfbuzz
+    obeys the buffer direction literally), so a declaration that disagrees with the content's script
+    falls back to harfbuzz's own script guess — which is what bidi would have produced.
+    """
+    if declared in ("rtl", "ltr") and (declared == "rtl") == contains_arabic(text):
+        return declared  # type: ignore[return-value]
+    return "auto"
+
+
+# --- Text layout --------------------------------------------------------------------------------
+
+
+def _grapheme_clusters(text: str) -> list[str]:
+    """Split into approximate grapheme clusters (combining marks/joiners bind to their base)."""
+    clusters: list[str] = []
+    for char in text:
+        binds = (
+            unicodedata.category(char) in _COMBINING_CATEGORIES
+            or char in _CLUSTER_JOINERS
+            or 0xFE00 <= ord(char) <= 0xFE0F
+        )
+        if binds and clusters:
+            clusters[-1] += char
+        else:
+            clusters.append(char)
+    return clusters
+
+
+def _letter_spacing_mm(char_spacing: float, font_size_mm: float) -> float:
+    """Fabric's ``charSpacing`` (1/1000 em) as millimetres of tracking (``_getWidthOfCharSpacing``).
+
+    Locked to 0 for any Arabic run (§5.8 item 2), so this only ever affects Latin text.
+    """
+    return font_size_mm * char_spacing / 1000.0
+
+
+def _wrap(
+    paragraph: str,
+    font: ResolvedFont,
+    *,
+    font_size_mm: float,
+    direction: Direction,
+    letter_spacing_mm: float,
+    box_width_mm: float,
+    split_by_grapheme: bool,
+) -> list[str]:
+    """Wrap one hard-break-delimited paragraph the way ``Textbox._wrapLine`` does.
+
+    Fabric greedily accumulates **individually measured** tokens (graphemes when
+    ``splitByGrapheme``, otherwise words joined by a space) and breaks when the running width
+    exceeds ``max(box width, widest token)`` — the widest-token floor is what stops an unbreakable
+    token from wrapping forever. The measurements here are harfbuzz's, not the browser's summed
+    per-character widths, so a break point on a boundary case can differ by one token; that is the
+    divergence the §5.5 proof gate exists to surface.
+    """
+    tokens = _grapheme_clusters(paragraph) if split_by_grapheme else _WORD_JOINERS.split(paragraph)
+    if not tokens:
+        return [paragraph]
+
+    def measure(value: str) -> float:
+        return text_extent(
+            value,
+            font,
+            font_size_mm=font_size_mm,
+            direction=direction,
+            letter_spacing_mm=letter_spacing_mm,
+        ).advance_mm
+
+    widths = [measure(token) for token in tokens]
+    infix = "" if split_by_grapheme else " "
+    infix_width = 0.0 if split_by_grapheme else measure(" ")
+    max_width = max(box_width_mm, max(widths, default=0.0))
+
+    lines: list[str] = []
+    current: list[str] = []
+    line_width = 0.0
+    for token, width in zip(tokens, widths, strict=True):
+        gap = infix_width if current else 0.0
+        if current and line_width + gap + width > max_width:
+            lines.append(infix.join(current))
+            current, line_width = [token], width
+        else:
+            current.append(token)
+            line_width += gap + width
+    lines.append(infix.join(current))
+    return lines
+
+
+def _lines_of(
+    obj: dict, font: ResolvedFont, *, font_size_mm: float, letter_spacing_mm: float
+) -> list[str]:
+    """The object's rendered lines: hard breaks, then box wrapping for a Textbox (§5.3)."""
+    text = str(obj.get("text") or "")
+    paragraphs = text.split("\n")
+    if object_type(obj) != _TEXTBOX_TYPE:
+        return paragraphs  # Text/IText never wrap
+
+    box_width_mm = fnum(obj, "width", 0.0)
+    if box_width_mm <= 0:
+        return paragraphs
+    split_by_grapheme = bool(obj.get("splitByGrapheme"))
+
+    lines: list[str] = []
+    for paragraph in paragraphs:
+        lines.extend(
+            _wrap(
+                paragraph,
+                font,
+                font_size_mm=font_size_mm,
+                direction=_resolve_direction(paragraph, str(obj.get("direction") or "").lower()),
+                letter_spacing_mm=letter_spacing_mm,
+                box_width_mm=box_width_mm,
+                split_by_grapheme=split_by_grapheme,
+            )
+        )
+    return lines
+
+
+def _align_offset(box_width_mm: float, advance_mm: float, text_align: str, *, rtl: bool) -> float:
+    """The line's left edge inside the object's box, mirroring Fabric's alignment.
+
+    Fabric's RTL branch moves the drawing origin to the box's right edge and negates the offsets, so
+    in this top-left local space alignment is direction-independent — ``left`` is visually left in
+    both directions. Justified *stretching* is not reproduced (Arabic justify is rejected outright
+    by the validator, §5.8 item 3); a justified line is laid out at its natural width.
+    """
+    diff = box_width_mm - advance_mm
+    if text_align in ("center", "justify-center"):
+        return diff / 2
+    if text_align in ("right", "justify-right"):
+        return diff
+    if text_align == "justify":
+        return diff if rtl else 0.0
+    return 0.0  # "left", "justify-left", and Fabric's default
+
+
+# --- Object → paths -----------------------------------------------------------------------------
+
+
+def _transform_path(path_d: str, transform: Transform) -> str:
+    """Re-emit an SVG path with ``transform`` baked into its coordinates."""
+    pen = SVGPathPen(None)
+    parse_path(path_d, TransformPen(pen, tuple(transform)))
+    return pen.getCommands()
+
+
+def _object_paths(obj: dict, index: int, by_family: Mapping[str, ResolvedFont]) -> list[ScenePath]:
+    if obj.get("visible") is False:
+        return []
+    if not is_text(obj):
+        raise SceneError(
+            f"object {index}: unsupported type {object_type(obj)!r}; "
+            "the Phase-4 scene reconstructs text objects only"
+        )
+    if obj.get("flipX") or obj.get("flipY"):
+        raise SceneError(f"object {index}: flipX/flipY is not reconstructed")
+    stroke = obj.get("stroke")
+    if isinstance(stroke, str) and stroke and fnum(obj, "strokeWidth", 0.0) > 0:
+        raise SceneError(f"object {index}: text outline (stroke) is not reconstructed")
+
+    font_size_mm = fnum(obj, "fontSize", FABRIC_DEFAULT_FONT_SIZE)
+    if font_size_mm <= 0:
+        return []
+    fill = _normalise_fill(obj, index)
+    font = _font_for(obj, index, by_family)
+    letter_spacing_mm = _letter_spacing_mm(fnum(obj, "charSpacing", 0.0), font_size_mm)
+    declared_direction = str(obj.get("direction") or "").lower()
+    text_align = str(obj.get("textAlign") or "left").lower()
+    line_height = fnum(obj, "lineHeight", FABRIC_DEFAULT_LINE_HEIGHT)
+
+    lines = _lines_of(obj, font, font_size_mm=font_size_mm, letter_spacing_mm=letter_spacing_mm)
+    shaped_lines = [
+        shape_text(
+            line,
+            font,
+            font_size_mm=font_size_mm,
+            direction=_resolve_direction(line, declared_direction),
+            letter_spacing_mm=letter_spacing_mm,
+        )
+        for line in lines
+    ]
+
+    box_width_mm = fnum(obj, "width", 0.0)
+    if box_width_mm <= 0:
+        box_width_mm = max((shaped.extent.advance_mm for shaped in shaped_lines), default=0.0)
+
+    # translate(left, top) · rotate(angle) · scale(scaleX, scaleY) over top-left local coordinates —
+    # identical to Fabric's centre-origin transform, and the rotation-about-top-left the Phase-3
+    # validator's bounds check assumes.
+    placement = (
+        Transform()
+        .translate(fnum(obj, "left", 0.0), fnum(obj, "top", 0.0))
+        .rotate(radians(fnum(obj, "angle", 0.0)))
+        .scale(fnum(obj, "scaleX", 1.0), fnum(obj, "scaleY", 1.0))
+    )
+    line_advance = font_size_mm * FABRIC_FONT_SIZE_MULT * line_height
+    first_baseline = font_size_mm * FABRIC_FONT_SIZE_MULT
+    rtl = _resolve_direction(str(obj.get("text") or ""), declared_direction) == "rtl"
+
+    paths: list[ScenePath] = []
+    for line_index, (line, shaped) in enumerate(zip(lines, shaped_lines, strict=True)):
+        if not shaped.path_d:  # empty or whitespace-only line — nothing is inked
+            continue
+        local = placement.translate(
+            _align_offset(box_width_mm, shaped.extent.advance_mm, text_align, rtl=rtl),
+            line_index * line_advance + first_baseline,
+        )
+        paths.append(
+            ScenePath(
+                path_d=_transform_path(shaped.path_d, local),
+                fill=fill,
+                object_index=index,
+                text=line,
+                area_mm2=shaped.extent.area_mm2
+                * abs(fnum(obj, "scaleX", 1.0) * fnum(obj, "scaleY", 1.0)),
+            )
+        )
+    return paths
+
+
+# --- SVG emission -------------------------------------------------------------------------------
+
+
+def _fmt(value: float) -> str:
+    return f"{value:g}"
+
+
+def _to_svg(width_mm: float, height_mm: float, paths: Sequence[ScenePath]) -> str:
+    """One SVG at true physical size; user units are millimetres (§5.4, §6)."""
+    drawing = svgwrite.Drawing(
+        size=(f"{_fmt(width_mm)}mm", f"{_fmt(height_mm)}mm"),
+        viewBox=f"0 0 {_fmt(width_mm)} {_fmt(height_mm)}",
+    )
+    for path in paths:
+        drawing.add(drawing.path(d=path.path_d, fill=path.fill, fill_rule="nonzero"))
+    return drawing.tostring()

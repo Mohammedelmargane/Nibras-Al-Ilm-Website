@@ -8,6 +8,7 @@ object (Rule 1), so every path is checked to be glyph outlines only.
 
 from __future__ import annotations
 
+import pytest
 import uharfbuzz as hb
 from app.services.render import fonts as render_fonts
 from app.services.render.shaping import (
@@ -90,6 +91,22 @@ def test_font_size_scales_advance_linearly_and_area_quadratically() -> None:
     assert big.advance_mm == small.advance_mm * 2
     # Area scales with the square of the linear scale.
     assert abs(big.area_mm2 - small.area_mm2 * 4) < 1e-6 * big.area_mm2
+
+
+def test_letter_spacing_tracks_glyphs_without_losing_kerning() -> None:
+    """The server twin of Fabric's ``charSpacing`` (§5.8 item 2 locks it to 0 for Arabic)."""
+    font = _font("Roboto")
+    text = "Nibras"  # six glyphs, so five gaps between them
+    plain = shape_text(text, font, font_size_mm=20.0, direction="ltr")
+    spaced = shape_text(text, font, font_size_mm=20.0, direction="ltr", letter_spacing_mm=4.0)
+
+    # Tracking is added after each glyph and the trailing gap is dropped, as Fabric's measureLine
+    # does — so the run grows by exactly (glyphs - 1) gaps, with the shaped advance kept intact.
+    assert spaced.extent.advance_mm == pytest.approx(plain.extent.advance_mm + 5 * 4.0, abs=1e-9)
+    assert spaced.extent.ink_width_mm > plain.extent.ink_width_mm
+    # Only the positions moved: the same outlines are drawn, and still no live text (Rule 1).
+    assert _has_outline_commands(spaced.path_d)
+    assert spaced.extent.area_mm2 == pytest.approx(plain.extent.area_mm2, rel=1e-9)
 
 
 def test_empty_string_yields_no_outline_and_zero_extent() -> None:

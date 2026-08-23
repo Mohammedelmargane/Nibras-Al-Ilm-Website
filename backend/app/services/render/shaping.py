@@ -48,7 +48,8 @@ Direction = Literal["rtl", "ltr", "auto"]
 class TextExtent:
     """A text run's exact metrics in mm (harfbuzz-computed, §5.8-5) — never client-trusted.
 
-    ``advance_mm`` is the harfbuzz pen advance (the true typographic width). The ink bbox is the
+    ``advance_mm`` is the harfbuzz pen advance (the true typographic width, including any
+    letter spacing between glyphs but not a trailing gap after the last one). The ink bbox is the
     tight bound of the drawn outlines relative to the baseline origin (``x = 0`` at the run start,
     ``y = 0`` on the baseline, y-down), and ``area_mm2`` is the filled outline area (contour holes
     subtracted by winding). All zero for an empty run.
@@ -134,11 +135,18 @@ def shape_text(
     *,
     font_size_mm: float,
     direction: Direction = "auto",
+    letter_spacing_mm: float = 0.0,
 ) -> ShapedText:
     """Shape ``text`` with harfbuzz and return its glyph outlines + exact extent (§6, §5.8-5).
 
     ``direction`` is the text object's declared direction: ``"rtl"``/``"ltr"`` set it explicitly,
     ``"auto"`` guesses from the string. The result carries no live text — only outline paths.
+
+    ``letter_spacing_mm`` is extra tracking inserted after each glyph, the server twin of Fabric's
+    ``charSpacing`` (which is 1/1000 em, so the caller converts). It is applied *after* shaping, so
+    kerning and ligatures survive — the same thing Fabric does (``kernedWidth += charSpacing``) —
+    and the trailing gap after the last glyph is excluded from ``advance_mm``, matching Fabric's
+    ``measureLine``. §5.8 item 2 locks it to 0 for any Arabic run, so it is a Latin-only concern.
     """
     ctx = _load_shaping_font(font)
     scale = font_size_mm / ctx.upem
@@ -154,6 +162,10 @@ def shape_text(
         buf.direction = direction
     buf.guess_segment_properties()  # fills script/language (and direction when "auto")
     hb.shape(ctx.hb_font, buf)
+
+    # Tracking is accumulated in font units alongside the harfbuzz advances (converted back to mm
+    # by `scale` at the end), so it rides the same pen as the shaped positions.
+    spacing_units = (letter_spacing_mm * ctx.upem / font_size_mm) if font_size_mm else 0.0
 
     svg_pen = SVGPathPen(ctx.glyph_set)
     bounds_pen = BoundsPen(ctx.glyph_set)
@@ -171,10 +183,11 @@ def shape_text(
         glyph.draw(TransformPen(svg_pen, transform))
         glyph.draw(TransformPen(bounds_pen, transform))
         glyph.draw(TransformPen(area_pen, transform))
-        pen_x += pos.x_advance
+        pen_x += pos.x_advance + spacing_units
         pen_y += pos.y_advance
 
-    advance_mm = pen_x * scale
+    # Fabric's `measureLine` subtracts one charSpacing, so a line is not padded past its last glyph.
+    advance_mm = pen_x * scale - letter_spacing_mm if buf.glyph_infos else 0.0
     if bounds_pen.bounds is None:  # nothing inked (e.g. a run of spaces)
         extent = TextExtent(advance_mm, 0.0, 0.0, 0.0, 0.0, 0.0)
     else:
@@ -190,10 +203,17 @@ def text_extent(
     *,
     font_size_mm: float,
     direction: Direction = "auto",
+    letter_spacing_mm: float = 0.0,
 ) -> TextExtent:
     """Return only the exact extent of ``text`` — the metrics-only entry point (§5.8-5).
 
     The single shaping path (via :func:`shape_text`) the later Q6 min-size validation and Q4
     area-based pricing call, so the editor gate and the server never disagree on a run's metrics.
     """
-    return shape_text(text, font, font_size_mm=font_size_mm, direction=direction).extent
+    return shape_text(
+        text,
+        font,
+        font_size_mm=font_size_mm,
+        direction=direction,
+        letter_spacing_mm=letter_spacing_mm,
+    ).extent
