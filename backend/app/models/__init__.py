@@ -41,6 +41,7 @@ from app.models.order import (
     PaymentStatus,
 )
 from app.models.payment import Payment
+from app.models.production import ProductionFile, ProductionFileKind
 from app.models.setting import Setting
 from app.models.user import Address, User, UserRole
 
@@ -64,6 +65,8 @@ __all__ = [
     "PriceTier",
     "PrintMethod",
     "Product",
+    "ProductionFile",
+    "ProductionFileKind",
     "ProductImage",
     "ProductType",
     "ProductVariant",

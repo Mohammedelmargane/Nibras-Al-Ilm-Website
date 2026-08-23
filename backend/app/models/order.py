@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import enum
 import uuid
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    DateTime,
     Enum,
     ForeignKey,
     Integer,
@@ -39,6 +41,7 @@ from app.models.user import User
 
 if TYPE_CHECKING:
     from app.models.payment import Payment
+    from app.models.production import ProductionFile
 
 
 class OrderStatus(enum.StrEnum):
@@ -146,6 +149,18 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
     discount: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     grand_total: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
 
+    # Proof-approval gate (§8, Q3): one active proof per order. `proof_token` is the tokenised
+    # no-login approval credential (minted at `proof_sent`, like Design.share_token but nullable —
+    # a proof exists only once sent); a re-proof mints a new token and clears `proof_approved_at`.
+    # The proof render + mint/approve/reject flow is T11; T2 only adds the columns.
+    proof_token: Mapped[str | None] = mapped_column(
+        String(64), unique=True, index=True, nullable=True
+    )
+    proof_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    proof_approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     items: Mapped[list[OrderItem]] = relationship(
         "OrderItem",
         back_populates="order",
@@ -196,6 +211,12 @@ class OrderItem(UUIDPKMixin, TimestampMixin, Base):
     line_total: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
     order: Mapped[Order] = relationship("Order", back_populates="items")
+    # Rendered artefacts (T7–T10) hang off the frozen snapshot; delete-orphan with the item.
+    production_files: Mapped[list[ProductionFile]] = relationship(
+        "ProductionFile",
+        back_populates="order_item",
+        cascade="all, delete-orphan",
+    )
 
 
 class OrderNumberCounter(Base):

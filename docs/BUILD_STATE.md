@@ -6,21 +6,69 @@ Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `pri
 `proof_token` on `Order`, §5.4 min-thresholds added; Q2/Q5/Q7–Q11 stand at recommended defaults). Phase
 3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the
 ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green,
-`make test` **273** green, `make build` green.
-Last completed task: T1 (Phase 4) — Checkout prices + freezes the configured-design snapshot (backend):
-`services/checkout.py` now handles a configured-design cart line — it re-validates the design through the
-T5 quote path (Rule 3), and freezes `OrderItem.design_json = {canvas_json, stole_base_id, method}` +
-`design_id` + a `configured_stole` `product_snapshot` (§3/§6 — the Phase-4 render source), replacing the
-variant-keyed line lookup (which KeyError'd on a design line) with the positional `zip(_sorted_items,
-breakdown.lines)` that `cart.price_cart` already uses; `api/checkout.py` maps `DesignValidationError` →
-**422** (invalid at checkout → no order written). `make lint`/`make test` [**273**, +3] green + a live
-scratch proof (design checkout → `NB-2026-0001` with a frozen `design_json`; a deactivated stole → 422
-`design.stole_inactive`, no order written; a wrong `expected_grand_total` → 409, proving the price guard
-covers design lines too); deps: Phase-3 T6 + T5.
-Next task: Phase 4 — T2 (`ProductionFile` + proof model + migration). Do not begin it unprompted. Read
-`docs/SPEC.md` §3/§8 and the T2 section of `docs/phases/phase-4.md` before starting.
+`make test` **278** green, `make build` green.
+Last completed task: T2 (Phase 4) — `ProductionFile` + proof model + migration (backend): a new
+`models/production.py` (`ProductionFile` — integer PK like `OrderEvent`; `order_item_id` FK → `order_item`
+CASCADE [renders from the frozen snapshot, Rule 3]; `kind` non-native enum with the **five** artefact
+families `sublimation_transfer`/`vinyl_cut`/`weeding_guide`/`proof`/`job_sheet` — §3's three expanded per
+the phase-4 T2 breakdown; nullable `color_hex` for per-colour cut files; `file_url` stored-URL §13.3;
+`generated_at`) + a `production_files` relationship on `OrderItem`; the §8/Q3 proof columns on `Order`
+(`proof_token` unique/indexed/nullable, `proof_sent_at`, `proof_approved_at`); a hand-written additive
+migration `d1a2b3c4e5f6` (down_rev `c9e2d3f4a5b6`). `make lint`/`make test` [**278**, +5 metadata tests]
+green + a scratch `downgrade base`→`upgrade head`→`downgrade base` round-trip (clean both ways) with
+`\d` confirming the FK/CHECK/unique index. Model + migration only — no service/endpoint. deps: T1.
+Next task: Phase 4 — T3 (RQ worker + queue infrastructure). Do not begin it unprompted. Read
+`docs/SPEC.md` §1/§14/§16 and the T3 section of `docs/phases/phase-4.md` before starting.
 
 ## Completed tasks
+- **T2 (Phase 4) — `ProductionFile` + proof model + migration (backend)** (2026-08-23). The pure
+  data-model task that unblocks the whole render pipeline: Phase 4 renders manufacturing artefacts
+  server-side from the frozen `OrderItem.design_json` snapshot (frozen by T1), but **there was nowhere to
+  record them and no proof-approval credential** — no `ProductionFile` table, no proof fields on `Order`.
+  T2 adds both: the table the renderer writes to (T10 stores rows here) and the §8 tokenised-proof columns
+  the lifecycle/proof gate uses (T11). **Backend only — model + migration + metadata tests; no service,
+  no endpoint; the suite grows 273 → 278 (+5).** deps: T1 (verified). **`models/production.py`** (new):
+  `ProductionFileKind` StrEnum (**five** families — `sublimation_transfer`/`vinyl_cut`/`weeding_guide`/
+  `proof`/`job_sheet`; SPEC §3's example names three, the phase-4 T2 breakdown expands it because the
+  weeding guide [T8] and job sheet [T9] are also stored as `ProductionFile` rows) + `ProductionFile`
+  (`IntPKMixin` — an internal staff-facing row always reached via its parent `order_item`, like
+  `OrderEvent`, so integer PK not UUID; the customer reaches the proof via `Order.proof_token`, never a
+  `ProductionFile.id`): `order_item_id` UUID FK → `order_item.id` **CASCADE** [renders from the frozen
+  snapshot, never a live `Design` — Rule 3; the files are meaningless without the item], `kind` non-native
+  `Enum` (VARCHAR + CHECK, `name=production_file_kind`, clean downgrade like `order_status`/`print_method`),
+  nullable `color_hex` `String(9)` [set only on per-colour vinyl cut files], `file_url` `String(1024)`
+  [stored URL, never base64 — §13.3, like `Design.thumbnail_url`], `generated_at` (`server_default now()`;
+  the single timestamp §3 names — an artefact is immutable once written, so no `TimestampMixin`/
+  `updated_at`), and an `order_item` relationship. **`models/order.py`** (edit): `OrderItem` gains a
+  `production_files` relationship (`cascade="all, delete-orphan"`, back_populates, `ProductionFile` under
+  `TYPE_CHECKING` to avoid the import cycle); `Order` gains the §8/Q3 proof columns — `proof_token`
+  (`String(64)`, unique, indexed, **nullable** — a proof is minted only at `proof_sent`, mirroring
+  `Design.share_token`; one active proof per order, re-proof mints a new token + clears
+  `proof_approved_at`), `proof_sent_at`, `proof_approved_at` (`DateTime(timezone=True)`, nullable).
+  **`models/__init__.py`** (edit): exports `ProductionFile`/`ProductionFileKind`. **Migration
+  `d1a2b3c4e5f6`** (new, hand-written, down_rev `c9e2d3f4a5b6` — the current head): `create_table
+  production_file` (module-level `_PRODUCTION_FILE_KIND_ENUM`, FK CASCADE, index on `order_item_id`) +
+  `add_column` the three `order` proof fields + a unique `ix_order_proof_token`; `downgrade` reverses in
+  order (drop the order index/columns, then the table). **Design decisions:** integer PK (internal,
+  parent-reached) over UUID; five `kind` values per the phase-doc breakdown, not §3's illustrative three;
+  `proof_token` on `Order` (Q3) not a separate `Proof` history table (deferred until the shop needs proof
+  revisions); an explicit `generated_at` rather than the created/updated pair (immutable artefact).
+  **Tests:** `tests/test_models.py` (+5, all DB-free metadata assertions in the existing style, plus
+  `production_file` added to the exact-table-set guard) — `ProductionFile` PK integer; FK → `order_item` +
+  `file_url` present; `kind` a constrained non-native enum whose values are exactly the five families;
+  `color_hex` nullable + `generated_at` present; `Order.proof_token` unique + the two timestamps present.
+  **Deferred:** the RQ worker (T3); server fonts + render stack (T4); harfbuzz shaping/outlines (T5); the
+  SVG scene (T6); the three output families (T7–T9) that *write* these rows; the generation job + admin
+  endpoint + ZIP gated on `proof_approved` (T10); the lifecycle graph + proof mint/approve/reject +
+  tokenised `/proof/{token}` + inventory decrement (T11); the admin/customer UI (T12). Verified: `make
+  lint` green (ruff + `ruff format --check` [114 files] + eslint); `make test` **278 green** (+5; existing
+  273 unchanged — the session fixture's `alembic upgrade head` against `nibras_test` exercises the new
+  migration on every DB test); and a **live scratch migration round-trip** on a freshly `scratch-reset`
+  `nibras_scratch` (pure DDL on the throwaway DB — no HTTP mutation, so no `dev-api-scratch` needed) —
+  `alembic downgrade base` → `upgrade head` → `downgrade base` **clean both ways**, and `\d production_file`
+  / `\d "order"` at head confirming the bigint PK + `production_file_kind` CHECK over the five values + the
+  `order_item` CASCADE FK + the nullable `color_hex(9)` + `generated_at now()` default, and the three
+  `order` proof columns with the **UNIQUE** `ix_order_proof_token`. No service, no endpoint, no render code.
 - **T1 (Phase 4) — Checkout prices + freezes the configured-design snapshot (backend)** (2026-08-23).
   The first Phase-4 task and a prerequisite for the whole production pipeline: Phase 3 let a customer add
   a configured design to the cart, but **checkout could not process that line** — `services/checkout.py`

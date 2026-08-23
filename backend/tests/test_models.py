@@ -41,6 +41,7 @@ from app.models.configurator import (
 )
 from app.models.design import Design
 from app.models.order import OrderStatus, PaymentMethod, PaymentStatus
+from app.models.production import ProductionFile, ProductionFileKind
 from sqlalchemy.dialects import postgresql
 
 PHASE_1_TABLES = {
@@ -93,9 +94,14 @@ PHASE_3_T2_TABLES = {
     "design",
 }
 
+# Phase-4 T2 additive subset (SPEC §3 ProductionFile — rendered manufacturing artefacts).
+PHASE_4_T2_TABLES = {
+    "production_file",
+}
+
 
 def test_table_set_exact() -> None:
-    # Exactly the Phase-1 subset plus the additive tables through Phase-3 T2 — no placeholders.
+    # Exactly the Phase-1 subset plus the additive tables through Phase-4 T2 — no placeholders.
     assert set(Base.metadata.tables) == (
         PHASE_1_TABLES
         | PHASE_2_T1_TABLES
@@ -104,6 +110,7 @@ def test_table_set_exact() -> None:
         | PHASE_2_T8_TABLES
         | PHASE_3_T1_TABLES
         | PHASE_3_T2_TABLES
+        | PHASE_4_T2_TABLES
     )
 
 
@@ -342,3 +349,45 @@ def test_design_ownership_and_share_token() -> None:
     assert Design.__table__.c.share_token.unique
     # Guest ownership mirrors the guest cart — a session_id column, no bilingual/content fields.
     assert "session_id" in Design.__table__.c.keys()
+
+
+def test_production_file_pk_is_integer() -> None:
+    # Internal, staff-facing artefact row always reached via its parent order_item → integer PK,
+    # like OrderEvent (§3).
+    assert isinstance(ProductionFile.__table__.c.id.type, sa.Integer)
+    assert ProductionFile.__table__.c.id.primary_key
+
+
+def test_production_file_references_order_item() -> None:
+    # Files hang off the frozen snapshot (Rule 3), never a live design; file_url is a stored URL.
+    fks = ProductionFile.__table__.c.order_item_id.foreign_keys
+    assert any(fk.column.table.name == "order_item" for fk in fks)
+    assert "file_url" in ProductionFile.__table__.c.keys()
+
+
+def test_production_file_kind_is_constrained_non_native_enum() -> None:
+    # Structural artefact kind (VARCHAR + CHECK, clean downgrade) covering all five families.
+    kind_col = ProductionFile.__table__.c.kind
+    assert isinstance(kind_col.type, sa.Enum)
+    assert kind_col.type.native_enum is False
+    assert kind_col.type.create_constraint is True
+    assert set(kind_col.type.enums) == {k.value for k in ProductionFileKind}
+    assert set(kind_col.type.enums) == {
+        "sublimation_transfer",
+        "vinyl_cut",
+        "weeding_guide",
+        "proof",
+        "job_sheet",
+    }
+
+
+def test_production_file_color_hex_nullable_and_generated_at() -> None:
+    # color_hex only set on per-colour vinyl cut files; generated_at is the §3 timestamp.
+    assert ProductionFile.__table__.c.color_hex.nullable
+    assert "generated_at" in ProductionFile.__table__.c.keys()
+
+
+def test_order_proof_fields_present_and_token_unique() -> None:
+    # The §8 proof-approval gate (Q3): a unique tokenised no-login credential + the two timestamps.
+    assert Order.__table__.c.proof_token.unique
+    assert {"proof_token", "proof_sent_at", "proof_approved_at"} <= set(Order.__table__.c.keys())
