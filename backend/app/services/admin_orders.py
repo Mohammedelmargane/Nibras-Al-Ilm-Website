@@ -193,7 +193,12 @@ def _payment_out(order: Order) -> AdminPaymentOut | None:
 
 
 def build_detail(order: Order, *, locale: str, currency: CurrencyOut) -> AdminOrderDetailOut:
-    """Assemble the staff detail from the frozen order graph (Rule 2 — nothing recomputed)."""
+    """Assemble the staff detail from the frozen order graph (Rule 2 — nothing recomputed).
+
+    The exception to "nothing recomputed" is deliberate: ``allowed_transitions`` and
+    ``is_configured`` are *derived* here rather than stored, so the §8 graph the UI renders and the
+    graph :func:`transition` enforces are the same object (Phase-4 T12).
+    """
     return AdminOrderDetailOut(
         order_number=order.order_number,
         status=order.status.value,
@@ -213,6 +218,11 @@ def build_detail(order: Order, *, locale: str, currency: CurrencyOut) -> AdminOr
         grand_total=order.grand_total,
         currency=currency,
         payment=_payment_out(order),
+        is_configured=is_configured(order),
+        proof_sent_at=order.proof_sent_at,
+        proof_approved_at=order.proof_approved_at,
+        # Sorted for a stable dropdown order; the set itself is the authority (§8).
+        allowed_transitions=sorted(target.value for target in _allowed_targets(order)),
         created_at=order.created_at,
         items=[_item_detail(item, locale=locale) for item in order.items],
         events=[

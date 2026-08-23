@@ -11,6 +11,7 @@ from __future__ import annotations
 import pytest
 from app.models.configurator import StoleBase, VinylColor
 from app.models.order import Order, OrderEvent, OrderStatus
+from app.schemas.pricing import CurrencyOut
 from app.services import admin_orders, inventory
 from app.services import proof as proof_service
 from sqlalchemy import select
@@ -279,3 +280,54 @@ async def test_every_transition_writes_an_event_with_its_actor(
         OrderStatus.in_production,
     )
     assert event.actor == "staff@nibras.ly"
+
+
+# --- What the §11 admin detail serves the T12 UI ----------------------------------------------
+
+
+async def test_detail_never_offers_proof_approved_to_staff(
+    db_session: AsyncSession, storage
+) -> None:
+    """The T12 staff dropdown is driven by ``allowed_transitions``, so the gate must not leak.
+
+    Before T12 the dropdown listed every §8 status and the server answered 409 on the illegal
+    ones. Now it lists exactly what ``_allowed_targets`` permits — which means this payload is the
+    only thing standing between staff and a proof they could approve on the customer's behalf. It
+    is asserted at *every* stage of the pipeline, not just the interesting one.
+    """
+    currency = CurrencyOut(code="LYD", minor_unit_scale=1000)
+    await _seed_fonts(db_session)
+    await _vinyl(db_session)
+    order = await _seed_order(db_session, method="vinyl", approved=False)
+    order.status = OrderStatus.payment_confirmed
+    await db_session.flush()
+
+    async def detail():
+        # Through the route's own loader, so the payload is assembled from the same eager-loaded
+        # graph the endpoint serves — not a half-loaded object that happens to work in a test.
+        loaded = await admin_orders.load_order(db_session, order.order_number)
+        return admin_orders.build_detail(loaded, locale="ar", currency=currency)
+
+    # payment_confirmed: the proof can be sent, but never marked approved.
+    first = await detail()
+    assert first.is_configured is True
+    assert first.proof_sent_at is None and first.proof_approved_at is None
+    assert "proof_sent" in first.allowed_transitions
+    assert "proof_approved" not in first.allowed_transitions
+
+    await proof_service.send_proof(db_session, order, actor="admin", storage=storage)
+    sent = await detail()
+    assert sent.proof_sent_at is not None
+    assert sent.proof_approved_at is None
+    assert "proof_approved" not in sent.allowed_transitions
+
+    await proof_service.approve(db_session, order.proof_token)
+    approved = await detail()
+    assert approved.proof_approved_at is not None
+    # Only now is production reachable — and that is the gate, not the dropdown (§8).
+    assert "in_production" in approved.allowed_transitions
+    assert "proof_approved" not in approved.allowed_transitions
+
+    for target in (OrderStatus.in_production, OrderStatus.quality_check, OrderStatus.shipped):
+        await admin_orders.transition_order(db_session, order, to_status=target, actor="admin")
+        assert "proof_approved" not in (await detail()).allowed_transitions

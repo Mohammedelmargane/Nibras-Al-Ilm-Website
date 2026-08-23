@@ -10,7 +10,6 @@ from __future__ import annotations
 import io
 import zipfile
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
 
 import pytest
 from app.api.deps import get_redis_client, get_session_store
@@ -27,6 +26,7 @@ from app.services import production as service
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
 from pypdf import PdfReader
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.test_production import _seed_fonts, _seed_order
@@ -277,10 +277,16 @@ async def test_approval_can_be_revoked_between_enqueue_and_render(
 async def test_generated_at_is_recorded(client, db_session, storage) -> None:
     await _seed_fonts(db_session)
     order = await _seed_order(db_session)
-    before = datetime.now(UTC)
+    # Sampled from the **database** clock, not `datetime.now()`. `generated_at` is a
+    # `server_default=func.now()`, and Postgres `now()` is `transaction_timestamp()` — the moment
+    # this test's enclosing transaction opened, which is *before* the seeding above. Comparing it
+    # to a Python wall clock read after seeding made the assertion fail whenever seeding took
+    # longer than the one second of slack a `replace(microsecond=0)` bought, i.e. intermittently
+    # and only under load. Both sides now read the same clock.
+    before = await db_session.scalar(select(func.now()))
 
     created = await service.generate_for_order(db_session, order.id, storage=storage)
     await db_session.refresh(created[0])
 
-    assert created[0].generated_at >= before.replace(microsecond=0)
+    assert created[0].generated_at >= before
     assert isinstance(await db_session.get(Order, order.id), Order)

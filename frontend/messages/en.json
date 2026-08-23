@@ -228,6 +228,32 @@
       "auth_csrf_invalid": "Your session expired. Please refresh and try again."
     }
   },
+  "Proof": {
+    "title": "Your order proof",
+    "intro": "Please review the proof below carefully. We do not start production until you approve it.",
+    "loading": "Loading…",
+    "orderNumber": "Order number",
+    "stole": "Stole",
+    "method": "Print method",
+    "quantity": "Quantity",
+    "openProof": "Open the proof",
+    "proofPending": "The proof is not ready yet. Please try again shortly.",
+    "prompt": "Is everything correct? Check the names, spelling and colours before approving.",
+    "approve": "Approve this proof",
+    "requestChange": "Request a change",
+    "changeNote": "What would you like changed?",
+    "submitChange": "Send change request",
+    "approved": "Proof approved. Thank you!",
+    "changeRequested": "Your change request has been received.",
+    "nextSteps": "We will be in touch as your order progresses.",
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "proof_not_found": "This link is no longer valid. Please contact us for a new one.",
+      "proof_rate_limited": "Too many attempts. Please wait and try again.",
+      "proof_not_pending": "This proof has already been dealt with.",
+      "proof_render_failed": "The proof could not be rendered. Please contact us."
+    }
+  },
   "NotFound": {
     "title": "Page not found",
     "message": "We couldn't find what you're looking for.",
@@ -350,7 +376,45 @@
       "chooseStatus": "Choose a status…",
       "transitionNote": "Note (optional)",
       "transitionNoteRequired": "Note (required)",
-      "apply": "Apply"
+      "apply": "Apply",
+      "noTransitions": "No status changes are available for this order."
+    },
+    "production": {
+      "title": "Production files",
+      "gate": {
+        "notSent": "The proof has not been sent to the customer yet.",
+        "sentAt": "Proof sent",
+        "approvedAt": "Customer approved",
+        "awaitingApproval": "Waiting for the customer to approve the proof."
+      },
+      "proofTitle": "Rendered proof",
+      "proofPending": "The proof has not been rendered yet.",
+      "openProof": "Open the proof",
+      "generate": "Generate production files",
+      "generating": "Generating files…",
+      "generateBlocked": "Production files cannot be generated until the customer approves the proof.",
+      "jobStatus": "Job status",
+      "job": {
+        "queued": "Queued",
+        "started": "Running",
+        "deferred": "Deferred",
+        "scheduled": "Scheduled",
+        "finished": "Finished",
+        "failed": "Failed",
+        "canceled": "Cancelled",
+        "stopped": "Stopped"
+      },
+      "filesTitle": "Stored files",
+      "noFiles": "No files have been generated yet.",
+      "openFile": "Open",
+      "downloadZip": "Download all (ZIP)",
+      "kind": {
+        "proof": "Proof",
+        "job_sheet": "Job sheet",
+        "sublimation_transfer": "Sublimation transfer (mirrored)",
+        "vinyl_cut": "Vinyl cut file",
+        "weeding_guide": "Weeding guide"
+      }
     },
     "paymentMethod": {
       "bank_transfer": "Bank transfer",
@@ -366,7 +430,12 @@
       "admin_orders_payment_not_verifiable": "This payment cannot be verified in its current state.",
       "auth_forbidden": "You do not have permission to do that.",
       "auth_not_authenticated": "Please sign in to continue.",
-      "auth_csrf_invalid": "Your session expired. Please refresh and try again."
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again.",
+      "production_proof_not_approved": "Production files cannot be generated until the customer approves the proof.",
+      "production_no_configured_items": "This order has no configured design to manufacture.",
+      "production_render_failed": "The files for this design could not be rendered. Please review the design.",
+      "production_no_files": "There are no files to download yet.",
+      "production_order_not_found": "Order not found."
     }
   },
   "Configurator": {

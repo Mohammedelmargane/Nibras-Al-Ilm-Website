@@ -4,18 +4,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { ProductionPanel } from "./ProductionPanel";
 import {
-  ORDER_STATUSES,
   transitionOrder,
   verifyPayment,
   type AdminOrderDetail as AdminOrderDetailData,
 } from "../../../lib/api/admin-orders";
 import { adminOrderQuery } from "../../../lib/api/queries";
-import {
-  formatDateTime,
-  formatMoney,
-  numeralSystemForLocale,
-} from "../../../lib/format/numerals";
+import { formatDateTime, formatMoney, numeralSystemForLocale } from "../../../lib/format/numerals";
 import { useApiErrorMessage } from "../../../lib/hooks/useApiErrorMessage";
 import { useAuth } from "../../../lib/hooks/useAuth";
 import type { Locale } from "../../../i18n/routing";
@@ -27,6 +23,11 @@ import type { Locale } from "../../../i18n/routing";
 // and drive a §8 transition (mandatory note on cancellation, §11). Transition legality is
 // server-authoritative (an illegal edge → localized 409); the note is gated here for UX only.
 // Status/method labels come from message files (Rule 4); logical Tailwind only (Rule 5).
+//
+// Phase-4 T12 adds the §11 production half — the rendered proof, the §8 gate state, generation and
+// the ZIP — as <ProductionPanel>, mounted only for a configured order. The transition dropdown now
+// lists `order.allowed_transitions` (the server's own §8 graph) instead of every status: notably
+// `proof_approved` is never in it, because only the customer's tokenised approval may set it.
 export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
   const t = useTranslations("AdminOrders");
   const tStatus = useTranslations("Orders.status");
@@ -41,8 +42,7 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
   const queryClient = useQueryClient();
   const query = useQuery(adminOrderQuery(orderNumber, locale));
 
-  const statusLabel = (value: string): string =>
-    tStatus.has(value) ? tStatus(value) : value;
+  const statusLabel = (value: string): string => (tStatus.has(value) ? tStatus(value) : value);
   const paymentStatusLabel = (value: string): string =>
     tPayment.has(value) ? tPayment(value) : value;
   const methodLabel = (value: string): string =>
@@ -83,14 +83,16 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
 
   const order = query.data;
   const canVerify =
-    order.payment_method === "bank_transfer" &&
-    order.payment_status === "awaiting_verification";
+    order.payment_method === "bank_transfer" && order.payment_status === "awaiting_verification";
   // The mandatory-note rule (§11) surfaces as a UX gate; the server remains the authority (422).
   const noteRequired = toStatus === "cancelled";
   const csrfReady = csrfToken !== null;
   const busy = verifyMutation.isPending || transitionMutation.isPending;
   const canTransition =
     csrfReady && !busy && toStatus !== "" && (!noteRequired || note.trim() !== "");
+  // A terminal order (completed/cancelled/refunded) has no legal targets at all — show why rather
+  // than an empty dropdown that looks broken.
+  const isTerminal = order.allowed_transitions.length === 0;
 
   const totals: [string, number][] = [
     ["subtotal", order.subtotal],
@@ -227,48 +229,55 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
         </section>
       )}
 
+      {order.is_configured && <ProductionPanel order={order} />}
+
       <section className="space-y-3 rounded border p-4">
         <h2 className="text-lg font-semibold">{t("actions.transition")}</h2>
-        <label className="block space-y-1">
-          <span className="text-sm font-medium">{t("actions.newStatus")}</span>
-          <select
-            value={toStatus}
-            onChange={(event) => setToStatus(event.target.value)}
-            disabled={busy}
-            className="block w-full max-w-md rounded border px-3 py-2"
-          >
-            <option value="">{t("actions.chooseStatus")}</option>
-            {ORDER_STATUSES.filter((value) => value !== order.status).map((value) => (
-              <option key={value} value={value}>
-                {statusLabel(value)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="block space-y-1">
-          <span className="text-sm font-medium">
-            {noteRequired ? t("actions.transitionNoteRequired") : t("actions.transitionNote")}
-          </span>
-          <textarea
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            disabled={busy}
-            className="block w-full max-w-md rounded border px-3 py-2"
-          />
-        </label>
-        {transitionMutation.isError && (
-          <p className="text-red-600" role="alert">
-            {errorMessage(transitionMutation.error)}
-          </p>
+        {isTerminal && <p className="text-sm text-gray-600">{t("actions.noTransitions")}</p>}
+        {!isTerminal && (
+          <>
+            <label className="block space-y-1">
+              <span className="text-sm font-medium">{t("actions.newStatus")}</span>
+              <select
+                value={toStatus}
+                onChange={(event) => setToStatus(event.target.value)}
+                disabled={busy}
+                className="block w-full max-w-md rounded border px-3 py-2"
+              >
+                <option value="">{t("actions.chooseStatus")}</option>
+                {order.allowed_transitions.map((value) => (
+                  <option key={value} value={value}>
+                    {statusLabel(value)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block space-y-1">
+              <span className="text-sm font-medium">
+                {noteRequired ? t("actions.transitionNoteRequired") : t("actions.transitionNote")}
+              </span>
+              <textarea
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                disabled={busy}
+                className="block w-full max-w-md rounded border px-3 py-2"
+              />
+            </label>
+            {transitionMutation.isError && (
+              <p className="text-red-600" role="alert">
+                {errorMessage(transitionMutation.error)}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => transitionMutation.mutate()}
+              disabled={!canTransition}
+              className="rounded bg-black px-4 py-2 text-white disabled:opacity-40"
+            >
+              {t("actions.apply")}
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          onClick={() => transitionMutation.mutate()}
-          disabled={!canTransition}
-          className="rounded bg-black px-4 py-2 text-white disabled:opacity-40"
-        >
-          {t("actions.apply")}
-        </button>
       </section>
 
       <section className="space-y-3">

@@ -206,6 +206,39 @@ async def test_detail_exposes_customer_breakdown_and_payment(admin_client, seed,
     assert body["payment"]["amount"] == 695_000
 
 
+async def test_detail_reports_composition_and_the_legal_transitions(admin_client, seed, db_session):
+    """A standard order: no proof gate, and the Phase-2 edge set served rather than re-derived.
+
+    The staff UI cannot tell a configured stole from a catalogue line without ``is_configured``
+    (``items`` carries the frozen product identity, not the design FK), and re-deriving the §8
+    graph in TypeScript would be a second copy free to drift from the one ``transition`` enforces.
+    """
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+    body = resp.json()
+
+    # A mug has nothing to manufacture and no proof to approve (§6, §8).
+    assert body["is_configured"] is False
+    assert body["proof_sent_at"] is None
+    assert body["proof_approved_at"] is None
+    # awaiting_payment: the only way out by clicking is cancellation (the Phase-2 graph).
+    assert body["allowed_transitions"] == ["cancelled"]
+
+    await admin_client.post(f"/admin/orders/{order_number}/verify-payment", json={}, headers=admin)
+    after = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+    assert after.json()["allowed_transitions"] == [
+        "cancelled",
+        "ready_for_pickup",
+        "refunded",
+        "shipped",
+    ]
+    # The proof/production states stay off a standard order's menu entirely.
+    assert "proof_sent" not in after.json()["allowed_transitions"]
+
+
 async def test_detail_unknown_order_is_404(admin_client, seed, db_session):
     admin = await _login_admin(db_session, admin_client)
     resp = await admin_client.get("/admin/orders/NB-2026-9999", headers=admin)

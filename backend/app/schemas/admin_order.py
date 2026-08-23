@@ -82,6 +82,25 @@ class AdminOrderDetailOut(BaseModel):
 
     payment: AdminPaymentOut | None = None
 
+    # --- Composition + the §8 proof gate (Phase-4 T12) ------------------------------------
+    # Whether the order carries a configured-design line, i.e. whether there is anything to
+    # manufacture (§6). Not derivable from `items`: OrderItemOut deliberately exposes the frozen
+    # product identity, not the design FK. Without it the staff UI cannot tell a configured stole
+    # from a plain catalogue line, and would offer production controls on both.
+    is_configured: bool = False
+    # The §8 gate as timestamps, so the admin surface can show *why* generation is unavailable
+    # rather than only that it is. `proof_approved_at` is set exclusively by the customer's
+    # tokenised approval (T11) — staff can read it here, never write it.
+    proof_sent_at: datetime | None = None
+    proof_approved_at: datetime | None = None
+
+    # The legal next statuses from this order's current state, per its composition (§8). Served
+    # rather than re-derived client-side: the transition graph is server business logic (Rule 4),
+    # and a second copy in TypeScript is a copy that drifts. Notably this never contains
+    # `proof_approved` — the customer's token is its only source — so the staff dropdown stops
+    # offering a target the server would always answer with 409.
+    allowed_transitions: list[str] = Field(default_factory=list)
+
     created_at: datetime
     items: list[OrderItemOut] = Field(default_factory=list)
     events: list[OrderEventOut] = Field(default_factory=list)

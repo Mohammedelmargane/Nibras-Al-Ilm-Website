@@ -90,6 +90,19 @@ export const adminOrderDetailSchema = z.object({
   grand_total: z.number().int(),
   currency: currencySchema,
   payment: adminPaymentSchema.nullable(),
+  // --- Composition + the §8 proof gate (T12) --------------------------------
+  // Whether the order carries a configured-design line, i.e. whether there is anything to
+  // manufacture (§6). Served, not derived: `items` carries the frozen product identity, not the
+  // design FK, so the client genuinely cannot tell a configured stole from a catalogue line.
+  is_configured: z.boolean(),
+  proof_sent_at: z.string().nullable(),
+  // Set **only** by the customer's tokenised approval — staff read it, never write it (§8).
+  proof_approved_at: z.string().nullable(),
+  // The legal next statuses from the current state, computed by the server's own §8 graph. The
+  // transition dropdown renders exactly these rather than the full ORDER_STATUSES domain, so the
+  // UI cannot offer an edge the server would reject — and there is no second copy of the graph
+  // here to drift from the one that is enforced (Rule 4).
+  allowed_transitions: z.array(z.string()),
   created_at: z.string(),
   items: z.array(orderItemSchema),
   events: z.array(orderEventSchema),

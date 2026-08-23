@@ -3,6 +3,8 @@ import { queryOptions } from "@tanstack/react-query";
 import { getAdminProduct, listAdminProducts } from "./admin";
 import { getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
+import { isJobPending, listProductionFiles } from "./production";
+import { getProof } from "./proof";
 import { ensureSession, getMe } from "./auth";
 import { getCart } from "./cart";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
@@ -106,7 +108,14 @@ export function designQuoteQuery(params: {
 }) {
   const { stoleBaseId, method, quantity, revision, couponCode } = params;
   return queryOptions({
-    queryKey: ["design-quote", stoleBaseId, method, quantity, couponCode ?? null, revision] as const,
+    queryKey: [
+      "design-quote",
+      stoleBaseId,
+      method,
+      quantity,
+      couponCode ?? null,
+      revision,
+    ] as const,
     queryFn: () =>
       quoteConfiguredDesign({
         stoleBaseId: stoleBaseId as number,
@@ -161,5 +170,30 @@ export function adminOrderQuery(orderNumber: string, locale: Locale) {
   return queryOptions({
     queryKey: ["admin-order", orderNumber, locale] as const,
     queryFn: () => getAdminOrder(orderNumber, locale),
+  });
+}
+
+// An order's rendered production artefacts (§6/§11). Keyed on the job id as well as the order so a
+// freshly enqueued generation is a distinct cache entry rather than a stale list. Polls itself
+// while the RQ job is still working — the worker renders off the request path, so there is nothing
+// to await; `refetchInterval` returns false once the job settles (or was never started), which is
+// what stops the polling. Not locale-scoped: an artefact list carries no translated content.
+export function adminProductionFilesQuery(orderNumber: string, jobId: string | null) {
+  return queryOptions({
+    queryKey: ["admin-production-files", orderNumber, jobId] as const,
+    queryFn: () => listProductionFiles(orderNumber, jobId),
+    refetchInterval: (query) => (isJobPending(query.state.data?.job_status) ? 1500 : false),
+  });
+}
+
+// --- Customer proof approval (§8; no session, no CSRF) ----------------------
+// The tokenised, no-login proof (T11). Deliberately outside every session-scoped key above: this
+// query must never depend on `sessionQuery`, because the customer approving a proof has no account
+// and the token is the only credential. `retry: false` — a 404 is a dead token, not a blip.
+export function proofQuery(token: string) {
+  return queryOptions({
+    queryKey: ["proof", token] as const,
+    queryFn: () => getProof(token),
+    retry: false,
   });
 }

@@ -7,24 +7,104 @@ Q4/Q6 resolved 2026-08-23; **Q5 confirmed at T7**, **Q10 at T8**, **Q2 partly RE
 **systemd timer** (not `rq-scheduler`) for the 24 h reminder, and a rejection that returns the order to
 a pre-proof state and kills the link; Q11 stands at its default). Phase 3 — Configurator MVP is
 **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the ADR-001 Safari/iOS gate
-handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green, `make test` **405** green,
+handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green, `make test` **407** green,
 `make build` green.
-Last completed task: T11 (Phase 4) — the **configured-order lifecycle + proof gate + tokenised link +
-inventory**, which makes T10's gate operable: `services/proof.py` (mint/send/approve/reject + the 24 h
-sweep), `api/proof.py` (`GET /proof/{token}`, `POST …/approve`, `POST …/reject` — **unauthenticated,
-capability-by-token**, rate-limited, uniform 404), `services/inventory.py` (§11 decrement on
-`in_production`, restock on `cancelled`), a `_CONFIGURED_TRANSITIONS` graph alongside the untouched
-Phase-2 standard one, four bilingual notification templates, and `app/reminders.py` +
-`deploy/nibras-proof-reminder.{service,timer}`. **Two deliberate design calls:** the proof render is
-*not* behind T10's gate (it is the gate's **input** — gating it would deadlock the pipeline), and
-**`proof_approved` is not an admin-reachable transition** — only the customer's token sets it, mirroring
-how `payment_confirmed` is reachable only through `verify_payment`. `make lint`/`make test` [**405**,
-+10 `test_order_lifecycle.py`, +10 `test_proof_api.py`] green; **live scratch walkthrough passed end to
-end** with a real worker. deps: T2/T3/T10 (verified). Next task: Phase 4 — T12 (admin production UI +
-customer proof-approval page, frontend). Do not begin it unprompted. Read `docs/SPEC.md` §11 + §8 +
-§12, and the T12 section of `docs/phases/phase-4.md` before starting.
+Last completed task: T12 (Phase 4) — the **admin production UI + customer proof-approval page**, which
+puts the whole Phase-4 pipeline in front of the people it was built for: until now T10/T11 were
+reachable only by `curl`, and the tokenised link T11 mails the customer **404'd in Next.js**. New:
+`components/admin/orders/ProductionPanel.tsx` (rendered proof, gate state, one-click generation with
+job polling, per-artefact list, ZIP download), `app/[locale]/proof/[token]/page.tsx` +
+`components/proof/ProofApproval.tsx` (the **no-login** approve/request-change page), `lib/api/
+production.ts` + `lib/api/proof.ts`, and a new bilingual `Proof` namespace. **One deliberate backend
+addition** (`AdminOrderDetailOut` gains `is_configured` / `proof_sent_at` / `proof_approved_at` /
+`allowed_transitions`): the gate state is **not derivable client-side**, and serving the legal edge set
+keeps the §8 graph in one place — which also stops the staff dropdown offering `proof_approved`, a
+target the server had always answered with 409. `make lint`/`make build`/`make test` [**407**, +2] green;
+**live scratch walkthrough passed end to end** with a real worker (order → proof → no-login approval →
+4 artefacts → ZIP). deps: T10/T11 (verified). Next task: Phase 4 — T13 (Phase-4 verification + docs +
+BUILD_STATE; **no feature code**). Do not begin it unprompted. Read `docs/SPEC.md` §15 Phase-4
+acceptance + §16, and the T13 section of `docs/phases/phase-4.md` before starting.
 
 ## Completed tasks
+- **T12 (Phase 4) — Admin production UI + customer proof-approval page (frontend)** (2026-08-24).
+  T10 and T11 built the entire production pipeline and proved it with a `curl` walkthrough, but
+  **nothing in a browser could reach any of it**: no way to send a proof, no page for the customer to
+  approve one, no generation button, no ZIP — and the `{public_web_base_url}/{locale}/proof/{token}`
+  link T11 puts in the customer's WhatsApp message **404'd in Next.js**. T12 makes §8's gate operable
+  by the people it was designed for. **Frontend + a small deliberate backend seam; the suite grows
+  405 → 407 (+2).** deps: T10/T11 (verified). **The backend addition, stated plainly:**
+  `AdminOrderDetailOut` gains `is_configured`, `proof_sent_at`, `proof_approved_at` and
+  `allowed_transitions`, populated in `build_detail` from the **already-existing** `is_configured()`
+  and `_allowed_targets()`. This was not optional dressing on a "frontend" task — the §11 order detail
+  could not render the gate at all from the old contract: there are no proof stamps on it, and
+  because `OrderItemOut` carries the frozen product identity and **not** `design_id`, a client
+  genuinely **cannot tell a configured stole from a catalogue line**. `allowed_transitions` is the
+  Rule-4 call: re-deriving the §8 graph in TypeScript would be a second copy free to drift from the
+  one `transition` enforces, so the server serves the edge set and the dropdown renders exactly it.
+  A side effect worth naming — the staff dropdown had been offering **`proof_approved`**, which the
+  server *always* rejected with 409 because only the customer's token may set it; `_allowed_targets`
+  already excluded it from both graphs, so the correct dropdown fell out for free. **`lib/api/
+  production.ts`** (new): Zod mirrors of the T10 contract + `enqueueProductionFiles` /
+  `listProductionFiles` / `downloadProductionZip`. The ZIP is fetched and blob-downloaded rather than
+  linked with a bare `<a href>` — `apiFetch` only speaks JSON, so a raw link would render a 404
+  `production.no_files` as a JSON page instead of a localized message; the blob is same-origin, so
+  `download` is honoured even though the API is not. **`lib/api/proof.ts`** (new): the **only mutating
+  client in the codebase that sends no CSRF token and depends on no session** — the token *is* the
+  capability, and the file says why at the top so nobody "fixes" it later. **`ProductionPanel.tsx`**
+  (new): mounted only for a configured order; shows the gate as timestamps (so staff see *why*
+  generation is unavailable, not merely that it is), the **server-rendered** proof as a link plus an
+  embed (the link is the dependable route — phones handle inline PDFs unevenly), the generate button
+  disabled until `proof_approved_at` is set, and the artefact list with the vinyl `color_hex` as a
+  swatch. The file list **polls itself** via `refetchInterval` while the RQ job is queued/started and
+  stops when it settles. The UI gate and the server's 409 resolve to the **same message**, so the
+  button and the pipeline can never contradict each other. **`ProofApproval.tsx` + `app/[locale]/
+  proof/[token]/page.tsx`** (new): the §8 no-login surface — no session query, no CSRF, no server
+  prefetch (a credential must not be baked into cacheable HTML). A dead token gets the server's flat
+  not-found copy: T11 deliberately refuses to distinguish unknown/superseded/used so the endpoint is
+  not an oracle, and the page **must not undo that** by being friendlier. Rejection **requires a note
+  in the UI** though the API allows null — "change something" with no reason is unusable to the shop
+  (the same UX-gate-with-server-authority shape as the mandatory cancellation note). **Copy:** new
+  bilingual `AdminOrders.production.*` (headings, the five `ProductionFileKind` labels, RQ job-status
+  labels) and a new top-level **`Proof`** namespace, each with its own error bag; method labels
+  **reuse** `Configurator.method.*` rather than a third copy of the same two words. Every error key
+  was cross-checked against the codes the backend actually raises — which caught two guesses
+  (`proof.already_approved` and `production.not_found` do not exist; the real codes are
+  `proof.not_pending` and `production.order_not_found`). Locale parity asserted key-for-key.
+  **Incidental fix, outside T12's scope but found by it:** `test_generated_at_is_recorded` (T10) was
+  intermittently failing under load. `ProductionFile.generated_at` is a `server_default=func.now()`,
+  and Postgres `now()` is `transaction_timestamp()` — the moment the test's enclosing transaction
+  opened, *before* its seeding runs — while the test compared it to a Python wall clock sampled
+  *after* seeding, with only the one second of slack a `replace(microsecond=0)` bought. Both sides now
+  read the same clock (`select(func.now())`); the semantics were verified directly against Postgres.
+  **Tests:** `test_admin_orders.py` +1 (a standard order reports `is_configured: false`, no proof
+  stamps, and the Phase-2 edge set — the proof/production states never appear on its menu);
+  `test_order_lifecycle.py` +1 (a configured order's detail carries the stamps as they are set, and
+  **`proof_approved` is absent from `allowed_transitions` at every stage of the pipeline** — that
+  payload is now the only thing between staff and approving a proof on the customer's behalf).
+  Verified: `make lint` green (ruff + `ruff format --check` [150 files] + eslint, which enforces
+  Rule 5's logical-property ban); `make test` **407 green** (+2; existing 405 unchanged); `make build`
+  green with `/[locale]/proof/[token]` routed; and a **live scratch walkthrough with a real RQ
+  worker** (`make scratch-reset`, mutations via `make dev-api-scratch`) — configured order
+  **NB-2026-0001** (3 × royal-blue vinyl stole) placed → detail reported `is_configured: true`,
+  `allowed_transitions: [cancelled]` → payment verified → `[cancelled, proof_sent, refunded]`, with
+  **`production-files` 409 `production.proof_not_approved`** and staff `→ proof_approved` **409
+  `admin_orders.illegal_transition`** → `proof_sent` stamped `proof_sent_at` and minted token
+  `AUx-TaUY…` → **`GET /proof/{token}` 200 with no cookie jar and no CSRF header**, returning every
+  field the page renders; a wrong token **404 `proof.not_found`** → `/ar/proof/{token}` and
+  `/en/proof/{token}` both **200** with `dir="rtl"` / `dir="ltr"` correct → customer approved with
+  **no session** → gate opened (`allowed_transitions: [cancelled, in_production]`) → generation
+  **202**, job **finished**, **4 artefacts** (`vinyl_cut #c9a227`, `weeding_guide`, `proof`,
+  `job_sheet` — no sublimation transfer, correctly, for a vinyl order) → **ZIP 200** with
+  `Content-Disposition: attachment; filename="NB-2026-0001-production.zip"` and all four members
+  present; a second approve **409 `proof.not_pending`**; both GETs confirmed to work **cookie-only,
+  no CSRF header** (what the client actually sends). **Not verified by machine:** the rendered look of
+  the two new surfaces in a real browser — no headless browser is installed here, so the pages were
+  confirmed to serve 200 with the correct `dir` and to type-check under `next build`, but the visual
+  RTL/LTR pass and the click-through are a human step (see the §15 walkthrough in T13).
+  **Deferred:** the §11 inventory/low-stock **UI** (still backend-only, per Q7); the order queue's
+  production-day view and method filter for the vinyl operator (§11, not in T12's file list); admin
+  re-send of a proof beyond the existing `proof_sent` transition; and any customer-side editing of a
+  placed design (out of scope per Q9).
 - **T11 (Phase 4) — Configured-order lifecycle + proof gate + tokenised link + inventory
   (backend)** (2026-08-24). T10 built the door and the lock — production files refuse to generate
   unless `Order.proof_approved_at` is set — but **nothing set it**: no transition sent a proof, no
