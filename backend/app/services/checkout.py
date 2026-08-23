@@ -41,7 +41,7 @@ from app.schemas.pricing import PriceBreakdown
 from app.services import cart as cart_service
 from app.services import pricing, shipping
 from app.services.catalogue import _pick
-from app.services.notifications import NotificationChannelKind, get_notification_channel
+from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.payments import PaymentContext, get_payment_provider
 
 ORDER_NUMBER_PREFIX = "NB"
@@ -258,14 +258,15 @@ async def place_order(
 
     await db.flush()
 
-    # Confirmation notification (§10/§12). Sent here, post-flush, so the order's attributes are
-    # populated without a post-commit ORM refresh. Delivery is a log/enqueue stub in Phase 2;
-    # moving it behind a post-commit outbox is a Phase-7 concern.
-    channel = get_notification_channel(NotificationChannelKind.whatsapp)
-    await channel.send(
-        _CONFIRMATION_TEMPLATE,
-        request.customer_phone,
-        {"order_number": order.order_number, "customer_name": request.customer_name},
+    # Confirmation notification (§10/§12). Enqueued here, post-flush, so the order's attributes
+    # are populated; the worker (T3) renders + delivers off the request path. The job carries the
+    # order fields as context and never reads the DB, so it is safe before this transaction
+    # commits. A post-commit outbox is a Phase-7 refinement.
+    enqueue_notification(
+        channel=NotificationChannelKind.whatsapp,
+        template=_CONFIRMATION_TEMPLATE,
+        recipient=request.customer_phone,
+        context={"order_number": order.order_number, "customer_name": request.customer_name},
         locale=request.language,
     )
 

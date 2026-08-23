@@ -55,6 +55,9 @@ dev-api-scratch: ## Run the API bound to the throwaway scratch DB (use for data-
 dev-web: ## Run the Next.js dev server
 	cd $(FRONTEND_DIR) && npm run dev
 
+dev-worker: ## Run the RQ background worker (notification dispatch + production renders)
+	cd $(BACKEND_DIR) && .venv/bin/python -m app.worker
+
 ## --- Database ----------------------------------------------------------------
 
 migrate: ## Apply Alembic migrations to head

@@ -34,7 +34,7 @@ from app.schemas.admin_order import (
 )
 from app.schemas.order import OrderEventOut
 from app.schemas.pricing import CurrencyOut
-from app.services.notifications import NotificationChannelKind, get_notification_channel
+from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.orders import _item_detail
 from app.services.payments import PaymentContext, get_payment_provider
 
@@ -231,16 +231,16 @@ async def _notify(order: Order, status: OrderStatus) -> None:
 
     WhatsApp is the §10 primary channel (consistent with T8 checkout). The template body comes from
     the backend registry (Rule 5); an absent ``waybill_number`` degrades to empty (T7 formatter).
-    Delivery is a log/enqueue stub in Phase 2.
+    Delivery is enqueued onto the RQ worker (T3) and runs off the request path.
     """
     template = _STATUS_TEMPLATES.get(status)
     if template is None:
         return
-    channel = get_notification_channel(NotificationChannelKind.whatsapp)
-    await channel.send(
-        template,
-        order.customer_phone,
-        {
+    enqueue_notification(
+        channel=NotificationChannelKind.whatsapp,
+        template=template,
+        recipient=order.customer_phone,
+        context={
             "order_number": order.order_number,
             "customer_name": order.customer_name,
             "waybill_number": order.waybill_number or "",

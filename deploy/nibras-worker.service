@@ -1,0 +1,29 @@
+# Nibras Al-Ilm — RQ background worker (SPEC §1/§16).
+#
+# Runs the queue consumer (notification dispatch + production-file renders). Install to
+# /etc/systemd/system/nibras-worker.service, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now nibras-worker
+#
+# Adjust User/WorkingDirectory/paths to the deploy host. Assumes the app is checked out at
+# /opt/nibras with a virtualenv at backend/.venv and backend/.env populated from .env.example.
+# The nibras-api / nibras-web units + Caddyfile + backup_db.sh ship in Phase 7.
+
+[Unit]
+Description=Nibras Al-Ilm RQ background worker
+After=network.target redis-server.service postgresql.service
+Wants=redis-server.service
+
+[Service]
+Type=simple
+User=nibras
+Group=nibras
+WorkingDirectory=/opt/nibras/backend
+EnvironmentFile=/opt/nibras/backend/.env
+ExecStart=/opt/nibras/backend/.venv/bin/python -m app.worker
+Restart=always
+RestartSec=5
+# Give an in-flight render time to finish on stop before SIGKILL.
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

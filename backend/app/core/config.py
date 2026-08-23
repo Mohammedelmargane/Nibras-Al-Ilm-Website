@@ -50,6 +50,16 @@ class Settings(BaseSettings):
     # --- Redis --------------------------------------------------------------
     redis_url: str = "redis://localhost:6379/0"
 
+    # --- Background worker / RQ job queue (SPEC §1/§14/§16) ------------------
+    # The RQ queue jobs (notification dispatch now, production renders in T10) land on. The
+    # broker is `redis_url` above (a separate *sync* connection — RQ is synchronous).
+    queue_name: str = "nibras"
+    # When false, `enqueue` runs the job inline in-process instead of handing it to a worker —
+    # a dev/test escape hatch so a running worker is not required. Leave true in production.
+    queue_is_async: bool = True
+    # Per-job timeout (seconds); 10 min of headroom for the heavier production renders (T10).
+    queue_default_timeout: int = 600
+
     # --- Pricing (SPEC §4, §13.4) -------------------------------------------
     # Read-through cache TTL for per-variant pricing lookups on the quote endpoint.
     pricing_cache_ttl_seconds: int = 60

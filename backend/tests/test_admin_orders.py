@@ -25,6 +25,7 @@ from app.db.session import get_session
 from app.main import app
 from app.models.user import User, UserRole
 from app.services import admin_orders as admin_orders_service
+from app.services.notifications.base import NotificationChannelKind
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -322,14 +323,11 @@ async def test_unknown_status_is_422(admin_client, seed, db_session):
 
 
 async def test_transitions_fire_notifications(admin_client, seed, db_session, monkeypatch):
-    sent: list[tuple[str, str, dict, str]] = []
-
-    class _SpyChannel:
-        async def send(self, template, recipient, context, *, locale):  # noqa: ANN001
-            sent.append((template, recipient, context, locale))
+    # Dispatch is enqueued onto the RQ worker (T3); assert the enqueue, not delivery.
+    enqueued: list[dict] = []
 
     monkeypatch.setattr(
-        admin_orders_service, "get_notification_channel", lambda _kind: _SpyChannel()
+        admin_orders_service, "enqueue_notification", lambda **kwargs: enqueued.append(kwargs)
     )
 
     headers = await _guest(admin_client)
@@ -343,10 +341,11 @@ async def test_transitions_fire_notifications(admin_client, seed, db_session, mo
         headers=admin,
     )
 
-    templates = [s[0] for s in sent]
+    templates = [call["template"] for call in enqueued]
     assert templates == ["payment_confirmed", "order_shipped"]
-    # Each notification targets the order's phone + language.
-    for _template, recipient, context, locale in sent:
-        assert recipient == _PHONE
-        assert context["order_number"] == order_number
-        assert locale == "ar"
+    # Each notification targets the order's phone + language via the primary channel.
+    for call in enqueued:
+        assert call["channel"] is NotificationChannelKind.whatsapp
+        assert call["recipient"] == _PHONE
+        assert call["context"]["order_number"] == order_number
+        assert call["locale"] == "ar"

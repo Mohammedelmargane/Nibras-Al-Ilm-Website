@@ -6,21 +6,75 @@ Q4/Q6 resolved to their recommended answers 2026-08-23 — Python renderer, `pri
 `proof_token` on `Order`, §5.4 min-thresholds added; Q2/Q5/Q7–Q11 stand at recommended defaults). Phase
 3 — Configurator MVP is **complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the
 ADR-001 Safari/iOS gate handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green,
-`make test` **278** green, `make build` green.
-Last completed task: T2 (Phase 4) — `ProductionFile` + proof model + migration (backend): a new
-`models/production.py` (`ProductionFile` — integer PK like `OrderEvent`; `order_item_id` FK → `order_item`
-CASCADE [renders from the frozen snapshot, Rule 3]; `kind` non-native enum with the **five** artefact
-families `sublimation_transfer`/`vinyl_cut`/`weeding_guide`/`proof`/`job_sheet` — §3's three expanded per
-the phase-4 T2 breakdown; nullable `color_hex` for per-colour cut files; `file_url` stored-URL §13.3;
-`generated_at`) + a `production_files` relationship on `OrderItem`; the §8/Q3 proof columns on `Order`
-(`proof_token` unique/indexed/nullable, `proof_sent_at`, `proof_approved_at`); a hand-written additive
-migration `d1a2b3c4e5f6` (down_rev `c9e2d3f4a5b6`). `make lint`/`make test` [**278**, +5 metadata tests]
-green + a scratch `downgrade base`→`upgrade head`→`downgrade base` round-trip (clean both ways) with
-`\d` confirming the FK/CHECK/unique index. Model + migration only — no service/endpoint. deps: T1.
-Next task: Phase 4 — T3 (RQ worker + queue infrastructure). Do not begin it unprompted. Read
-`docs/SPEC.md` §1/§14/§16 and the T3 section of `docs/phases/phase-4.md` before starting.
+`make test` **281** green, `make build` green.
+Last completed task: T3 (Phase 4) — RQ worker + queue infrastructure (backend + deploy): a new
+`core/queue.py` (a **sync** RQ `Queue`/`enqueue`/`get_job_status` over its own sync Redis connection —
+RQ is synchronous, distinct from the app's async `redis.asyncio` client) + `app/worker.py` entrypoint
+(`python -m app.worker`); Phase-2 notification dispatch **moved behind the queue** (Q8) — a new
+`services/notifications/dispatch.py` (`enqueue_notification` + the importable sync job
+`deliver_notification`, which bridges to the async channel via `asyncio.run`, preserving the §10
+registry), with `checkout.py`/`admin_orders.py` now enqueuing instead of awaiting delivery inline;
+`deploy/nibras-worker.service` (systemd, §16), `Makefile dev-worker`, `.env.example` queue keys, and
+config keys (`queue_name`/`queue_is_async`/`queue_default_timeout`). `make lint`/`make test` [**281**,
++3 `test_queue.py`; the two notification tests retargeted to assert the enqueue] green + a live worker
+smoke (worker boots, listens on `nibras`, runs `deliver_notification` → FINISHED). deps: none (infra).
+Next task: Phase 4 — T4 (server-side design fonts + the Python render stack). Do not begin it
+unprompted. Read `docs/SPEC.md` §5.5/§5.8/§6 and the T4 section of `docs/phases/phase-4.md` (+ Q1/Q2)
+before starting.
 
 ## Completed tasks
+- **T3 (Phase 4) — RQ worker + queue infrastructure (backend + deploy)** (2026-08-23). The
+  independent-infra task that stands up the background worker the whole pipeline runs on: §1 names an
+  RQ-over-Redis worker for **renders, thumbnails and notification dispatch**, but `rq`/`redis`/`fakeredis`
+  were stack deps with **no queue module, no worker entrypoint, no worker deploy unit** wired, and Phase-2
+  notification dispatch ran **inline inside the request**. T3 builds the queue + worker and moves dispatch
+  behind it (Q8), so notifications (now) and the T10 renders run off the request path. **Backend + deploy
+  — infra, no schema/model; the suite grows 278 → 281 (+3).** deps: none (independent of T1/T2). **Key
+  design point:** the app's Redis client is **async** (`redis.asyncio`, `db/redis.py`) but **RQ is
+  synchronous** — `Queue`/`Worker`/`Job` need a plain `redis.Redis`; so the queue owns its **own sync
+  connection** from the same `REDIS_URL` broker. **`core/queue.py`** (new): `get_queue_connection` (sync
+  `Redis.from_url`), `get_queue` (honours `queue_is_async`; connection injectable for tests),
+  `enqueue(func, *args, connection=None, **kwargs)`, and `get_job_status(job_id) -> str | None`
+  (`Job.fetch(...).get_status()`, `None` on `NoSuchJobError`) — the injectable style of
+  `core/ratelimit`/`db/redis`. **`services/notifications/dispatch.py`** (new): `deliver_notification`
+  (the **importable sync RQ job** — looks up the channel via the §10 registry and bridges to the async
+  `channel.send` with `asyncio.run`, correct in the worker/sync-test with no running loop; receives all
+  data as args so it **never touches the DB**, safe before the enqueuing request commits) +
+  `enqueue_notification` (kwarg API the call sites use; passes args **positionally** to `queue.enqueue` so
+  none collide with RQ's reserved kwargs). Re-exported from `services/notifications/__init__.py` after
+  `get_notification_channel` is defined (the job imports the registry lazily → no import cycle). **Call
+  sites:** `services/checkout.py` + `services/admin_orders._notify` now `enqueue_notification(...)` instead
+  of `await get_notification_channel(...).send(...)` (the §10 abstraction is preserved — it just runs in
+  the worker; Rule 5, no copy leaves the bilingual registry). **`app/worker.py`** (new): `main()` →
+  `configure_logging` + `Worker([queue_name], connection=…).work()`; run via `python -m app.worker`
+  (imports `app.models` so T10 render jobs can query). **Deploy/config (§16, Rule 4):**
+  `deploy/nibras-worker.service` (new systemd unit — `ExecStart=.venv/bin/python -m app.worker`,
+  `Restart=always`, `EnvironmentFile`, `After=redis`; api/web units + Caddyfile stay Phase 7),
+  `Makefile dev-worker`, `.env.example` (`QUEUE_NAME`/`QUEUE_IS_ASYNC`/`QUEUE_DEFAULT_TIMEOUT`), and
+  `core/config.py` (`queue_name="nibras"`, `queue_is_async=True` [false → inline, worker-less dev/test
+  escape hatch], `queue_default_timeout=600`). **Design decisions:** a sync RQ connection separate from the
+  async request client (RQ requirement); `asyncio.run` bridges the async channel interface (delivery is a
+  logging stub — no live network) rather than duplicating channel logic; `queue_is_async` gives a
+  worker-less inline path for dev/tests; the enqueued job is DB-free (data passed as context) so it can run
+  before the checkout transaction commits (a post-commit outbox is a Phase-7 refinement). **Tests:**
+  `tests/test_queue.py` (new, +3, sync `fakeredis.FakeStrictRedis`) — inline (`is_async=False`) run of
+  `deliver_notification` → job **finished** (the fakeredis-backed-job verify; the `asyncio.run` bridge +
+  WhatsApp stub work); `get_job_status` returns `finished` / `None` for a missing id; and
+  `enqueue_notification` in async mode leaves a **queued** job whose stored `func_name`/`args` carry the
+  right channel/template/recipient/context/locale (the call-site path enqueues without executing). The two
+  existing notification tests (`test_checkout.py`/`test_admin_orders.py`) were **retargeted** from
+  monkeypatching `get_notification_channel` to monkeypatching `enqueue_notification` — same coverage ("this
+  transition fires a notification"), now asserting the enqueue (count unchanged). **Deferred:** server
+  fonts + render stack (T4); shaping/scene/output families (T5–T9); the generation **job body** + admin
+  endpoint + ZIP this queue will carry (T10); the lifecycle/proof + **24 h unapproved-proof reminder
+  scheduler** + inventory (T11); the admin/customer UI (T12); the api/web systemd units + Caddyfile +
+  `backup_db.sh` (Phase 7). Verified: `make lint` green (ruff + `ruff format --check` [118 files] +
+  eslint); `make test` **281 green** (+3; existing 278 unchanged — no test touches real Redis, fakeredis
+  injected / enqueue monkeypatched); a **live worker smoke** against local Redis — `Worker` boots, logs
+  `*** Listening on nibras...`, runs `deliver_notification` (structured `notification enqueued` delivery
+  log) → job **FINISHED**; and `systemd-analyze verify deploy/nibras-worker.service` parses the unit
+  cleanly (the only note is the VPS-only `ExecStart` path, absent on the dev box). No DB/HTTP mutation, so
+  no scratch walkthrough. No render code, no scheduler.
 - **T2 (Phase 4) — `ProductionFile` + proof model + migration (backend)** (2026-08-23). The pure
   data-model task that unblocks the whole render pipeline: Phase 4 renders manufacturing artefacts
   server-side from the frozen `OrderItem.design_json` snapshot (frozen by T1), but **there was nowhere to

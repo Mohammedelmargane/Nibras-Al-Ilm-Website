@@ -28,6 +28,7 @@ from app.models.configurator import StoleBase
 from app.models.order import Order, OrderStatus, PaymentStatus
 from app.models.setting import Setting
 from app.services import checkout as checkout_service
+from app.services.notifications.base import NotificationChannelKind
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -509,13 +510,12 @@ async def test_order_numbers_increment_uniquely(checkout_client, seed):
 
 
 async def test_confirmation_notification_fires(checkout_client, seed, monkeypatch):
-    sent: list[tuple[str, str, dict, str]] = []
+    # Dispatch is enqueued onto the RQ worker (T3); assert the enqueue, not delivery.
+    enqueued: list[dict] = []
 
-    class _SpyChannel:
-        async def send(self, template, recipient, context, *, locale):  # noqa: ANN001
-            sent.append((template, recipient, context, locale))
-
-    monkeypatch.setattr(checkout_service, "get_notification_channel", lambda _kind: _SpyChannel())
+    monkeypatch.setattr(
+        checkout_service, "enqueue_notification", lambda **kwargs: enqueued.append(kwargs)
+    )
 
     headers = await _guest(checkout_client)
     await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
@@ -528,12 +528,13 @@ async def test_confirmation_notification_fires(checkout_client, seed, monkeypatc
     )
     assert resp.status_code == 201, resp.text
 
-    assert len(sent) == 1
-    template, recipient, context, locale = sent[0]
-    assert template == "order_confirmation"
-    assert recipient == "0910000000"
-    assert context["order_number"] == resp.json()["order_number"]
-    assert locale == "ar"
+    assert len(enqueued) == 1
+    call = enqueued[0]
+    assert call["channel"] is NotificationChannelKind.whatsapp
+    assert call["template"] == "order_confirmation"
+    assert call["recipient"] == "0910000000"
+    assert call["context"]["order_number"] == resp.json()["order_number"]
+    assert call["locale"] == "ar"
 
 
 async def test_checkout_requires_csrf(checkout_client, seed):

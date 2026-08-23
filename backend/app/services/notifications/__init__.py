@@ -30,6 +30,13 @@ def get_notification_channel(kind: NotificationChannelKind) -> NotificationChann
     return _REGISTRY[kind]
 
 
+# Imported after `get_notification_channel` is defined — `dispatch` looks it up lazily, so this
+# re-export does not create an import cycle (T3: dispatch behind the RQ worker).
+from app.services.notifications.dispatch import (  # noqa: E402
+    deliver_notification,
+    enqueue_notification,
+)
+
 __all__ = [
     "EmailChannel",
     "NotificationChannel",
@@ -39,5 +46,7 @@ __all__ = [
     "SmsChannel",
     "UnknownTemplate",
     "WhatsAppChannel",
+    "deliver_notification",
+    "enqueue_notification",
     "get_notification_channel",
 ]
