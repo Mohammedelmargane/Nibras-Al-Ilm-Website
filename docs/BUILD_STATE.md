@@ -2,32 +2,112 @@
 
 ## Current position
 Phase: 4 — Production Pipeline is **in progress** (planned in `docs/phases/phase-4.md`, 13 tasks; Q1/Q3/
-Q4/Q6 resolved 2026-08-23; **Q5 confirmed at T7**, **Q10 at T8**, **Q2 partly REVISED at T9** — cairosvg
-for the vector artefacts, but the proof + job sheet do not use ReportLab, which performs no Arabic
-shaping; Q7–Q9/Q11 stand at recommended defaults). Phase 3 — Configurator MVP is **complete** (all 11
-tasks; §15 acceptance verified on Chromium/Firefox, the ADR-001 Safari/iOS gate handed to the shop —
-see Deviations). Phases 1–2 complete. `make lint` green, `make test` **385** green, `make build` green.
-Last completed task: T10 (Phase 4) — the **production-file generation job + admin endpoint + ZIP**, the
-wiring that turns T7–T9 from a library with no consumer into the §6 shop tool: a new
-`services/production.py` (`generate_for_order` + the sync RQ job `generate_production_files_job`) that
-rebuilds each configured item's scene from the **frozen** `design_json`, renders the method's full
-artefact set, stores each through the `StorageBackend` and records a `ProductionFile` row; and
-`api/admin/production.py` (`POST /admin/orders/{order_number}/production-files` → **409
-`production.proof_not_approved`** unless the customer has approved a proof, else **202 + a job id**;
-`GET …/production-files` lists the rows; `GET …/production-files.zip` streams the ZIP). **§8's hard
-gate is enforced twice on purpose** — at the boundary for a fast, specific 409, and again inside the
-service, because approval can be revoked while the job sits on the queue. Two gaps closed on the way:
-checkout now **freezes the print area** into `design_json` (a later platen edit cannot change an
-existing order's print — Rule 3), and `StorageBackend` gained `read()` alongside a new
-`ProductionFile.storage_key` column (migration `e2f3a4b5c6d7`) so the ZIP reads artefacts back through
-the abstraction rather than rebuilding a filesystem path. `make lint`/`make test` [**385**, +11
-`test_production.py`, +11 `test_admin_production_api.py`, +1 `test_storage.py`] green; **live scratch
-walkthrough passed end-to-end with a real RQ worker**. deps: T2/T3/T7/T8/T9 (verified). Next task:
-Phase 4 — T11 (configured-order lifecycle + proof gate + tokenised link + inventory). Do not begin it
-unprompted. Read `docs/SPEC.md` §8 + §11 + §10, and the T11 section of `docs/phases/phase-4.md` before
-starting.
+Q4/Q6 resolved 2026-08-23; **Q5 confirmed at T7**, **Q10 at T8**, **Q2 partly REVISED at T9**,
+**Q7/Q8/Q9 confirmed at T11** — estimated vinyl consumption from the frozen design's bounds, a
+**systemd timer** (not `rq-scheduler`) for the 24 h reminder, and a rejection that returns the order to
+a pre-proof state and kills the link; Q11 stands at its default). Phase 3 — Configurator MVP is
+**complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the ADR-001 Safari/iOS gate
+handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green, `make test` **405** green,
+`make build` green.
+Last completed task: T11 (Phase 4) — the **configured-order lifecycle + proof gate + tokenised link +
+inventory**, which makes T10's gate operable: `services/proof.py` (mint/send/approve/reject + the 24 h
+sweep), `api/proof.py` (`GET /proof/{token}`, `POST …/approve`, `POST …/reject` — **unauthenticated,
+capability-by-token**, rate-limited, uniform 404), `services/inventory.py` (§11 decrement on
+`in_production`, restock on `cancelled`), a `_CONFIGURED_TRANSITIONS` graph alongside the untouched
+Phase-2 standard one, four bilingual notification templates, and `app/reminders.py` +
+`deploy/nibras-proof-reminder.{service,timer}`. **Two deliberate design calls:** the proof render is
+*not* behind T10's gate (it is the gate's **input** — gating it would deadlock the pipeline), and
+**`proof_approved` is not an admin-reachable transition** — only the customer's token sets it, mirroring
+how `payment_confirmed` is reachable only through `verify_payment`. `make lint`/`make test` [**405**,
++10 `test_order_lifecycle.py`, +10 `test_proof_api.py`] green; **live scratch walkthrough passed end to
+end** with a real worker. deps: T2/T3/T10 (verified). Next task: Phase 4 — T12 (admin production UI +
+customer proof-approval page, frontend). Do not begin it unprompted. Read `docs/SPEC.md` §11 + §8 +
+§12, and the T12 section of `docs/phases/phase-4.md` before starting.
 
 ## Completed tasks
+- **T11 (Phase 4) — Configured-order lifecycle + proof gate + tokenised link + inventory
+  (backend)** (2026-08-24). T10 built the door and the lock — production files refuse to generate
+  unless `Order.proof_approved_at` is set — but **nothing set it**: no transition sent a proof, no
+  token was minted, no customer could approve anything, and the §8 pipeline
+  `payment_confirmed → proof_sent → proof_approved → in_production → quality_check → ready/shipped`
+  was still the Phase-2 standard graph with the configured edges dormant. T11 makes the gate operable
+  and adds the §11 inventory movement that "no material is consumed" actually refers to. **Backend —
+  service + endpoints + one migration + a scheduler unit; the suite grows 385 → 405 (+20).** deps:
+  T2/T3/T10 (verified). **Two deliberate design calls, both stated at their call sites:** (1) **the
+  proof render is not behind T10's gate** — the gate protects *production files*, the artefacts that
+  consume material, while the proof is the gate's own **input**; gating it would deadlock the pipeline
+  (no proof → no approval → no proof), so `send_proof` renders exactly one artefact and touches no
+  material; (2) **`proof_approved` is not an admin-reachable transition** — it is absent from
+  `_CONFIGURED_TRANSITIONS` and set *only* by `POST /proof/{token}/approve`, mirroring the Phase-2 rule
+  that `payment_confirmed` is reachable only through `verify_payment` ("so an order's status can't
+  claim payment confirmed without the payment actually being verified"). Staff must not be able to
+  click past the customer, or §8's hard gate is a formality. **`services/proof.py`** (new):
+  `send_proof` (renders the T9 proof via `production._render_item`, stores it as a
+  `ProductionFile(kind=proof)` replacing any previous one, mints `secrets.token_urlsafe(32)` — the
+  `Design.share_token` precedent — stamps `proof_sent_at`, **clears any previous approval and reminder
+  stamp**, appends the `OrderEvent` and enqueues the bilingual notification carrying
+  `{public_web_base_url}/{locale}/proof/{token}`); `approve` (stamps `proof_approved_at`, event actor
+  **`customer`**); `reject` (Q9 — back to `payment_confirmed`, **clears the token** so the rejected
+  proof's link dies, records the note, notifies); `load_by_token`; and `due_reminders`/
+  `send_due_reminders` (§8's "configurable auto-reminder if a proof sits unapproved for 24 hours",
+  windowed by `notifications.proof_reminder_hours` and made **idempotent** by the new
+  `proof_reminder_sent_at`). **`api/proof.py`** (new): three routes with **no session, no CSRF and no
+  account** — the token *is* the capability. Unknown, superseded and cleared tokens all answer a flat
+  **404 `proof.not_found`**, because a distinct "expired"/"already used" reply would turn the endpoint
+  into an oracle for guessing tokens; rate-limited per IP (`proof_rate_limit_*`, the guest
+  order-lookup precedent, §13.4). Responses are built **before** the commit, since a post-commit
+  refresh expires the relationships and lazy-loads them outside the async context.
+  **`services/inventory.py`** (new, §11/Q7): `consume_for_order` on `in_production` and
+  `restock_for_order` on `cancelled`, in the **same transaction** as the transition so stock and status
+  can never disagree. The stole count is **exact** (`stock_qty -= quantity`); the vinyl length is an
+  **estimate** — per distinct colour, `(the colour's own bbox height + waste margin) × quantity`, the
+  bbox taken from the **T6 scene rebuilt from the frozen design** (Rule 3), with
+  `inventory.vinyl_waste_margin_mm` a Setting precisely because the margin is a guess until a shop
+  measures its offcuts. Restock only runs for an order that actually reached production (the
+  `OrderEvent` log is the record — no extra state), and stock floors at zero rather than going
+  negative. The margin-change caveat is documented in the module docstring rather than hidden.
+  **`services/admin_orders.py`** (edit): `_CONFIGURED_TRANSITIONS` alongside the **untouched**
+  `_STANDARD_TRANSITIONS`, selected by a new `is_configured(order)`; `proof_sent` routes through the
+  proof service (which owns that edge's event + notification), and `in_production`/`cancelled` call the
+  inventory service. **Schema:** `Order.proof_reminder_sent_at` + migration **`f4a5b6c7d8e9`** — without
+  it the hourly sweep would re-send on every tick; §8 asks for *a* reminder, not a drip.
+  **Scheduler (Q8):** a **systemd timer**, not `rq-scheduler` — `app/reminders.py` (a `python -m`
+  one-shot mirroring `app/worker.py`) + `deploy/nibras-proof-reminder.{service,timer}` (hourly,
+  `Persistent=true`) + `make proof-reminders`. Rationale recorded in the module: rq-scheduler means a
+  new dependency and a second supervised process for one hourly query, while a timer reuses the pattern
+  the worker unit established — and the sweep's idempotency is what makes the cheaper option safe.
+  **Copy + config:** four bilingual template pairs (`proof_sent`/`proof_approved`/`proof_rejected`/
+  `proof_reminder`) in the backend registry (Rule 5 — no copy in Python); `public_web_base_url` +
+  `proof_rate_limit_*` in `core/config.py` + `.env.example`; `notifications.proof_reminder_hours` (24)
+  and `inventory.vinyl_waste_margin_mm` (20) seeded (Rule 4). **Tests:**
+  `tests/test_order_lifecycle.py` (new, +10) — a configured order walks the **full** §8 pipeline with an
+  `OrderEvent` per step (actors `admin` + `customer`); **staff cannot transition to `proof_approved`**;
+  a standard order still cannot reach `proof_sent`; `in_production` takes exactly 3 stole units and a
+  bounded vinyl length; cancellation **restocks exactly**; a cancel *before* production moves nothing;
+  the cancellation note is still mandatory; movement is computed from the **frozen** design (editing the
+  live stole row afterwards changes nothing); stock floors at zero. `tests/test_proof_api.py` (new,
+  +10) — sending mints a token, stores a real PDF and puts the **tokenised link** in the notification;
+  the customer reads and approves **with no session and no CSRF**; unknown/superseded tokens are a flat
+  404; rejection returns to `payment_confirmed`, kills the link and records the Arabic note; a second
+  approve is 409; **production generation is blocked until the token is used and works after**; a
+  re-proof clears the previous approval; the reminder fires **once** and the window is a Setting; an
+  approved proof is never chased. `tests/test_models.py`/`test_seed.py` extended. Verified: `make lint`
+  green (ruff + `ruff format --check` [148 files] + eslint); `make test` **405 green** (+20; existing
+  385 unchanged); a **migration round-trip** on scratch (clean both ways); `systemd-analyze verify` on
+  both new units (only the VPS-only `ExecStart` path is flagged, as with the worker unit); and a **live
+  scratch walkthrough with a real RQ worker** (`make scratch-reset`, mutations via `make
+  dev-api-scratch`) — order **NB-2026-0001** placed → payment verified → `transition → proof_sent`
+  **200** minting token `KB9Lowkkwn…` → staff `transition → proof_approved` **409
+  `admin_orders.illegal_transition`** and `production-files` **409 `production.proof_not_approved`** →
+  the customer `GET /proof/{token}` **200** (proof PDF URL served) and `POST …/approve` **200** with **no
+  session**, a wrong token **404 `proof.not_found`** → `production-files` **202** and the worker wrote
+  **4 artefacts** (`job_sheet`, `proof`, `vinyl_cut`, `weeding_guide`) → `in_production` moved stole
+  stock **60 → 57** (exact) and vinyl **12000 → 11846 mm** (estimated) → `cancelled` restored both to
+  **60** and **12000** → the reminder sweep sent **1** then **0** on a second run. **Deferred:** the
+  admin production UI + the customer-facing `/proof/{token}` page this API backs (T12); low-stock
+  *alerting* UI (§11 — the decrement is the acceptance-relevant part, per Q7); customer-side design
+  editing of a placed order (out of scope per Q9); a movement ledger (a stock count is the cure for the
+  documented margin-change drift).
 - **T10 (Phase 4) — Production-file generation job + admin endpoint + ZIP (backend)** (2026-08-24).
   The wiring that makes the renderer real: T7–T9 could each render an artefact, but **nothing called
   them** — no endpoint, no worker job, no stored file, no `ProductionFile` row anywhere in the system.

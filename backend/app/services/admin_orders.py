@@ -60,6 +60,32 @@ _STANDARD_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.refunded: frozenset(),
 }
 
+# The §8 graph for a **configured** order (Phase-4 T11): the proof/production edges the standard
+# graph skips. Two states are deliberately absent as generic targets: * `payment_confirmed` —
+# reached only through `verify_payment` (the Phase-2 rule, unchanged); * `proof_approved` — set
+# **only** by the customer's tokenised approval (`services/proof.approve`), never by staff, or the
+# §8 hard gate would be a formality staff could click past. `proof_sent → payment_confirmed` is the
+# re-proof/withdraw edge (a rejection takes the same path, via `services/proof.reject`).
+_CONFIGURED_TRANSITIONS: dict[OrderStatus, frozenset[OrderStatus]] = {
+    OrderStatus.awaiting_payment: frozenset({OrderStatus.cancelled}),
+    OrderStatus.payment_confirmed: frozenset(
+        {OrderStatus.proof_sent, OrderStatus.cancelled, OrderStatus.refunded}
+    ),
+    OrderStatus.proof_sent: frozenset({OrderStatus.payment_confirmed, OrderStatus.cancelled}),
+    OrderStatus.proof_approved: frozenset({OrderStatus.in_production, OrderStatus.cancelled}),
+    OrderStatus.in_production: frozenset({OrderStatus.quality_check, OrderStatus.cancelled}),
+    OrderStatus.quality_check: frozenset(
+        {OrderStatus.ready_for_pickup, OrderStatus.shipped, OrderStatus.cancelled}
+    ),
+    OrderStatus.ready_for_pickup: frozenset(
+        {OrderStatus.completed, OrderStatus.cancelled, OrderStatus.refunded}
+    ),
+    OrderStatus.shipped: frozenset({OrderStatus.completed, OrderStatus.refunded}),
+    OrderStatus.completed: frozenset({OrderStatus.refunded}),
+    OrderStatus.cancelled: frozenset(),
+    OrderStatus.refunded: frozenset(),
+}
+
 # Customer-visible transitions → the T7 notification template fired on entry (§8/§10/Q4).
 _STATUS_TEMPLATES: dict[OrderStatus, str] = {
     OrderStatus.payment_confirmed: "payment_confirmed",
@@ -202,13 +228,19 @@ def build_detail(order: Order, *, locale: str, currency: CurrencyOut) -> AdminOr
     )
 
 
+def is_configured(order: Order) -> bool:
+    """Whether the order carries a configured-design line — i.e. something to manufacture (§6)."""
+    return any(item.design_id is not None for item in order.items)
+
+
 def _allowed_targets(order: Order) -> frozenset[OrderStatus]:
     """The legal next statuses from the order's current state, per its composition (§8).
 
-    Phase 2 is standard-only, so this is the standard graph; configured/upload compositions add
-    the proof/production edges in Phase 3/4.
+    A standard order keeps the Phase-2 graph and never reaches the proof/production states; an
+    order with a configured design walks the full §8 pipeline (Phase-4 T11).
     """
-    return _STANDARD_TRANSITIONS.get(order.status, frozenset())
+    graph = _CONFIGURED_TRANSITIONS if is_configured(order) else _STANDARD_TRANSITIONS
+    return graph.get(order.status, frozenset())
 
 
 def _apply_transition(
@@ -293,6 +325,25 @@ async def transition_order(
     if to_status == OrderStatus.cancelled and not (note and note.strip()):
         raise CancellationNoteRequired(order.order_number)
 
+    # `proof_sent` is not a plain status change: it renders the proof, mints the token and sends the
+    # §8 link. The proof service owns the event + notification for that edge (T11).
+    if to_status == OrderStatus.proof_sent:
+        from app.services import proof as proof_service
+
+        await proof_service.send_proof(db, order, actor=actor)
+        return order
+
     _apply_transition(order, to_status, actor=actor, note=note)
+
+    # §11 inventory: material is consumed when production starts and given back if the order is
+    # cancelled. Same transaction as the transition, so stock and status can never disagree.
+    if is_configured(order):
+        from app.services import inventory
+
+        if to_status == OrderStatus.in_production:
+            await inventory.consume_for_order(db, order)
+        elif to_status == OrderStatus.cancelled:
+            await inventory.restock_for_order(db, order)
+
     await _notify(order, to_status)
     return order

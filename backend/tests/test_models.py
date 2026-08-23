@@ -391,3 +391,7 @@ def test_order_proof_fields_present_and_token_unique() -> None:
     # The §8 proof-approval gate (Q3): a unique tokenised no-login credential + the two timestamps.
     assert Order.__table__.c.proof_token.unique
     assert {"proof_token", "proof_sent_at", "proof_approved_at"} <= set(Order.__table__.c.keys())
+    # T11 adds the reminder stamp: §8 asks for *a* 24h reminder, so the sweep must know it already
+    # chased this proof rather than re-sending on every scheduler tick.
+    assert "proof_reminder_sent_at" in Order.__table__.c.keys()
+    assert Order.__table__.c.proof_reminder_sent_at.nullable

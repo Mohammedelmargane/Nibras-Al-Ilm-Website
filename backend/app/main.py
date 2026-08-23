@@ -23,6 +23,7 @@ from app.api import (
     meta,
     orders,
     pricing,
+    proof,
     shipping,
 )
 from app.api.admin import configurator as admin_configurator
@@ -66,6 +67,7 @@ app.include_router(designs.router)
 app.include_router(shipping.router)
 app.include_router(checkout.router)
 app.include_router(orders.router)
+app.include_router(proof.router)
 app.include_router(admin_products.router)
 app.include_router(admin_orders.router)
 app.include_router(admin_configurator.router)

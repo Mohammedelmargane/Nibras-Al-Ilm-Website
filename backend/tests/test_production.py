@@ -22,6 +22,7 @@ from app.models.setting import Setting
 from app.services import production as service
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 pytestmark = pytest.mark.db
 
@@ -169,8 +170,15 @@ async def _seed_order(
             )
         )
     await db.flush()
-    await db.refresh(order)
-    return order
+    # Re-read with items + events eagerly loaded: callers walk both relationships, and a lazy load
+    # outside the async context raises MissingGreenlet.
+    loaded = await db.scalar(
+        select(Order)
+        .where(Order.id == order.id)
+        .options(selectinload(Order.items), selectinload(Order.events))
+    )
+    assert loaded is not None
+    return loaded
 
 
 @pytest.fixture

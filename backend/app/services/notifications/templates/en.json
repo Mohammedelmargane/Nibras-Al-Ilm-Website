@@ -26,5 +26,21 @@
   "order_refunded": {
     "subject": "Your order {order_number} has been refunded",
     "body": "A refund for your order {order_number} has been processed."
+  },
+  "proof_sent": {
+    "subject": "Your design proof for order {order_number} is ready",
+    "body": "Hello {customer_name}, the design proof for order {order_number} is ready to review. Open the link to approve it or ask for a change: {proof_url} — we do not start production until you approve."
+  },
+  "proof_approved": {
+    "subject": "Proof approved for order {order_number}",
+    "body": "Thank you {customer_name}, your approval for order {order_number} has been recorded and we are starting production."
+  },
+  "proof_rejected": {
+    "subject": "Changes requested on the proof for order {order_number}",
+    "body": "Your feedback on the proof for order {order_number} has been recorded. Note: {note}. We will revise the design and send a new proof."
+  },
+  "proof_reminder": {
+    "subject": "Reminder: order {order_number} is waiting for your approval",
+    "body": "Hello {customer_name}, the proof for order {order_number} is still waiting for your approval. Review it here: {proof_url} — production does not start until then."
   }
 }

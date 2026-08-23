@@ -1,0 +1,252 @@
+"""The §8 tokenised proof gate over HTTP (SPEC §8, §13, Phase-4 T11).
+
+"Proof approval happens via a tokenised link requiring no login." These tests hold that literally:
+the approval calls carry **no session cookie and no CSRF header**, and the token is the whole
+credential. They also hold the other half — that a token which was never valid, or has been
+superseded or cleared, is indistinguishable from any other miss (a 404 that leaks nothing).
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from app.api.deps import get_redis_client, get_session_store
+from app.core.session import SessionStore
+from app.core.storage import LocalStorageBackend
+from app.db.session import get_session
+from app.main import app
+from app.models.order import OrderStatus
+from app.models.production import ProductionFile, ProductionFileKind
+from app.models.setting import Setting
+from app.services import proof as service
+from fakeredis import aioredis as fake_aioredis
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tests.test_production import _seed_fonts, _seed_order
+
+pytestmark = pytest.mark.db
+
+
+@pytest.fixture
+def storage(tmp_path) -> LocalStorageBackend:
+    return LocalStorageBackend(str(tmp_path / "media"), "http://testserver/media")
+
+
+@pytest.fixture(autouse=True)
+def notifications(monkeypatch) -> list[dict]:
+    """Capture the enqueued notifications instead of reaching Redis (the T3 pattern)."""
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        "app.services.proof.enqueue_notification", lambda **kwargs: sent.append(kwargs)
+    )
+    return sent
+
+
+@pytest.fixture
+async def client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
+    fake_redis = fake_aioredis.FakeRedis(decode_responses=True)
+
+    async def _override_session() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    async def _override_store() -> AsyncIterator[SessionStore]:
+        yield SessionStore(fake_redis)
+
+    async def _override_redis() -> AsyncIterator[object]:
+        yield fake_redis
+
+    app.dependency_overrides[get_session] = _override_session
+    app.dependency_overrides[get_session_store] = _override_store
+    app.dependency_overrides[get_redis_client] = _override_redis
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            yield ac
+    finally:
+        app.dependency_overrides.clear()
+
+
+async def _sent_order(db: AsyncSession, storage: LocalStorageBackend, **kwargs):
+    """A configured order with a proof sent — the state the token exists in."""
+    await _seed_fonts(db)
+    order = await _seed_order(db, method="vinyl", approved=False, **kwargs)
+    order.status = OrderStatus.payment_confirmed
+    await db.flush()
+    await service.send_proof(db, order, actor="admin", storage=storage)
+    await db.flush()
+    return order
+
+
+async def test_sending_a_proof_mints_a_token_renders_the_proof_and_sends_the_link(
+    db_session: AsyncSession, storage, notifications
+) -> None:
+    order = await _sent_order(db_session, storage)
+
+    assert order.status == OrderStatus.proof_sent
+    assert order.proof_token and len(order.proof_token) > 20  # opaque capability, not an id
+    assert order.proof_sent_at is not None
+    assert order.proof_approved_at is None
+
+    # The proof itself was rendered and stored — it is the gate's input, not its output.
+    row = await db_session.scalar(
+        select(ProductionFile).where(ProductionFile.kind == ProductionFileKind.proof)
+    )
+    assert row is not None
+    assert storage.read(row.storage_key).startswith(b"%PDF")
+
+    # §8: the notification carries the tokenised, no-login link.
+    assert notifications[-1]["template"] == "proof_sent"
+    assert order.proof_token in notifications[-1]["context"]["proof_url"]
+    assert notifications[-1]["context"]["proof_url"].startswith("http")
+
+
+async def test_the_customer_approves_with_no_session_and_no_csrf(
+    client, db_session: AsyncSession, storage, notifications
+) -> None:
+    """The whole point of §8's tokenised link: no login, no account, no CSRF token."""
+    order = await _sent_order(db_session, storage)
+    token = order.proof_token
+
+    read = await client.get(f"/proof/{token}")
+    assert read.status_code == 200, read.text
+    assert read.json()["order_number"] == order.order_number
+    assert read.json()["is_pending"] is True
+    assert read.json()["proof_url"].endswith(".pdf")
+
+    resp = await client.post(f"/proof/{token}/approve")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "proof_approved"
+    assert resp.json()["is_pending"] is False
+    await db_session.refresh(order)
+    assert order.proof_approved_at is not None  # the gate T10 checks is now open
+    assert notifications[-1]["template"] == "proof_approved"
+
+
+async def test_an_unknown_or_cleared_token_is_a_flat_404(
+    client, db_session: AsyncSession, storage
+) -> None:
+    """Wrong, absent and superseded must be indistinguishable, or the 404 becomes an oracle."""
+    order = await _sent_order(db_session, storage)
+
+    for token in ("not-a-real-token", "x" * 43):
+        resp = await client.get(f"/proof/{token}")
+        assert resp.status_code == 404, (token, resp.text)
+        assert resp.json()["detail"]["code"] == "proof.not_found"
+
+    # An empty token is not even a route match — still a 404, still nothing learned.
+    assert (await client.get("/proof/")).status_code == 404
+
+    # A superseded token (a re-proof mints a new one) answers exactly the same way.
+    stale = order.proof_token
+    await service.send_proof(db_session, order, actor="admin", storage=storage)
+    await db_session.flush()
+    resp = await client.post(f"/proof/{stale}/approve")
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "proof.not_found"
+
+
+async def test_rejecting_returns_the_order_to_pre_proof_and_kills_the_link(
+    client, db_session: AsyncSession, storage, notifications
+) -> None:
+    order = await _sent_order(db_session, storage)
+    token = order.proof_token
+
+    resp = await client.post(f"/proof/{token}/reject", json={"note": "الاسم مكتوب خطأ"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "payment_confirmed"  # back to a pre-proof state (Q9)
+    await db_session.refresh(order)
+    assert order.proof_token is None  # the rejected proof's link stops working
+    assert order.proof_approved_at is None
+    assert notifications[-1]["template"] == "proof_rejected"
+    assert notifications[-1]["context"]["note"] == "الاسم مكتوب خطأ"
+
+    # And the link really is dead.
+    assert (await client.post(f"/proof/{token}/approve")).status_code == 404
+
+
+async def test_a_proof_cannot_be_approved_twice(client, db_session: AsyncSession, storage) -> None:
+    order = await _sent_order(db_session, storage)
+    token = order.proof_token
+
+    assert (await client.post(f"/proof/{token}/approve")).status_code == 200
+    second = await client.post(f"/proof/{token}/approve")
+
+    assert second.status_code == 409, second.text
+    assert second.json()["detail"]["code"] == "proof.not_pending"
+
+
+async def test_production_generation_is_blocked_until_the_token_is_used(
+    client, db_session: AsyncSession, storage
+) -> None:
+    """The end-to-end shape of §8: the customer's click is what unlocks manufacturing."""
+    from app.services import production
+
+    order = await _sent_order(db_session, storage)
+
+    with pytest.raises(production.ProofNotApproved):
+        await production.generate_for_order(db_session, order.id, storage=storage)
+
+    assert (await client.post(f"/proof/{order.proof_token}/approve")).status_code == 200
+    await db_session.refresh(order)
+
+    created = await production.generate_for_order(db_session, order.id, storage=storage)
+    assert created  # now it renders
+
+
+async def test_a_re_proof_clears_the_previous_approval(db_session: AsyncSession, storage) -> None:
+    """Approval belongs to the proof the customer saw, not to the order forever."""
+    order = await _sent_order(db_session, storage)
+    await service.approve(db_session, order.proof_token)
+    assert order.proof_approved_at is not None
+
+    await service.send_proof(db_session, order, actor="admin", storage=storage)
+
+    assert order.status == OrderStatus.proof_sent
+    assert order.proof_approved_at is None  # the gate closes again until the new proof is approved
+
+
+async def test_the_24h_reminder_fires_once_for_a_stale_proof(
+    db_session: AsyncSession, storage, notifications
+) -> None:
+    """§8's auto-reminder: a nudge, not a drip."""
+    order = await _sent_order(db_session, storage)
+    order.proof_sent_at = datetime.now(UTC) - timedelta(hours=30)
+    await db_session.flush()
+    notifications.clear()
+
+    assert await service.send_due_reminders(db_session) == 1
+    assert notifications[-1]["template"] == "proof_reminder"
+    assert order.proof_token in notifications[-1]["context"]["proof_url"]
+    assert order.proof_reminder_sent_at is not None
+
+    # A second sweep must not chase the same customer again.
+    assert await service.send_due_reminders(db_session) == 0
+
+
+async def test_the_reminder_window_is_a_setting_and_fresh_proofs_are_left_alone(
+    db_session: AsyncSession, storage
+) -> None:
+    order = await _sent_order(db_session, storage)
+    order.proof_sent_at = datetime.now(UTC) - timedelta(hours=3)
+    await db_session.flush()
+
+    assert await service.due_reminders(db_session) == []  # 3h < the seeded 24h window
+
+    # Rule 4: the shop shortens the window without a deploy.
+    db_session.add(Setting(key=service.REMINDER_HOURS_SETTING, value="2", description="test"))
+    await db_session.flush()
+    assert [o.id for o in await service.due_reminders(db_session)] == [order.id]
+
+
+async def test_an_approved_proof_is_never_chased(db_session: AsyncSession, storage) -> None:
+    order = await _sent_order(db_session, storage)
+    order.proof_sent_at = datetime.now(UTC) - timedelta(hours=48)
+    await service.approve(db_session, order.proof_token)
+    await db_session.flush()
+
+    assert await service.send_due_reminders(db_session) == 0

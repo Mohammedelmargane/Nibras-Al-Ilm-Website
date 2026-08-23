@@ -26,5 +26,21 @@
   "order_refunded": {
     "subject": "تم استرداد مبلغ طلبك {order_number}",
     "body": "تمت معالجة استرداد المبلغ الخاص بطلبك {order_number}."
+  },
+  "proof_sent": {
+    "subject": "معاينة تصميم طلبك {order_number} جاهزة",
+    "body": "مرحباً {customer_name}، معاينة تصميم طلبك {order_number} جاهزة للمراجعة. افتح الرابط للموافقة أو طلب تعديل: {proof_url} — لا نبدأ التنفيذ قبل موافقتك."
+  },
+  "proof_approved": {
+    "subject": "تمت الموافقة على معاينة الطلب {order_number}",
+    "body": "شكراً {customer_name}، تم استلام موافقتك على معاينة الطلب {order_number}، وسنبدأ التجهيز الآن."
+  },
+  "proof_rejected": {
+    "subject": "طلب تعديل على معاينة الطلب {order_number}",
+    "body": "تم تسجيل ملاحظاتك على معاينة الطلب {order_number}. الملاحظة: {note}. سنراجع التصميم ونرسل لك معاينة جديدة."
+  },
+  "proof_reminder": {
+    "subject": "تذكير: معاينة الطلب {order_number} بانتظار موافقتك",
+    "body": "مرحباً {customer_name}، معاينة الطلب {order_number} ما زالت بانتظار موافقتك. للمراجعة: {proof_url} — لن نبدأ التنفيذ قبل ذلك."
   }
 }

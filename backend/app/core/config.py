@@ -74,6 +74,11 @@ class Settings(BaseSettings):
     design_save_rate_limit_max: int = 30
     design_save_rate_limit_window_seconds: int = 60
 
+    # The §8 proof endpoints are unauthenticated capability-by-token, so they are the one surface a
+    # token could be guessed at; rate-limited per IP like the guest order lookup (§13.8).
+    proof_rate_limit_max: int = 20
+    proof_rate_limit_window_seconds: int = 60
+
     # --- Storage (StorageBackend abstraction, SPEC §1/§13.3) ----------------
     storage_backend: str = "local"
     storage_local_root: str = "./storage"
@@ -98,6 +103,9 @@ class Settings(BaseSettings):
     # --- Frontend / CORS ----------------------------------------------------
     cors_allow_origins: str = "http://localhost:3000"
     next_public_api_base_url: str = "http://localhost:8000"
+    # Where the customer-facing site lives — the base of the §8 tokenised proof link that goes out
+    # in a notification. Not derivable from CORS origins (that list may hold several).
+    public_web_base_url: str = "http://localhost:3000"
 
     @property
     def cors_origins(self) -> list[str]:

@@ -17,6 +17,7 @@ SCRATCH_DB_NAME ?= nibras_scratch
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
+        proof-reminders \
         scratch-reset build build-web test test-api test-fast lint lint-api lint-web \
         lint-changed format clean
 
@@ -57,6 +58,9 @@ dev-web: ## Run the Next.js dev server
 
 dev-worker: ## Run the RQ background worker (notification dispatch + production renders)
 	cd $(BACKEND_DIR) && .venv/bin/python -m app.worker
+
+proof-reminders: ## Run one §8 unapproved-proof reminder sweep (scheduled hourly in production)
+	cd $(BACKEND_DIR) && .venv/bin/python -m app.reminders
 
 ## --- Database ----------------------------------------------------------------
 

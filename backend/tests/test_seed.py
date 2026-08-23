@@ -202,6 +202,8 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
         "production.vinyl.registration_mark_size_mm",
         "production.vinyl.registration_mark_inset_mm",
         "production.document_font",
+        "notifications.proof_reminder_hours",
+        "inventory.vinyl_waste_margin_mm",
     } | {
         f"production.sublimation.correction.{channel}_{kind}"
         for channel in ("r", "g", "b")

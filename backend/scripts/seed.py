@@ -245,6 +245,20 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "Cairo",
         "DesignFont family the proof + job sheet labels are set in; must cover Arabic (§6/§12).",
     ),
+    # --- Proof gate + inventory movement (Phase 4 T11; §8/§11, Rule 4) --------------------
+    (
+        "notifications.proof_reminder_hours",
+        "24",
+        "Hours a proof may sit unapproved before the §8 reminder is sent to the customer.",
+    ),
+    (
+        "inventory.vinyl_waste_margin_mm",
+        "20",
+        (
+            "Extra roll length counted per colour beyond the design's own extent, in mm (§11/Q7). "
+            "An estimate — calibrate against real offcuts; the stole count is exact, this is not."
+        ),
+    ),
 ]
 # Per-channel sublimation correction curve applied to any colour absent from the swatch map:
 # channel = clamp(gain * channel + offset). Identity (gain 1.0, offset 0) until calibrated (§6).

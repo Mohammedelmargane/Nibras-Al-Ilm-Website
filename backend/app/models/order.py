@@ -160,6 +160,12 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
     proof_approved_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # When the §8 "proof sitting unapproved for 24 hours" reminder was sent. Stamped so the sweep
+    # fires **once** per proof rather than on every scheduler tick; cleared when a new proof is
+    # sent.
+    proof_reminder_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     items: Mapped[list[OrderItem]] = relationship(
         "OrderItem",
