@@ -17,6 +17,7 @@ SCRATCH_DB_NAME ?= nibras_scratch
 
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
+        dev-worker dev-worker-scratch \
         proof-reminders \
         scratch-reset build build-web test test-api test-fast lint lint-api lint-web \
         lint-changed format clean
@@ -56,8 +57,22 @@ dev-api-scratch: ## Run the API bound to the throwaway scratch DB (use for data-
 dev-web: ## Run the Next.js dev server
 	cd $(FRONTEND_DIR) && npm run dev
 
-dev-worker: ## Run the RQ background worker (notification dispatch + production renders)
+dev-worker: ## Run the RQ background worker against DATABASE_URL (notification dispatch + production renders)
 	cd $(BACKEND_DIR) && .venv/bin/python -m app.worker
+
+# The worker renders production files by loading the order from ITS OWN database connection, so a
+# scratch walkthrough needs the worker on the same DB as the API — `make dev-worker` reads .env and
+# would sit on nibras_dev while dev-api-scratch serves nibras_scratch, and every render job would
+# fail to find the order. Same URL derivation as dev-api-scratch / scratch-reset.
+dev-worker-scratch: ## Run the RQ worker bound to the scratch DB (pair with dev-api-scratch)
+	@cd $(BACKEND_DIR) && \
+	  base="$$(sed -n 's/^DATABASE_URL=//p' .env 2>/dev/null | head -n1)"; \
+	  url="$${SCRATCH_DATABASE_URL:-$$(printf '%s' "$$base" | sed 's|/[^/]*$$|/$(SCRATCH_DB_NAME)|')}"; \
+	  if [ -z "$$url" ]; then \
+	    echo "make dev-worker-scratch: no DATABASE_URL in backend/.env and no SCRATCH_DATABASE_URL set" >&2; exit 2; \
+	  fi; \
+	  echo "dev-worker-scratch: binding worker to $$url"; \
+	  DATABASE_URL="$$url" .venv/bin/python -m app.worker
 
 proof-reminders: ## Run one §8 unapproved-proof reminder sweep (scheduled hourly in production)
 	cd $(BACKEND_DIR) && .venv/bin/python -m app.reminders

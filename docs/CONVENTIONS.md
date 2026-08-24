@@ -23,8 +23,10 @@ starting a task. This file is the *how*, not the *what*.
 6. Fabric.js owns canvas geometry; Zustand owns configuration. One-way sync, canvas → store,
    debounced. Never set Fabric object properties from React state (SPEC §5.3).
 
-Rules 1, 3, 6 are dormant until Phases 3–4 — do not write code that references canvas,
-Fabric, Zustand, or design validation before then.
+**All six rules are live as of Phase 4.** Rules 1, 3 and 6 — dormant through Phases 1–2 — became
+enforceable with the configurator (Phase 3) and the render pipeline (Phase 4): Rule 1 now has a real
+output path to be violated (§7), Rule 3 guards the checkout freeze *and* the render input, and
+Rule 6 governs the live canvas. There is no longer any rule you can ignore as "not yet reached".
 
 ---
 
@@ -208,7 +210,50 @@ these; the fuller picture is `docs/ARCHITECTURE.md`.
 
 ---
 
-## 7. Working agreement (process)
+## 7. Production pipeline (Phase 4) — realised patterns
+
+The conventions the Phase-4 renderer established. A change to `backend/app/services/render/`,
+`services/production.py`, `services/proof.py`, `services/inventory.py`, or the admin-production /
+proof surfaces must follow these; the fuller picture is `docs/ARCHITECTURE.md`.
+
+- **Nothing live reaches an artefact (Rule 1).** All text is HarfBuzz-shaped (`uharfbuzz`) and
+  converted to closed glyph outlines (`fontTools`) *before* a `Scene` exists. No output file may
+  contain a text object or an embedded font — not the cut SVGs, not the PDFs, not the proof. A
+  cutter cannot interpret text, and a "live" glyph is a glyph the press can re-shape differently.
+- **Render from the frozen snapshot only (Rule 3).** The input is `OrderItem.design_json` —
+  `canvas_json`, stole, method **and the print-area dimensions**, all frozen at checkout. Never
+  dereference the live `Design` row, never re-look-up the stole, never trust a client dimension.
+  Re-rendering a year-old order must reproduce the same files.
+- **Geometric claims are asserted by re-parsing the emitted vector, never by eye.** This is the
+  §14-non-negotiable test convention for this surface: media boxes read back through `pypdf`,
+  content-stream operators parsed, SVG fills and `width`/`height` re-read from the emitted string.
+  A "looks right" screenshot is not evidence. When parsing glyph path data, use a real SVG path
+  parser (`fontTools.svgLib.path.parse_path`) — outlines contain `V`/`H` commands with a single
+  operand, so "the numbers alternate x, y" silently mis-measures them.
+- **Profile values are `Setting` rows (Rule 4).** Bleed, vinyl mirroring, registration-mark size,
+  the sublimation colour-correction table, the §5.4 minimum thresholds, the vinyl waste margin and
+  the proof-reminder window. A shop recalibrates without a deploy. A new tunable is a row, not a
+  constant — and a malformed row falls back to the safe default rather than raising.
+- **The proof gate is enforced twice, and only the customer opens it.** `proof_approved_at` is set
+  *exclusively* by the tokenised customer endpoint; no admin transition reaches `proof_approved`.
+  Generation checks the gate at the API boundary (fast, specific 409) **and** inside
+  `generate_for_order` (the guarantee — approval can be revoked while a job is queued). Do not
+  "simplify" either check away. The proof render itself is deliberately *not* gated: it is the
+  gate's input.
+- **Token endpoints answer one uniform 404.** Unknown, superseded and cleared proof tokens are
+  indistinguishable in the response, so the endpoint cannot be used as an oracle. Do not add a
+  friendlier "this link expired" — that is the leak.
+- **Inventory moves in the same transaction as the status change**, so stock and status cannot
+  disagree. Stock floors at zero rather than going negative.
+- **Walkthroughs need the worker on the same database as the API.** The worker loads the order
+  through its own connection, so a scratch render walkthrough is `make dev-api-scratch` **plus**
+  `make dev-worker-scratch` — `make dev-worker` reads `.env` and would sit on `nibras_dev` while the
+  API serves `nibras_scratch`, and every render job would fail to find the order. This is the §3
+  three-database rule applied to the queue.
+
+---
+
+## 8. Working agreement (process)
 
 - **One task per session.** Do not start the next task unprompted (`CLAUDE.md`).
 - Never scaffold placeholder files or tables for future phases.
@@ -222,9 +267,10 @@ these; the fuller picture is `docs/ARCHITECTURE.md`.
 
 ---
 
-## 8. Commands
+## 9. Commands
 
-- API dev: `make dev-api`
+- API dev: `make dev-api` (scratch: `make dev-api-scratch`)
+- Worker: `make dev-worker` (scratch: `make dev-worker-scratch` — pair it with the scratch API)
 - Web dev: `make dev-web`
 - Migrate: `make migrate`
 - Seed: `make seed`

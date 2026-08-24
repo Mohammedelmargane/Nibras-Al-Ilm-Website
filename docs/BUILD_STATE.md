@@ -1,31 +1,94 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 4 — Production Pipeline is **in progress** (planned in `docs/phases/phase-4.md`, 13 tasks; Q1/Q3/
-Q4/Q6 resolved 2026-08-23; **Q5 confirmed at T7**, **Q10 at T8**, **Q2 partly REVISED at T9**,
-**Q7/Q8/Q9 confirmed at T11** — estimated vinyl consumption from the frozen design's bounds, a
-**systemd timer** (not `rq-scheduler`) for the 24 h reminder, and a rejection that returns the order to
-a pre-proof state and kills the link; Q11 stands at its default). Phase 3 — Configurator MVP is
-**complete** (all 11 tasks; §15 acceptance verified on Chromium/Firefox, the ADR-001 Safari/iOS gate
-handed to the shop — see Deviations). Phases 1–2 complete. `make lint` green, `make test` **407** green,
-`make build` green.
-Last completed task: T12 (Phase 4) — the **admin production UI + customer proof-approval page**, which
-puts the whole Phase-4 pipeline in front of the people it was built for: until now T10/T11 were
-reachable only by `curl`, and the tokenised link T11 mails the customer **404'd in Next.js**. New:
-`components/admin/orders/ProductionPanel.tsx` (rendered proof, gate state, one-click generation with
-job polling, per-artefact list, ZIP download), `app/[locale]/proof/[token]/page.tsx` +
-`components/proof/ProofApproval.tsx` (the **no-login** approve/request-change page), `lib/api/
-production.ts` + `lib/api/proof.ts`, and a new bilingual `Proof` namespace. **One deliberate backend
-addition** (`AdminOrderDetailOut` gains `is_configured` / `proof_sent_at` / `proof_approved_at` /
-`allowed_transitions`): the gate state is **not derivable client-side**, and serving the legal edge set
-keeps the §8 graph in one place — which also stops the staff dropdown offering `proof_approved`, a
-target the server had always answered with 409. `make lint`/`make build`/`make test` [**407**, +2] green;
-**live scratch walkthrough passed end to end** with a real worker (order → proof → no-login approval →
-4 artefacts → ZIP). deps: T10/T11 (verified). Next task: Phase 4 — T13 (Phase-4 verification + docs +
-BUILD_STATE; **no feature code**). Do not begin it unprompted. Read `docs/SPEC.md` §15 Phase-4
-acceptance + §16, and the T13 section of `docs/phases/phase-4.md` before starting.
+Phase: 4 — Production Pipeline is **COMPLETE** (all 13 tasks; planned in `docs/phases/phase-4.md`;
+Q1–Q11 resolved — consolidated under "Phase 4 decisions"). **§15 Phase-4 acceptance PASSED** on a
+live scratch run (2026-08-24, T13): two orders, one per method, each placed from a Phase-3 design,
+proof-approved over the tokenised no-login link, generated and downloaded as a ZIP — the
+**sublimation transfer measures 256.00 × 1606.00 mm** (250 × 1600 print area + 3 mm bleed on all four
+edges) and is the **exact X-mirror** of the design, **vinyl separated one SVG per colour** at
+`250mm × 1600mm`, and **generation is refused with 409 before approval**. Every claim was measured by
+re-parsing the artefacts out of the downloaded ZIP. Phases 1–3 complete. `make lint` green,
+`make test` **407** green, `make build` green.
+Last completed task: T13 (Phase 4) — **Phase-4 verification + docs + BUILD_STATE** (no feature code).
+Ran the §15 acceptance end to end for **both** print methods — the sublimation path had never been
+exercised live, only unit-tested, so the one artefact §15 names explicitly ("the sublimation transfer
+**mirrored**") had never come out of the real pipeline until now. Wrote the **production-pipeline
+section of `docs/ARCHITECTURE.md`** (the §16 deliverable, previously a "not yet built" stub), added
+**`docs/CONVENTIONS.md` §7 — Production pipeline realised patterns**, consolidated the **Phase 4
+decisions** into BUILD_STATE, and closed the `make dev-worker` / scratch-DB mismatch with
+**`make dev-worker-scratch`**. deps: all of T1–T12 (verified).
+**Next: plan Phase 5 — Rich Design Tools (`/phase`), not a task.** Phase 5 is clip art, customer
+image upload + DPI validation, curved/arc text (Latin only, §5.8 item 4), outlines, templates, the
+layered multiply preview, undo/redo and the mobile bottom-sheet toolbar. **Before starting it,
+re-read the ADR-001 open item** — §15 makes curved *Arabic* a Phase-5 revisit-if-demanded decision,
+and the Safari/iOS shaping gate is still unverified (see "Known gaps"). Do not begin unprompted.
 
 ## Completed tasks
+- **T13 (Phase 4) — Phase-4 verification + docs + BUILD_STATE** (2026-08-24). The phase gate. Twelve
+  tasks had each been verified in isolation, but Phase 4 had never been **closed out**: §15's
+  acceptance criteria had not been run end to end against the finished system, and §16's deliverable
+  list still had a Phase-4-shaped hole in it. **No feature code** — the output is a verified
+  acceptance run plus documentation. deps: all of T1–T12 (verified).
+  **The gap that mattered: no sublimation order had ever been rendered live.** T7's mirroring and
+  true-size claims were asserted by unit tests, and T12's walkthrough placed a *vinyl* order — so the
+  one artefact §15 names explicitly ("with the sublimation transfer **mirrored**") had never come out
+  of the real pipeline. T13 ran **two** orders, one per method, because the artefact families are
+  disjoint and §15 names both. **§15 acceptance: PASSED**, every claim measured by re-parsing the
+  artefacts **out of the downloaded ZIP** rather than out of the renderer:
+  **Sublimation** (NB-2026-0001, 1 colour) — 3 artefacts; media box **256.00 × 1606.00 mm** (the
+  250 × 1600 print area + 3 mm bleed on all four edges, exact to 0.01 mm); the design's x-extent
+  `[112.05, 168.13]` images as `[84.87, 140.95]` = `bleed + (250 − x)`, i.e. **112.1 mm from the left
+  edge becomes 112.1 mm from the right**, and the emitted PDF carries that scene to within 0.02 mm;
+  y is offset by the bleed only, so a design at the top **stays** at the top (mirrored on X, not
+  flipped). **Vinyl** (NB-2026-0002, 2 colours) — 5 artefacts; **exactly one cut SVG per distinct
+  colour**, each `width="250mm" height="1600mm" viewBox="0 0 250 1600"`, each carrying **only its own
+  fill** (`[#c9a227]`, `[#c0392b]`), plus the weeding guide. **Both** — generation refused with
+  **409 `production.proof_not_approved`** before approval and accepted (202) after; the proof read
+  and approved over the tokenised link with **no session and no CSRF**; and **no artefact contains a
+  live text object or an embedded font** (Rule 1 / §6 "Both") across all 8 emitted files.
+  **Two false alarms during verification, both mine, both instructive.** The first acceptance script
+  asserted the transfer's glyphs span the full Textbox width (`left=20, width=150`) — they do not,
+  because the text is `textAlign: right` in an RTL box, so it sits at the right-hand end. The second
+  measured the scene by scraping numbers out of `path_d` and assuming they alternate x, y — glyph
+  outlines contain **`V`** (vertical lineto, *one* operand), so that silently mis-measured every
+  path. Both looked like a mirroring defect and neither was; the renderer was correct throughout. The
+  fix was to check the claim as a **relationship** between two things measured from the system
+  (`scene → sublimation_scene`, then artefact vs imaged scene) and to parse paths with
+  `fontTools.svgLib.path.parse_path` + `BoundsPen`. **That lesson is now a convention** (§7) so the
+  next person measuring an artefact does not repeat it.
+  **Docs written.** `docs/ARCHITECTURE.md` — the **production-pipeline section** §16 asks for
+  ("explaining the Fabric/Zustand boundary **and the production pipeline**"), which previously said
+  only "not yet built": the one-way `frozen design_json → build_scene → Scene → artefacts →
+  ProductionFile → ZIP` path and why the frozen snapshot is the input (Rule 3); why everything is
+  outlined before it reaches a file, and the sha256-verified font twins; the proof gate as a state
+  machine (only the customer opens it, uniform 404, enforced twice, and why the proof render itself
+  is *not* gated); what is a `Setting` row and why; the worker seam. Stack line and the two-tier
+  Arabic section updated from "Phase 4 will…" to what exists. `docs/CONVENTIONS.md` — new **§7
+  Production pipeline realised patterns** (renumbering Working agreement/Commands to §8/§9), and §1's
+  now-false "Rules 1, 3, 6 are dormant" note replaced: **all six rules are live as of Phase 4**.
+  BUILD_STATE — a consolidated **Phase 4 decisions** section (Q1–Q11 were spread across the phase
+  plan and thirteen task entries, which is not somewhere you can look a decision up), plus two stale
+  "Known gaps" entries corrected (`ARCHITECTURE.md` is written; the server shaping stack was decided
+  at Q1).
+  **One real defect found and fixed:** `make dev-worker` reads `backend/.env`, so it binds to
+  `nibras_dev` — meaning any scratch render walkthrough had the API on `nibras_scratch` and the
+  worker on `nibras_dev`, and every render job silently failed to find its order. I hit this during
+  T12. Added **`make dev-worker-scratch`** (same URL derivation as `dev-api-scratch`/`scratch-reset`),
+  cross-referenced from `dev-worker`'s help text, and recorded the pairing rule in CONVENTIONS §7.
+  `.env.example` and `deploy/` were re-verified rather than assumed and needed no change — the
+  Phase-4 keys (`RENDER_FONTS_DIR`, `QUEUE_*`, `PROOF_RATE_LIMIT_*`, `PUBLIC_WEB_BASE_URL`) and the
+  worker + proof-reminder units are complete, and the units already note that the api/web units,
+  `Caddyfile` and `backup_db.sh` ship in Phase 7.
+  Verified: `make lint` green; `make test` **407 green** (unchanged — T13 adds no code and no tests);
+  `make build` green; and the §15 acceptance above, from `make scratch-reset` with a real RQ worker
+  on the scratch DB, all mutations through `make dev-api-scratch` (CONVENTIONS §3).
+  **Honest residue carried into Phase 5+:** the sublimation **colour-correction table ships as
+  identity and is uncalibrated** — §6 requires calibrating it against a physical test print, which
+  needs a printer and is a shop task, not a code task; **vinyl consumption is an estimate**, not a
+  measurement (a stock count is the cure, not a better formula); the **ADR-001 Safari/iOS shaping
+  gate is still unverified** (needs Apple hardware); and the §11 **low-stock alerting UI**, the order
+  queue's production-day view, and the method filter for the vinyl operator remain unbuilt.
 - **T12 (Phase 4) — Admin production UI + customer proof-approval page (frontend)** (2026-08-24).
   T10 and T11 built the entire production pipeline and proved it with a `curl` walkthrough, but
   **nothing in a browser could reach any of it**: no way to send a proof, no page for the customer to
@@ -2778,6 +2841,53 @@ acceptance + §16, and the T13 section of `docs/phases/phase-4.md` before starti
   only implementation, so `HarfbuzzShaper` can drop in if needed.
   Detail, guardrails and Phase 3 acceptance criteria: `docs/decisions/ADR-001-arabic-text.md`.
 
+### Phase 4 decisions (2026-08-23/24, resolving docs/phases/phase-4.md §4 Q1–Q11)
+
+Consolidated here because they were previously spread across the phase plan and thirteen task
+entries, which is not somewhere you can look a decision up.
+
+- **Q1 — renderer language: Python** (not a Node headless-Fabric service). `uharfbuzz` + `fontTools`
+  + `svgwrite` + `cairosvg`/ReportLab inside the existing RQ worker. No second runtime to deploy,
+  monitor or keep font-synced. Accepted trade-off: the editor and the server are different shapers,
+  so they can disagree — **the proof gate exists precisely to catch that** before material is cut.
+- **Q2 — vector/PDF split (partly REVISED at T9):** SVG scene → `cairosvg` for the true-size vector
+  artefacts (sublimation, weeding guide); vinyl cut files stay SVG (a cutter consumes SVG directly);
+  ReportLab for the paginated proof + job sheet. T9's revision: the proof/job-sheet **Arabic** runs
+  are drawn as **outlines** like everything else rather than as ReportLab text, so Rule 1 holds
+  uniformly and Arabic shaping is correct in the documents the customer actually approves.
+- **Q3 — proof credential: a `proof_token` column on `Order`** (+ `proof_sent_at`/
+  `proof_approved_at`, later `proof_reminder_sent_at`), one active proof per order. Re-proofing
+  mints a new token and kills the old link.
+- **Q4 — pricing gains `printed_area_cost`**: mm² × a `Setting` rate, computed from the exact
+  harfbuzz area. Plugged into the single `PricingService` as another breakdown component, never a
+  second formula (Rule 2).
+- **Q5 — sublimation colour correction (confirmed at T7):** a two-layer `Setting`-backed table — an
+  exact swatch map consulted first, then a per-channel gain/offset curve for the rest of the space
+  (sublimation lets a customer pick any hex). Ships as **identity**; see the calibration caveat under
+  "Known gaps".
+- **Q6 — §5.4 minimum thresholds** (`configurator.min_text_height_mm`,
+  `configurator.min_vinyl_stroke_mm`) as `Setting`-backed `design_validation` rules with their own
+  `design.*` error codes, on the cart-add and checkout paths.
+- **Q7 — inventory (confirmed at T11):** exact decrement for stoles; **estimated** vinyl length from
+  the frozen design's bounds + a `Setting` waste margin. Decrement on `in_production`, restock on
+  `cancelled`, both in the same transaction as the status change. Low-stock *alerting* UI deferred.
+- **Q8 — the 24 h reminder is a systemd timer** (confirmed at T11), not `rq-scheduler`: one hourly
+  query does not justify a new dependency and a second supervised process, and the sweep is
+  idempotent (`proof_reminder_sent_at`), which is what makes the cheaper option safe.
+- **Q9 — rejection returns the order to `payment_confirmed`** (confirmed at T11) and **clears the
+  token**, so the rejected proof's link dies. Customer-side editing of a placed design is out of
+  scope.
+- **Q10 — `PrintMethod` stays a structural enum** (confirmed at T8): a new print *technology* is a
+  structural change, whereas a new stole colour is only a DB row. This is not a Rule-4 violation —
+  Rule 4 governs colours/prices/rules, not the two spec'd methods.
+- **Q11 — stands at its recommended default.**
+
+Two calls made during implementation rather than at planning time, both recorded at their call
+sites: **the proof render is not behind the production gate** (it is the gate's *input*; gating it
+would deadlock the pipeline), and **`proof_approved` is not an admin-reachable transition** (only
+the customer's token sets it, mirroring how `payment_confirmed` is reachable only through
+`verify_payment`).
+
 ### Phase 1 decisions (2026-08-13, resolving docs/phases/phase-1.md §4)
 - **Auth (Q1):** httpOnly, SameSite session cookies backed by a Redis session store,
   with CSRF tokens on session-cookie routes (SPEC §13.7). No JWT.
@@ -3055,9 +3165,10 @@ acceptance + §16, and the T13 section of `docs/phases/phase-4.md` before starti
   The **Bruno/Postman API collection** is deferred (the API surface grows substantially in
   Phase 2, so a collection authored now would go stale immediately; OpenAPI is already
   auto-exposed at `/openapi.json` + `/docs`). **`ARCHITECTURE.md`** (the Fabric/Zustand
-  boundary + production pipeline) is deferred until those systems exist (Phase 3/4) — writing
-  it now would document code that isn't built. **systemd units + `Caddyfile` +
-  `scripts/backup_db.sh`** remain deferred to Phase 7 (decision Q7).
+  boundary + production pipeline) was deferred until those systems existed — **now written**
+  (configurator at Phase 3, production pipeline at Phase-4 T13). The **`Caddyfile` +
+  `scripts/backup_db.sh` + the `nibras-api`/`nibras-web` units** remain deferred to Phase 7
+  (decision Q7); the **worker + proof-reminder units ship today** (`deploy/`).
 - **Currency code + scale are build-time config (frontend env), not DB-driven** (T9). The
   storefront formats prices from `NEXT_PUBLIC_CURRENCY_*`, asserted in dev against the backend
   `GET /meta`. Revisit if multi-currency is ever needed; `lib/format/numerals.formatMoney` is
@@ -3080,8 +3191,10 @@ acceptance + §16, and the T13 section of `docs/phases/phase-4.md` before starti
   canvas editor. To run it: open `spike/arabic-canvas.html` in the
   browser under test (self-contained, no server or network) and read the results table
   and user-agent banner it prints. Detail in `docs/decisions/ADR-001-arabic-text.md`.
-- Server shaping stack not yet chosen (harfbuzzjs in Node vs `uharfbuzz` +
-  `fontTools` in Python). Decided in Phase 4.
+- ~~Server shaping stack not yet chosen.~~ **RESOLVED at Phase-4 Q1 (2026-08-23): Python** —
+  `uharfbuzz` + `fontTools` in the existing RQ worker, no Node service. Rationale and the accepted
+  trade-off (a small editor/server parity risk, which the proof gate exists to catch) are in the
+  Phase 4 decisions section below.
 - `npm install` reports advisories from transitive/pinned deps of the fresh frontend
   (as of 2026-08-13: 1 critical node-tar, high in postcss/sharp/fabric, moderate next-intl).
   Not fixed in T1 because `npm audit fix --force` would break the SPEC-required exact Fabric
