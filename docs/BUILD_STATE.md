@@ -4,18 +4,103 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **460** green, `make build` green.
-Last completed task: **T2 (Phase 5) — harfbuzz-exact bounds, the §5.4 minimum thresholds and
-`printed_area_cost`**. Cleared the three pieces of decided-but-unbuilt debt Phase-5 planning found
-(§1 findings 1–3 of the phase plan): the validator now **measures** designs through the production
-renderer instead of estimating them, the §5.4 minimums exist as `Setting`-backed rules, and §4's
-coverage term is in the pricing breakdown. deps: none.
-**Next: T3 (Phase 5) — `ClipArt` model, admin CRUD, SVG sanitisation and normalisation**
-(`docs/phases/phase-5.md`). It is the first of the clip-art slice (T3 → T4 renderer/validator →
-T5 picker UI) and the first task to add a type to the T1 capability registry. Do not begin
+Phase-5 planning time. `make lint` green, `make test` **501** green, `make build` green.
+Last completed task: **T3 (Phase 5) — `ClipArt` model, admin CRUD, SVG sanitisation and
+normalisation**. The first task of the clip-art slice: the mark *asset* now exists, is admin-managed
+and is stored as manufacturable geometry. No new object type was enabled — `SUPPORTED_OBJECT_TYPES`
+is untouched, so a design still cannot carry a clip-art object. deps: T1, T2.
+**Next: T4 (Phase 5) — clip art through the validator and the production scene**
+(`docs/phases/phase-5.md`). It is the task that enables the type in the T1 registry, adds the
+validator rules (a mark must resolve to an active row; its fill joins the vinyl colour set, stock
+check and colour cap) and emits clip art as a `ScenePath` from `build_scene`. Do not begin
 unprompted.
 
 ## Completed tasks
+- **T3 (Phase 5) — `ClipArt` model, admin CRUD, SVG sanitisation and normalisation**
+  (2026-08-25). The last of SPEC §3's four configurator-inventory tables, left to Phase 5 by
+  Phase-3 T1. deps: T1, T2. Suite **460 → 501 (+41)**.
+  **The task is really one question: what is a clip-art mark, once it is inside the platform?**
+  An SVG upload is not an answer — it is an *executable document format* that can carry script,
+  event handlers, remote references and entity bombs, and none of it is manufacturable. The answer
+  this task settles is: a mark is **closed-contour geometry in millimetres**, and nothing else about
+  the uploaded file survives. `app/core/svgclipart.py` (new) is where that reduction happens, once,
+  at admin-upload time.
+  **Why once, at upload — the decision that shapes everything else.** Phase-5 Q3 has the customer's
+  canvas carry a *reference* (`clipArtId`), never artwork, with the server re-resolving the path
+  from the row at validation and render. That only pays off if resolving is cheap: the validator
+  runs on **every quote**, so a column read is right and a storage fetch plus an SVG re-parse per
+  quote would be an internet-facing parser on the hot path. So the sanitiser runs where an *admin*
+  supplies the bytes, and the design tier never parses SVG at all. This is Rule 3 applied one tier
+  earlier than usual.
+  **`svg_path` holds the path `d` string itself, not a file URL** — a reading of §3's column name,
+  recorded under "Deviations from spec" as an interpretation. The same decision means the uploaded
+  document is **discarded**: nothing unsanitised is stored, servable, or available to be re-served
+  later by a future feature that forgets why the column exists.
+  **Reject, never silently strip** (§13.1's principle at the admin boundary). Each cause gets its
+  own code — `active_content` (script, `foreignObject`, `style`, `on*`, a `javascript:` URI,
+  animation), `external_reference` (`<image>`, `<use>`, any `href`), `entity`, `unsupported_element`
+  (live `<text>`, gradients, filters), `invalid_geometry`, `empty`, `too_complex`, `not_svg` — so an
+  admin is told *what to fix*. The alternative, quietly dropping what we cannot manufacture, ships a
+  mark with a hole in it and the shop finds out at the press.
+  **The entity guard is explicit, and that is deliberate.** Probed against the stdlib parser this
+  runs on: `xml.etree.ElementTree` **expands internal entities** (a billion-laughs document is
+  expanded) while external ones raise. Rather than depend on that behaviour — or add `defusedxml`
+  for it — any `<!DOCTYPE`/`<!ENTITY` is refused before parsing. No mark needs one.
+  **Normalisation — the contract T4/T5 will read.** Geometry comes out in **millimetres** (1 unit =
+  1 mm, §5.4, so the browser and `svgwrite`/`cairosvg` consume one string with no scale factor
+  anywhere), uniformly scaled so the longest side is exactly `NORMALISED_LONGEST_SIDE_MM = 100`
+  (aspect exact — a circle stays a circle), translated to put the bounding box's top-left at
+  `(0, 0)` (the same top-left local space `render/scene` places text in), with **every contour
+  closed** (a cutter cuts contours; an open subpath is not a shape). `view_width_mm`/
+  `view_height_mm` are those extents rounded **up** to whole millimetres: integers keep the schema
+  float-free, and rounding up means the declared box can never under-report the ink — the safe
+  direction for the bounds check T4 adds. The source file's own `width`/`height`/`viewBox` therefore
+  influence *only* the aspect ratio; an admin never authors physical dimensions in their drawing
+  tool (confirmed with the product owner before implementing, alongside discarding the original).
+  **Transforms are flattened here, not left to `fontTools`.** `svgLib`'s `PathBuilder` understands
+  only an element-level `matrix(...)` and does not accumulate an ancestor `<g transform>` — and a
+  group chain is exactly how every drawing tool exports a grouped mark, so the seam had to be
+  written: `translate/scale/rotate(a)/rotate(a cx cy)/matrix/skewX/skewY`, composed down the tree
+  and baked into the emitted coordinates, so the stored path carries no transform for a downstream
+  consumer to misread (the same principle `Scene.transformed` follows).
+  **`content_sha256` is the mark's identity**, the role `DesignFont.file_sha256` plays for a font
+  binary: the same drawing exported at any scale normalises to the same string and so the same hash.
+  **What this task deliberately did *not* do: enable an object type.** `SUPPORTED_OBJECT_TYPES` is
+  untouched and `tests/test_capability_parity.py` is unchanged and green — `path` is still in its
+  `_UNSUPPORTED` list. T1 exists precisely to stop a tag being added before both halves exist, and a
+  row in a table is not a half. T4 enables the type, with the validator rule and the scene builder.
+  **Seeded:** five graduation-appropriate marks (mortarboard, tassel, star, laurel sprig, diploma
+  scroll) authored as minimal SVG documents and pushed through **the same sanitiser the admin upload
+  uses**, so a seeded row and an uploaded row are identical in shape — the starter library is not a
+  special case. They are placeholders the shop replaces with its own artwork; simple single-outline
+  paths keep them readable in review. `SeedSummary` gains `clip_art`.
+  **No frontend in this task**, matching the plan: there is no admin configurator UI yet (the
+  existing `admin.font_family_taken` and friends have no message keys either), and the customer
+  picker is T5. The new codes get their copy when a UI reaches them.
+  **Tests (+41), and how they argue.** New `tests/test_svgclipart.py` (31, DB-free) splits into the
+  safety half — one test per rejection cause, including an internal *and* an external entity
+  declaration — and the geometry half, which asserts the normalisation contract **by re-parsing the
+  emitted path with `fontTools.svgLib.path.parse_path`** (CONVENTIONS §7; a `d` string's `H`/`V`
+  commands take a single operand, so string-matching or "the numbers alternate x, y" silently
+  mis-measures). Containment claims carry a 1e-3 mm tolerance — the emitted path's own three-decimal
+  precision, half a micrometre, four orders of magnitude below anything a press can resolve — stated
+  rather than hidden in a rounding. `test_admin_configurator.py` adds the upload→row loop (bilingual
+  round-trip; **nothing written to storage**), the `<script>`/remote-`<image>`/non-SVG rejections
+  with no row left behind, metadata PATCH leaving geometry untouched, soft delete, and Rule 4 stated
+  as a test: a category this codebase has never heard of round-trips. `test_models.py` and
+  `test_seed.py` cover the table set, the integer-mm columns and the seeded rows' geometry.
+  Verified: `make lint` green; `make test` **501 green**; migration `upgrade head` → `downgrade
+  base` → `upgrade head` clean (run against `nibras_scratch`, never the dev DB). Live on
+  `nibras_scratch` (`make scratch-reset` + `make dev-api-scratch`): the five seeded marks list with
+  closed geometry and integer mm extents; a 512×512 crest with a nested `translate`+`scale` group
+  uploads and normalises to 100×85 mm; **five hostile or unmanufacturable uploads each return their
+  own code** — `admin.clip_art_active_content` (script), `admin.clip_art_external_reference` (remote
+  `<image href>`), `admin.clip_art_entity` (`<!ENTITY>`), `admin.clip_art_unsupported_element` (live
+  `<text>`), `admin.clip_art_not_svg` 415 (PNG bytes in a `.svg` filename) — and **not one left a
+  row**; a bilingual PATCH updates the Arabic name and category while `svg_path`/`content_sha256`
+  stay byte-identical; DELETE returns `is_active: false` with the row and its geometry intact
+  (phase-5 Q3 — a frozen order must still resolve its mark); an unknown id returns
+  `admin.clip_art_not_found`.
 - **T2 (Phase 5) — Harfbuzz-exact bounds, the §5.4 minimum thresholds, and `printed_area_cost`**
   (2026-08-25). Three pieces of debt that had each been *decided* and never built, bundled because
   they share one input: exact server-side metrics. deps: none. Suite **431 → 460 (+29)**.
@@ -3424,6 +3509,18 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   system; metres are derived for display at the read layer (T3). The §5.1 rule only needs `> 0`
   (in-stock vs greyed swatch), so precision is not yet exercised. A minor name/unit refinement of
   §3, not a modelling addition.
+- **`ClipArt.svg_path` stores the normalised path `d` string, not a file path** (Phase 5, T3 —
+  `models/configurator.py`, migration `a1c3e5b7d9f0`; decided with the product owner 2026-08-25).
+  §3 names the column `svg_path`, which reads either as "a path to an SVG file" or as "an SVG path".
+  T3 takes the second reading and stores the sanitised, normalised geometry in the column (TEXT).
+  **Reason:** the design validator resolves clip-art geometry on **every quote** (phase-5 Q3 has the
+  canvas carry only a `clipArtId`), so resolving must be a column read — a storage fetch plus an SVG
+  re-parse per quote would put a parser on the hot path and hand it internet-supplied bytes. The
+  same choice lets the uploaded document be **discarded** rather than kept somewhere it could later
+  be served. The row also carries three columns §3 does not name — `view_width_mm`,
+  `view_height_mm`, `content_sha256` — which are the normalisation's output: the mark's integer mm
+  extents (§5.4) and its two-tier identity hash, the same role `DesignFont.file_sha256` plays.
+  A naming/derived-column refinement of §3, not a modelling addition.
 - **ADR-001 Safari desktop + iOS cross-browser gate left OPEN at Phase-3 close** (Phase 3, T11;
   decided with the product owner 2026-08-23). SPEC §15 + ADR-001 (Q2) make the four Arabic spike
   strings rendering correctly in Chromium, Firefox, **Safari desktop, and Safari on iOS** a hard

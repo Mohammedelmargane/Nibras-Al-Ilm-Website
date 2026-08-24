@@ -1,10 +1,11 @@
 """Admin configurator-inventory write/read contract (SPEC §11, §13.3).
 
-The admin surface over the T1 configurator inventory (``StoleBase`` / ``VinylColor`` /
-``DesignFont``) — deliberately *not* the public one (``schemas/configurator``): it is a
-**bilingual passthrough** (both ``*_ar`` and ``*_en`` carried, never locale-resolved), it exposes
-``is_active`` and the raw stock columns, and it includes inactive rows. Editing needs the raw rows,
-not the storefront view (same split as ``schemas/admin_catalogue`` vs ``schemas/catalogue``).
+The admin surface over the configurator inventory (``StoleBase`` / ``VinylColor`` /
+``DesignFont`` / ``ClipArt``) — deliberately *not* the public one (``schemas/configurator``): it
+is a **bilingual passthrough** (both ``*_ar`` and ``*_en`` carried, never locale-resolved), it
+exposes ``is_active`` and the raw stock columns, and it includes inactive rows. Editing needs the
+raw rows, not the storefront view (same split as ``schemas/admin_catalogue`` vs
+``schemas/catalogue``).
 
 Money fields (``base_price``, ``price_per_press``) are integer minor units — dirham (SPEC §2) —
 carried straight through; no pricing math (Rule 2). ``allowed_methods``/``finish`` are the
@@ -136,4 +137,33 @@ class FontOut(BaseModel):
     file_path: str
     # SHA-256 of the uploaded binary (§5.8 item 6 / ADR-001 two-tier identity guard).
     file_sha256: str | None = None
+    is_active: bool
+
+
+# --- Clip art ---------------------------------------------------------------
+# Create arrives as multipart (the SVG upload + Form fields) — see ``api/admin/configurator``; no
+# request schema here, the same split as fonts. Only metadata is editable: the geometry, its mm
+# extents and the content hash are fixed at create, because they are *derived* from the uploaded
+# artwork by ``core/svgclipart`` — re-arting a mark is a new upload, not a PATCH.
+
+
+class ClipArtUpdate(BaseModel):
+    name_ar: str | None = Field(default=None, min_length=1, max_length=255)
+    name_en: str | None = Field(default=None, min_length=1, max_length=255)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    is_active: bool | None = None
+
+
+class ClipArtOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name_ar: str
+    name_en: str
+    category: str
+    # The normalised, closed-contour path data in millimetres (§5.4) — geometry, not a URL.
+    svg_path: str
+    view_width_mm: int
+    view_height_mm: int
+    content_sha256: str
     is_active: bool

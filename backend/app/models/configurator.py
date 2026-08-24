@@ -1,4 +1,4 @@
-"""Configurator inventory: StoleBase, VinylColor, DesignFont (SPEC §3 "Configurator inventory").
+"""Configurator inventory: StoleBase, VinylColor, DesignFont, ClipArt (SPEC §3).
 
 These are admin-configured inventory/lookup tables → integer primary keys (CONVENTIONS §3, like the
 catalogue and commerce tables). The customer-facing ``Design`` row (UUID PK) is a separate concern
@@ -26,6 +26,7 @@ from sqlalchemy import (
     Enum,
     Integer,
     String,
+    Text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -115,4 +116,37 @@ class DesignFont(IntPKMixin, TimestampMixin, Base):
     # SHA-256 of the font binary — the §5.8-item-6 / ADR-001 guard that the two tiers use identical
     # binaries. Nullable until the binaries + hashes are shipped (T4/T7).
     file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class ClipArt(IntPKMixin, TimestampMixin, Base):
+    """A vector mark the customer can place on a stole (SPEC §3, §5.7).
+
+    ``svg_path`` holds the **normalised path ``d`` string itself**, not a file path: §3's column
+    name reads either way, and the deciding argument is that the design validator resolves clip-art
+    geometry on *every quote* (phase-5 Q3) — a storage fetch and an SVG re-parse per quote is the
+    wrong shape, a column read is not. Nothing unsanitised is ever stored: the uploaded document is
+    reduced by :func:`app.core.svgclipart.sanitise_clip_art` and discarded.
+
+    The stored geometry is in **millimetres** (1 unit = 1 mm, §5.4) with its bounding box's
+    top-left at ``(0, 0)``, so the renderer places it exactly as it places a text object;
+    ``view_width_mm``/``view_height_mm`` are that bounding box rounded up to whole millimetres —
+    integers keep the schema float-free, and rounding up means the declared box never under-reports
+    the ink. ``content_sha256`` is the artwork's identity, the role ``DesignFont.file_sha256``
+    plays for a font binary.
+    """
+
+    __tablename__ = "clip_art"
+
+    name_ar: Mapped[str] = mapped_column(String(255), nullable=False)
+    name_en: Mapped[str] = mapped_column(String(255), nullable=False)
+    # The normalised, closed-contour path data in mm (see the class docstring) — never a URL and
+    # never base64 (§13.3): it is geometry, not a file.
+    svg_path: Mapped[str] = mapped_column(Text, nullable=False)
+    # Free-form grouping the T5 picker filters on (e.g. "graduation"); indexed for that query.
+    category: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    # The mark's own extent in integer millimetres (§5.4), i.e. its default placed size.
+    view_width_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    view_height_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

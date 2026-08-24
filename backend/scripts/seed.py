@@ -36,6 +36,7 @@ from decimal import Decimal
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.core.security import hash_password
+from app.core.svgclipart import sanitise_clip_art
 from app.models.catalogue import (
     Category,
     PriceTier,
@@ -52,6 +53,7 @@ from app.models.commerce import (
     ShippingZone,
 )
 from app.models.configurator import (
+    ClipArt,
     DesignFont,
     StoleBase,
     VinylColor,
@@ -96,6 +98,7 @@ class SeedSummary:
     stoles: int
     vinyl_colors: int
     fonts: int
+    clip_art: int
     admin_email: str
 
 
@@ -710,6 +713,85 @@ async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
     return len(stoles), len(vinyls), len(fonts)
 
 
+# --- Clip art (Phase 5, T3) --------------------------------------------------------------
+# A starter set of graduation-appropriate marks (§5.7). Each is authored as a minimal SVG
+# document and pushed through the *same* sanitiser the admin upload uses, so a seeded row and
+# an uploaded row are byte-identical in shape: closed contours, millimetres, bounding box at
+# the origin, longest side 100 mm (see app/core/svgclipart). Nothing here is a business rule —
+# adding a mark is a row, whether it arrives from this file or from the admin UI (Rule 4).
+#
+# The artwork is deliberately simple, single-outline geometry: these are placeholders the shop
+# replaces with its own marks, and simple paths keep the seed readable and reviewable.
+_CLIP_ART: list[tuple[str, str, str, str]] = [
+    (
+        "قبعة التخرج",
+        "Mortarboard",
+        "graduation",
+        '<path d="M0 30 L60 4 L120 30 L60 56 Z"/>'
+        '<path d="M24 40 L24 66 C24 78 96 78 96 66 L96 40 L60 56 Z"/>',
+    ),
+    (
+        "شرابة",
+        "Tassel",
+        "graduation",
+        '<path d="M8 0 L14 0 L14 40 L8 40 Z"/><path d="M0 40 L22 40 L18 72 C18 78 4 78 4 72 Z"/>',
+    ),
+    (
+        "نجمة",
+        "Star",
+        "shapes",
+        '<path d="M50 0 L61 34 L97 34 L68 56 L79 90 L50 69 L21 90 L32 56 L3 34 L39 34 Z"/>',
+    ),
+    (
+        "غصن الغار",
+        "Laurel Sprig",
+        "graduation",
+        '<path d="M40 90 C10 70 6 34 30 2 C46 30 50 62 40 90 Z"/>'
+        '<path d="M44 90 C74 70 78 34 54 2 C38 30 34 62 44 90 Z"/>',
+    ),
+    (
+        "شهادة",
+        "Diploma Scroll",
+        "graduation",
+        '<path d="M6 10 C6 2 26 2 26 10 L26 62 C26 70 6 70 6 62 Z"/>'
+        '<path d="M26 6 L104 6 L104 66 L26 66 Z"/>',
+    ),
+]
+
+
+async def _upsert_clip_art(
+    db: AsyncSession,
+    *,
+    name_ar: str,
+    name_en: str,
+    category: str,
+    body: str,
+) -> None:
+    """Sanitise + normalise the mark, then get-or-create its row by ``name_en``."""
+    artwork = sanitise_clip_art(
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 96">{body}</svg>'.encode()
+    )
+    row = await db.scalar(select(ClipArt).where(ClipArt.name_en == name_en))
+    if row is None:
+        row = ClipArt(name_en=name_en)
+        db.add(row)
+    row.name_ar = name_ar
+    row.category = category
+    row.svg_path = artwork.path_d
+    row.view_width_mm = artwork.view_width_mm
+    row.view_height_mm = artwork.view_height_mm
+    row.content_sha256 = artwork.content_sha256
+    row.is_active = True
+    await db.flush()
+
+
+async def _seed_clip_art(db: AsyncSession) -> int:
+    """Seed the starter clip-art library; return the row count. Idempotent."""
+    for name_ar, name_en, category, body in _CLIP_ART:
+        await _upsert_clip_art(db, name_ar=name_ar, name_en=name_en, category=category, body=body)
+    return len(_CLIP_ART)
+
+
 async def seed_all(db: AsyncSession) -> SeedSummary:
     """Populate the demo catalogue. Idempotent; runs in the caller's transaction."""
     # --- Settings ------------------------------------------------------------------------
@@ -874,6 +956,7 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
 
     # --- Configurator inventory (T3) -----------------------------------------------------
     n_stoles, n_vinyl, n_fonts = await _seed_configurator(db)
+    n_clip_art = await _seed_clip_art(db)
 
     await db.flush()
 
@@ -890,6 +973,7 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
         stoles=n_stoles,
         vinyl_colors=n_vinyl,
         fonts=n_fonts,
+        clip_art=n_clip_art,
         admin_email=ADMIN_EMAIL,
     )
 
@@ -988,6 +1072,7 @@ async def _seed(url: str) -> None:
         stoles=summary.stoles,
         vinyl_colors=summary.vinyl_colors,
         fonts=summary.fonts,
+        clip_art=summary.clip_art,
     )
     # Printed (not logged) so the reminder text never routes through the redacting logger.
     print(

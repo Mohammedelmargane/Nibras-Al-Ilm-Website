@@ -33,6 +33,7 @@ from app.models import (
 from app.models.catalogue import ProductType
 from app.models.commerce import DiscountType, ShippingRateType
 from app.models.configurator import (
+    ClipArt,
     DesignFont,
     PrintMethod,
     StoleBase,
@@ -82,7 +83,8 @@ PHASE_2_T8_TABLES = {
 }
 
 # Phase-3 T1 additive subset (SPEC §3 configurator inventory: StoleBase/VinylColor/DesignFont).
-# No ClipArt (Phase 5) and no design table (T2) — this task is inventory only.
+# ClipArt is the fourth member of that §3 group and was left to Phase 5 (below); no design table
+# (T2) — that task is inventory only.
 PHASE_3_T1_TABLES = {
     "stole_base",
     "vinyl_color",
@@ -99,9 +101,14 @@ PHASE_4_T2_TABLES = {
     "production_file",
 }
 
+# Phase-5 T3 additive subset (SPEC §3 ClipArt — the last of the §3 configurator-inventory group).
+PHASE_5_T3_TABLES = {
+    "clip_art",
+}
+
 
 def test_table_set_exact() -> None:
-    # Exactly the Phase-1 subset plus the additive tables through Phase-4 T2 — no placeholders.
+    # Exactly the Phase-1 subset plus the additive tables through Phase-5 T3 — no placeholders.
     assert set(Base.metadata.tables) == (
         PHASE_1_TABLES
         | PHASE_2_T1_TABLES
@@ -111,6 +118,7 @@ def test_table_set_exact() -> None:
         | PHASE_3_T1_TABLES
         | PHASE_3_T2_TABLES
         | PHASE_4_T2_TABLES
+        | PHASE_5_T3_TABLES
     )
 
 
@@ -288,7 +296,7 @@ def test_product_type_is_constrained_non_native_enum() -> None:
 
 def test_configurator_inventory_pks_are_integer() -> None:
     # Admin-configured inventory/lookup tables → integer PKs, like the catalogue tables (§3).
-    for model in (StoleBase, VinylColor, DesignFont):
+    for model in (StoleBase, VinylColor, DesignFont, ClipArt):
         assert isinstance(model.__table__.c.id.type, sa.Integer), model
 
 
@@ -304,6 +312,7 @@ def test_configurator_bilingual_column_pairs_present() -> None:
     # Stole + vinyl-colour names are user-facing → bilingual at the DB level (§12).
     assert {"name_ar", "name_en"} <= set(StoleBase.__table__.c.keys())
     assert {"name_ar", "name_en"} <= set(VinylColor.__table__.c.keys())
+    assert {"name_ar", "name_en"} <= set(ClipArt.__table__.c.keys())
     # A font family name is an identifier, not translated content → no bilingual pair.
     assert not ({"name_ar", "name_en"} & set(DesignFont.__table__.c.keys()))
 
@@ -324,6 +333,23 @@ def test_stole_print_area_columns_are_integer_mm() -> None:
         assert isinstance(column.type, sa.Integer), column
     assert "allowed_methods" in StoleBase.__table__.c.keys()
     assert isinstance(StoleBase.__table__.c.allowed_methods.type, postgresql.JSONB)
+
+
+def test_clip_art_stores_geometry_in_integer_mm() -> None:
+    # A mark's own extent is integer millimetres (§5.4), like the platen limits above — the schema
+    # stays float-free — and `svg_path` is TEXT because it holds the normalised path `d` string
+    # itself (§3's column name, read as geometry rather than a file path: phase-5 T3), which is
+    # why the design tier can resolve a mark with a column read instead of a storage fetch.
+    for column in (
+        ClipArt.__table__.c.view_width_mm,
+        ClipArt.__table__.c.view_height_mm,
+    ):
+        assert isinstance(column.type, sa.Integer), column
+    assert isinstance(ClipArt.__table__.c.svg_path.type, sa.Text)
+    # The artwork's identity, the role DesignFont.file_sha256 plays for a font binary.
+    assert isinstance(ClipArt.__table__.c.content_sha256.type, sa.String)
+    # The T5 picker filters on category, so it is indexed.
+    assert ClipArt.__table__.c.category.index
 
 
 def test_cart_item_design_id_has_foreign_key() -> None:

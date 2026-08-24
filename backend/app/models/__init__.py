@@ -24,6 +24,7 @@ from app.models.commerce import (
     ShippingZone,
 )
 from app.models.configurator import (
+    ClipArt,
     DesignFont,
     PrintMethod,
     StoleBase,
@@ -50,6 +51,7 @@ __all__ = [
     "Cart",
     "CartItem",
     "Category",
+    "ClipArt",
     "Coupon",
     "Design",
     "DesignFont",

@@ -13,6 +13,7 @@ import json
 
 import pytest
 from app.core.security import verify_password
+from app.core.svgclipart import NORMALISED_LONGEST_SIDE_MM
 from app.models.catalogue import (
     Category,
     PriceTier,
@@ -28,10 +29,13 @@ from app.models.commerce import (
     ShippingRateType,
     ShippingZone,
 )
-from app.models.configurator import DesignFont, StoleBase, VinylColor
+from app.models.configurator import ClipArt, DesignFont, StoleBase, VinylColor
 from app.models.setting import Setting
 from app.models.user import User, UserRole
 from app.services.catalogue import LOW_STOCK_THRESHOLD_SETTING
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.recordingPen import RecordingPen
+from fontTools.svgLib.path import parse_path
 from scripts.seed import ADMIN_EMAIL, ADMIN_PASSWORD, seed_all
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -159,6 +163,7 @@ async def test_seed_creates_shipping_and_coupon(db_session: AsyncSession) -> Non
 async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> None:
     summary = await seed_all(db_session)
     assert (summary.stoles, summary.vinyl_colors, summary.fonts) == (4, 5, 4)
+    assert summary.clip_art == 5
 
     # The §5.1 / §15 acceptance scenario: a dark stole whose allowed_methods excludes sublimation.
     dark = await db_session.scalar(select(StoleBase).where(StoleBase.name_en == "Black"))
@@ -249,6 +254,7 @@ async def test_seed_is_idempotent(db_session: AsyncSession) -> None:
         StoleBase,
         VinylColor,
         DesignFont,
+        ClipArt,
     )
     first = await seed_all(db_session)
     counts_after_first = {model: await _count(db_session, model) for model in idempotent_models}
@@ -260,3 +266,43 @@ async def test_seed_is_idempotent(db_session: AsyncSession) -> None:
     assert (first.categories, first.products) == (second.categories, second.products)
     # Exactly one admin row, not a duplicate per run.
     assert await _count(db_session, User) == 1
+
+
+async def test_seed_clip_art_is_normalised_manufacturable_geometry(
+    db_session: AsyncSession,
+) -> None:
+    """The seeded marks go through the *same* sanitiser an admin upload does.
+
+    So the starter library is not a special case: each row carries closed contours in millimetres,
+    its bounding box at the origin and its longest side at the canonical size — the contract the
+    validator and the renderer will read (phase-5 T4/T5). Asserted by re-parsing the stored path
+    (CONVENTIONS §7), never by inspecting the string.
+    """
+    await seed_all(db_session)
+    marks = (await db_session.scalars(select(ClipArt))).all()
+    assert len(marks) == 5
+    assert any(m.category == "graduation" for m in marks)
+
+    for mark in marks:
+        assert mark.name_ar and mark.name_en and mark.name_ar != mark.name_en  # bilingual (§12)
+        assert mark.is_active
+
+        recording = RecordingPen()
+        parse_path(mark.svg_path, recording)
+        assert recording.value, mark.name_en
+        # Every contour closed — a cutter cuts contours (§6).
+        assert [op for op, _ in recording.value if op == "endPath"] == [], mark.name_en
+        assert recording.value[-1][0] == "closePath", mark.name_en
+
+        pen = BoundsPen(None)
+        recording.replay(pen)
+        x_min, y_min, x_max, y_max = pen.bounds
+        # Tolerances are the emitted path's own 3-decimal precision: coordinates round outward by
+        # at most half a micrometre, which no press or cutter can resolve.
+        assert (x_min, y_min) == pytest.approx((0.0, 0.0), abs=1e-3), mark.name_en
+        # Integer mm extents that contain the ink (rounded up, never under-reporting it).
+        assert isinstance(mark.view_width_mm, int) and isinstance(mark.view_height_mm, int)
+        assert x_max <= mark.view_width_mm + 1e-3, mark.name_en
+        assert y_max <= mark.view_height_mm + 1e-3, mark.name_en
+        assert max(mark.view_width_mm, mark.view_height_mm) == NORMALISED_LONGEST_SIDE_MM
+        assert len(mark.content_sha256) == 64

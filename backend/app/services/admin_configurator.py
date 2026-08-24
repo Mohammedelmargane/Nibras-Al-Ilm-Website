@@ -1,14 +1,15 @@
 """Admin configurator-inventory write service (SPEC §11) — web-agnostic; the router stays thin.
 
-Runs the ORM writes for the T1 configurator inventory (``StoleBase`` / ``VinylColor`` /
-``DesignFont``) and raises domain errors that the router maps to machine ``{"code": …}``
-responses (same shape as ``services/admin_catalogue``). These rows *are* the §5.1 rule-engine
-data (Rule 4): no hardcoded colours/methods/prices — every value comes from the validated request.
-No pricing math (Rule 2); money stays integer minor units.
+Runs the ORM writes for the configurator inventory (``StoleBase`` / ``VinylColor`` /
+``DesignFont`` / ``ClipArt``) and raises domain errors that the router maps to machine
+``{"code": …}`` responses (same shape as ``services/admin_catalogue``). These rows *are* the §5.1
+rule-engine data (Rule 4): no hardcoded colours/methods/prices — every value comes from the
+validated request. No pricing math (Rule 2); money stays integer minor units.
 
 Rows are **soft-deleted** (``is_active = False``), never hard-deleted — the same as the catalogue,
 and required because ``Design.stole_base_id`` is ``RESTRICT`` (a design must always resolve its
-stole). Font ``family_name`` is DB-unique, so its create/update guard uniqueness two ways: an
+stole) and because a *frozen order's* design resolves its clip art by id (phase-5 Q3).
+Font ``family_name`` is DB-unique, so its create/update guard uniqueness two ways: an
 explicit pre-check for a clear error code, backed by a catch on ``IntegrityError`` so a race still
 fails safely rather than 500-ing (mirrors the catalogue ``SlugTaken``/``SkuTaken`` handling).
 """
@@ -21,8 +22,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.configurator import DesignFont, StoleBase, VinylColor
+from app.core.svgclipart import NormalisedClipArt
+from app.models.configurator import ClipArt, DesignFont, StoleBase, VinylColor
 from app.schemas.admin_configurator import (
+    ClipArtUpdate,
     FontUpdate,
     StoleCreate,
     StoleUpdate,
@@ -49,6 +52,10 @@ class FontNotFound(AdminConfiguratorError):
 
 class FontFamilyTaken(AdminConfiguratorError):
     """Another font already uses the requested family name."""
+
+
+class ClipArtNotFound(AdminConfiguratorError):
+    """No clip-art mark with the given id."""
 
 
 # --- Stoles -----------------------------------------------------------------
@@ -223,3 +230,68 @@ async def deactivate_font(db: AsyncSession, font_id: int) -> DesignFont:
     await db.commit()
     await db.refresh(font)
     return font
+
+
+# --- Clip art ---------------------------------------------------------------
+
+
+async def list_clip_art(db: AsyncSession) -> Sequence[ClipArt]:
+    """All clip-art marks, active and inactive, ordered by category then name (admin view)."""
+    result = await db.execute(select(ClipArt).order_by(ClipArt.category, ClipArt.name_en))
+    return result.scalars().all()
+
+
+async def get_clip_art(db: AsyncSession, clip_art_id: int) -> ClipArt:
+    clip_art = await db.get(ClipArt, clip_art_id)
+    if clip_art is None:
+        raise ClipArtNotFound
+    return clip_art
+
+
+async def create_clip_art(
+    db: AsyncSession,
+    *,
+    name_ar: str,
+    name_en: str,
+    category: str,
+    artwork: NormalisedClipArt,
+) -> ClipArt:
+    """Persist a mark from **already-sanitised** artwork (:mod:`app.core.svgclipart`).
+
+    The geometry arrives normalised: this service never sees the uploaded document, so there is no
+    path by which unsanitised SVG reaches a row.
+    """
+    clip_art = ClipArt(
+        name_ar=name_ar,
+        name_en=name_en,
+        category=category,
+        svg_path=artwork.path_d,
+        view_width_mm=artwork.view_width_mm,
+        view_height_mm=artwork.view_height_mm,
+        content_sha256=artwork.content_sha256,
+        is_active=True,
+    )
+    db.add(clip_art)
+    await db.commit()
+    await db.refresh(clip_art)
+    return clip_art
+
+
+async def update_clip_art(db: AsyncSession, clip_art_id: int, data: ClipArtUpdate) -> ClipArt:
+    """Metadata only — the geometry is derived from the upload and is replaced by re-uploading."""
+    clip_art = await get_clip_art(db, clip_art_id)
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(clip_art, key, value)
+    await db.commit()
+    await db.refresh(clip_art)
+    return clip_art
+
+
+async def deactivate_clip_art(db: AsyncSession, clip_art_id: int) -> ClipArt:
+    """Soft-delete. Never a hard delete: a frozen order's design references the mark by id, so a
+    deleted row would make an already-sold design unrenderable (phase-5 Q3)."""
+    clip_art = await get_clip_art(db, clip_art_id)
+    clip_art.is_active = False
+    await db.commit()
+    await db.refresh(clip_art)
+    return clip_art

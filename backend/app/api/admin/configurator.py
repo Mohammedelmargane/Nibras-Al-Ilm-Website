@@ -1,16 +1,19 @@
 """Admin configurator-inventory CRUD routes (SPEC §11, §13.3, §13.6).
 
-The admin-only write surface for the T1 configurator inventory: stole bases, vinyl colours and
-design fonts — the data-driven §5.1 rule-engine rows (Rule 4), so an admin adding a stole colour
-changes the storefront with no code deploy (the §15 acceptance claim). Every route is guarded at
-the router level by ``require_role(admin)`` + ``require_csrf`` (the latter a no-op on the read
-GETs). Business logic lives in ``services/admin_configurator``; these handlers only bind requests,
-drive storage for font bytes, and translate domain errors into machine ``{"code": …}`` responses
-the client localizes (no user-facing literals in code).
+The admin-only write surface for the configurator inventory: stole bases, vinyl colours,
+design fonts and clip art — the data-driven §5.1 rule-engine rows (Rule 4), so an admin
+adding a stole colour changes the storefront with no code deploy (the §15 acceptance claim).
+Every route is guarded at the router level by ``require_role(admin)`` + ``require_csrf`` (the
+latter a no-op on the read GETs). Business logic lives in ``services/admin_configurator``;
+these handlers only bind requests, drive storage for font bytes, and translate domain errors
+into machine ``{"code": …}`` responses the client localizes (no user-facing literals in code).
 
 Font binaries are validated by magic bytes, not filename/extension (§13.6), stored via the
-``StorageBackend`` abstraction, and only their **URL** is persisted — never base64 (§13.3). Stole
-and vinyl payloads are JSON. No pricing math (Rule 2); money is carried as integer minor units.
+``StorageBackend`` abstraction, and only their **URL** is persisted — never base64 (§13.3).
+Clip-art uploads are judged by content too, but go further: an SVG is an executable document
+format, so ``core/svgclipart`` reduces it to closed-contour geometry in millimetres and the
+uploaded document is **discarded** — nothing unsanitised is ever stored or servable. Stole and
+vinyl payloads are JSON. No pricing math (Rule 2); money is carried as integer minor units.
 """
 
 from __future__ import annotations
@@ -31,9 +34,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_csrf, require_role
 from app.core.fonttype import sniff_font
 from app.core.storage import get_storage
+from app.core.svgclipart import ClipArtRejected, sanitise_clip_art
 from app.db.session import get_session
 from app.models.user import UserRole
 from app.schemas.admin_configurator import (
+    ClipArtOut,
+    ClipArtUpdate,
     FontOut,
     FontUpdate,
     StoleCreate,
@@ -47,6 +53,8 @@ from app.services import admin_configurator as service
 
 # Maximum bytes read from a font upload before rejecting — a web font, not an archive.
 _MAX_FONT_BYTES = 10 * 1024 * 1024
+# Maximum bytes read from a clip-art upload — a vector mark, not an illustration or a traced photo.
+_MAX_CLIP_ART_BYTES = 1024 * 1024
 
 router = APIRouter(
     prefix="/admin/configurator",
@@ -62,6 +70,7 @@ _ERROR_STATUS: dict[type[service.AdminConfiguratorError], tuple[int, str]] = {
     service.VinylColorNotFound: (status.HTTP_404_NOT_FOUND, "admin.vinyl_color_not_found"),
     service.FontNotFound: (status.HTTP_404_NOT_FOUND, "admin.font_not_found"),
     service.FontFamilyTaken: (status.HTTP_409_CONFLICT, "admin.font_family_taken"),
+    service.ClipArtNotFound: (status.HTTP_404_NOT_FOUND, "admin.clip_art_not_found"),
 }
 
 
@@ -271,3 +280,94 @@ async def deactivate_font(
     except service.AdminConfiguratorError as exc:
         raise _http_error(exc) from exc
     return FontOut.model_validate(font)
+
+
+# --- Clip art ---------------------------------------------------------------
+
+
+@router.get("/clip-art")
+async def list_clip_art(db: AsyncSession = Depends(get_session)) -> list[ClipArtOut]:
+    marks = await service.list_clip_art(db)
+    return [ClipArtOut.model_validate(m) for m in marks]
+
+
+@router.post("/clip-art", status_code=status.HTTP_201_CREATED)
+async def create_clip_art(
+    file: UploadFile,
+    name_ar: str = Form(min_length=1, max_length=255),
+    name_en: str = Form(min_length=1, max_length=255),
+    category: str = Form(min_length=1, max_length=64),
+    db: AsyncSession = Depends(get_session),
+) -> ClipArtOut:
+    """Upload a mark: sanitise, normalise, persist the geometry — the document is discarded.
+
+    The uploaded SVG is never stored or served. :func:`~app.core.svgclipart.sanitise_clip_art`
+    reduces it to closed contours in millimetres (§13.6 — judged by content, never by the
+    filename), and only that geometry reaches the row, so no unsanitised markup can ever be handed
+    back to a browser or to the render tier.
+    """
+    data = await file.read(_MAX_CLIP_ART_BYTES + 1)
+    if len(data) > _MAX_CLIP_ART_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail={"code": "admin.clip_art_too_large"},
+        )
+    try:
+        artwork = sanitise_clip_art(data)
+    except ClipArtRejected as exc:
+        # One code per cause, so the admin is told what to fix — never silently stripped (§13.1).
+        raise HTTPException(
+            status_code=(
+                status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
+                if exc.code == "not_svg"
+                else status.HTTP_422_UNPROCESSABLE_CONTENT
+            ),
+            detail={"code": f"admin.clip_art_{exc.code}"},
+        ) from exc
+
+    mark = await service.create_clip_art(
+        db,
+        name_ar=name_ar,
+        name_en=name_en,
+        category=category,
+        artwork=artwork,
+    )
+    return ClipArtOut.model_validate(mark)
+
+
+@router.get("/clip-art/{clip_art_id}")
+async def get_clip_art(
+    clip_art_id: int,
+    db: AsyncSession = Depends(get_session),
+) -> ClipArtOut:
+    try:
+        mark = await service.get_clip_art(db, clip_art_id)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return ClipArtOut.model_validate(mark)
+
+
+@router.patch("/clip-art/{clip_art_id}")
+async def update_clip_art(
+    clip_art_id: int,
+    payload: ClipArtUpdate,
+    db: AsyncSession = Depends(get_session),
+) -> ClipArtOut:
+    try:
+        mark = await service.update_clip_art(db, clip_art_id, payload)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return ClipArtOut.model_validate(mark)
+
+
+@router.delete("/clip-art/{clip_art_id}")
+async def deactivate_clip_art(
+    clip_art_id: int,
+    db: AsyncSession = Depends(get_session),
+) -> ClipArtOut:
+    """Deactivate (soft-delete). Returns the updated row; never hard-deletes."""
+    try:
+        mark = await service.deactivate_clip_art(db, clip_art_id)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return ClipArtOut.model_validate(mark)
