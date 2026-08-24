@@ -19,10 +19,16 @@ place that answers *"can this platform manufacture this kind of object?"*, and b
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # Fabric text-object type tags, lowercased.
 TEXT_TYPES = frozenset({"textbox", "text", "i-text", "itext"})
+
+# A plain hex fill, the only colour form the pipeline can carry: vinyl separates by it (§6) and the
+# sublimation correction table is keyed on it. Shared, because the validator deciding a fill is
+# acceptable and the renderer deciding it is separable must be the same judgement.
+_HEX_FILL = re.compile(r"^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$")
 
 # --- The capability registry (SPEC §13.1, §6, Rules 1/3) ----------------------------------------
 #
@@ -50,6 +56,26 @@ def object_type(obj: dict[str, Any]) -> str:
 def is_text(obj: dict[str, Any]) -> bool:
     """Return whether a serialized Fabric object is a text object."""
     return object_type(obj) in TEXT_TYPES
+
+
+def normalise_hex_fill(obj: dict[str, Any]) -> str | None:
+    """An object's fill as a lowercase ``#rrggbb``/``#rrggbbaa`` string, or ``None`` if it is not
+    a hex colour at all (a gradient, a pattern, a named colour, ``rgb(...)``, or absent).
+
+    Shorthand is expanded, so ``#fff`` and ``#FFFFFF`` are the same colour to every caller — which
+    matters because the vinyl stock lookup and the cut-file separation both key on this string.
+    Returning ``None`` rather than raising lets each tier answer in its own terms: the validator
+    rejects the design, the renderer refuses to guess a colour for a print file.
+    """
+    raw = obj.get("fill")
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip().lower()
+    if not _HEX_FILL.match(value):
+        return None
+    if len(value) in (4, 5):  # #rgb / #rgba shorthand
+        return "#" + "".join(char * 2 for char in value[1:])
+    return value
 
 
 def fnum(obj: dict[str, Any], key: str, default: float = 0.0) -> float:

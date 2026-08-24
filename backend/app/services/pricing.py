@@ -51,6 +51,10 @@ TAX_RATE_SETTING = "tax.rate_percent"
 # live as DB rows (Rule 4); a missing row means the term is 0, never a hardcoded price.
 METHOD_SURCHARGE_PREFIX = "pricing.method_surcharge."  # + method value, e.g. ".vinyl"
 SETUP_FEE_SETTING = "pricing.setup_fee"
+# §4's `printed_area_cost`: dirham per mm² of ink/vinyl coverage. Fractional by nature (a stole
+# platen is 400,000 mm²), so the row holds a Decimal string and the product is rounded once, with
+# banker's rounding, like every other fractional term (§2/§4). Absent row = 0 = area pricing off.
+PRINTED_AREA_RATE_SETTING = "pricing.printed_area_rate"
 
 # Redis key prefix for the per-variant pricing cache.
 _VARIANT_CACHE_PREFIX = "pricing:variant:"
@@ -60,6 +64,7 @@ COMPONENT_BASE = "pricing.component.base"
 COMPONENT_VARIANT = "pricing.component.variant"
 COMPONENT_METHOD_SURCHARGE = "pricing.component.method_surcharge"
 COMPONENT_PRESS_PASS = "pricing.component.press_pass"
+COMPONENT_PRINTED_AREA = "pricing.component.printed_area"
 
 
 class PricingError(Exception):
@@ -179,14 +184,28 @@ async def _setup_fee(db: AsyncSession) -> int:
         return 0
 
 
+async def _printed_area_rate(db: AsyncSession) -> Decimal:
+    """Dirham per mm² from ``pricing.printed_area_rate``; 0 when absent (Rule 4, §4)."""
+    raw = await _setting(db, PRINTED_AREA_RATE_SETTING)
+    if raw is None:
+        return Decimal(0)
+    try:
+        return Decimal(raw)
+    except InvalidOperation:
+        return Decimal(0)
+
+
 async def _price_design_line(db: AsyncSession, line: QuoteDesignLineRequest) -> QuoteLineOut:
     """Validate + price a configured-stole line (SPEC §4, Phase-3 Q4).
 
     The design is re-validated against the DB first (Rule 3, §13.1) — the returned snapshot is the
-    pricing input — then priced ``base_price + method_surcharge + press_pass_cost``. The press-pass
-    cost is the sum of each distinct vinyl colour's ``price_per_press`` (vinyl only), so adding a
-    colour raises the quote (the §15 acceptance behaviour). The one-off ``setup_fee`` is added to
-    the line total once (not per unit); Phase 3 prices a configured stole with no quantity tier.
+    pricing input — then priced ``base_price + method_surcharge + printed_area_cost +
+    press_pass_cost``. The press-pass cost is the sum of each distinct vinyl colour's
+    ``price_per_press`` (vinyl only), so adding a colour raises the quote (the §15 acceptance
+    behaviour). ``printed_area_cost`` is §4's coverage term: the design's **measured** inked area
+    (harfbuzz outlines, from the validator's snapshot — never re-measured here, so a quote shapes
+    the design once) times the shop's per-mm² rate. The one-off ``setup_fee`` is added to the line
+    total once (not per unit); a configured stole has no quantity tier until Phase 6.
     """
     validated = await design_validation.validate_design(
         db,
@@ -197,11 +216,15 @@ async def _price_design_line(db: AsyncSession, line: QuoteDesignLineRequest) -> 
 
     method_surcharge = await _method_surcharge(db, validated.method)
     press_pass_cost = sum(validated.press_pass_prices)
-    unit_price = validated.base_price + method_surcharge + press_pass_cost
+    area_rate = await _printed_area_rate(db)
+    printed_area_cost = _round_half_even(Decimal(str(validated.printed_area_mm2)) * area_rate)
+    unit_price = validated.base_price + method_surcharge + printed_area_cost + press_pass_cost
 
     components = [PriceComponent(code=COMPONENT_BASE, amount=validated.base_price)]
     if method_surcharge != 0:
         components.append(PriceComponent(code=COMPONENT_METHOD_SURCHARGE, amount=method_surcharge))
+    if printed_area_cost != 0:
+        components.append(PriceComponent(code=COMPONENT_PRINTED_AREA, amount=printed_area_cost))
     if press_pass_cost != 0:
         components.append(PriceComponent(code=COMPONENT_PRESS_PASS, amount=press_pass_cost))
 

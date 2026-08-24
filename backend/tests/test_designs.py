@@ -30,6 +30,10 @@ from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+# The seeded Cairo binary's sha256 (assets/fonts/cairo.woff2) — the validator resolves and
+# hash-verifies the real font to measure text exactly (§13.1, §5.8-6).
+CAIRO_SHA256 = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
+
 pytestmark = pytest.mark.db
 
 _CSRF = settings.csrf_header_name
@@ -75,7 +79,16 @@ async def _seed(db: AsyncSession) -> DesignSeed:
             stock_length_mm=20_000,
         )
     )
-    db.add(DesignFont(family_name="Cairo", supports_arabic=True, file_path="fonts/cairo.woff2"))
+    # file_sha256 is the font's two-tier identity (§5.8-6): the validator now resolves and
+    # verifies the real binary, so a row without a hash is not a realistic row.
+    db.add(
+        DesignFont(
+            family_name="Cairo",
+            supports_arabic=True,
+            file_path="fonts/cairo.woff2",
+            file_sha256=CAIRO_SHA256,
+        )
+    )
     db.add_all(
         [
             Setting(key="currency.code", value="LYD"),
@@ -130,8 +143,25 @@ async def _guest(client: AsyncClient) -> dict[str, str]:
 
 
 def _canvas() -> dict:
-    """A small in-bounds text object (mm) that passes the validator."""
-    return {"objects": [{"type": "textbox", "text": "Grad", "fontSize": 40, "left": 20, "top": 20}]}
+    """A small in-bounds text object (mm) that passes the validator.
+
+    ``fontFamily`` and ``fill`` are both required: the validator now shapes the design to measure
+    it, and a text object that names no font cannot be shaped, while one with no hex fill cannot be
+    colour-separated for a cut file. The editor always sets both.
+    """
+    return {
+        "objects": [
+            {
+                "type": "textbox",
+                "text": "Grad",
+                "fontFamily": "Cairo",
+                "fontSize": 40,
+                "fill": "#ffffff",
+                "left": 20,
+                "top": 20,
+            }
+        ]
+    }
 
 
 # --- Create + resume --------------------------------------------------------------------------

@@ -200,6 +200,31 @@ _SETTINGS: list[tuple[str, str, str]] = [
         str(_dirham(0)),
         "Flat per-configured-order setup fee (dirham); a T5 pricing input (§4).",
     ),
+    (
+        "pricing.printed_area_rate",
+        "0",
+        "§4 printed_area_cost: dirham per mm² of measured ink/vinyl coverage. Ships at 0 (area "
+        "pricing off) because coverage pricing is a shop decision, not a default we can invent. "
+        "Accepts a decimal string, e.g. '0.05'; the product is rounded once, banker's rounding.",
+    ),
+    # --- §5.4 manufacturing minimums (Phase-4 Q6, built in Phase-5 T2; Rule 4) --------------
+    # Both ship at 0, meaning the check is off. What is too small to press legibly, or too thin to
+    # weed without tearing, is measured on the shop's own press, vinyl and cutter — picking a number
+    # here would be a hardcoded manufacturing rule, which is what Rule 4 exists to prevent. Set them
+    # after a test press; the validator then rejects below-threshold designs at quote and checkout
+    # with `design.text_too_small` / `design.vinyl_stroke_too_thin`.
+    (
+        "configurator.min_text_height_mm",
+        "0",
+        "§5.4 minimum text height in mm (effective font size). 0 disables the check; set it from a "
+        "physical test press — below this, pressed text is not legible.",
+    ),
+    (
+        "configurator.min_vinyl_stroke_mm",
+        "0",
+        "§5.4 minimum vinyl stroke width in mm. 0 disables the check; set it from what the shop's "
+        "cutter and weeding can actually handle — thinner vinyl tears when weeded.",
+    ),
     # --- Sublimation output calibration (Phase 4 T7; §6, Rule 4 — data, not code) ----------
     # Every value below ships as an IDENTITY default, so the transfer is correct-by-construction
     # before anyone calibrates. §6 requires the correction table to be calibrated against a

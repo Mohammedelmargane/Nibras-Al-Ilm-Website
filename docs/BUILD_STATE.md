@@ -4,21 +4,103 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **431** green, `make build` green.
-Last completed task: **T1 (Phase 5) — Design-capability parity: validator allowlist ⇄ renderer
-registry**. Closed the live defect Phase-5 planning found: the validator had no object-type rule, so
-a design carrying an object the renderer cannot build was quoted, paid for and frozen, and failed
-only at proof-render time. Both tiers now gate on one registry,
-`app.core.fabric.SUPPORTED_OBJECT_TYPES`, and `tests/test_capability_parity.py` fails if a type is
-ever added to it without both halves. deps: none.
-**Next: T2 (Phase 5) — harfbuzz-exact bounds, the §5.4 minimum thresholds, and `printed_area_cost`**
-(`docs/phases/phase-5.md`). It clears the three pieces of decided-but-unbuilt debt Phase-5 planning
-found: §13.1's harfbuzz bounds recomputation (the validator still uses the Phase-3 estimate), the
-§5.4 min text height / min vinyl stroke thresholds (adopted as Phase-4 Q6, never built — and
-`docs/CONVENTIONS.md` §7 currently claims they exist), and §4's `printed_area_cost` (adopted as
-Phase-4 Q4, never built). Do not begin unprompted.
+Phase-5 planning time. `make lint` green, `make test` **460** green, `make build` green.
+Last completed task: **T2 (Phase 5) — harfbuzz-exact bounds, the §5.4 minimum thresholds and
+`printed_area_cost`**. Cleared the three pieces of decided-but-unbuilt debt Phase-5 planning found
+(§1 findings 1–3 of the phase plan): the validator now **measures** designs through the production
+renderer instead of estimating them, the §5.4 minimums exist as `Setting`-backed rules, and §4's
+coverage term is in the pricing breakdown. deps: none.
+**Next: T3 (Phase 5) — `ClipArt` model, admin CRUD, SVG sanitisation and normalisation**
+(`docs/phases/phase-5.md`). It is the first of the clip-art slice (T3 → T4 renderer/validator →
+T5 picker UI) and the first task to add a type to the T1 capability registry. Do not begin
+unprompted.
 
 ## Completed tasks
+- **T2 (Phase 5) — Harfbuzz-exact bounds, the §5.4 minimum thresholds, and `printed_area_cost`**
+  (2026-08-25). Three pieces of debt that had each been *decided* and never built, bundled because
+  they share one input: exact server-side metrics. deps: none. Suite **431 → 460 (+29)**.
+  **1. §13.1's harfbuzz recomputation, two phases late.** §13.1 requires the validator to
+  "re-measure the shaped text with harfbuzz metrics". `design_validation._estimate_extent` was still
+  a character-count heuristic (`0.7` advance, `×1.3` for Arabic) carrying a comment promising the
+  real metrics in Phase 4. They arrived in Phase-4 T5 and nothing was switched over. **The number
+  that shows why it mattered:** `مبروك للخريجين` at 40 mm inks **243.92 mm** and fits the 250 mm
+  platen; the heuristic called it **509.60 mm** and refused it. Arabic joins and ligates, so
+  character count is a bad proxy for width — every design between those two numbers was rejected
+  for a reason that did not exist.
+  **2. §5.4's minimums, which did not exist at all.** Deferred out of Phase 3, adopted as Phase-4
+  decision Q6, never built — and `CONVENTIONS.md` §7 had been *claiming* they existed. Now
+  `design.text_too_small` (effective `fontSize × scaleY`) and `design.vinyl_stroke_too_thin`, both
+  `Setting`-backed, enforced on the save, quote, cart-add and checkout paths.
+  **3. §4's `printed_area_cost`, whose input was being computed and thrown away.** `ScenePath`
+  already carried `area_mm2`. It is now a breakdown component: measured mm² of ink × a per-mm² rate.
+  **The design decision worth arguing with: the validator measures by *building the scene*.**
+  `services/design_metrics.py` (new) is the seam, and it calls the production renderer's
+  `build_scene` rather than deriving extents from `text_extent`. The alternative would have been a
+  second layout implementation — wrapping, alignment, multi-line stacking — sitting beside the
+  renderer's and free to drift from it. Measuring through the renderer means the validator checks
+  **the geometry that will actually be printed**, which is the strongest reading of §13.1, and it
+  makes validator/renderer agreement structural instead of a list somebody maintains. The price is
+  real and measured: **~17 ms per quote** (warm) against ~5 ms for a metrics-only path, plus ~240 ms
+  once per font per process to parse the sfnt. Quotes are debounced 300 ms client-side and
+  rate-limited, so that is affordable; the numbers are in the module docstring so the next profiling
+  decision starts from evidence rather than a guess.
+  **A deliberate semantic change: bounds are now ink, not boxes.** "Does the ink fit the platen" is
+  the manufacturing question; "does the client's declared box fit" was a proxy for it. This is more
+  permissive — a textbox may overhang if its glyphs do not — and it is safe, because the editor
+  clamps by the object box (`lib/canvas/bounds.ts`) and is therefore stricter than the server.
+  **Two decisions taken with the product owner before implementing** (both recorded in the plan):
+  stroke gets its §5.4 threshold **and** the property-level parity gate; a font whose binary cannot
+  be resolved is rejected at the quote rather than silently falling back to an estimate.
+  **Three more accept-but-unbuildable gaps found while building, all the T1 bug one level down.**
+  T1 closed object *types*; these are properties, and each was accepted by the validator and refused
+  by `build_scene`: (a) a **stroke** or **flip** — now `design.unsupported_property`, with the
+  §5.4 threshold checked *first* so a hairline stroke gets the specific `vinyl_stroke_too_thin`
+  message rather than the generic one; (b) a **text object naming no font** — now
+  `design.font_not_found`, because "no font" is the actionable thing to say; (c) a **non-hex fill**
+  — now `design.unsupported_property`, and this one was not merely unrenderable:
+  `_check_vinyl_colors` skips anything that is not a hex string, so **before T2 a vinyl design could
+  send `rgb(170,178,189)` and dodge the stock check, the colour cap and the press-pass count
+  entirely**, being priced as though it used no vinyl at all. Two of the three were found by the new
+  `design.unrenderable` backstop firing in the test suite, which is precisely the job it was added
+  for — and each was then given its own specific code rather than left to the backstop.
+  **`normalise_hex_fill` moved into `core/fabric.py`** so the validator and the renderer share one
+  judgement about which fills are printable (the module already exists to stop exactly this drift).
+  A side effect worth having: `#fff` and `#FFFFFF` are now one colour to the stock lookup, the
+  colour cap and the cut-file separation alike, where before the validator would have called the
+  shorthand an unknown colour while the renderer expanded it.
+  **Seeded at 0, deliberately.** All three new `Setting` rows (`configurator.min_text_height_mm`,
+  `configurator.min_vinyl_stroke_mm`, `pricing.printed_area_rate`) ship at 0 — thresholds off, area
+  pricing off — following the `pricing.setup_fee` precedent. What counts as too small to press or
+  too thin to weed is measured on the shop's own press and cutter, and what coverage is worth is the
+  shop's pricing call; inventing either here is the hardcoded rule Rule 4 exists to prevent. A
+  missing or malformed row likewise disables the check rather than refusing orders.
+  **Copy:** `Cart.components.printed_area` plus `Configurator.errors.design_text_too_small` and
+  `design_vinyl_stroke_too_thin` — the two codes a customer reaches by shrinking text. The
+  tamper-only codes (`unsupported_property`, `font_unavailable`, `unrenderable`) fall back to
+  `errors.generic`, consistent with T1's policy. Locale parity asserted key-for-key.
+  **Test-fixture changes, stated rather than slipped in:** four `DesignFont` fixtures gained a real
+  `file_sha256`, and `test_designs._canvas()` gained `fontFamily` and `fill`. None of these weaken
+  an assertion — they were unrealistic rows (the seed and the admin upload have always recorded a
+  hash; the editor always sets a family and a fill) that only passed because the validator never
+  looked. Every other existing expectation is untouched, including the `test_pricing.py` tier
+  boundaries, which the 0-rate default leaves unmoved.
+  Verified: `make lint` green; `make test` **460 green**; `make build` green. Live on
+  `nibras_scratch` (`make scratch-reset` + `make dev-api-scratch`): the 243.92 mm Arabic string
+  quotes where Phase 3 refused it and the same string at `left=100` still returns
+  `design.object_out_of_bounds`; a 4 mm object quotes with no threshold row and returns
+  `design.text_too_small` once the shop sets 6 mm; a 0.2 mm vinyl stroke returns
+  `design.vinyl_stroke_too_thin` against a 1 mm minimum while a 3 mm one returns
+  `design.unsupported_property`; `flipX` and `rgb(...)` fills both return
+  `design.unsupported_property`; and with the rate at 20 dirham/mm² the breakdown gains
+  `printed_area: 17370` for `مبروك` and `39312` for `مبروك للخريجين` — more ink, more cost. **The
+  Rule-3 re-validation contract shown end to end:** a 4 mm design saved while the threshold was off
+  was then refused at **cart-add** with `design.text_too_small` after the shop tightened it.
+  **Found, not fixed — logged for a later task.** Admin-uploaded fonts are stored through the
+  `StorageBackend` under `fonts/<uuid>.woff2`, but `resolve_font` reads
+  `assets/fonts/<family>.woff2`, so **only the four seeded families resolve**. This is a Phase-4 T4
+  gap, not a T2 regression: such a font already failed at proof-render time. T2 moves the failure
+  forward to the quote (`design.font_unavailable`), which is the better place for it but makes the
+  gap immediately visible. Fixing it means deciding where design fonts live; see "Known gaps".
 - **T1 (Phase 5) — Design-capability parity: validator allowlist ⇄ renderer registry**
   (2026-08-25). The first Phase-5 task, and deliberately not a feature: it closes a **live defect**
   before the phase starts adding the object types that would make it dangerous. deps: none.
@@ -3223,6 +3305,17 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **Admin-uploaded design fonts are not resolvable by the render/measure tier** (found at Phase-5
+  T2, 2026-08-25; a Phase-4 T4 gap, not a T2 regression). `POST /admin/configurator/fonts` saves the
+  binary through the `StorageBackend` as `fonts/<uuid>.woff2` and records its sha256, but
+  `services/render/fonts.resolve_font` reads `<render_fonts_dir>/<family lowercased>.woff2` — so a
+  font the shop adds through the admin UI resolves for **no** server tier. Before T2 the consequence
+  was a failed proof render after the customer had paid; T2 moves the failure to the quote
+  (`design.font_unavailable`), which is the right time to fail but makes the gap immediately
+  visible: such a font is now plainly unusable rather than quietly broken later. The fix is a
+  decision about where design fonts live — have `resolve_font` read through the `StorageBackend`, or
+  have the upload write into `render_fonts_dir` — plus a path for the four seeded families. Not
+  urgent while the shop uses the seeded fonts; it blocks the "add your own font" story.
 - **§16 deliverables not needed for Phase-1 acceptance are deferred** (T11, user-confirmed).
   The **Bruno/Postman API collection** is deferred (the API surface grows substantially in
   Phase 2, so a collection authored now would go stale immediately; OpenAPI is already

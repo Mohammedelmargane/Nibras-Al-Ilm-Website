@@ -59,7 +59,13 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.svgLib import parse_path
 
 from app.core.arabic import contains_arabic
-from app.core.fabric import SUPPORTED_OBJECT_TYPES, fnum, is_text, object_type
+from app.core.fabric import (
+    SUPPORTED_OBJECT_TYPES,
+    fnum,
+    is_text,
+    normalise_hex_fill,
+    object_type,
+)
 from app.services.render.fonts import ResolvedFont
 from app.services.render.shaping import Direction, shape_text, text_extent
 
@@ -81,8 +87,6 @@ _WORD_JOINERS = re.compile(r"[ \t\r]")
 # combining marks. Together they approximate grapheme clusters without a new dependency.
 _CLUSTER_JOINERS = frozenset({"\u200c", "\u200d"})  # ZWNJ, ZWJ
 _COMBINING_CATEGORIES = frozenset({"Mn", "Mc", "Me"})
-
-_HEX_FILL = re.compile(r"^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$")
 
 
 class SceneError(RuntimeError):
@@ -207,14 +211,15 @@ def _normalise_fill(obj: dict, index: int) -> str:
 
     A print file has to name a colour: vinyl separates by it (§6) and the sublimation correction
     table is keyed on it. A gradient, a pattern, a named colour or a missing fill cannot be
-    separated, so the render fails rather than guessing black.
+    separated, so the render fails rather than guessing black. The judgement itself is shared with
+    the validator (:func:`app.core.fabric.normalise_hex_fill`) so the two tiers cannot disagree
+    about which fills are printable.
     """
-    raw = obj.get("fill")
-    if not isinstance(raw, str) or not _HEX_FILL.match(raw.strip().lower()):
-        raise SceneError(f"object {index}: fill {raw!r} is not a hex colour; cannot separate it")
-    value = raw.strip().lower()
-    if len(value) in (4, 5):  # #rgb / #rgba shorthand
-        return "#" + "".join(char * 2 for char in value[1:])
+    value = normalise_hex_fill(obj)
+    if value is None:
+        raise SceneError(
+            f"object {index}: fill {obj.get('fill')!r} is not a hex colour; cannot separate it"
+        )
     return value
 
 

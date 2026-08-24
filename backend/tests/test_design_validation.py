@@ -19,6 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 pytestmark = pytest.mark.db
 
+# The seeded Cairo binary's sha256 (assets/fonts/cairo.woff2) — the validator resolves and
+# hash-verifies the real font to measure text exactly (§13.1, §5.8-6).
+CAIRO_SHA256 = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
+
 
 @dataclass
 class ValidationSeed:
@@ -74,7 +78,16 @@ async def _seed(db: AsyncSession) -> ValidationSeed:
             vinyl(_SILVER, 7_000, 0),  # out of stock
         ]
     )
-    db.add(DesignFont(family_name="Cairo", supports_arabic=True, file_path="fonts/cairo.woff2"))
+    # file_sha256 is the font's two-tier identity (§5.8-6): the validator now resolves and
+    # verifies the real binary, so a row without a hash is not a realistic row.
+    db.add(
+        DesignFont(
+            family_name="Cairo",
+            supports_arabic=True,
+            file_path="fonts/cairo.woff2",
+            file_sha256=CAIRO_SHA256,
+        )
+    )
     db.add(Setting(key=dv.MAX_VINYL_COLORS_SETTING, value="4"))
     await db.flush()
 
@@ -279,6 +292,249 @@ async def test_object_out_of_bounds_rejected(db_session: AsyncSession) -> None:
             canvas_json=_canvas(_obj(left=240)),
         )
     assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
+
+
+# --- Exact bounds: measured, not estimated (§13.1 / §5.8-5, Phase-5 T2) ----------------------
+
+
+async def test_arabic_that_the_phase3_estimate_falsely_rejected_now_fits(
+    db_session: AsyncSession,
+) -> None:
+    """The point of the harfbuzz switch, as a number.
+
+    ``مبروك للخريجين`` at 40 mm inks **243.92 mm** and fits the 250 mm platen. The Phase-3
+    heuristic (14 chars × 40 × 0.7 × 1.3) called it **509.60 mm** — more than twice its real width —
+    and rejected a design the shop can print perfectly well. Arabic shaping is exactly where a
+    per-character estimate goes furthest wrong, which is why §13.1 requires harfbuzz here.
+    """
+    seed = await _seed(db_session)
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_obj(text="مبروك للخريجين", left=0, top=10, textAlign="right")),
+    )
+    assert validated.printed_area_mm2 > 0
+
+
+async def test_ink_past_the_platen_edge_is_still_rejected(db_session: AsyncSession) -> None:
+    """Measuring is not the same as being lenient — real overhang is still refused."""
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            # ~244 mm of ink starting at x=100 runs ~94 mm past the 250 mm edge.
+            canvas_json=_canvas(_obj(text="مبروك للخريجين", left=100, textAlign="right")),
+        )
+    assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
+
+
+async def test_measured_area_is_reported_for_pricing(db_session: AsyncSession) -> None:
+    """The §4 ``printed_area_cost`` input: real inked area, and more glyphs means more of it."""
+    seed = await _seed(db_session)
+
+    async def area(text: str) -> float:
+        validated = await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_obj(text=text, left=0, textAlign="right")),
+        )
+        return validated.printed_area_mm2
+
+    small, large = await area("مبروك"), await area("مبروك للخريجين")
+    assert 0 < small < large
+    # Ink, not bounding box: the area of the glyph outlines is a fraction of the box they occupy.
+    assert large < 250 * 60
+
+
+# --- §5.4 manufacturing minimums (Phase-4 Q6, built in T2) -----------------------------------
+
+
+async def test_text_below_the_minimum_height_is_rejected(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)
+    db_session.add(Setting(key=dv.MIN_TEXT_HEIGHT_SETTING, value="6"))
+    await db_session.flush()
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_obj(fontSize=4)),
+        )
+    assert exc.value.code == dv.TEXT_TOO_SMALL
+
+
+async def test_scaling_down_a_large_font_still_trips_the_minimum(
+    db_session: AsyncSession,
+) -> None:
+    """The threshold is the *effective* height — a 40 mm font at 0.1× is a 4 mm letter."""
+    seed = await _seed(db_session)
+    db_session.add(Setting(key=dv.MIN_TEXT_HEIGHT_SETTING, value="6"))
+    await db_session.flush()
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_obj(fontSize=40, scaleY=0.1, scaleX=0.1)),
+        )
+    assert exc.value.code == dv.TEXT_TOO_SMALL
+
+
+async def test_no_threshold_row_means_no_threshold(db_session: AsyncSession) -> None:
+    """A shop that has not measured its press must not have its orders refused (Rule 4)."""
+    seed = await _seed(db_session)  # seeds no min-height row
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_obj(fontSize=2)),
+    )
+    assert validated.stole_base_id == seed.normal_stole_id
+
+
+async def test_hairline_vinyl_stroke_is_rejected(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)
+    db_session.add(Setting(key=dv.MIN_VINYL_STROKE_SETTING, value="1"))
+    await db_session.flush()
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(stroke=_BLACK, strokeWidth=0.2)),
+        )
+    assert exc.value.code == dv.VINYL_STROKE_TOO_THIN
+
+
+async def test_the_stroke_minimum_is_vinyl_only(db_session: AsyncSession) -> None:
+    """Sublimation lays down ink, which has no weeding limit — the thin-stroke rule is about vinyl.
+
+    The design is still refused, but as an unsupported property (stroke arrives in T6), not as a
+    manufacturing-minimum violation: the distinction is the point.
+    """
+    seed = await _seed(db_session)
+    db_session.add(Setting(key=dv.MIN_VINYL_STROKE_SETTING, value="1"))
+    await db_session.flush()
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_obj(stroke=_BLACK, strokeWidth=0.2)),
+        )
+    assert exc.value.code == dv.UNSUPPORTED_PROPERTY
+
+
+# --- Property parity with the renderer (T1's rule, one level down) ----------------------------
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        pytest.param({"stroke": _BLACK, "strokeWidth": 3}, id="stroke"),
+        pytest.param({"flipX": True}, id="flipX"),
+        pytest.param({"flipY": True}, id="flipY"),
+        pytest.param({"fill": "rgb(255,0,0)"}, id="non-hex-fill"),
+        pytest.param({"fill": None}, id="no-fill"),
+    ],
+)
+async def test_properties_the_renderer_refuses_are_rejected(
+    override: dict, db_session: AsyncSession
+) -> None:
+    """Accepted before T2 and refused by ``build_scene`` — the T1 bug at the property level."""
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_obj(**override)),
+        )
+    assert exc.value.code == dv.UNSUPPORTED_PROPERTY
+
+
+async def test_a_non_hex_fill_can_no_longer_dodge_the_vinyl_colour_rules(
+    db_session: AsyncSession,
+) -> None:
+    """The hole the fill check closes: ``_check_vinyl_colors`` skips anything that is not hex.
+
+    Before T2 a vinyl design could name its colour ``rgb(170,178,189)`` and slip past the stock
+    check, the colour cap and the press-pass count entirely — and be priced as if it used no vinyl
+    at all.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(fill="rgb(170,178,189)")),  # the out-of-stock silver
+        )
+    assert exc.value.code == dv.UNSUPPORTED_PROPERTY
+
+
+async def test_shorthand_hex_is_the_same_colour_as_its_long_form(
+    db_session: AsyncSession,
+) -> None:
+    """``#fff`` and ``#FFFFFF`` are one stocked colour and one press pass, as the cut files see."""
+    seed = await _seed(db_session)
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(_obj(fill="#fff"), _obj(fill="#FFFFFF", top=200)),
+    )
+    assert validated.press_pass_prices == [seed.white_price]
+
+
+# --- Fonts must be resolvable, not merely catalogued (§5.8-6) --------------------------------
+
+
+async def test_a_font_row_without_a_usable_binary_is_rejected(db_session: AsyncSession) -> None:
+    """The row exists but this server cannot shape it — so it cannot manufacture it either.
+
+    Distinct from ``font_not_found``: the catalogue is fine, the deployment is not. Refusing at the
+    quote surfaces it while the customer is designing instead of after they have paid.
+    """
+    seed = await _seed(db_session)
+    db_session.add(
+        DesignFont(
+            family_name="Ghost",
+            supports_arabic=False,
+            file_path="fonts/ghost.woff2",
+            file_sha256="0" * 64,  # no such binary on disk
+        )
+    )
+    await db_session.flush()
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_obj(fontFamily="Ghost")),
+        )
+    assert exc.value.code == dv.FONT_UNAVAILABLE
+
+
+async def test_a_text_object_naming_no_font_is_rejected(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_obj(fontFamily="")),
+        )
+    assert exc.value.code == dv.FONT_NOT_FOUND
 
 
 @pytest.mark.parametrize(

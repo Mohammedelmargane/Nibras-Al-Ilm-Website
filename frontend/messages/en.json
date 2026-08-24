@@ -63,7 +63,8 @@
       "base": "Base price",
       "variant": "Option",
       "method_surcharge": "Print method",
-      "press_pass": "Colour press passes"
+      "press_pass": "Colour press passes",
+      "printed_area": "Printed area"
     },
     "errors": {
       "generic": "Something went wrong. Please try again.",
@@ -513,6 +514,8 @@
       "design_rate_limited": "Too many saves. Please wait a moment.",
       "design_method_not_allowed": "That print method isn't available for this stole.",
       "design_object_out_of_bounds": "Some text is outside the print area. Move it inside and try again.",
+      "design_text_too_small": "Some text is too small to press. Make it larger and try again.",
+      "design_vinyl_stroke_too_thin": "Some outlines are too thin to cut in vinyl. Make them thicker and try again.",
       "cart_design_unavailable": "This design isn't available. Please save it again."
     }
   }

@@ -13,38 +13,53 @@ Both read :data:`~app.core.fabric.SUPPORTED_OBJECT_TYPES`, so this module cannot
 that :func:`~app.services.render.scene.build_scene` would later refuse — which would mean an order
 quoted, paid for and frozen, failing only when the shop tries to render its files (Phase-5 T1).
 
-**Bounds are recomputed server-side (§13.1 / §5.8 item 5), never taken from client-supplied widths**
+**Bounds are measured, not estimated (§13.1 / §5.8 item 5).** Client-supplied widths are never used
 — Fabric's own bounding box is wrong for Arabic ligatures, so trusting it would let out-of-bounds
-designs through. Phase 3 uses a *conservative estimate* from the object's ``fontSize`` and character
-count with an over-estimate margin for Arabic (Q3); the harfbuzz-exact bounds and the proof-approval
-reconciliation land with the Phase-4 production pipeline (§6). This module only *reads*
-``canvas_json`` for geometry — it renders nothing (Rule 1).
+designs through. Phase 3 shipped a deliberate *conservative estimate* (a character-count heuristic
+with a +30 % Arabic margin) because harfbuzz was not yet available server-side; Phase-5 T2 replaced
+it with the real thing. :mod:`app.services.design_metrics` reconstructs the design through the
+production renderer and reports the exact inked extent of every object, so the print-area check now
+asks the only question that matters: **does the ink that will actually be printed fit the platen?**
+This module still renders nothing itself (Rule 1) — it measures through the seam and discards the
+geometry.
 
 Every rule value comes from a DB row (Rule 4): the stole's ``allowed_methods``, the vinyl stock, the
-font table, and the ``configurator.max_vinyl_colors`` Setting — no hardcoded colours/methods/caps.
+font table, and the ``configurator.*`` Settings (the vinyl-colour cap and the §5.4 minimum text
+height / vinyl stroke width) — no hardcoded colours, methods, caps or thresholds.
 """
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arabic import contains_arabic
-from app.core.fabric import SUPPORTED_OBJECT_TYPES, fnum, is_text, object_type
+from app.core.fabric import (
+    SUPPORTED_OBJECT_TYPES,
+    fnum,
+    is_text,
+    normalise_hex_fill,
+    object_type,
+)
 from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor
 from app.models.setting import Setting
+from app.services import design_metrics
 
 # --- Error codes (machine keys the client localizes; no user-facing literals) ------------------
 
 UNSUPPORTED_OBJECT = "design.unsupported_object"
+UNSUPPORTED_PROPERTY = "design.unsupported_property"
 STOLE_NOT_FOUND = "design.stole_not_found"
 STOLE_INACTIVE = "design.stole_inactive"
 METHOD_NOT_ALLOWED = "design.method_not_allowed"
 FONT_NOT_FOUND = "design.font_not_found"
+FONT_UNAVAILABLE = "design.font_unavailable"
 OBJECT_OUT_OF_BOUNDS = "design.object_out_of_bounds"
+TEXT_TOO_SMALL = "design.text_too_small"
+VINYL_STROKE_TOO_THIN = "design.vinyl_stroke_too_thin"
+UNRENDERABLE = "design.unrenderable"
 ARABIC_PER_CHAR_STYLES = "design.arabic_per_char_styles"
 ARABIC_CHAR_SPACING = "design.arabic_char_spacing"
 ARABIC_JUSTIFY = "design.arabic_justify"
@@ -58,12 +73,16 @@ TOO_MANY_COLORS = "design.too_many_colors"
 MAX_VINYL_COLORS_SETTING = "configurator.max_vinyl_colors"
 _DEFAULT_MAX_VINYL_COLORS = 4
 
-# Conservative text-extent estimate factors (Q3). Deliberate over-estimates so an honest client's
-# in-bounds design passes while a dishonest one can't slip a glyph past the platen edge; harfbuzz
-# gives the exact metrics in Phase 4.
-_ADVANCE_FACTOR = 0.7  # per-character advance as a fraction of font size
-_LINE_HEIGHT_FACTOR = 1.4  # line box height as a fraction of font size
-_ARABIC_WIDTH_MARGIN = 1.3  # extra width headroom for Arabic shaping/ligatures (§5.8 item 5)
+# The §5.4 manufacturing minimums (Phase-4 Q6, built in Phase-5 T2), both `Setting` rows so a shop
+# recalibrates for a new press or vinyl without a deploy (Rule 4).
+#
+# **A missing or malformed row means the check is off, never that a design is refused.** Absent
+# configuration is a shop state, not a customer error, and no threshold at all is what Phases 1-4
+# already shipped. The seed writes both rows at 0 for the same reason: what counts as too small to
+# press, or too thin to weed, is measured on the shop's own equipment — inventing a number here
+# would be exactly the hardcoded rule Rule 4 forbids.
+MIN_TEXT_HEIGHT_SETTING = "configurator.min_text_height_mm"
+MIN_VINYL_STROKE_SETTING = "configurator.min_vinyl_stroke_mm"
 
 
 class DesignValidationError(Exception):
@@ -87,40 +106,9 @@ class ValidatedDesign:
     base_price: int
     method: str
     press_pass_prices: list[int]
-
-
-def _estimate_extent(obj: dict) -> tuple[float, float]:
-    """Conservative (width, height) of an object in mm, recomputed — not client-trusted (§13.1)."""
-    text = str(obj.get("text", "") or "")
-    font_size = fnum(obj, "fontSize", 0.0)
-    scale_x = fnum(obj, "scaleX", 1.0)
-    scale_y = fnum(obj, "scaleY", 1.0)
-
-    if is_text(obj) and font_size > 0:
-        text_lines = text.split("\n") or [""]
-        longest = max((len(line) for line in text_lines), default=0) or 1
-        width = longest * font_size * _ADVANCE_FACTOR
-        if contains_arabic(text):
-            width *= _ARABIC_WIDTH_MARGIN
-        height = max(len(text_lines), 1) * font_size * _LINE_HEIGHT_FACTOR
-        return width * abs(scale_x), height * abs(scale_y)
-
-    # Non-text objects have no shaped metrics; fall back to the declared box (Phase 3 is text-only,
-    # so this is defensive). Still scaled, never a print file (Rule 1).
-    return fnum(obj, "width") * abs(scale_x), fnum(obj, "height") * abs(scale_y)
-
-
-def _rotated_aabb(
-    width: float, height: float, angle_deg: float
-) -> tuple[float, float, float, float]:
-    """Axis-aligned bounds (min_x, min_y, max_x, max_y) of a ``width×height`` box rotated about its
-    top-left origin (Fabric's default ``originX/originY``), relative to that origin."""
-    theta = math.radians(angle_deg)
-    cos_t, sin_t = math.cos(theta), math.sin(theta)
-    corners = ((0.0, 0.0), (width, 0.0), (0.0, height), (width, height))
-    xs = [x * cos_t - y * sin_t for x, y in corners]
-    ys = [x * sin_t + y * cos_t for x, y in corners]
-    return min(xs), min(ys), max(xs), max(ys)
+    # Exact inked area in mm², measured through the renderer — the §4 `printed_area_cost` input.
+    # Measured here rather than in the pricing service so a design is shaped once per quote.
+    printed_area_mm2: float = 0.0
 
 
 async def _max_vinyl_colors(db: AsyncSession) -> int:
@@ -131,6 +119,17 @@ async def _max_vinyl_colors(db: AsyncSession) -> int:
         return int(raw)
     except ValueError:
         return _DEFAULT_MAX_VINYL_COLORS
+
+
+async def _threshold_mm(db: AsyncSession, key: str) -> float:
+    """A §5.4 minimum in mm from its ``Setting`` row; 0 (check disabled) if absent or malformed."""
+    raw = await db.scalar(select(Setting.value).where(Setting.key == key))
+    if raw is None:
+        return 0.0
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 0.0
 
 
 def _objects(canvas_json: dict) -> list[dict]:
@@ -155,17 +154,86 @@ def _check_object_types(objects: list[dict]) -> None:
             raise DesignValidationError(UNSUPPORTED_OBJECT)
 
 
-def _check_bounds(objects: list[dict], stole: StoleBase) -> None:
+def _check_bounds(metrics: design_metrics.DesignMetrics, stole: StoleBase) -> None:
+    """Every object's **measured ink** must lie inside the platen (§5.4, §13.1).
+
+    The extents come from the production renderer (via :mod:`app.services.design_metrics`), so this
+    asks about the geometry that will actually be printed rather than about a box the client
+    declared. A tolerance is deliberately not applied: the print area is the platen limit, and the
+    editor already clamps by the object box, which is the more generous measure — so anything the
+    editor allowed is comfortably inside what this checks.
+    """
     width_mm = stole.print_area_width_mm
     height_mm = stole.print_area_height_mm
+    for box in metrics.bounds:
+        if box.min_x_mm < 0 or box.min_y_mm < 0:
+            raise DesignValidationError(OBJECT_OUT_OF_BOUNDS)
+        if box.max_x_mm > width_mm or box.max_y_mm > height_mm:
+            raise DesignValidationError(OBJECT_OUT_OF_BOUNDS)
+
+
+async def _check_minimum_sizes(db: AsyncSession, objects: list[dict], method: str) -> None:
+    """The §5.4 manufacturing minimums: text too small to press, vinyl too thin to weed.
+
+    *"Enforce a minimum text height and minimum vinyl stroke width — thin vinyl cannot be weeded and
+    will tear. Reject designs below the threshold with a specific message."*
+
+    Text height is the object's **effective font size** (``fontSize × |scaleY|``, millimetres in
+    this canvas per §5.4's 1-unit-per-mm rule) rather than the measured ink height: it is the number
+    the editor's size control shows and the one a shop quotes a limit in, and it does not vary with
+    whether the line happens to contain an ascender. The stroke minimum applies to vinyl only —
+    sublimation lays down ink, which has no weeding limit.
+    """
+    min_text_mm = await _threshold_mm(db, MIN_TEXT_HEIGHT_SETTING)
+    min_stroke_mm = await _threshold_mm(db, MIN_VINYL_STROKE_SETTING)
+    is_vinyl = method == PrintMethod.vinyl.value
+
     for obj in objects:
-        est_w, est_h = _estimate_extent(obj)
-        min_x, min_y, max_x, max_y = _rotated_aabb(est_w, est_h, fnum(obj, "angle", 0.0))
-        left, top = fnum(obj, "left", 0.0), fnum(obj, "top", 0.0)
-        if left + min_x < 0 or top + min_y < 0:
-            raise DesignValidationError(OBJECT_OUT_OF_BOUNDS)
-        if left + max_x > width_mm or top + max_y > height_mm:
-            raise DesignValidationError(OBJECT_OUT_OF_BOUNDS)
+        if min_text_mm > 0 and is_text(obj) and str(obj.get("text", "") or "").strip():
+            height_mm = fnum(obj, "fontSize", 0.0) * abs(fnum(obj, "scaleY", 1.0))
+            if 0 < height_mm < min_text_mm:
+                raise DesignValidationError(TEXT_TOO_SMALL)
+
+        if min_stroke_mm > 0 and is_vinyl and _stroke_width_mm(obj) > 0:
+            if _stroke_width_mm(obj) < min_stroke_mm:
+                raise DesignValidationError(VINYL_STROKE_TOO_THIN)
+
+
+def _stroke_width_mm(obj: dict) -> float:
+    """An object's effective stroke width in mm; 0 when it carries no stroke.
+
+    Fabric only paints a stroke when both a colour and a width are set, so both are required here —
+    a ``strokeWidth`` with no ``stroke`` draws nothing and must not trip a threshold.
+    """
+    stroke = obj.get("stroke")
+    if not isinstance(stroke, str) or not stroke:
+        return 0.0
+    scale = max(abs(fnum(obj, "scaleX", 1.0)), abs(fnum(obj, "scaleY", 1.0)))
+    return fnum(obj, "strokeWidth", 0.0) * scale
+
+
+def _check_unsupported_properties(objects: list[dict]) -> None:
+    """Reject properties the production renderer refuses (§13.1, Rules 1/3).
+
+    T1 closed this gap for object *types*; these are the same bug one level down — a stroked or
+    flipped object is accepted today and then refused by ``build_scene``, which means an order taken
+    for a design the shop cannot manufacture. Runs **after** the §5.4 minimums so that a hairline
+    stroke reports ``vinyl_stroke_too_thin`` (the specific, actionable message) rather than this
+    generic one.
+
+    **Phase-5 T6 removes the stroke branch** when the renderer learns to convert a customer's stroke
+    into cut geometry; the flip branch stays until something needs it.
+    """
+    for obj in objects:
+        if _stroke_width_mm(obj) > 0:
+            raise DesignValidationError(UNSUPPORTED_PROPERTY)
+        if obj.get("flipX") or obj.get("flipY"):
+            raise DesignValidationError(UNSUPPORTED_PROPERTY)
+        # A fill the pipeline cannot name is not just unrenderable, it is a hole in the vinyl rules:
+        # `_check_vinyl_colors` skips anything that is not a hex string, so before this check a
+        # design could dodge the stock and colour-cap checks entirely by sending `rgb(255,0,0)`.
+        if normalise_hex_fill(obj) is None:
+            raise DesignValidationError(UNSUPPORTED_PROPERTY)
 
 
 def _check_arabic_constraints(objects: list[dict]) -> None:
@@ -190,21 +258,48 @@ def _check_arabic_constraints(objects: list[dict]) -> None:
             raise DesignValidationError(ARABIC_CURVED)
 
 
-async def _check_fonts(db: AsyncSession, objects: list[dict]) -> None:
-    families = {
-        str(obj.get("fontFamily")) for obj in objects if is_text(obj) and obj.get("fontFamily")
-    }
+async def _resolve_fonts(db: AsyncSession, objects: list[dict]) -> dict:
+    """Every family used must be an active ``DesignFont`` **whose server binary resolves** (§5.8-6).
+
+    Two distinct failures, two codes. ``font_not_found`` means the catalogue has no such active
+    family — a stale or forged payload. ``font_unavailable`` means the row exists but this server
+    cannot verify a binary for it, which is a shop configuration problem: the design cannot be
+    shaped here, so it cannot be measured, priced or manufactured here either. Refusing at
+    validation surfaces that while the customer is still designing rather than after they have paid.
+    """
+    families: set[str] = set()
+    for obj in objects:
+        if not is_text(obj):
+            continue
+        family = str(obj.get("fontFamily") or "").strip()
+        if not family:
+            # A text object that names no font cannot be shaped, so the renderer refuses it too
+            # ("text object has no fontFamily"). Reported as font_not_found rather than left to the
+            # measurement backstop, because "no font" is the actionable thing to say about it.
+            raise DesignValidationError(FONT_NOT_FOUND)
+        families.add(family)
+
     if not families:
-        return
-    rows = await db.execute(
-        select(DesignFont.family_name).where(
-            DesignFont.family_name.in_(families), DesignFont.is_active.is_(True)
+        return {}
+
+    rows = (
+        (
+            await db.execute(
+                select(DesignFont).where(
+                    DesignFont.family_name.in_(families), DesignFont.is_active.is_(True)
+                )
+            )
         )
+        .scalars()
+        .all()
     )
-    known = set(rows.scalars().all())
-    missing = families - known
-    if missing:
+    if families - {row.family_name for row in rows}:
         raise DesignValidationError(FONT_NOT_FOUND)
+
+    try:
+        return design_metrics.resolve_fonts(list(rows))
+    except design_metrics.FontUnavailable as exc:
+        raise DesignValidationError(FONT_UNAVAILABLE) from exc
 
 
 async def _check_vinyl_colors(db: AsyncSession, objects: list[dict]) -> list[int]:
@@ -212,12 +307,13 @@ async def _check_vinyl_colors(db: AsyncSession, objects: list[dict]) -> list[int
     distinct_hexes: list[str] = []
     seen: set[str] = set()
     for obj in objects:
-        fill = obj.get("fill")
-        if not isinstance(fill, str) or not fill.startswith("#"):
+        # Normalised through the shared reader, so `#fff` and `#FFFFFF` are one colour here, one
+        # press pass, and one lookup against the stocked hex — exactly as the cut files separate.
+        fill = normalise_hex_fill(obj)
+        if fill is None:  # rejected earlier by _check_unsupported_properties
             continue
-        key = fill.lower()
-        if key not in seen:
-            seen.add(key)
+        if fill not in seen:
+            seen.add(fill)
             distinct_hexes.append(fill)
 
     if not distinct_hexes:
@@ -251,6 +347,12 @@ async def validate_design(
     """Re-validate a design against the DB (§13.1) and return its pricing snapshot, or raise.
 
     Raises :class:`DesignValidationError` with a specific ``design.*`` code on the first failure.
+
+    **The check order is deliberate**, because the first failure is the one the customer is told
+    about and it should be the most actionable one. Configuration first (stole, method), then the
+    structural questions that decide whether the design is even a thing we can build (object types,
+    fonts), then the §5.8 Arabic rules and the §5.4 minimums — each with a specific message — and
+    only then the measurement, whose bounds check needs everything above to have already passed.
     """
     stole = await db.get(StoleBase, stole_base_id)
     if stole is None:
@@ -264,9 +366,13 @@ async def validate_design(
 
     objects = _objects(canvas_json)
     _check_object_types(objects)
-    await _check_fonts(db, objects)
-    _check_bounds(objects, stole)
+    fonts = await _resolve_fonts(db, objects)
     _check_arabic_constraints(objects)
+    await _check_minimum_sizes(db, objects, method_value)
+    _check_unsupported_properties(objects)
+
+    metrics = _measure(canvas_json, stole, fonts)
+    _check_bounds(metrics, stole)
 
     press_pass_prices: list[int] = []
     if method_value == PrintMethod.vinyl.value:
@@ -277,4 +383,26 @@ async def validate_design(
         base_price=stole.base_price,
         method=method_value,
         press_pass_prices=press_pass_prices,
+        printed_area_mm2=metrics.inked_area_mm2,
     )
+
+
+def _measure(canvas_json: dict, stole: StoleBase, fonts: dict) -> design_metrics.DesignMetrics:
+    """Measure the design, translating a renderer refusal into a validation code.
+
+    ``UNRENDERABLE`` is the backstop and should be unreachable: the explicit checks above already
+    reject everything ``build_scene`` is known to refuse. It exists so that validator/renderer
+    parity holds **by construction** — if the renderer ever grows a new refusal, a design carrying
+    it is rejected at the quote instead of being sold and failing at proof time (the Phase-5 T1
+    failure mode). If this code ever appears in a log, the fix is a new explicit check with its own
+    specific message, not a looser backstop.
+    """
+    try:
+        return design_metrics.measure_design(
+            canvas_json,
+            width_mm=float(stole.print_area_width_mm),
+            height_mm=float(stole.print_area_height_mm),
+            fonts=fonts,
+        )
+    except design_metrics.DesignUnmeasurable as exc:
+        raise DesignValidationError(UNRENDERABLE) from exc

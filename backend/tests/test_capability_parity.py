@@ -88,7 +88,14 @@ async def _seed_stole(db: AsyncSession) -> int:
         is_active=True,
     )
     db.add(stole)
-    db.add(DesignFont(family_name="Cairo", supports_arabic=True, file_path="fonts/cairo.woff2"))
+    db.add(
+        DesignFont(
+            family_name="Cairo",
+            supports_arabic=True,
+            file_path="fonts/cairo.woff2",
+            file_sha256=CAIRO_SHA,
+        )
+    )
     await db.flush()
     return stole.id
 

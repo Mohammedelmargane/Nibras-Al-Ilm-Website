@@ -196,12 +196,27 @@ these; the fuller picture is `docs/ARCHITECTURE.md`.
   `HarfbuzzShaper` drops in there without touching the rest of the configurator. The §5.8 constraints
   (uniform styling / no per-char `styles`, `charSpacing` 0, no justify, no curve) are enforced in the
   **UI, on the canvas, and in the T5 validator** — the client is never the authority (Rule 3).
-- **Configured-stole pricing (§4).** `unit = base + method_surcharge + press_pass` (one press pass per
-  distinct vinyl colour), every term a `Setting` row (Rule 4) — no formula on the client. The component
-  codes `pricing.component.{base,method_surcharge,press_pass}` reuse the `Cart.components` message
-  labels. `POST /pricing/quote` is the only price source (Rule 2); the live quote re-fetches on the
+- **Configured-stole pricing (§4).** `unit = base + method_surcharge + printed_area + press_pass`
+  (one press pass per distinct vinyl colour; `printed_area` is measured mm² of ink × a per-mm² rate),
+  every term a `Setting` row (Rule 4) — no formula on the client. The component codes
+  `pricing.component.{base,method_surcharge,printed_area,press_pass}` reuse the `Cart.components`
+  message labels. `POST /pricing/quote` is the only price source (Rule 2); the live quote re-fetches on the
   `designRevision` tick. The configurator's Rule-4 config (the vinyl-colour cap + the bilingual method
   `disabled_reason` tooltips) comes from `GET /configurator/config`, not hardcoded.
+- **The validator measures, it does not estimate (§13.1, Phase-5 T2).** Bounds, the §5.4 minimum
+  sizes and the §4 printed area all come from `services/design_metrics.measure_design`, which builds
+  the design through the **production renderer** and reports the real inked extent. Never add a
+  second way to size an object: a parallel estimate beside the renderer's layout is free to drift
+  from what actually prints, and Arabic is where it drifts most (the Phase-3 heuristic over-measured
+  a real string by more than 2×). The bounds question is *"does the ink fit the platen"*, not *"does
+  the client's declared box fit"*.
+- **Validator and renderer refuse the same designs, by construction.** Object types come from the
+  shared `SUPPORTED_OBJECT_TYPES` registry (T1) and fills from the shared `normalise_hex_fill`
+  (T2); properties the renderer cannot build (a stroke, a flip) are rejected with
+  `design.unsupported_property`; and anything still unbuildable trips `design.unrenderable` when the
+  measurement fails. If that last code appears in a log, the fix is a **new explicit check with a
+  specific message**, not a looser backstop — a design that reaches an order and cannot be rendered
+  jams at proof time with cancellation as the shop's only move.
 - **Design save / resume / add-to-cart.** Saved through the CSRF-guarded `/designs` API (create is
   server-validated, autosave is not); resume by id restores the design into a fresh canvas. **Add to
   cart re-validates and re-prices the design server-side** (Rule 3/2). The unload autosave uses
@@ -231,8 +246,9 @@ proof surfaces must follow these; the fuller picture is `docs/ARCHITECTURE.md`.
   parser (`fontTools.svgLib.path.parse_path`) — outlines contain `V`/`H` commands with a single
   operand, so "the numbers alternate x, y" silently mis-measures them.
 - **Profile values are `Setting` rows (Rule 4).** Bleed, vinyl mirroring, registration-mark size,
-  the sublimation colour-correction table, the §5.4 minimum thresholds, the vinyl waste margin and
-  the proof-reminder window. A shop recalibrates without a deploy. A new tunable is a row, not a
+  the sublimation colour-correction table, the vinyl waste margin and the proof-reminder window —
+  and, on the validator side, the §5.4 minimum text height / vinyl stroke width (`configurator.*`)
+  and the §4 printed-area rate. A shop recalibrates without a deploy. A new tunable is a row, not a
   constant — and a malformed row falls back to the safe default rather than raising.
 - **The proof gate is enforced twice, and only the customer opens it.** `proof_approved_at` is set
   *exclusively* by the tokenised customer endpoint; no admin transition reaches `proof_approved`.

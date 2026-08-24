@@ -27,6 +27,10 @@ from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+# The seeded Cairo binary's sha256 (assets/fonts/cairo.woff2) — the validator resolves and
+# hash-verifies the real font to measure text exactly (§13.1, §5.8-6).
+CAIRO_SHA256 = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
+
 # --- Fixtures ----------------------------------------------------------------------------
 
 
@@ -528,7 +532,16 @@ async def _seed_design(db: AsyncSession) -> DesignSeed:
     db.add_all(
         [vinyl(_WHITE, _WHITE_PRESS), vinyl(_BLACK, _BLACK_PRESS), vinyl(_GOLD, _GOLD_PRESS)]
     )
-    db.add(DesignFont(family_name="Cairo", supports_arabic=True, file_path="fonts/cairo.woff2"))
+    # file_sha256 is the font's two-tier identity (§5.8-6): the validator now resolves and
+    # verifies the real binary, so a row without a hash is not a realistic row.
+    db.add(
+        DesignFont(
+            family_name="Cairo",
+            supports_arabic=True,
+            file_path="fonts/cairo.woff2",
+            file_sha256=CAIRO_SHA256,
+        )
+    )
     db.add_all(
         [
             Setting(key="currency.code", value="LYD"),
@@ -598,6 +611,72 @@ async def test_design_line_prices_base_method_and_press(db_session, redis, desig
         pricing_service.COMPONENT_METHOD_SURCHARGE,
         pricing_service.COMPONENT_PRESS_PASS,
     }
+
+
+@pytest.mark.db
+async def test_printed_area_is_absent_until_the_shop_sets_a_rate(db_session, redis, design_seed):
+    """§4's coverage term ships off: the rate row seeds at 0, so no component and no price change.
+
+    This is what keeps every other expected total in this file unchanged — area pricing is opt-in.
+    """
+    breakdown = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+    codes = {c.code for c in breakdown.lines[0].components}
+    assert pricing_service.COMPONENT_PRINTED_AREA not in codes
+
+
+@pytest.mark.db
+async def test_printed_area_cost_is_charged_on_measured_ink(db_session, redis, design_seed):
+    """§4 ``printed_area_cost`` = measured mm² of coverage × the shop's per-mm² rate (Rule 2/4)."""
+    before = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+
+    db_session.add(Setting(key=pricing_service.PRINTED_AREA_RATE_SETTING, value="10"))
+    await db_session.flush()
+
+    after = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+
+    area_component = next(
+        c for c in after.lines[0].components if c.code == pricing_service.COMPONENT_PRINTED_AREA
+    )
+    # Itemised (§4 "so the UI can show the customer *why*") and it accounts for the whole rise.
+    assert area_component.amount > 0
+    assert after.lines[0].unit_price == before.lines[0].unit_price + area_component.amount
+    # Ink, not the bounding box: at 10 dirham/mm² the charge is the glyph-outline area, which for
+    # one 40 mm line of "مبروك" is a small fraction of the ~250 × 60 mm box the text sits in.
+    assert area_component.amount < 10 * 250 * 60
+
+
+@pytest.mark.db
+async def test_more_ink_costs_more(db_session, redis, design_seed):
+    """The reason §4 wants an area term at all: coverage varies, so the price should follow it."""
+    db_session.add(Setting(key=pricing_service.PRINTED_AREA_RATE_SETTING, value="10"))
+    await db_session.flush()
+
+    def request(text: str) -> QuoteRequest:
+        return QuoteRequest(
+            lines=[
+                QuoteDesignLineRequest(
+                    quantity=1,
+                    stole_base_id=design_seed.stole_id,
+                    method=PrintMethod.vinyl,
+                    canvas_json={
+                        "version": "6.9.1",
+                        # 20 mm so the longer string still fits the 250 mm platen; the point here
+                        # is the *difference* in coverage, not the absolute size.
+                        "objects": [{**_text_obj(_WHITE), "text": text, "fontSize": 20}],
+                    },
+                )
+            ]
+        )
+
+    short = await pricing_service.quote(db_session, redis, request("مبروك"))
+    long = await pricing_service.quote(db_session, redis, request("مبروك للخريجين"))
+    assert long.lines[0].unit_price > short.lines[0].unit_price
 
 
 @pytest.mark.db
