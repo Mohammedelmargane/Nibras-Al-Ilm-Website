@@ -12,6 +12,7 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 import pytest
+from app.core.fabric import SUPPORTED_OBJECT_TYPES
 from app.services.render import fonts as render_fonts
 from app.services.render.scene import (
     FABRIC_FONT_SIZE_MULT,
@@ -244,11 +245,28 @@ def test_letter_spacing_widens_a_latin_run(fonts: dict) -> None:
     assert wide[2] - wide[0] == pytest.approx((flat[2] - flat[0]) + 5 * 0.2 * 20, abs=1e-6)
 
 
+def test_the_type_gate_reads_the_shared_capability_registry(fonts: dict) -> None:
+    """The renderer does not keep its own opinion of what it can build (Phase-5 T1).
+
+    Both tiers gate on ``app.core.fabric.SUPPORTED_OBJECT_TYPES``; the cross-tier invariant itself
+    lives in ``tests/test_capability_parity.py``. Here we only assert this module honours it — that
+    a supported tag reaches the builder and an unsupported one is refused by the registry, with the
+    error naming the registry so the next person knows where to add a type.
+    """
+    for tag in SUPPORTED_OBJECT_TYPES:
+        assert _scene(fonts, _text_object(type=tag)).paths, f"{tag} should have reached the builder"
+
+    with pytest.raises(SceneError, match="capability registry"):
+        _scene(fonts, _text_object(type="polygon"))
+
+
 def test_unreconstructable_designs_raise_loudly(fonts: dict) -> None:
     with pytest.raises(SceneError, match="no verified server font"):
         _scene(fonts, _text_object(fontFamily="Comic Sans"))
     with pytest.raises(SceneError, match="unsupported type"):
         _scene(fonts, {"type": "Image", "left": 0, "top": 0, "src": "x.png"})
+    with pytest.raises(SceneError, match="unsupported type"):
+        _scene(fonts, {"left": 0, "top": 0})  # no `type` at all
     with pytest.raises(SceneError, match="not a hex colour"):
         _scene(fonts, _text_object(fill="rgb(0,0,0)"))
     with pytest.raises(SceneError, match="flipX"):

@@ -1,30 +1,92 @@
 # BUILD_STATE
 
 ## Current position
-Phase: 4 — Production Pipeline is **COMPLETE** (all 13 tasks; planned in `docs/phases/phase-4.md`;
-Q1–Q11 resolved — consolidated under "Phase 4 decisions"). **§15 Phase-4 acceptance PASSED** on a
-live scratch run (2026-08-24, T13): two orders, one per method, each placed from a Phase-3 design,
-proof-approved over the tokenised no-login link, generated and downloaded as a ZIP — the
-**sublimation transfer measures 256.00 × 1606.00 mm** (250 × 1600 print area + 3 mm bleed on all four
-edges) and is the **exact X-mirror** of the design, **vinyl separated one SVG per colour** at
-`250mm × 1600mm`, and **generation is refused with 409 before approval**. Every claim was measured by
-re-parsing the artefacts out of the downloaded ZIP. Phases 1–3 complete. `make lint` green,
-`make test` **407** green, `make build` green.
-Last completed task: T13 (Phase 4) — **Phase-4 verification + docs + BUILD_STATE** (no feature code).
-Ran the §15 acceptance end to end for **both** print methods — the sublimation path had never been
-exercised live, only unit-tested, so the one artefact §15 names explicitly ("the sublimation transfer
-**mirrored**") had never come out of the real pipeline until now. Wrote the **production-pipeline
-section of `docs/ARCHITECTURE.md`** (the §16 deliverable, previously a "not yet built" stub), added
-**`docs/CONVENTIONS.md` §7 — Production pipeline realised patterns**, consolidated the **Phase 4
-decisions** into BUILD_STATE, and closed the `make dev-worker` / scratch-DB mismatch with
-**`make dev-worker-scratch`**. deps: all of T1–T12 (verified).
-**Next: plan Phase 5 — Rich Design Tools (`/phase`), not a task.** Phase 5 is clip art, customer
-image upload + DPI validation, curved/arc text (Latin only, §5.8 item 4), outlines, templates, the
-layered multiply preview, undo/redo and the mobile bottom-sheet toolbar. **Before starting it,
-re-read the ADR-001 open item** — §15 makes curved *Arabic* a Phase-5 revisit-if-demanded decision,
-and the Safari/iOS shaping gate is still unverified (see "Known gaps"). Do not begin unprompted.
+Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
+Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
+§15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
+Phase-5 planning time. `make lint` green, `make test` **431** green, `make build` green.
+Last completed task: **T1 (Phase 5) — Design-capability parity: validator allowlist ⇄ renderer
+registry**. Closed the live defect Phase-5 planning found: the validator had no object-type rule, so
+a design carrying an object the renderer cannot build was quoted, paid for and frozen, and failed
+only at proof-render time. Both tiers now gate on one registry,
+`app.core.fabric.SUPPORTED_OBJECT_TYPES`, and `tests/test_capability_parity.py` fails if a type is
+ever added to it without both halves. deps: none.
+**Next: T2 (Phase 5) — harfbuzz-exact bounds, the §5.4 minimum thresholds, and `printed_area_cost`**
+(`docs/phases/phase-5.md`). It clears the three pieces of decided-but-unbuilt debt Phase-5 planning
+found: §13.1's harfbuzz bounds recomputation (the validator still uses the Phase-3 estimate), the
+§5.4 min text height / min vinyl stroke thresholds (adopted as Phase-4 Q6, never built — and
+`docs/CONVENTIONS.md` §7 currently claims they exist), and §4's `printed_area_cost` (adopted as
+Phase-4 Q4, never built). Do not begin unprompted.
 
 ## Completed tasks
+- **T1 (Phase 5) — Design-capability parity: validator allowlist ⇄ renderer registry**
+  (2026-08-25). The first Phase-5 task, and deliberately not a feature: it closes a **live defect**
+  before the phase starts adding the object types that would make it dangerous. deps: none.
+  **The defect, as found and as proven.** Phase-5 planning probed it against `nibras_test` rather
+  than inferring it: a design carrying `{"type": "image", "src": "http://…", …}` was **accepted** by
+  `services/design_validation.py` `validate_design` — there was no object-type rule anywhere in the
+  validator; `_estimate_extent` fell back to the client-declared box for a non-text object, the font
+  and Arabic checks skipped it, and on a sublimation design no fill check applied — and then
+  **refused** by `services/render/scene.py` `_object_paths` with `SceneError`. So the design was
+  quoted, added to a cart, checked out and **frozen onto the order**, and the failure surfaced only
+  when `send_proof` tried to render it: the order jams at `proof_sent` and the shop's only move is
+  to cancel. The exposure was small only because the shipped editor makes text objects and nothing
+  else — which is exactly what Phase 5 changes.
+  **`SUPPORTED_OBJECT_TYPES` (`app/core/fabric.py`)** — one frozenset naming every Fabric type the
+  platform can carry **end to end**, and the only answer to "can we manufacture this?". Both tiers
+  read it: the validator rejects anything outside it, the renderer refuses it too. It sits in
+  `core/fabric.py` because that module already exists to stop these two tiers drifting on how a
+  serialized Fabric object is read (the §5.8 item-7 principle applied to object types). Today it
+  **is** `TEXT_TYPES` — the sets are equal now and separate as Phase 5 proceeds. Structural
+  capability, not a business rule, so it is code rather than a DB row (Rule 4 governs colours,
+  methods and prices, all still rows). **No `path`/`group`/`image` tags were pre-added**: the phase
+  plan lists them as later additions, and a tag in the registry without both halves does not
+  "enable" anything, it re-opens the gap.
+  **Validator** — new `design.unsupported_object`, raised by `_check_object_types` as the **first**
+  object check, ahead of fonts, bounds and the Arabic constraints. Ordering is deliberate: every
+  later check reads properties whose meaning presumes a kind we understand, so answering
+  `font_not_found` for an object that can never reach a print file points the customer at the wrong
+  thing (asserted by a test). An object with **no `type`** is rejected too — `object_type` yields
+  `""`, which is not in the registry, and an untyped object is as unmanufacturable as an unknown
+  one. One change covers **save, quote, cart-add and checkout**, because all four route through
+  `validate_design` (`services/design.py`, `services/pricing.py`, with each router mapping the code
+  to a 422).
+  **Renderer** — `_object_paths` now gates on the registry instead of its own `is_text`, plus a
+  second branch for "in the registry but no builder here". That branch is unreachable today and
+  exists because the alternative to raising is returning `[]`, i.e. **silently dropping an object
+  from a print file** — the failure this module's docstring says it refuses to allow. **One
+  deliberate asymmetry, commented at the call site:** the `visible is False` early return stays
+  *above* the type gate, so a hidden unsupported object still yields no paths. The safety property
+  runs one way — everything the validator accepts must be buildable — and the validator rejects an
+  unsupported type regardless of visibility, so the renderer being more permissive about invisible
+  content is unreachable rather than a hole.
+  **`tests/test_capability_parity.py` (new) — the forcing function, and I verified it actually
+  fires.** A cross-tier invariant belongs to neither module, and it needs a `db_session` that
+  `test_scene.py` (deliberately DB-free) does not have, so it gets its own file. `_SAMPLES` must
+  cover `SUPPORTED_OBJECT_TYPES` exactly, and each sample must pass validation **and** produce
+  geometry. Proven by temporarily adding `path` to the registry: with no sample and no builder,
+  three tests fail naming what is missing; with a sample but no builder, the round-trip test fails
+  with *"type 'path' is in SUPPORTED_OBJECT_TYPES but this renderer has no builder for it"*. Working
+  tree restored after each. A guard that has never been seen to fail is not a guard — and this one
+  is what makes T4/T6/T8/T10 safe, since each must extend both tiers before its type can be ordered.
+  **No frontend change, deliberately.** `design.unsupported_object` is unreachable from the shipped
+  editor; it is a tampering/bug signal. `useApiErrorMessage` falls back to
+  `Configurator.errors.generic` for unmapped codes, which is how the other tamper-only codes
+  (`design.arabic_char_spacing`, `design.vinyl_color_not_found`, `design.font_not_found`) already
+  behave. A message key would imply a UI state that cannot occur; when T4/T10 make an object type
+  real, any *reachable* rejection gets its own copy then.
+  Verified: `make lint` green; `make test` **431 green** (+24; the 407 baseline unchanged, and
+  nothing existing was weakened — the additions to `test_scene.py` are purely additive, including
+  the untouched hidden-object assertion). Live on `nibras_scratch` (`make scratch-reset` +
+  `make dev-api-scratch`; the walkthrough is read-only but needs seeded rows, and the dev DB has
+  none — seeding it was not mine to do): the finding-4 payload and an untyped object each return
+  **422 `design.unsupported_object`** from `POST /pricing/quote`, where before this task the same
+  request returned a priced quote, and an Arabic text design on the same stole still quotes
+  normally at 130000 (base 120000 + sublimation surcharge 10000).
+  **Not covered here:** the save/cart/checkout boundaries were verified through the shared
+  `validate_design` in tests rather than over HTTP (they need a session + CSRF); the quote endpoint
+  was the live one. The renderer half is asserted by unit tests, not by a full order-to-artefact
+  run — Phase 4's pipeline is untouched by this task.
 - **T13 (Phase 4) — Phase-4 verification + docs + BUILD_STATE** (2026-08-24). The phase gate. Twelve
   tasks had each been verified in isolation, but Phase 4 had never been **closed out**: §15's
   acceptance criteria had not been run end to end against the finished system, and §16's deliverable

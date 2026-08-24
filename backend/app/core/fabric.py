@@ -12,15 +12,34 @@ Deliberately dependency-free (no ORM, no render stack) so either tier can import
 
 Fabric v6 serializes ``type`` as the class name (``"Textbox"``); v5 emitted ``"textbox"``. Both are
 matched case-insensitively so a canvas frozen by either version reads the same.
+
+:data:`SUPPORTED_OBJECT_TYPES` is the strongest form of that shared-reader principle: it is the one
+place that answers *"can this platform manufacture this kind of object?"*, and both tiers ask it.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-# Fabric text-object type tags, lowercased. Phase 3 ships text objects only (§15); clip art and
-# images arrive in Phase 5 and get their own handling then.
+# Fabric text-object type tags, lowercased.
 TEXT_TYPES = frozenset({"textbox", "text", "i-text", "itext"})
+
+# --- The capability registry (SPEC §13.1, §6, Rules 1/3) ----------------------------------------
+#
+# Every Fabric object type this platform can carry **end to end**: the validator has a rule for it
+# and the production renderer has a builder for it. The validator rejects anything outside this set
+# (`design.unsupported_object`) and the renderer refuses it too, so an order can never be accepted
+# for a design the shop cannot manufacture — the failure mode this registry exists to prevent, where
+# a design is quoted, paid for and frozen, and only fails when the press operator needs the files.
+#
+# **Adding a type is a two-tier change.** A tag goes in here only once *both* halves exist. Adding
+# it early does not "enable" the feature, it re-opens the gap: the validator would start accepting
+# an object the renderer cannot build. `tests/test_capability_parity.py` enforces this — it walks
+# this set and requires each member to survive validation *and* produce geometry.
+#
+# This is structural capability, not a business rule, so it lives in code beside the model it
+# mirrors (Rule 4 governs colours, methods and prices — all of which remain DB rows).
+SUPPORTED_OBJECT_TYPES = TEXT_TYPES
 
 
 def object_type(obj: dict[str, Any]) -> str:

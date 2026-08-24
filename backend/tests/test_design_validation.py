@@ -152,6 +152,70 @@ async def test_unknown_stole_rejected(db_session: AsyncSession) -> None:
     assert exc.value.code == dv.STOLE_NOT_FOUND
 
 
+@pytest.mark.parametrize(
+    "obj",
+    [
+        pytest.param({"type": "image", "src": "x.png", "left": 10, "top": 10}, id="image"),
+        pytest.param({"type": "Path", "path": "M0 0 L10 10", "left": 0, "top": 0}, id="path"),
+        pytest.param({"type": "group", "objects": [], "left": 0, "top": 0}, id="group"),
+        pytest.param({"type": "rect", "width": 10, "height": 10}, id="rect"),
+        pytest.param({"text": "no type at all", "left": 0, "top": 0}, id="untyped"),
+    ],
+)
+async def test_unmanufacturable_object_type_rejected(obj: dict, db_session: AsyncSession) -> None:
+    """§13.1 — an object the pipeline cannot build must never reach an order (Phase-5 T1).
+
+    Before this check the validator accepted every one of these (there was no object-type rule at
+    all) and the renderer refused them, so the design was quoted, paid for and frozen, and failed
+    only when the shop tried to render its production files.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(obj),
+        )
+    assert exc.value.code == dv.UNSUPPORTED_OBJECT
+
+
+async def test_object_type_is_checked_before_the_other_object_rules(
+    db_session: AsyncSession,
+) -> None:
+    """An unbuildable object reports *that*, not a downstream complaint about its properties."""
+    seed = await _seed(db_session)
+    unbuildable = {
+        "type": "image",
+        "fontFamily": "Nonexistent",  # would be FONT_NOT_FOUND on a text object
+        "left": -500,  # …and OBJECT_OUT_OF_BOUNDS
+        "top": 0,
+        "width": 50,
+        "height": 50,
+    }
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(unbuildable),
+        )
+    assert exc.value.code == dv.UNSUPPORTED_OBJECT
+
+
+@pytest.mark.parametrize("tag", ["Textbox", "textbox", "IText", "i-text", "Text"])
+async def test_every_fabric_text_casing_still_passes(tag: str, db_session: AsyncSession) -> None:
+    """The registry must not reject the editor's own output — v6 class names or v5 lowercase."""
+    seed = await _seed(db_session)
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_obj(type=tag)),
+    )
+    assert validated.stole_base_id == seed.normal_stole_id
+
+
 async def test_unknown_font_rejected(db_session: AsyncSession) -> None:
     seed = await _seed(db_session)
     with pytest.raises(dv.DesignValidationError) as exc:

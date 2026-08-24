@@ -331,9 +331,11 @@ T11 (verification + cross-browser gate + docs) depends on all.
 - **Production pipeline** — mirrored sublimation PDF, per-colour vinyl cut SVGs, weeding guide, proof
   PDF, job sheet, `ProductionFile`, server-side harfbuzz shaping/outlines, the proof-approval gate,
   and the full status pipeline (Phase 4, §6/§8). Rule 1's *output* half stays here-forbidden.
-- **Rich design tools** — clip art (`ClipArt` model + CRUD + UI), customer image upload + DPI check +
-  background removal, **curved/arc text** (Latin), outlines, templates, the **layered stole preview**
+- **Rich design tools** — clip art (`ClipArt` model + CRUD + UI), customer image upload + DPI check,
+  **curved/arc text** (Latin), **text stroke** (the optional §5.7 decorative stroke — *not* the §6
+  glyph outlining, which is mandatory for every artefact), templates, the **layered stole preview**
   with the multiply texture overlay, **undo/redo**, mobile bottom-sheet toolbar (Phase 5, §5.6/§5.7).
+  Model-based **background removal** moved to Phase 7 (2026-08-24).
 - **Bulk personalisation** — master designs, CSV/XLSX, N-design generation, `PersonalizationSet`,
   shareable class name-entry form (Phase 6, §7 — the `share_token` column exists; the self-service
   form does not).

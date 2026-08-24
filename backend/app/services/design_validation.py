@@ -2,11 +2,16 @@
 
 **Never trust the design payload.** On the quote path (T5), and again at cart-add and checkout
 (T6), a customer design is re-validated here against the database before it is priced or accepted:
-the stole exists and is active, the method is in that stole's ``allowed_methods``, every vinyl
-colour used exists and is in stock, every font is a real ``DesignFont``, the distinct-colour count
-is within the configurable cap, every object lies within the print area, and the §5.8 Arabic text
-constraints hold. The first failure raises a specific ``DesignValidationError`` code — never a
-silent correction (§13.1).
+**every object is a kind the platform can manufacture**, the stole exists and is active, the method
+is in that stole's ``allowed_methods``, every vinyl colour used exists and is in stock, every font
+is a real ``DesignFont``, the distinct-colour count is within the configurable cap, every object
+lies within the print area, and the §5.8 Arabic text constraints hold. The first failure raises a
+specific ``DesignValidationError`` code — never a silent correction (§13.1).
+
+**The object-type check is what keeps this validator and the production renderer in agreement.**
+Both read :data:`~app.core.fabric.SUPPORTED_OBJECT_TYPES`, so this module cannot accept a design
+that :func:`~app.services.render.scene.build_scene` would later refuse — which would mean an order
+quoted, paid for and frozen, failing only when the shop tries to render its files (Phase-5 T1).
 
 **Bounds are recomputed server-side (§13.1 / §5.8 item 5), never taken from client-supplied widths**
 — Fabric's own bounding box is wrong for Arabic ligatures, so trusting it would let out-of-bounds
@@ -28,12 +33,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.arabic import contains_arabic
-from app.core.fabric import fnum, is_text
+from app.core.fabric import SUPPORTED_OBJECT_TYPES, fnum, is_text, object_type
 from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor
 from app.models.setting import Setting
 
 # --- Error codes (machine keys the client localizes; no user-facing literals) ------------------
 
+UNSUPPORTED_OBJECT = "design.unsupported_object"
 STOLE_NOT_FOUND = "design.stole_not_found"
 STOLE_INACTIVE = "design.stole_inactive"
 METHOD_NOT_ALLOWED = "design.method_not_allowed"
@@ -132,6 +138,21 @@ def _objects(canvas_json: dict) -> list[dict]:
     if not isinstance(raw, list):
         return []
     return [obj for obj in raw if isinstance(obj, dict)]
+
+
+def _check_object_types(objects: list[dict]) -> None:
+    """Reject any object the platform cannot manufacture (§13.1, Rules 1/3).
+
+    The first object check, because everything after it reads properties whose meaning depends on
+    the object being a kind we understand — reporting ``font_not_found`` for an object that can
+    never reach a print file at all would point the customer at the wrong thing.
+
+    An object with no ``type`` is rejected as well: ``object_type`` yields ``""``, which is not in
+    the registry, and an untyped object is exactly as unmanufacturable as an unknown one.
+    """
+    for obj in objects:
+        if object_type(obj) not in SUPPORTED_OBJECT_TYPES:
+            raise DesignValidationError(UNSUPPORTED_OBJECT)
 
 
 def _check_bounds(objects: list[dict], stole: StoleBase) -> None:
@@ -242,6 +263,7 @@ async def validate_design(
         raise DesignValidationError(METHOD_NOT_ALLOWED)
 
     objects = _objects(canvas_json)
+    _check_object_types(objects)
     await _check_fonts(db, objects)
     _check_bounds(objects, stole)
     _check_arabic_constraints(objects)

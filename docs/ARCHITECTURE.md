@@ -165,8 +165,10 @@ colour or rewording a disabled-method reason is a row change with no deploy. Con
 interface.
 
 ## Not yet built
-- **Rich design tools (Phase 5):** clip art, image upload + DPI, curved/arc text (Latin only), outlines,
-  templates, layered multiply preview, undo/redo, mobile bottom-sheet toolbar.
+- **Rich design tools (Phase 5):** clip art, image upload + DPI, curved/arc text (Latin only), **text
+  stroke** (the optional §5.7 decorative stroke a customer sets — distinct from the §6 **glyph
+  outlining** above, which every artefact gets regardless), templates, layered multiply preview,
+  undo/redo, mobile bottom-sheet toolbar. Model-based **background removal** is Phase 7.
 - **Bulk personalisation (Phase 6)** and **upload orders + hardening (Phase 7)**.
 - **Deployment deliverables still outstanding (§16, Phase 7):** the `nibras-api`/`nibras-web` systemd
   units, the `Caddyfile`, and `scripts/backup_db.sh`. The worker + proof-reminder units ship today.

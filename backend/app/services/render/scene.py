@@ -16,6 +16,10 @@ font, an unsupported object type, a fill it cannot resolve to a colour — raise
 :class:`SceneError` rather than silently dropping or substituting content, because a quietly wrong
 print file is the failure this pipeline exists to prevent (§13.1).
 
+**What counts as a supported object is not decided here.** It comes from
+:data:`~app.core.fabric.SUPPORTED_OBJECT_TYPES`, the same registry the design validator gates on, so
+this renderer can never be handed an object type the validator was willing to sell (Phase-5 T1).
+
 **Geometry — a deliberate mirror of Fabric's own layout** (verified against the pinned
 ``fabric@6.9.1`` the editor ships, ``frontend/node_modules/fabric/dist/index.mjs``), so the server
 render matches what the customer composed. In an object's top-left local space (the origin
@@ -55,7 +59,7 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.svgLib import parse_path
 
 from app.core.arabic import contains_arabic
-from app.core.fabric import fnum, is_text, object_type
+from app.core.fabric import SUPPORTED_OBJECT_TYPES, fnum, is_text, object_type
 from app.services.render.fonts import ResolvedFont
 from app.services.render.shaping import Direction, shape_text, text_extent
 
@@ -376,12 +380,29 @@ def _transform_path(path_d: str, transform: Transform) -> str:
 
 
 def _object_paths(obj: dict, index: int, by_family: Mapping[str, ResolvedFont]) -> list[ScenePath]:
+    # A hidden object inks nothing, so it is skipped before the type gate below. The two tiers are
+    # deliberately asymmetric here: the validator rejects an unsupported type regardless of
+    # `visible`, so a hidden unsupported object never reaches this renderer at all. The safety
+    # property runs one way — everything the validator accepts must be buildable — and being more
+    # permissive about invisible content does not weaken it.
     if obj.get("visible") is False:
         return []
-    if not is_text(obj):
+    kind = object_type(obj)
+    if kind not in SUPPORTED_OBJECT_TYPES:
+        # Unreachable through the ordinary flow: `design_validation` rejects this at quote, save,
+        # cart-add and checkout, so a frozen snapshot cannot contain one. Kept as the last line of
+        # defence, because the alternative to raising is a print file quietly missing content.
         raise SceneError(
-            f"object {index}: unsupported type {object_type(obj)!r}; "
-            "the Phase-4 scene reconstructs text objects only"
+            f"object {index}: unsupported type {kind!r}; not in the platform's capability "
+            "registry (app.core.fabric.SUPPORTED_OBJECT_TYPES)"
+        )
+    if not is_text(obj):
+        # A type was added to the registry without a builder here. Also unreachable — and asserted
+        # so by tests/test_capability_parity.py — but it must fail loudly rather than return no
+        # paths, which would silently drop the object from an artefact (§13.1).
+        raise SceneError(
+            f"object {index}: type {kind!r} is in SUPPORTED_OBJECT_TYPES but this renderer has "
+            "no builder for it"
         )
     if obj.get("flipX") or obj.get("flipY"):
         raise SceneError(f"object {index}: flipX/flipY is not reconstructed")

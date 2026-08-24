@@ -358,7 +358,9 @@ it sooner. Not a Phase-4 acceptance item.
   class name-entry form. Phase-4 proof/job-sheet render a **single** design's personalisation list; the
   N-design fan-out is Phase 6.
 - **Rich design tools** (Phase 5, §5.6/§5.7) — clip art, image upload + DPI, curved/arc Latin text,
-  outlines, templates, layered multiply preview, undo/redo, mobile toolbar.
+  **text stroke** (the optional §5.7 decorative stroke — *not* the §6 glyph outlining this phase
+  builds, which is mandatory for every artefact), templates, layered multiply preview, undo/redo,
+  mobile toolbar. Model-based **background removal** moved to Phase 7 (2026-08-24).
 - **Upload orders + preflight + full hardening** (Phase 7, §9/§14) — `type=upload`, ClamAV, signed/
   expiring URLs, the reporting dashboard, Sentry, the full systemd/Caddy/backup deploy set (the **worker**
   unit lands in T3; the API/web units + Caddyfile + `backup_db.sh` stay Phase 7), load check on the

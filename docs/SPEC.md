@@ -208,9 +208,9 @@ One overlay asset serves every stole colour.
 
 ### 5.7 Design Assets
 
-- **Text:** font family (filtered by `supports_arabic` when the string contains Arabic), size, colour, letter spacing, curve/arc along a path (very common on stoles), outline.
+- **Text:** font family (filtered by `supports_arabic` when the string contains Arabic), size, colour, letter spacing, curve/arc along a path (very common on stoles), **text stroke** (an optional decorative stroke colour and width the customer sets on a text object — *not* the mandatory §6 glyph outlining, which happens to every artefact regardless of what the customer chooses).
 - **Clip art:** searchable SVG library from the `ClipArt` table, recolourable, snapping to the vinyl palette when vinyl is active.
-- **Customer image upload:** permitted for sublimation only (vinyl cannot reproduce photographs). Enforce minimum 150 DPI at placed size; warn below 300. Offer background removal.
+- **Customer image upload:** permitted for sublimation only (vinyl cannot reproduce photographs). Enforce minimum 150 DPI at placed size; warn below 300. Offer background removal — a plain white-background threshold removal covers the logos and marks customers actually upload; **model-based removal is deferred to Phase 7** and is justified only once sublimation photo uploads are shown to be real demand (§15).
 - **Templates:** pre-built stole designs a customer can load and edit — the fastest path to conversion for customers who don't want to design from scratch.
 
 ### 5.8 Arabic Text Constraints
@@ -239,17 +239,17 @@ This section is what turns the platform from a mockup generator into a working s
 ### Sublimation output
 - Vector **PDF** at true physical size (e.g. 120 × 900 mm) with 3 mm bleed
 - **Horizontally mirrored** — transfer paper is pressed face-down
-- Embedded fonts converted to outlines
+- Embedded fonts converted to **glyph outlines** (text converted to vector paths)
 - Colour values passed through a configurable sublimation correction table (`Setting` rows) so printed output tracks the on-screen preview; document that this table must be calibrated against a physical test print
 
 ### Vinyl output
 - **One SVG cut file per distinct colour**, each containing only the paths of that colour, positioned at true size on the sheet
-- Paths as closed vector outlines (text converted to outlines) — a cutter cannot interpret text objects
+- Paths as closed vector contours (all text converted to **glyph outlines** — vector paths) — a cutter cannot interpret text objects
 - Include a `weeding_guide.pdf`: a single visual sheet showing all colours composited, with a layering order for the press operator
 - Add a small registration mark set to each cut file for multi-layer alignment
 
 ### Both
-- **All text is shaped server-side with harfbuzz and converted to glyph outlines** before it reaches any output file. No output artefact contains a live text object.
+- **All text is shaped server-side with harfbuzz and converted to glyph outlines (text converted to vector paths)** before it reaches any output file. No output artefact contains a live text object. This is a mandatory property of every production artefact and is unrelated to the optional §5.7 **text stroke** the customer may apply.
 - **The server-side render is the authority for printed output.** The editor's browser-shaped preview is a working view, not a contract; where the two disagree, the server render is correct by definition. See §5.5.
 - A **proof PDF** showing the composed mockup, order number, customer name, stole colour, method, quantity, and per-unit personalisation list. Because the proof comes from this pipeline, it is also what surfaces any editor/server shaping divergence to the customer at the §8 approval gate.
 - A production **job sheet** with everything the press operator needs on one page
@@ -403,9 +403,11 @@ Background worker, mirrored sublimation PDF export at true size, per-colour viny
 **Acceptance:** an order placed in Phase 3 produces a downloadable ZIP whose files measure correctly when opened in vector software, with the sublimation transfer mirrored and vinyl separated one file per colour. Production files cannot be generated before proof approval.
 
 ### Phase 5 — Rich Design Tools
-Clip-art library, customer image upload with DPI validation and background removal, curved/arc text **(Latin only — disabled for Arabic per §5.8 item 4)**, outlines, templates, layered stole preview with the multiply texture overlay, undo/redo, mobile touch handling and bottom-sheet toolbar.
+Clip-art library, customer image upload with DPI validation, curved/arc text **(Latin only — disabled for Arabic per §5.8 item 4)**, **text stroke** (§5.7), templates, layered stole preview with the multiply texture overlay, undo/redo, mobile touch handling and bottom-sheet toolbar.
 
-**Acceptance:** a customer designs a complete stole on a phone, using clip art and rotated Arabic text, without desktop assistance. The curve/arc control is available for Latin text and renders disabled with a bilingual explanation on any text object containing Arabic. If the shop confirms genuine customer demand for curved Arabic (ADR-001 open item), ADR-001 is revisited before this phase rather than after.
+**Acceptance:** a customer designs a complete stole on a phone, using clip art and rotated Arabic text, without desktop assistance. The curve/arc control is available for Latin text and renders disabled with a bilingual explanation on any text object containing Arabic. If the shop confirms genuine customer demand for curved Arabic (ADR-001 open item), ADR-001 is revisited before this phase rather than after — **answered 2026-08-24: not demanded, so Latin-only stands and the ADR is not re-opened.**
+
+**Background removal** (§5.7) is **deferred to Phase 7.** It is only useful for sublimation photo uploads, and whether customers upload photographs to stoles at all is unvalidated — an ML dependency in the deployment for a feature with unproven demand is the wrong trade. Phase 5 may ship a plain white-background threshold removal, which covers the logos and clip art customers actually upload; a model-based remover follows only if photo uploads prove to matter.
 
 ### Phase 6 — Bulk Personalisation
 Master design with personalised fields, CSV/XLSX import and inline table entry, per-row validation and preview, N-design generation, bulk pricing, shareable class link with self-service name entry, nested production output.
@@ -413,7 +415,7 @@ Master design with personalised fields, CSV/XLSX import and inline table entry, 
 **Acceptance:** a class representative uploads 60 names, sees warnings for three that overflow the field, corrects them, checks out as one order, and the production ZIP contains 60 correctly named subfolders plus a master index.
 
 ### Phase 7 — Upload Orders and Hardening
-`type = upload` products, preflight service, virus scanning, admin preflight review, reporting dashboard, inventory decrements and low-stock alerts, rate limiting, Sentry, backup script, load check on the configurator.
+`type = upload` products, preflight service, virus scanning, admin preflight review, reporting dashboard, inventory decrements and low-stock alerts, rate limiting, Sentry, backup script, load check on the configurator, and **model-based background removal** (deferred from Phase 5 — build it only if sublimation photo uploads have proven to be real demand by then).
 
 **Acceptance:** a customer uploads a low-DPI PDF, sees the warning, acknowledges it, and completes the order; the admin sees the preflight report attached to the order.
 
