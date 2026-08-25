@@ -12,7 +12,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import pytest
-from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor, VinylFinish
+from app.models.configurator import (
+    ClipArt,
+    DesignFont,
+    PrintMethod,
+    StoleBase,
+    VinylColor,
+    VinylFinish,
+)
 from app.models.setting import Setting
 from app.services import design_validation as dv
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +38,14 @@ class ValidationSeed:
     inactive_stole_id: int
     white_price: int
     black_price: int
+    mark_id: int  # an active ClipArt row
+    retired_mark_id: int  # the same artwork, deactivated
+
+
+# A clip-art mark as `core.svgclipart` normalises one: millimetres, bounding box top-left at the
+# origin, closed contour. A 100 mm square makes every geometric assertion below exact.
+_MARK_PATH = "M0 0H100V100H0Z"
+_MARK_SIDE_MM = 100.0
 
 
 # Five in-stock vinyl colours + one out of stock (the §5.1 greyed swatch).
@@ -88,6 +103,22 @@ async def _seed(db: AsyncSession) -> ValidationSeed:
             file_sha256=CAIRO_SHA256,
         )
     )
+
+    def mark(name: str, active: bool) -> ClipArt:
+        return ClipArt(
+            name_ar=name,
+            name_en=name,
+            svg_path=_MARK_PATH,
+            category="graduation",
+            view_width_mm=int(_MARK_SIDE_MM),
+            view_height_mm=int(_MARK_SIDE_MM),
+            content_sha256="0" * 64,
+            is_active=active,
+        )
+
+    active_mark = mark("square", True)
+    retired_mark = mark("retired", False)
+    db.add_all([active_mark, retired_mark])
     db.add(Setting(key=dv.MAX_VINYL_COLORS_SETTING, value="4"))
     await db.flush()
 
@@ -97,6 +128,8 @@ async def _seed(db: AsyncSession) -> ValidationSeed:
         inactive_stole_id=inactive.id,
         white_price=5_000,
         black_price=5_000,
+        mark_id=active_mark.id,
+        retired_mark_id=retired_mark.id,
     )
 
 
@@ -117,6 +150,22 @@ def _obj(**over: object) -> dict:
         "angle": 0,
         "scaleX": 1,
         "scaleY": 1,
+    }
+    base.update(over)
+    return base
+
+
+def _mark(mark_id: int, **over: object) -> dict:
+    """A placed clip-art object: a reference plus placement, never geometry (phase-5 Q3)."""
+    base = {
+        "type": "Path",
+        "clipArtId": mark_id,
+        "fill": _WHITE,
+        "left": 10,
+        "top": 10,
+        "scaleX": 1,
+        "scaleY": 1,
+        "angle": 0,
     }
     base.update(over)
     return base
@@ -169,7 +218,6 @@ async def test_unknown_stole_rejected(db_session: AsyncSession) -> None:
     "obj",
     [
         pytest.param({"type": "image", "src": "x.png", "left": 10, "top": 10}, id="image"),
-        pytest.param({"type": "Path", "path": "M0 0 L10 10", "left": 0, "top": 0}, id="path"),
         pytest.param({"type": "group", "objects": [], "left": 0, "top": 0}, id="group"),
         pytest.param({"type": "rect", "width": 10, "height": 10}, id="rect"),
         pytest.param({"text": "no type at all", "left": 0, "top": 0}, id="untyped"),
@@ -604,3 +652,185 @@ async def test_valid_sublimation_design_has_no_press_passes(db_session: AsyncSes
     )
     assert result.method == "sublimation"
     assert result.press_pass_prices == []
+
+
+# --- Clip art (Phase-5 T4) -----------------------------------------------------------------
+
+
+async def test_clip_art_mark_validates_and_counts_as_its_own_vinyl_colour(
+    db_session: AsyncSession,
+) -> None:
+    """§5.7: a mark is recolourable and snaps to the vinyl palette — so its fill is a press pass.
+
+    No code in the validator special-cases clip art for this. The colour rules read every object's
+    fill, so a mark joins the stock check, the colour cap and the §4 ``press_pass_cost`` the moment
+    the renderer can build one. The test is here to say that it *does*, not that it was added.
+    """
+    seed = await _seed(db_session)
+    result = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(
+            _obj(text="Grad", fill=_WHITE),
+            _mark(seed.mark_id, fill=_GOLD, left=10, top=200),
+        ),
+    )
+    # Two distinct fills → two press passes, the mark's colour priced like any other (§4).
+    assert sorted(result.press_pass_prices) == sorted([5_000, 7_000])
+
+
+async def test_clip_art_fill_is_checked_against_vinyl_stock(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_mark(seed.mark_id, fill=_SILVER)),  # out of stock
+        )
+    assert exc.value.code == dv.VINYL_COLOR_OUT_OF_STOCK
+
+
+async def test_clip_art_counts_towards_the_colour_cap(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)  # cap = 4
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(
+                _obj(text="a", fill=_WHITE, top=10),
+                _obj(text="b", fill=_BLACK, top=100),
+                _obj(text="c", fill=_GOLD, top=200),
+                _obj(text="d", fill=_RED, top=300),
+                _mark(seed.mark_id, fill=_BLUE, top=400),  # the fifth colour
+            ),
+        )
+    assert exc.value.code == dv.TOO_MANY_COLORS
+
+
+async def test_retired_clip_art_is_rejected_with_its_own_code(db_session: AsyncSession) -> None:
+    """A saved design can outlive the mark it was built with — that is not a tamper (phase-5 Q3).
+
+    §3 designs are first-class and resumable, so the shop retiring a mark leaves real customers
+    holding designs that reference it. They get a code of their own, distinct from "no such mark",
+    because the actionable advice differs: replace the mark, versus nothing you can do.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_mark(seed.retired_mark_id)),
+        )
+    assert exc.value.code == dv.CLIP_ART_INACTIVE
+
+
+async def test_unknown_clip_art_reference_is_rejected(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_mark(999_999)),
+        )
+    assert exc.value.code == dv.CLIP_ART_NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        pytest.param({}, id="absent"),
+        pytest.param({"clipArtId": None}, id="null"),
+        pytest.param({"clipArtId": "7"}, id="string"),
+        pytest.param({"clipArtId": True}, id="bool"),
+        pytest.param({"clipArtId": 0}, id="zero"),
+        pytest.param({"clipArtId": -3}, id="negative"),
+    ],
+)
+async def test_clip_art_object_naming_no_usable_row_is_rejected(
+    reference: dict, db_session: AsyncSession
+) -> None:
+    """A path object carrying geometry but no usable reference names no artwork at all.
+
+    ``True`` is in the list because ``bool`` is an ``int`` subclass in Python — a canvas sending
+    ``"clipArtId": true`` must not be read as a reference to row 1.
+    """
+    seed = await _seed(db_session)
+    obj = {"type": "Path", "path": "M0 0 L10 10", "fill": _WHITE, "left": 0, "top": 0}
+    obj.update(reference)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(obj),
+        )
+    assert exc.value.code == dv.CLIP_ART_NOT_FOUND
+
+
+async def test_clip_art_bounds_come_from_the_row_not_from_the_client(
+    db_session: AsyncSession,
+) -> None:
+    """Rule 3 / §13.1: the mark is measured from the library's geometry, whatever the object claims.
+
+    The object declares a tiny ``width``/``height`` and carries its own ``path`` — both are the
+    client's word for it and both are ignored. The row's 100 mm square placed at x = 200 runs off
+    the 250 mm platen, and the validator says so.
+    """
+    seed = await _seed(db_session)
+    hostile = _mark(
+        seed.mark_id,
+        left=200,
+        top=10,
+        width=2,
+        height=2,
+        path="M0 0 L1 1 Z",  # the client's own geometry — never consulted
+    )
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(hostile),
+        )
+    assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
+
+
+async def test_a_mark_inside_the_platen_passes(db_session: AsyncSession) -> None:
+    """The other half of the bounds claim: the same mark, placed to fit, is accepted."""
+    seed = await _seed(db_session)
+    result = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_mark(seed.mark_id, left=150, top=10)),  # 150 + 100 = the 250 mm edge
+    )
+    assert result.method == PrintMethod.sublimation.value
+
+
+async def test_clip_art_adds_its_measured_ink_to_the_priced_area(
+    db_session: AsyncSession,
+) -> None:
+    """The §4 ``printed_area_cost`` input counts a mark's real filled area, scale included."""
+    seed = await _seed(db_session)
+
+    async def area(*objects: dict) -> float:
+        result = await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(*objects),
+        )
+        return result.printed_area_mm2
+
+    text_only = await area(_obj(text="Grad"))
+    with_mark = await area(_obj(text="Grad"), _mark(seed.mark_id, top=300))
+    half_size = await area(_obj(text="Grad"), _mark(seed.mark_id, top=300, scaleX=0.5, scaleY=0.5))
+
+    # A 100 mm square is 10 000 mm² of ink; at half scale it is a quarter of that (§4).
+    assert with_mark - text_only == pytest.approx(_MARK_SIDE_MM**2, abs=0.01)
+    assert half_size - text_only == pytest.approx(_MARK_SIDE_MM**2 / 4, abs=0.01)

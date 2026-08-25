@@ -25,6 +25,8 @@ from app.services.render.sublimation import (
     render_sublimation_pdf,
     sublimation_scene,
 )
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.svgLib import parse_path
 from pypdf import PdfReader
 from scripts.seed import seed_all
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -295,3 +297,84 @@ async def test_a_malformed_calibration_row_falls_back_to_identity(
     profile = await load_sublimation_profile(db_session)
     assert profile.bleed_mm == BLEED_MM
     assert profile.correction.is_identity
+
+
+# --- Clip art (Phase-5 T4) ---------------------------------------------------
+
+MARK_ID = 11
+MARK_SIDE_MM = 40.0
+MARK_PATH = "M0 0H40V40H0Z"
+
+
+def test_the_transfer_mirrors_a_mark_together_with_the_text() -> None:
+    """§6: the whole design is mirrored as one, so a mark and the text keep their relationship.
+
+    Mirroring the objects independently would print a transfer whose mark sits on the wrong side of
+    the text — the design would be readable and still wrong. Asserted by reading both back out of
+    the PDF and checking they reflect about the same axis.
+    """
+    font = render_fonts.resolve_font("Amiri", AMIRI_SHA)
+    canvas = {
+        "objects": [
+            {
+                "type": "Textbox",
+                "text": "مبروك",
+                "fontFamily": "Amiri",
+                "fontSize": 30,
+                "fill": GOLD,
+                "left": 20,
+                "top": 100,
+                "width": 150,
+                "direction": "rtl",
+            },
+            {
+                "type": "Path",
+                "clipArtId": MARK_ID,
+                "fill": GOLD,
+                "left": 180,
+                "top": 400,
+                "scaleX": 1,
+                "scaleY": 1,
+            },
+        ]
+    }
+    scene = build_scene(
+        canvas,
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        fonts={"Amiri": font},
+        clip_art={MARK_ID: MARK_PATH},
+    )
+    profile = SublimationProfile(bleed_mm=BLEED_MM)
+
+    # The mark's own x-extent, isolated by its y band (400 mm down, far below the text).
+    def mark_x_range(pdf: bytes) -> tuple[float, float]:
+        xs = [x for x, y in _path_points_mm(pdf) if y > 300.0]
+        assert xs, "the mark's geometry is missing from the transfer"
+        return min(xs), max(xs)
+
+    def text_x_range(pdf: bytes) -> tuple[float, float]:
+        xs = [x for x, y in _path_points_mm(pdf) if y < 300.0]
+        assert xs, "the text's geometry is missing from the transfer"
+        return min(xs), max(xs)
+
+    pdf = render_sublimation_pdf(scene, profile=profile)
+    mark_min, mark_max = mark_x_range(pdf)
+    text_min, text_max = text_x_range(pdf)
+
+    # Mirrored about the page's centre: x -> page_width - x, with the bleed inset applied to both.
+    page_width = WIDTH_MM + 2 * BLEED_MM
+    assert mark_min == pytest.approx(page_width - (BLEED_MM + 180 + MARK_SIDE_MM), abs=0.05)
+    assert mark_max == pytest.approx(page_width - (BLEED_MM + 180), abs=0.05)
+    # The same reflection axis for both objects — one mirror over the whole design.
+    assert (mark_min + mark_max) / 2 + (BLEED_MM + 180 + MARK_SIDE_MM / 2) == pytest.approx(
+        (text_min + text_max) / 2 + _unmirrored_text_centre(scene), abs=0.05
+    )
+
+
+def _unmirrored_text_centre(scene) -> float:
+    """The text object's centre x in the scene, before mirroring (its path is path 0)."""
+    pen = BoundsPen(None)
+    parse_path(scene.paths[0].path_d, pen)
+    min_x, _, max_x, _ = pen.bounds
+    return BLEED_MM + (min_x + max_x) / 2

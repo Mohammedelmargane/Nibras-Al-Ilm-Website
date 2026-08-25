@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import pytest
 from app.core.fabric import SUPPORTED_OBJECT_TYPES
-from app.models.configurator import DesignFont, PrintMethod, StoleBase
+from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase
 from app.services import design_validation as dv
 from app.services.render import fonts as render_fonts
 from app.services.render.scene import SceneError, build_scene
@@ -32,6 +32,11 @@ CAIRO_SHA = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
 WIDTH_MM = 250.0
 HEIGHT_MM = 1600.0
 WHITE = "#ffffff"
+
+# A seeded clip-art mark with a fixed id, so the static sample below can reference it: a 40 mm
+# square, normalised exactly as `core.svgclipart` emits (mm, bbox top-left at the origin, closed).
+MARK_ID = 4242
+MARK_PATH = "M0 0H40V40H0Z"
 
 
 def _text_sample(tag: str) -> dict:
@@ -50,18 +55,30 @@ def _text_sample(tag: str) -> dict:
     }
 
 
+def _clip_art_sample() -> dict:
+    """A minimal placed clip-art mark (Phase-5 T4) — a reference plus placement, never geometry."""
+    return {
+        "type": "Path",
+        "clipArtId": MARK_ID,
+        "fill": WHITE,
+        "left": 10,
+        "top": 10,
+        "scaleX": 1,
+        "scaleY": 1,
+    }
+
+
 # One buildable sample per supported type. **Add an entry here when you add a type to the
 # registry** — the coverage assertion below fails until you do, and the round-trip test then
 # requires the type to actually work in both tiers.
 _SAMPLES: dict[str, dict] = {
     tag: _text_sample(tag) for tag in ("textbox", "text", "i-text", "itext")
-}
+} | {"path": _clip_art_sample()}
 
-# Types the platform cannot manufacture today. Clip art (T4), images (T10) and their kin move out of
-# this list into _SAMPLES as each task builds both halves.
+# Types the platform cannot manufacture today. Clip art left this list at T4 (it is a `_SAMPLES`
+# entry now); images (T10) and their kin follow as each task builds both halves.
 _UNSUPPORTED: tuple[dict, ...] = (
     {"type": "image", "src": "http://169.254.169.254/latest/meta-data/", "width": 50, "height": 50},
-    {"type": "Path", "path": "M0 0 L10 10"},
     {"type": "group", "objects": []},
     {"type": "rect", "width": 10, "height": 10},
     {"type": "circle", "radius": 5},
@@ -94,6 +111,19 @@ async def _seed_stole(db: AsyncSession) -> int:
             supports_arabic=True,
             file_path="fonts/cairo.woff2",
             file_sha256=CAIRO_SHA,
+        )
+    )
+    db.add(
+        ClipArt(
+            id=MARK_ID,
+            name_ar="مربع",
+            name_en="Square",
+            svg_path=MARK_PATH,
+            category="test",
+            view_width_mm=40,
+            view_height_mm=40,
+            content_sha256="0" * 64,
+            is_active=True,
         )
     )
     await db.flush()
@@ -136,7 +166,13 @@ async def test_a_supported_type_survives_both_tiers(
     )
     assert validated.stole_base_id == stole_id
 
-    scene = build_scene(canvas, width_mm=WIDTH_MM, height_mm=HEIGHT_MM, fonts=fonts)
+    scene = build_scene(
+        canvas,
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        fonts=fonts,
+        clip_art={MARK_ID: MARK_PATH},
+    )
     assert scene.paths, (
         f"{tag!r} is in SUPPORTED_OBJECT_TYPES and passed validation but produced no geometry — "
         "an accepted design that would render as a blank artefact."
@@ -162,4 +198,10 @@ async def test_an_unsupported_type_is_refused_by_both_tiers(
     assert rejected.value.code == dv.UNSUPPORTED_OBJECT
 
     with pytest.raises(SceneError):
-        build_scene(canvas, width_mm=WIDTH_MM, height_mm=HEIGHT_MM, fonts=fonts)
+        build_scene(
+            canvas,
+            width_mm=WIDTH_MM,
+            height_mm=HEIGHT_MM,
+            fonts=fonts,
+            clip_art={MARK_ID: MARK_PATH},
+        )

@@ -12,7 +12,7 @@ from __future__ import annotations
 from xml.etree import ElementTree
 
 import pytest
-from app.core.fabric import SUPPORTED_OBJECT_TYPES
+from app.core.fabric import CLIP_ART_TYPES, SUPPORTED_OBJECT_TYPES
 from app.services.render import fonts as render_fonts
 from app.services.render.scene import (
     FABRIC_FONT_SIZE_MULT,
@@ -41,6 +41,12 @@ HEIGHT_MM = 1600.0
 GOLD = "#d4af37"
 WHITE = "#ffffff"
 
+# A clip-art row's geometry, as `core.svgclipart` normalises it: millimetres, bounding box top-left
+# at the origin, closed. A 40 mm square makes every placement assertion exact.
+MARK_ID = 7
+MARK_SIDE_MM = 40.0
+MARK_PATH = "M0 0H40V40H0Z"
+
 
 @pytest.fixture(scope="module")
 def fonts() -> dict[str, render_fonts.ResolvedFont]:
@@ -68,8 +74,28 @@ def _text_object(**overrides: object) -> dict:
 
 def _scene(fonts: dict, *objects: dict) -> Scene:
     return build_scene(
-        {"objects": list(objects)}, width_mm=WIDTH_MM, height_mm=HEIGHT_MM, fonts=fonts
+        {"objects": list(objects)},
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        fonts=fonts,
+        clip_art={MARK_ID: MARK_PATH},
     )
+
+
+def _mark_object(**overrides: object) -> dict:
+    """A placed clip-art mark: a reference plus placement, never geometry (phase-5 Q3)."""
+    obj: dict = {
+        "type": "Path",
+        "clipArtId": MARK_ID,
+        "fill": GOLD,
+        "left": 0,
+        "top": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "angle": 0,
+    }
+    obj.update(overrides)
+    return obj
 
 
 def _bbox(path_d: str) -> tuple[float, float, float, float]:
@@ -253,8 +279,10 @@ def test_the_type_gate_reads_the_shared_capability_registry(fonts: dict) -> None
     a supported tag reaches the builder and an unsupported one is refused by the registry, with the
     error naming the registry so the next person knows where to add a type.
     """
-    for tag in SUPPORTED_OBJECT_TYPES:
+    for tag in SUPPORTED_OBJECT_TYPES - CLIP_ART_TYPES:
         assert _scene(fonts, _text_object(type=tag)).paths, f"{tag} should have reached the builder"
+    for tag in CLIP_ART_TYPES:
+        assert _scene(fonts, _mark_object(type=tag)).paths, f"{tag} should have reached the builder"
 
     with pytest.raises(SceneError, match="capability registry"):
         _scene(fonts, _text_object(type="polygon"))
@@ -329,3 +357,131 @@ def test_recolored_maps_every_fill(fonts: dict) -> None:
     assert corrected.colors() == ("#b8930f", WHITE)  # mapped, and normalised to lowercase
     # Geometry is untouched — only the colour changed.
     assert [path.path_d for path in corrected.paths] == [path.path_d for path in scene.paths]
+
+
+# --- Clip art (Phase-5 T4) ---------------------------------------------------
+
+
+def test_a_mark_lands_at_its_placed_position_and_size(fonts: dict) -> None:
+    """§6/§5.4: the row's geometry, placed at true millimetres.
+
+    The mark is normalised with its bounding box's top-left at the origin (T3), so ``left``/``top``
+    place it directly — the same transform a text object gets, with no baseline offset.
+    """
+    scene = _scene(fonts, _mark_object(left=30, top=120))
+    (mark,) = scene.paths
+
+    min_x, min_y, max_x, max_y = _bbox(mark.path_d)
+    assert (min_x, min_y) == pytest.approx((30.0, 120.0), abs=0.001)
+    # The T4 acceptance tolerance is 0.05 mm; the emitted path is three orders of magnitude tighter.
+    assert (max_x - min_x, max_y - min_y) == pytest.approx((MARK_SIDE_MM, MARK_SIDE_MM), abs=0.001)
+    assert mark.fill == GOLD
+    assert mark.text == ""  # a mark has no text, so it stays out of the job sheet's line list
+
+
+def test_a_marks_geometry_comes_from_the_row_never_from_the_object(fonts: dict) -> None:
+    """Rule 3 in its strongest form: the customer cannot put geometry into a print file.
+
+    A Fabric ``Path`` serializes its own ``path`` array. The renderer resolves ``clipArtId`` and
+    ignores that array completely, so an object whose declared geometry contradicts the library
+    renders **the library's** mark: the artwork cannot drift, and nothing arbitrary gets injected.
+    """
+    honest = _scene(fonts, _mark_object()).paths[0]
+    forged = _scene(
+        fonts,
+        _mark_object(path="M0 0 L900 900 Z", width=900, height=900),
+    ).paths[0]
+
+    assert forged.path_d == honest.path_d
+    assert _bbox(forged.path_d)[2] == pytest.approx(MARK_SIDE_MM, abs=0.001)
+
+
+def test_scaling_a_mark_scales_its_geometry_and_its_area(fonts: dict) -> None:
+    full = _scene(fonts, _mark_object()).paths[0]
+    half = _scene(fonts, _mark_object(scaleX=0.5, scaleY=0.5)).paths[0]
+
+    assert _bbox(half.path_d)[2] == pytest.approx(MARK_SIDE_MM / 2, abs=0.001)
+    # Area feeds §4's printed_area_cost: half the linear size is a quarter of the ink.
+    assert full.area_mm2 == pytest.approx(MARK_SIDE_MM**2, abs=0.001)
+    assert half.area_mm2 == pytest.approx(MARK_SIDE_MM**2 / 4, abs=0.001)
+
+
+def test_rotating_a_mark_turns_it_about_its_origin(fonts: dict) -> None:
+    """The same rotation-about-top-left the text branch and the validator's bounds check assume."""
+    turned = _scene(fonts, _mark_object(left=100, top=100, angle=90)).paths[0]
+
+    min_x, min_y, max_x, max_y = _bbox(turned.path_d)
+    # A square turned 90° about (100, 100) sweeps into negative x and keeps its size.
+    assert (max_x, min_y) == pytest.approx((100.0, 100.0), abs=0.001)
+    assert (max_x - min_x, max_y - min_y) == pytest.approx((MARK_SIDE_MM, MARK_SIDE_MM), abs=0.001)
+
+
+def test_a_mark_separates_by_colour_like_any_other_path(fonts: dict) -> None:
+    """§6 vinyl separation comes free: a mark is a ``ScenePath``, so ``subset_by_color`` sees it."""
+    scene = _scene(
+        fonts,
+        _text_object(text="Class", fill=WHITE, top=10),
+        _mark_object(fill=GOLD, top=200),
+    )
+    assert scene.colors() == (WHITE, GOLD)
+
+    gold_only = scene.subset_by_color(GOLD)
+    assert len(gold_only.paths) == 1
+    assert _bbox(gold_only.paths[0].path_d)[1] == pytest.approx(200.0, abs=0.001)
+
+
+def test_an_unresolvable_mark_raises_rather_than_rendering_nothing(fonts: dict) -> None:
+    """A missing reference must fail loudly — a silently absent mark is a wrong print file."""
+    with pytest.raises(SceneError, match="no clip-art geometry injected"):
+        _scene(fonts, _mark_object(clipArtId=999))
+    with pytest.raises(SceneError, match="no usable clipArtId"):
+        _scene(fonts, _mark_object(clipArtId=None))
+
+
+def test_a_collapsed_mark_inks_nothing(fonts: dict) -> None:
+    """Zero scale draws nothing, exactly as a zero font size does."""
+    assert _scene(fonts, _mark_object(scaleX=0)).paths == ()
+    assert _scene(fonts, _mark_object(visible=False)).paths == ()
+
+
+def test_a_mark_is_outlines_only(fonts: dict) -> None:
+    """Rule 1: nothing live reaches an artefact — a mark is path data, like every glyph."""
+    svg = _scene(fonts, _mark_object(), _text_object(text="Class", top=300)).to_svg()
+    root = ElementTree.fromstring(svg)
+
+    assert root.findall(f".//{SVG_NS}text") == []
+    assert root.findall(f".//{SVG_NS}image") == []
+    assert root.findall(f".//{SVG_NS}use") == []
+    assert len(root.findall(f"{SVG_NS}path")) == 2
+
+
+def test_a_marks_area_counts_every_contour_whatever_its_winding(fonts: dict) -> None:
+    """§4: a mark's ink is its contours' magnitudes, not their signed sum.
+
+    A glyph can be measured by the signed sum because a font winds its counters against its outer
+    contour, so the hole in an "o" subtracts correctly. Clip art comes from whatever drawing tool
+    the shop exported from, and contour direction there is arbitrary — two separate shapes wound in
+    opposite directions are the ordinary case, not a hole. Measured with the signed sum they cancel
+    to **zero**, and the mark would be priced as laying down no ink at all.
+    """
+    # One 10 mm square, then the same square beside a second one wound the other way round.
+    clockwise = "M0 0H10V10H0Z"
+    opposed = "M0 0H10V10H0Z M20 0V10H30V0Z"
+
+    one = build_scene(
+        {"objects": [_mark_object(clipArtId=1)]},
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        fonts=fonts,
+        clip_art={1: clockwise},
+    ).paths[0]
+    two = build_scene(
+        {"objects": [_mark_object(clipArtId=1)]},
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        fonts=fonts,
+        clip_art={1: opposed},
+    ).paths[0]
+
+    assert one.area_mm2 == pytest.approx(100.0, abs=0.01)
+    assert two.area_mm2 == pytest.approx(200.0, abs=0.01)  # not 0.0 — both squares get ink

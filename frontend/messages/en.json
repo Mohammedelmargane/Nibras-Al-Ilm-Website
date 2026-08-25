@@ -516,6 +516,7 @@
       "design_object_out_of_bounds": "Some text is outside the print area. Move it inside and try again.",
       "design_text_too_small": "Some text is too small to press. Make it larger and try again.",
       "design_vinyl_stroke_too_thin": "Some outlines are too thin to cut in vinyl. Make them thicker and try again.",
+      "design_clip_art_inactive": "This clip art is no longer available. Please choose another and try again.",
       "cart_design_unavailable": "This design isn't available. Please save it again."
     }
   }

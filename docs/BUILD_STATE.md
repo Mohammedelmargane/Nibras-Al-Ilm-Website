@@ -4,18 +4,85 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **501** green, `make build` green.
-Last completed task: **T3 (Phase 5) — `ClipArt` model, admin CRUD, SVG sanitisation and
-normalisation**. The first task of the clip-art slice: the mark *asset* now exists, is admin-managed
-and is stored as manufacturable geometry. No new object type was enabled — `SUPPORTED_OBJECT_TYPES`
-is untouched, so a design still cannot carry a clip-art object. deps: T1, T2.
-**Next: T4 (Phase 5) — clip art through the validator and the production scene**
-(`docs/phases/phase-5.md`). It is the task that enables the type in the T1 registry, adds the
-validator rules (a mark must resolve to an active row; its fill joins the vinyl colour set, stock
-check and colour cap) and emits clip art as a `ScenePath` from `build_scene`. Do not begin
-unprompted.
+Phase-5 planning time. `make lint` green, `make test` **526** green, `make build` green.
+Last completed task: **T4 (Phase 5) — clip art through the validator and the production scene**.
+The manufacturing half of the clip-art slice, built **before** the editor can insert one: a clip-art
+object is now a thing the platform validates, prices and manufactures end to end. `path` is in
+`SUPPORTED_OBJECT_TYPES`, with both halves — validator rule and scene builder — in place. deps: T3.
+**Next: T5 (Phase 5) — public clip-art API + searchable picker + insert / recolour / vinyl snapping**
+(`docs/phases/phase-5.md`). It is the first customer-facing half of the slice: `GET
+/configurator/clip-art` with bilingual search, the picker UI, and insert/recolour/vinyl-palette
+snapping in the editor. Do not begin unprompted.
 
 ## Completed tasks
+- **T4 (Phase 5) — Clip art through the validator and the production scene** (2026-08-25). The
+  manufacturing half, written **before** the editor can place a mark — so the platform can build one
+  before a customer can buy one. deps: T3. Suite **501 → 526 (+25)**.
+  **What a clip-art object is, decided here.** `{"type": "Path", "clipArtId": 7, "fill": "#c9a227",
+  "left": …, "top": …, "scaleX": …, "angle": …}` — Fabric v6 serializes a `Path` as `"Path"`, and
+  within this platform a path object *is* a placed mark, because nothing else creates one.
+  **The reference is the entire payload the server reads.** A Fabric `Path` also serializes its own
+  `path` array; both tiers ignore it completely and re-resolve the geometry from the row (phase-5
+  Q3). That is Rule 3 in its strongest form — a customer cannot inject arbitrary geometry into a
+  print file, and a placed mark cannot drift from the library it was chosen from. A test states it
+  directly: an object whose declared `path` says one thing and whose row says another renders **the
+  row**.
+  **Placement is the text placement, and that is what T3's normalisation bought.** The row's
+  geometry is already millimetres with its bounding box's top-left at `(0, 0)` — the same top-left
+  local space `render/scene` lays text out in — so a mark gets the identical
+  `translate(left, top) · rotate(angle) · scale(sx, sy)`, with no baseline offset. The duplicated
+  transform in the text branch became a shared `_placement(obj)`.
+  **Two resolution codes where fonts have one.** `design.clip_art_not_found` is tamper-only (the
+  picker offers active marks; nothing is ever hard-deleted), so it falls back to `errors.generic`.
+  `design.clip_art_inactive` means the shop retired a mark a saved design still uses — an ordinary
+  situation, not an attack, because §3 designs are first-class and resumable — so it gets bilingual
+  copy (`Configurator.errors.design_clip_art_inactive`, locales diffed key-for-key).
+  **The validator requires an active row; the renderer deliberately does not.** `production` and
+  `inventory` resolve marks by id with **no** `is_active` filter: an order already placed carries
+  its mark forever and must still render after the shop retires it, which is exactly why T3
+  soft-deletes. If the render tier filtered on `is_active`, the shop could make its own paid orders
+  unmanufacturable with one click in the admin UI. Both directions are tested.
+  **Most of the rules came free, and the tests say so rather than the code.** A mark's fill needed
+  no special case to join the vinyl colour set, the stock check, the colour cap and the §4
+  `press_pass_cost` — `_check_vinyl_colors` reads every object's fill. Bounds became path-aware the
+  moment the renderer emitted the mark, because T2 already measures through `build_scene`. The new
+  code is a resolution step and a builder; the rest is coverage proving the existing rules reach it.
+  **A real defect found while building: area measurement cannot be borrowed from glyphs.**
+  `shaping` measures a glyph with a plain `AreaPen` and that is correct — a font winds its counters
+  against its outer contour, so the hole in an "o" subtracts. Clip art has no such guarantee: its
+  contour directions come from whatever tool the shop exported from. Measured on the seeded marks,
+  the signed sum reports the **laurel sprig — two mirrored leaves wound in opposite directions — as
+  zero ink**, which would price a whole mark as free coverage (§4), and the mortarboard at 907 mm²
+  of a real ~3 400. `scene._ContourAreaPen` now sums each contour's **magnitude**: exact for
+  separate shapes (the ordinary case) and over-reporting only a mark with a genuine enclosed hole,
+  by that hole — bounded, small, and in the safe direction. A test pins it with two oppositely-wound
+  squares that must measure 200 mm², not 0.
+  **`SUPPORTED_OBJECT_TYPES` gained `path`, and `tests/test_capability_parity.py` is the proof it
+  was safe to.** T1's forcing function requires every registry member to survive validation *and*
+  produce geometry, so `path` could only move out of its `_UNSUPPORTED` list once both halves
+  existed. That is the whole point of the registry, exercised for the first time.
+  **Deviation from the plan's file list, stated rather than slipped in.** `design_metrics` was
+  slated to grow an "inked area of a path" helper; the area belongs beside the geometry that
+  produces it, in `scene.py`, exactly as text area comes from `shaping` — so `design_metrics` is a
+  pass-through only. Conversely the plan omitted `production.py`/`inventory.py`, which **had** to
+  inject clip art at their `build_scene` calls: `scene.py` alone would have left every real order
+  containing a mark failing at render, the accept-but-unbuildable gap T1 exists to prevent.
+  Verified: `make lint` green; `make test` **526 green**; `make build` green. Live on
+  `nibras_scratch` (`make scratch-reset` + `make dev-api-scratch` + `make dev-worker-scratch`):
+  a design with Arabic text in white and the seeded mortarboard in gold quotes at **12 000 press
+  pass against 5 000 for the text alone** — the mark's colour is a second pass; with the coverage
+  rate at 20 dirham/mm² the same design's `printed_area` goes **17 370 → 35 502**, and at half scale
+  → 21 903, a quarter of the mark's ink; the mark at `left=240` on the 250 mm platen returns
+  `design.object_out_of_bounds` **from its real path geometry** while an object declaring
+  `width: 2` and its own tiny `path` is measured from the row regardless; an unknown `clipArtId`
+  and a path object with no reference both return `design.clip_art_not_found`; deactivating the
+  mark makes the same design return `design.clip_art_inactive`, and reactivating it restores the
+  quote. Then the whole order end to end — design saved → cart → checkout `NB-2026-0002` → payment
+  verified → proof sent → **customer approved over the tokenised link** → production files: **five
+  artefacts, two cut files**, and re-parsing them shows the gold sheet carrying the mark at
+  **100.00 × 59.17 mm at x 90–190, y 400–459** (mirrored for heat transfer: 250 − 60 − 100 = 90),
+  the white sheet carrying only the shaped Arabic, each file holding **exactly one colour** and
+  **zero `<text>` elements**.
 - **T3 (Phase 5) — `ClipArt` model, admin CRUD, SVG sanitisation and normalisation**
   (2026-08-25). The last of SPEC §3's four configurator-inventory tables, left to Phase 5 by
   Phase-3 T1. deps: T1, T2. Suite **460 → 501 (+41)**.

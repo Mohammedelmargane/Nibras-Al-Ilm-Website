@@ -80,7 +80,7 @@ class DesignMetrics:
     ``bounds`` holds one entry per **inked** object — an object that draws nothing (an empty or
     whitespace-only text run) contributes no geometry and so cannot be out of bounds.
     ``inked_area_mm2`` is the §4 ``printed_area_cost`` input: the filled outline area, with glyph
-    counters subtracted by winding, not the area of the bounding boxes.
+    counters and path holes subtracted by winding, not the area of the bounding boxes.
     """
 
     bounds: tuple[ObjectBounds, ...]
@@ -113,13 +113,24 @@ def measure_design(
     width_mm: float,
     height_mm: float,
     fonts: dict[str, ResolvedFont],
+    clip_art: dict[int, str] | None = None,
 ) -> DesignMetrics:
     """Measure a design exactly, by reconstructing the geometry that would be printed.
+
+    ``clip_art`` maps a ``ClipArt`` row id to its normalised path ``d`` (Phase-5 T4) — resolved by
+    the caller and passed straight through, so a mark is measured from *the library's* geometry
+    rather than from whatever the client's object claimed (Rule 3).
 
     Raises :class:`DesignUnmeasurable` if the renderer cannot build the design.
     """
     try:
-        scene = build_scene(canvas_json, width_mm=width_mm, height_mm=height_mm, fonts=fonts)
+        scene = build_scene(
+            canvas_json,
+            width_mm=width_mm,
+            height_mm=height_mm,
+            fonts=fonts,
+            clip_art=clip_art,
+        )
     except SceneError as exc:
         raise DesignUnmeasurable(str(exc)) from exc
     return _metrics_of(scene)

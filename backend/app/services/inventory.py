@@ -66,7 +66,12 @@ async def _vinyl_lengths_mm(
     """Estimated roll length consumed per colour for one line, from the frozen design (Rule 3)."""
     # Imported here: the render stack is heavy, and a standard order's transition must not pay for
     # it.
-    from app.services.production import _families_in, _resolve_fonts
+    from app.services.production import (
+        _clip_art_in,
+        _families_in,
+        _resolve_clip_art,
+        _resolve_fonts,
+    )
     from app.services.render.scene import build_scene
 
     design_json = item.design_json or {}
@@ -77,8 +82,13 @@ async def _vinyl_lengths_mm(
         return {}
 
     fonts = await _resolve_fonts(db, _families_in(canvas_json), fonts_dir=fonts_dir)
+    clip_art = await _resolve_clip_art(db, _clip_art_in(canvas_json))
     scene = build_scene(
-        canvas_json, width_mm=float(width_mm), height_mm=float(height_mm), fonts=fonts
+        canvas_json,
+        width_mm=float(width_mm),
+        height_mm=float(height_mm),
+        fonts=fonts,
+        clip_art=clip_art,
     )
 
     lengths: dict[str, int] = {}

@@ -15,11 +15,13 @@ from xml.etree import ElementTree
 
 import pytest
 from app.core.storage import LocalStorageBackend
-from app.models.configurator import DesignFont, StoleBase
+from app.models.configurator import ClipArt, DesignFont, StoleBase
 from app.models.order import Order, OrderItem, OrderStatus, PaymentMethod, PaymentStatus
 from app.models.production import ProductionFile, ProductionFileKind
 from app.models.setting import Setting
 from app.services import production as service
+from fontTools.pens.boundsPen import BoundsPen
+from fontTools.svgLib import parse_path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -30,6 +32,7 @@ WIDTH_MM = 250
 HEIGHT_MM = 1600
 GOLD = "#c9a227"
 WHITE = "#ffffff"
+SVG_NS = "{http://www.w3.org/2000/svg}"
 
 # The seeded font hashes (T4) — the binaries the renderer verifies against.
 FONT_HASHES = {
@@ -380,3 +383,94 @@ async def test_a_missing_order_raises(
 ) -> None:
     with pytest.raises(service.OrderNotFound):
         await service.generate_for_order(db_session, uuid.uuid4(), storage=storage)
+
+
+# --- Clip art (Phase-5 T4) ---------------------------------------------------
+
+
+async def _seed_mark(db: AsyncSession, *, is_active: bool = True) -> int:
+    """A 40 mm square mark, stored exactly as ``core.svgclipart`` normalises one."""
+    mark = ClipArt(
+        name_ar="مربع",
+        name_en="Square",
+        svg_path="M0 0H40V40H0Z",
+        category="graduation",
+        view_width_mm=40,
+        view_height_mm=40,
+        content_sha256="0" * 64,
+        is_active=is_active,
+    )
+    db.add(mark)
+    await db.flush()
+    return mark.id
+
+
+def _canvas_with_mark(mark_id: int, *, fill: str = WHITE) -> dict:
+    canvas = _canvas()
+    canvas["objects"].append(
+        {
+            "type": "Path",
+            "clipArtId": mark_id,
+            "fill": fill,
+            "left": 60,
+            "top": 500,
+            "scaleX": 1,
+            "scaleY": 1,
+        }
+    )
+    return canvas
+
+
+async def test_a_retired_mark_still_renders_an_order_already_placed_with_it(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Rule 3: a bought order does not depend on the shop's live catalogue state.
+
+    The validator refuses an inactive mark — a customer must not *buy* a retired one. But an order
+    already placed carries that mark forever, and the shop may retire it the next day, so the
+    renderer resolves it by id with no active filter. This is precisely why clip art is
+    deactivated and never deleted (phase-5 Q3); if the render tier filtered on ``is_active``, the
+    shop could make its own paid orders unmanufacturable with one click in the admin UI.
+    """
+    await _seed_fonts(db_session)
+    mark_id = await _seed_mark(db_session, is_active=False)  # retired before the render runs
+    order = await _seed_order(db_session, canvas=_canvas_with_mark(mark_id))
+
+    await service.generate_for_order(db_session, order.id, storage=storage)
+
+    files = await _files(db_session, order)
+    cut_files = [f for f in files if f.kind == ProductionFileKind.vinyl_cut]
+    assert len(cut_files) == 2  # one per colour: the gold text, the white mark
+
+    # The mark is really in the artefact, at its frozen placement — read back from the file.
+    white_cut = next(f for f in cut_files if f.color_hex == WHITE)
+    svg = storage.read(white_cut.storage_key).decode("utf-8")
+    root = ElementTree.fromstring(svg)
+    assert root.findall(f".//{SVG_NS}text") == []  # Rule 1 holds in the cut file
+    placed = [
+        d
+        for d in (str(node.get("d")) for node in root.findall(f"{SVG_NS}path"))
+        if d.count("L") != 11  # not one of the 12-point registration marks
+    ]
+    assert len(placed) == 1
+    pen = BoundsPen(None)
+    parse_path(placed[0], pen)
+    min_x, min_y, max_x, max_y = pen.bounds
+    # Mirrored on x for heat transfer (§6) like everything else on the sheet, at its frozen
+    # placement: the 40 mm mark placed 60 mm from the left edge of a 250 mm platen.
+    assert (min_x, min_y) == pytest.approx((WIDTH_MM - 60.0 - 40.0, 500.0), abs=0.05)
+    assert (max_x - min_x, max_y - min_y) == pytest.approx((40.0, 40.0), abs=0.05)
+
+
+async def test_a_deleted_mark_fails_loudly_without_writing_files(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """The other side of the same coin: an unresolvable reference is never rendered around."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, canvas=_canvas_with_mark(999_999))
+
+    with pytest.raises(service.RenderFailed) as failure:
+        await service.generate_for_order(db_session, order.id, storage=storage)
+    assert "ClipArt" in failure.value.detail
+
+    assert await _files(db_session, order) == []

@@ -7,12 +7,14 @@ harfbuzz-shaped and converted to glyph outlines** so that no output artefact con
 object (Rule 1). This module performs that reconstruction: it reads the *frozen*
 ``OrderItem.design_json["canvas_json"]`` and emits absolute-millimetre outline paths.
 
-**Pure and DB-free (Rule 3).** The print-area dimensions and the verified fonts are *injected*
-by the caller (T10 passes the order item's ``StoleBase`` print area and
-:func:`~app.services.render.fonts.resolve_design_font` results); this module never opens a session,
-never dereferences a live ``Design`` row, and never trusts a client-supplied width — every line's
-extent comes from harfbuzz (§5.8 item 5). Anything it cannot reconstruct faithfully — an unknown
-font, an unsupported object type, a fill it cannot resolve to a colour — raises
+**Pure and DB-free (Rule 3).** The print-area dimensions, the verified fonts and the clip-art
+geometry are *injected* by the caller (T10 passes the order item's ``StoleBase`` print area and
+:func:`~app.services.render.fonts.resolve_design_font` results; Phase-5 T4 adds the ``ClipArt``
+rows' normalised paths); this module never opens a session, never dereferences a live ``Design``
+row, and never trusts a client-supplied width — every line's extent comes from harfbuzz (§5.8
+item 5) and every mark's geometry comes from its row, never from the object's own ``path``.
+Anything it cannot reconstruct faithfully — an unknown font, an unresolvable clip-art reference, an
+unsupported object type, a fill it cannot resolve to a colour — raises
 :class:`SceneError` rather than silently dropping or substituting content, because a quietly wrong
 print file is the failure this pipeline exists to prevent (§13.1).
 
@@ -54,6 +56,7 @@ from math import radians
 
 import svgwrite
 from fontTools.misc.transform import Transform
+from fontTools.pens.areaPen import AreaPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.svgLib import parse_path
@@ -61,7 +64,9 @@ from fontTools.svgLib import parse_path
 from app.core.arabic import contains_arabic
 from app.core.fabric import (
     SUPPORTED_OBJECT_TYPES,
+    clip_art_id,
     fnum,
+    is_clip_art,
     is_text,
     normalise_hex_fill,
     object_type,
@@ -180,19 +185,27 @@ def build_scene(
     width_mm: float,
     height_mm: float,
     fonts: Mapping[str, ResolvedFont],
+    clip_art: Mapping[int, str] | None = None,
 ) -> Scene:
     """Reconstruct the frozen ``canvas_json`` as outline geometry at true mm (§6).
 
-    ``width_mm``/``height_mm`` are the stole's print area (§5.4) and ``fonts`` maps a design font
-    family name to its **verified** server binary — both injected by the caller, so this stays a
-    pure function of the frozen snapshot (Rule 3).
+    ``width_mm``/``height_mm`` are the stole's print area (§5.4), ``fonts`` maps a design font
+    family name to its **verified** server binary, and ``clip_art`` maps a ``ClipArt`` row id to
+    that row's normalised path ``d`` — all injected by the caller, so this stays a pure function of
+    the frozen snapshot (Rule 3).
+
+    ``clip_art`` defaults to empty rather than being required, because most designs carry no marks.
+    That is safe in the direction that matters: a design that *does* reference one with nothing
+    injected raises :class:`SceneError`, which is the loud failure — never a print file quietly
+    missing the mark.
 
     Raises :class:`SceneError` on anything that cannot be reconstructed faithfully.
     """
     by_family = {family.lower(): font for family, font in fonts.items()}
+    marks = clip_art or {}
     paths: list[ScenePath] = []
     for index, obj in enumerate(_objects(canvas_json)):
-        paths.extend(_object_paths(obj, index, by_family))
+        paths.extend(_object_paths(obj, index, by_family, marks))
     return Scene(width_mm=float(width_mm), height_mm=float(height_mm), paths=tuple(paths))
 
 
@@ -384,7 +397,116 @@ def _transform_path(path_d: str, transform: Transform) -> str:
     return pen.getCommands()
 
 
-def _object_paths(obj: dict, index: int, by_family: Mapping[str, ResolvedFont]) -> list[ScenePath]:
+def _placement(obj: dict) -> Transform:
+    """``translate(left, top) · rotate(angle) · scale(scaleX, scaleY)`` over top-left local space.
+
+    Identical to Fabric's centre-origin transform, and the same rotation-about-top-left the
+    validator's bounds check assumes — one geometry model for both tiers, and for both object kinds.
+    """
+    return (
+        Transform()
+        .translate(fnum(obj, "left", 0.0), fnum(obj, "top", 0.0))
+        .rotate(radians(fnum(obj, "angle", 0.0)))
+        .scale(fnum(obj, "scaleX", 1.0), fnum(obj, "scaleY", 1.0))
+    )
+
+
+def _clip_art_paths(obj: dict, index: int, clip_art: Mapping[int, str]) -> list[ScenePath]:
+    """One placed clip-art mark as a single path at true mm (§5.7, §6, Rules 1/3).
+
+    **The geometry comes from the row, never from the object.** A Fabric ``Path`` serializes its own
+    ``path`` array and this builder ignores it completely, resolving ``clipArtId`` against the
+    ``clip_art`` mapping the caller injected. That is the Rule-3 guarantee in its strongest form: a
+    customer cannot put arbitrary geometry into a print file, and a placed mark cannot drift from
+    the library it was chosen from (phase-5 Q3).
+
+    The row's path is already in millimetres with its bounding box's top-left at ``(0, 0)`` (the
+    T3 normalisation contract), which is exactly the local space text is laid out in — so placement
+    is the *same* transform as a text object's, with no baseline offset to apply.
+    """
+    mark_id = clip_art_id(obj)
+    if mark_id is None:
+        # Unreachable through the ordinary flow — `design_validation` rejects a clip-art object with
+        # no usable reference at quote, save, cart-add and checkout — and loud rather than skipped,
+        # because the alternative is an artefact quietly missing the mark the customer paid for.
+        raise SceneError(f"object {index}: clip-art object carries no usable clipArtId")
+    path_d = clip_art.get(mark_id)
+    if path_d is None:
+        raise SceneError(f"object {index}: no clip-art geometry injected for id {mark_id}")
+
+    scale_x = fnum(obj, "scaleX", 1.0)
+    scale_y = fnum(obj, "scaleY", 1.0)
+    if scale_x == 0 or scale_y == 0:  # collapsed to nothing — inks nothing, like empty text
+        return []
+
+    fill = _normalise_fill(obj, index)
+    placed = _transform_path(path_d, _placement(obj))
+    if not placed:
+        return []
+
+    return [
+        ScenePath(
+            path_d=placed,
+            fill=fill,
+            object_index=index,
+            # A mark has no text. `document.design_text_lines` filters on this, so it stays out of
+            # the job sheet's per-unit personalisation list rather than appearing as a blank line.
+            text="",
+            area_mm2=_path_area_mm2(path_d) * abs(scale_x * scale_y),
+        )
+    ]
+
+
+class _ContourAreaPen(AreaPen):
+    """``AreaPen`` that sums each contour's area as a **magnitude**, not as a signed value.
+
+    ``shaping`` measures glyphs with a plain ``AreaPen``, where the signed sum *is* the inked area:
+    a font winds its outer contour one way and its counters the other, so the hole in an "o"
+    correctly subtracts. Clip art cannot borrow that assumption — its contour directions come from
+    whatever drawing tool the shop exported from, and they are routinely arbitrary. Measured on the
+    seeded marks, the plain signed sum reports the laurel sprig — two mirrored leaves wound in
+    opposite directions — as **zero ink**, which would price a whole mark as free coverage (§4),
+    and reports the mortarboard at 907 mm² of a real ~2 200 mm².
+
+    Summing magnitudes is exact for the ordinary case (separate shapes) and over-reports only a mark
+    with a genuine enclosed hole, by the area of that hole. That error is bounded, small, and in the
+    safe direction: the alternative silently gives ink away.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(None)
+        self.total = 0.0
+
+    def closePath(self) -> None:  # noqa: N802 (fontTools pen protocol)
+        super().closePath()
+        self._bank()
+
+    def endPath(self) -> None:  # noqa: N802
+        super().endPath()
+        self._bank()
+
+    def _bank(self) -> None:
+        self.total += abs(self.value)
+        self.value = 0
+
+
+def _path_area_mm2(path_d: str) -> float:
+    """The inked area of a path — the §4 ``printed_area_cost`` input.
+
+    Contour magnitudes, summed; see :class:`_ContourAreaPen` for why clip art is measured
+    differently from a glyph.
+    """
+    pen = _ContourAreaPen()
+    parse_path(path_d, pen)
+    return pen.total
+
+
+def _object_paths(
+    obj: dict,
+    index: int,
+    by_family: Mapping[str, ResolvedFont],
+    clip_art: Mapping[int, str],
+) -> list[ScenePath]:
     # A hidden object inks nothing, so it is skipped before the type gate below. The two tiers are
     # deliberately asymmetric here: the validator rejects an unsupported type regardless of
     # `visible`, so a hidden unsupported object never reaches this renderer at all. The safety
@@ -401,7 +523,7 @@ def _object_paths(obj: dict, index: int, by_family: Mapping[str, ResolvedFont]) 
             f"object {index}: unsupported type {kind!r}; not in the platform's capability "
             "registry (app.core.fabric.SUPPORTED_OBJECT_TYPES)"
         )
-    if not is_text(obj):
+    if not is_text(obj) and not is_clip_art(obj):
         # A type was added to the registry without a builder here. Also unreachable — and asserted
         # so by tests/test_capability_parity.py — but it must fail loudly rather than return no
         # paths, which would silently drop the object from an artefact (§13.1).
@@ -414,6 +536,9 @@ def _object_paths(obj: dict, index: int, by_family: Mapping[str, ResolvedFont]) 
     stroke = obj.get("stroke")
     if isinstance(stroke, str) and stroke and fnum(obj, "strokeWidth", 0.0) > 0:
         raise SceneError(f"object {index}: text outline (stroke) is not reconstructed")
+
+    if is_clip_art(obj):
+        return _clip_art_paths(obj, index, clip_art)
 
     font_size_mm = fnum(obj, "fontSize", FABRIC_DEFAULT_FONT_SIZE)
     if font_size_mm <= 0:
@@ -441,15 +566,7 @@ def _object_paths(obj: dict, index: int, by_family: Mapping[str, ResolvedFont]) 
     if box_width_mm <= 0:
         box_width_mm = max((shaped.extent.advance_mm for shaped in shaped_lines), default=0.0)
 
-    # translate(left, top) · rotate(angle) · scale(scaleX, scaleY) over top-left local coordinates —
-    # identical to Fabric's centre-origin transform, and the rotation-about-top-left the Phase-3
-    # validator's bounds check assumes.
-    placement = (
-        Transform()
-        .translate(fnum(obj, "left", 0.0), fnum(obj, "top", 0.0))
-        .rotate(radians(fnum(obj, "angle", 0.0)))
-        .scale(fnum(obj, "scaleX", 1.0), fnum(obj, "scaleY", 1.0))
-    )
+    placement = _placement(obj)
     line_advance = font_size_mm * FABRIC_FONT_SIZE_MULT * line_height
     first_baseline = font_size_mm * FABRIC_FONT_SIZE_MULT
     rtl = _resolve_direction(str(obj.get("text") or ""), declared_direction) == "rtl"

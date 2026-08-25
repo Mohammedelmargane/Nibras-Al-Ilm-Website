@@ -25,6 +25,11 @@ from typing import Any
 # Fabric text-object type tags, lowercased.
 TEXT_TYPES = frozenset({"textbox", "text", "i-text", "itext"})
 
+# Fabric type tags a **clip-art placement** arrives as (Phase-5 T4). Fabric v6 serializes a `Path`
+# as "Path"; within this platform a path object *is* a placed clip-art mark, because nothing else
+# creates one — the editor's only other tool makes text.
+CLIP_ART_TYPES = frozenset({"path"})
+
 # A plain hex fill, the only colour form the pipeline can carry: vinyl separates by it (§6) and the
 # sublimation correction table is keyed on it. Shared, because the validator deciding a fill is
 # acceptable and the renderer deciding it is separable must be the same judgement.
@@ -45,7 +50,7 @@ _HEX_FILL = re.compile(r"^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$")
 #
 # This is structural capability, not a business rule, so it lives in code beside the model it
 # mirrors (Rule 4 governs colours, methods and prices — all of which remain DB rows).
-SUPPORTED_OBJECT_TYPES = TEXT_TYPES
+SUPPORTED_OBJECT_TYPES = TEXT_TYPES | CLIP_ART_TYPES
 
 
 def object_type(obj: dict[str, Any]) -> str:
@@ -56,6 +61,30 @@ def object_type(obj: dict[str, Any]) -> str:
 def is_text(obj: dict[str, Any]) -> bool:
     """Return whether a serialized Fabric object is a text object."""
     return object_type(obj) in TEXT_TYPES
+
+
+def is_clip_art(obj: dict[str, Any]) -> bool:
+    """Return whether a serialized Fabric object is a placed clip-art mark."""
+    return object_type(obj) in CLIP_ART_TYPES
+
+
+def clip_art_id(obj: dict[str, Any]) -> int | None:
+    """The ``ClipArt`` row a clip-art object references, or ``None`` if it names none usably.
+
+    **The reference is the entire payload the server reads from a clip-art object** (phase-5 Q3).
+    A Fabric ``Path`` also serializes its own ``path`` array; both tiers ignore it and re-resolve
+    the geometry from the row, so a customer cannot inject arbitrary geometry into a design (Rule 3)
+    and a placed mark cannot drift from the library. Reading the reference lives here, beside the
+    registry, so the validator and the renderer cannot come to disagree about what a design refers
+    to — the whole reason this module exists.
+
+    ``True``/``False`` are rejected explicitly: ``bool`` is an ``int`` subclass in Python, and a
+    canvas that sends ``"clipArtId": true`` is malformed, not a reference to row 1.
+    """
+    value = obj.get("clipArtId")
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
 
 
 def normalise_hex_fill(obj: dict[str, Any]) -> str | None:

@@ -4,8 +4,9 @@
 (T6), a customer design is re-validated here against the database before it is priced or accepted:
 **every object is a kind the platform can manufacture**, the stole exists and is active, the method
 is in that stole's ``allowed_methods``, every vinyl colour used exists and is in stock, every font
-is a real ``DesignFont``, the distinct-colour count is within the configurable cap, every object
-lies within the print area, and the §5.8 Arabic text constraints hold. The first failure raises a
+is a real ``DesignFont``, every clip-art mark is an active ``ClipArt`` row, the distinct-colour
+count is within the configurable cap, every object lies within the print area, and the §5.8 Arabic
+text constraints hold. The first failure raises a
 specific ``DesignValidationError`` code — never a silent correction (§13.1).
 
 **The object-type check is what keeps this validator and the production renderer in agreement.**
@@ -38,12 +39,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.arabic import contains_arabic
 from app.core.fabric import (
     SUPPORTED_OBJECT_TYPES,
+    clip_art_id,
     fnum,
+    is_clip_art,
     is_text,
     normalise_hex_fill,
     object_type,
 )
-from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor
+from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase, VinylColor
 from app.models.setting import Setting
 from app.services import design_metrics
 
@@ -56,6 +59,8 @@ STOLE_INACTIVE = "design.stole_inactive"
 METHOD_NOT_ALLOWED = "design.method_not_allowed"
 FONT_NOT_FOUND = "design.font_not_found"
 FONT_UNAVAILABLE = "design.font_unavailable"
+CLIP_ART_NOT_FOUND = "design.clip_art_not_found"
+CLIP_ART_INACTIVE = "design.clip_art_inactive"
 OBJECT_OUT_OF_BOUNDS = "design.object_out_of_bounds"
 TEXT_TOO_SMALL = "design.text_too_small"
 VINYL_STROKE_TOO_THIN = "design.vinyl_stroke_too_thin"
@@ -302,6 +307,47 @@ async def _resolve_fonts(db: AsyncSession, objects: list[dict]) -> dict:
         raise DesignValidationError(FONT_UNAVAILABLE) from exc
 
 
+async def _resolve_clip_art(db: AsyncSession, objects: list[dict]) -> dict[int, str]:
+    """Every clip-art object must reference an **active** ``ClipArt`` row; return id → geometry.
+
+    The canvas carries only a reference (phase-5 Q3), so this is where a mark becomes real: the
+    row's normalised path is read here and handed to the measurement, and later to the renderer, so
+    both measure and print *the library's* artwork rather than anything the client sent (Rule 3).
+
+    **Two codes where fonts have one, deliberately.** ``clip_art_not_found`` means no such row —
+    tamper-only, since the picker offers active marks and nothing is ever hard-deleted.
+    ``clip_art_inactive`` means the shop retired a mark a customer's design still uses, which is an
+    ordinary situation rather than an attack: §3 designs are first-class and resumable, so a saved
+    design can outlive the mark it was built with, and the customer deserves to be told that rather
+    than shown a generic failure.
+
+    **The renderer resolves the same rows without the active filter** (``services/production``): a
+    frozen order must still render after the shop retires a mark, which is exactly why clip art is
+    deactivated and never deleted. The asymmetry is the point — "may still be sold" and "was already
+    sold" are different questions.
+    """
+    ids: set[int] = set()
+    for obj in objects:
+        if not is_clip_art(obj):
+            continue
+        mark_id = clip_art_id(obj)
+        if mark_id is None:
+            # No reference, or one that is not a usable row id — the object names no artwork at all.
+            raise DesignValidationError(CLIP_ART_NOT_FOUND)
+        ids.add(mark_id)
+
+    if not ids:
+        return {}
+
+    rows = (await db.execute(select(ClipArt).where(ClipArt.id.in_(ids)))).scalars().all()
+    by_id = {row.id: row for row in rows}
+    if ids - set(by_id):
+        raise DesignValidationError(CLIP_ART_NOT_FOUND)
+    if any(not by_id[mark_id].is_active for mark_id in ids):
+        raise DesignValidationError(CLIP_ART_INACTIVE)
+    return {mark_id: by_id[mark_id].svg_path for mark_id in ids}
+
+
 async def _check_vinyl_colors(db: AsyncSession, objects: list[dict]) -> list[int]:
     """Validate distinct vinyl fills against stock + the cap; return each colour's press price."""
     distinct_hexes: list[str] = []
@@ -367,11 +413,12 @@ async def validate_design(
     objects = _objects(canvas_json)
     _check_object_types(objects)
     fonts = await _resolve_fonts(db, objects)
+    clip_art = await _resolve_clip_art(db, objects)
     _check_arabic_constraints(objects)
     await _check_minimum_sizes(db, objects, method_value)
     _check_unsupported_properties(objects)
 
-    metrics = _measure(canvas_json, stole, fonts)
+    metrics = _measure(canvas_json, stole, fonts, clip_art)
     _check_bounds(metrics, stole)
 
     press_pass_prices: list[int] = []
@@ -387,7 +434,9 @@ async def validate_design(
     )
 
 
-def _measure(canvas_json: dict, stole: StoleBase, fonts: dict) -> design_metrics.DesignMetrics:
+def _measure(
+    canvas_json: dict, stole: StoleBase, fonts: dict, clip_art: dict[int, str]
+) -> design_metrics.DesignMetrics:
     """Measure the design, translating a renderer refusal into a validation code.
 
     ``UNRENDERABLE`` is the backstop and should be unreachable: the explicit checks above already
@@ -403,6 +452,7 @@ def _measure(canvas_json: dict, stole: StoleBase, fonts: dict) -> design_metrics
             width_mm=float(stole.print_area_width_mm),
             height_mm=float(stole.print_area_height_mm),
             fonts=fonts,
+            clip_art=clip_art,
         )
     except design_metrics.DesignUnmeasurable as exc:
         raise DesignValidationError(UNRENDERABLE) from exc

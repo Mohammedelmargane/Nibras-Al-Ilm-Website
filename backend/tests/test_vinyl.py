@@ -333,3 +333,72 @@ async def test_a_malformed_vinyl_row_falls_back_to_the_safe_default(
     profile = await load_vinyl_profile(db_session)
     assert profile.mirror_cut is True
     assert profile.mark_inset_mm == 5.0
+
+
+# --- Clip art (Phase-5 T4) ---------------------------------------------------
+
+# A mark's row geometry as `core.svgclipart` normalises it: mm, bbox top-left at the origin, closed.
+MARK_ID = 11
+MARK_SIDE_MM = 40.0
+MARK_PATH = "M0 0H40V40H0Z"
+
+
+def test_text_and_a_mark_in_two_colours_emit_two_correct_cut_files() -> None:
+    """The T4 acceptance case, read back out of the artefacts (§6, §14).
+
+    A real shaped text object in one vinyl colour and a clip-art mark in another: two sheets, each
+    carrying only its own colour's geometry at the millimetre coordinates it was placed at, and
+    neither carrying a live text object for a cutter to fail on (Rule 1).
+    """
+    font = render_fonts.resolve_font("Amiri", AMIRI_SHA)
+    canvas = {
+        "objects": [
+            {
+                "type": "Textbox",
+                "text": "مبروك",
+                "fontFamily": "Amiri",
+                "fontSize": 30,
+                "fill": WHITE,
+                "left": 20,
+                "top": 100,
+                "width": 150,
+                "direction": "rtl",
+            },
+            {
+                "type": "Path",
+                "clipArtId": MARK_ID,
+                "fill": GOLD,
+                "left": 60,
+                "top": 300,
+                "scaleX": 1,
+                "scaleY": 1,
+            },
+        ]
+    }
+    scene = build_scene(
+        canvas,
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        fonts={"Amiri": font},
+        clip_art={MARK_ID: MARK_PATH},
+    )
+
+    files = render_vinyl_cut_files(scene, profile=VinylProfile(mirror_cut=False))
+    assert [f.color for f in files] == [WHITE, GOLD]  # stacking order = press order
+
+    for cut in files:
+        root = ElementTree.fromstring(cut.svg)
+        assert root.findall(f".//{SVG_NS}text") == []  # Rule 1, in both output files
+        assert {fill for fill, _ in _svg_paths(cut.svg)} == {cut.color}  # no colour leaks across
+        assert root.get("width") == "250mm"  # true size on the sheet
+
+    # The gold sheet carries exactly the mark (plus the four registration marks), at its placed
+    # position and size — the §6 claim asserted by re-parsing the emitted vector, never by eye.
+    (mark_d,) = _design_paths(files[1].svg)
+    min_x, min_y, max_x, max_y = _bbox(mark_d)
+    assert (min_x, min_y) == pytest.approx((60.0, 300.0), abs=0.05)
+    assert (max_x - min_x, max_y - min_y) == pytest.approx((MARK_SIDE_MM, MARK_SIDE_MM), abs=0.05)
+
+    # The white sheet carries the shaped Arabic and nothing of the mark.
+    white_paths = _design_paths(files[0].svg)
+    assert white_paths and all(_bbox(d)[1] < 300.0 for d in white_paths)

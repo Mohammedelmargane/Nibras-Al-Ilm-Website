@@ -14,8 +14,11 @@ can be revoked in that window, so the worker re-checks against the row it is abo
 **Rule 3 all the way down.** The scene comes from the frozen ``canvas_json`` and the **frozen print
 area** (the platen the design was validated against at checkout — never the live ``StoleBase``,
 which the shop may have edited since); the order facts on the documents come from the frozen
-``product_snapshot``. The only live rows read are the ``DesignFont`` entries, and those are read to
-**verify** the shipped binaries against their recorded hashes (§5.8-6), not to alter the design.
+``product_snapshot``. The only live rows read are the ``DesignFont`` entries — read to **verify**
+the shipped binaries against their recorded hashes (§5.8-6), not to alter the design — and the
+``ClipArt`` rows a mark references, whose geometry is immutable once uploaded (a re-art is a new
+row) and which are resolved **without** the active filter, so retiring a mark cannot break an order
+already placed with it.
 
 **Regeneration replaces.** Re-running for an item deletes its previous artefacts from storage and
 its rows from the database first, so a second run after a design fix leaves no orphaned objects and
@@ -33,8 +36,9 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
+from app.core.fabric import clip_art_id, is_clip_art
 from app.core.storage import StorageBackend, get_storage
-from app.models.configurator import DesignFont, PrintMethod
+from app.models.configurator import ClipArt, DesignFont, PrintMethod
 from app.models.order import Order, OrderItem
 from app.models.production import ProductionFile, ProductionFileKind
 from app.services.render.document import OrderFacts
@@ -152,6 +156,34 @@ def _families_in(canvas_json: dict) -> set[str]:
     }
 
 
+def _clip_art_in(canvas_json: dict) -> set[int]:
+    """The ``ClipArt`` row ids a frozen canvas references (Phase-5 T4)."""
+    objects = canvas_json.get("objects") if isinstance(canvas_json, dict) else None
+    if not isinstance(objects, list):
+        return set()
+    ids = {clip_art_id(obj) for obj in objects if isinstance(obj, dict) and is_clip_art(obj)}
+    return {mark_id for mark_id in ids if mark_id is not None}
+
+
+async def _resolve_clip_art(db: AsyncSession, ids: set[int]) -> dict[int, str]:
+    """Resolve each referenced mark to its normalised geometry — **not filtered by ``is_active``**.
+
+    A frozen order references a mark by id, and the shop may retire that mark the day after the
+    order is placed; the order must still render, which is exactly why clip art is deactivated and
+    never hard-deleted (phase-5 Q3). The *validator* refuses an inactive mark, because "may still be
+    sold" is a different question from "was already sold" — a design cannot depend on the shop's
+    live catalogue state once it is bought (Rule 3).
+    """
+    if not ids:
+        return {}
+    rows = await db.execute(select(ClipArt).where(ClipArt.id.in_(ids)))
+    by_id = {row.id: row.svg_path for row in rows.scalars().all()}
+    missing = ids - set(by_id)
+    if missing:
+        raise RenderFailed(f"no ClipArt row for {sorted(missing)!r}")
+    return by_id
+
+
 async def _document_font(db: AsyncSession, *, fonts_dir: str | Path | None) -> ResolvedFont:
     values = await load_setting_values(db, (DOCUMENT_FONT_SETTING,))
     family = (values.get(DOCUMENT_FONT_SETTING) or DEFAULT_DOCUMENT_FONT).strip()
@@ -190,8 +222,15 @@ async def _render_item(
     method = str(design_json.get("method") or "")
 
     fonts = await _resolve_fonts(db, _families_in(canvas_json), fonts_dir=fonts_dir)
+    clip_art = await _resolve_clip_art(db, _clip_art_in(canvas_json))
     label_font = await _document_font(db, fonts_dir=fonts_dir)
-    scene: Scene = build_scene(canvas_json, width_mm=width_mm, height_mm=height_mm, fonts=fonts)
+    scene: Scene = build_scene(
+        canvas_json,
+        width_mm=width_mm,
+        height_mm=height_mm,
+        fonts=fonts,
+        clip_art=clip_art,
+    )
     facts = _order_facts(order, item)
 
     artefacts: list[_Artefact] = []
