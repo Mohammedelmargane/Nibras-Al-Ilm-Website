@@ -70,12 +70,36 @@ export const fontSchema = z.object({
   file_path: z.string(),
 });
 
+// A clip-art mark as the picker consumes it (§5.7). `svg_path` is the normalised, closed-contour
+// path `d` string in millimetres (T3) — rendered as a thumbnail and turned into a `fabric.Path` on
+// insert. The canvas then carries only a `clipArtId` reference; the server re-resolves this geometry
+// from the row at validate/render (phase-5 Q3 / Rule 3), so the browser copy is a display + insert
+// convenience, never the print authority.
+export const clipArtSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  category: z.string(),
+  svg_path: z.string(),
+  view_width_mm: z.number().int(),
+  view_height_mm: z.number().int(),
+});
+
+export const clipArtListSchema = z.object({
+  items: z.array(clipArtSchema),
+  total: z.number().int(),
+  // Distinct active categories (unfiltered) for the picker's category chips.
+  categories: z.array(z.string()),
+  locale: z.enum(["ar", "en"]),
+});
+
 export type Stole = z.infer<typeof stoleSchema>;
 export type StoleList = z.infer<typeof stoleListSchema>;
 export type VinylColor = z.infer<typeof vinylColorSchema>;
 export type VinylColorList = z.infer<typeof vinylColorListSchema>;
 export type DesignFont = z.infer<typeof fontSchema>;
 export type ConfiguratorConfig = z.infer<typeof configSchema>;
+export type ClipArt = z.infer<typeof clipArtSchema>;
+export type ClipArtList = z.infer<typeof clipArtListSchema>;
 
 // Typed fetchers for the T3 public read endpoints (unauthenticated, active-only, locale-resolved).
 export function getStoles(locale: Locale): Promise<StoleList> {
@@ -88,6 +112,25 @@ export function getConfig(locale: Locale): Promise<ConfiguratorConfig> {
 
 export function getVinylColors(locale: Locale): Promise<VinylColorList> {
   return apiFetch(`/configurator/vinyl-colors${queryString({ locale })}`, vinylColorListSchema);
+}
+
+// `GET /configurator/clip-art` — bilingual search (`q` hits name_ar + name_en), category filter and
+// pagination; active-only, locale-resolved. `categories` in the response drives the picker's chips.
+export function getClipArt(params: {
+  locale: Locale;
+  q?: string;
+  category?: string;
+  limit?: number;
+  offset?: number;
+}): Promise<ClipArtList> {
+  const query = queryString({
+    locale: params.locale,
+    q: params.q || undefined,
+    category: params.category || undefined,
+    limit: params.limit === undefined ? undefined : String(params.limit),
+    offset: params.offset === undefined ? undefined : String(params.offset),
+  });
+  return apiFetch(`/configurator/clip-art${query}`, clipArtListSchema);
 }
 
 // `GET /configurator/fonts` returns a bare array (no list wrapper — fonts carry no locale/currency).

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { useTranslations } from "next-intl";
+import dynamic from "next/dynamic";
 
 import { printMethodSchema } from "../../lib/api/configurator";
 import { getDesign } from "../../lib/api/designs";
@@ -14,6 +16,17 @@ import { StolePicker } from "./StolePicker";
 import { SublimationColor } from "./SublimationColor";
 import { TextTool } from "./TextTool";
 import { VinylPalette } from "./VinylPalette";
+
+// The clip-art library is lazy-loaded (§14): its chunk (picker + SVG thumbnails) is kept out of the
+// initial /configure bundle and fetched only once a stole is picked and the toolbar renders.
+function ClipArtPickerLoading() {
+  const t = useTranslations("Configurator.clipArt");
+  return <p className="text-sm text-neutral-500">{t("loading")}</p>;
+}
+const ClipArtPicker = dynamic(() => import("./ClipArtPicker").then((mod) => mod.ClipArtPicker), {
+  ssr: false,
+  loading: () => <ClipArtPickerLoading />,
+});
 
 // The configurator shell (SPEC §5). Composes the rule-engine controls (T9) + the text tool +
 // save/add-to-cart (T10) + the T8 canvas. Layout is logical (a flex row), so under RTL the toolbar
@@ -54,6 +67,7 @@ export function ConfiguratorView({ resumeDesignId }: { resumeDesignId?: string }
               {method === "sublimation" && <SublimationColor />}
               {method === "vinyl" && <VinylPalette />}
               <TextTool />
+              <ClipArtPicker />
               <PricePanel />
               <DesignActions />
             </>

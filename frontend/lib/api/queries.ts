@@ -8,7 +8,7 @@ import { getProof } from "./proof";
 import { ensureSession, getMe } from "./auth";
 import { getCart } from "./cart";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
-import { getConfig, getFonts, getStoles, getVinylColors } from "./configurator";
+import { getClipArt, getConfig, getFonts, getStoles, getVinylColors } from "./configurator";
 import type { PrintMethod } from "./configurator";
 import { quoteConfiguredDesign } from "./pricing";
 import { useConfiguratorStore } from "../store/configurator";
@@ -82,6 +82,30 @@ export function fontsQuery(supportsArabic?: boolean) {
   return queryOptions({
     queryKey: ["configurator-fonts", supportsArabic ?? null] as const,
     queryFn: () => getFonts(supportsArabic),
+  });
+}
+
+// The searchable clip-art library (§5.7). Keyed on the search term, category and page so each is a
+// distinct cache entry; locale-scoped (names are resolved server-side). `keepPreviousData` isn't set
+// — the picker shows its own pending state while a new search resolves.
+export function clipArtQuery(params: {
+  locale: Locale;
+  q?: string;
+  category?: string;
+  limit?: number;
+  offset?: number;
+}) {
+  const { locale, q, category, limit = 60, offset = 0 } = params;
+  return queryOptions({
+    queryKey: [
+      "configurator-clip-art",
+      locale,
+      q ?? null,
+      category ?? null,
+      limit,
+      offset,
+    ] as const,
+    queryFn: () => getClipArt({ locale, q, category, limit, offset }),
   });
 }
 

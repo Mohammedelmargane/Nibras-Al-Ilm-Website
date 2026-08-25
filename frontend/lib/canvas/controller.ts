@@ -18,6 +18,13 @@ export interface CanvasController {
   addText(options: { fontFamily: string; fill: string }): void;
   // Apply object-level props to the active text object (imperative; never writes `styles`).
   updateActiveText(props: Partial<TextProps>): void;
+  // Insert a clip-art mark: a `fabric.Path` built from the row's normalised mm geometry, carrying
+  // only a `clipArtId` reference + fill (Rule 3 — the server re-resolves the geometry). Placed at
+  // the print-area centre and snapped inside the platen like any object.
+  addClipArt(options: { clipArtId: number; svgPath: string; fill: string }): void;
+  // Recolour the active (non-scaffold) object — the §5.7 clip-art recolour. Applies the picker's
+  // selected colour, which the vinyl palette / hex picker already constrain per method.
+  recolourActive(fill: string): void;
   // Remove the active object from the canvas.
   deleteActive(): void;
   // A small PNG preview of the current design for the saved thumbnail (Rule 1 — a preview, not a

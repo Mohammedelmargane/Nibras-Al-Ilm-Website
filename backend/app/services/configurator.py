@@ -10,15 +10,17 @@ dirham. Only active rows are exposed (``is_active`` is the soft-delete flag, lik
 
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor
+from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase, VinylColor
 from app.models.setting import Setting
 from app.schemas.catalogue import Locale
 from app.schemas.configurator import (
+    ClipArtListOut,
     ConfiguratorConfigOut,
     FontOut,
+    PublicClipArtOut,
     StoleListOut,
     StoleOut,
     VinylColorListOut,
@@ -127,6 +129,76 @@ async def get_config(db: AsyncSession, locale: Locale) -> ConfiguratorConfigOut:
     return ConfiguratorConfigOut(
         max_vinyl_colors=max_vinyl_colors,
         method_disabled_reasons=reasons,
+        locale=locale,
+    )
+
+
+def _clip_art_out(row: ClipArt, locale: str) -> PublicClipArtOut:
+    return PublicClipArtOut(
+        id=row.id,
+        name=_pick(row.name_ar, row.name_en, locale) or "",
+        category=row.category,
+        svg_path=row.svg_path,
+        view_width_mm=row.view_width_mm,
+        view_height_mm=row.view_height_mm,
+    )
+
+
+def _escape_like(term: str) -> str:
+    r"""Escape ``%``/``_``/``\`` so a literal search term is not read as a LIKE wildcard."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def list_clip_art(
+    db: AsyncSession,
+    locale: Locale,
+    *,
+    q: str | None = None,
+    category: str | None = None,
+    limit: int,
+    offset: int,
+) -> ClipArtListOut:
+    """A page of active clip-art marks for the customer picker (SPEC §5.7, §12, §14).
+
+    ``q`` searches **both** ``name_ar`` and ``name_en`` (§12 — an Arabic term must find a mark whose
+    Arabic name matches), ``category`` filters exactly. Only active rows are exposed (a retired mark
+    is never offered, though a frozen order still resolves it — the renderer skips the ``is_active``
+    filter, T4). ``categories`` is the **unfiltered** distinct active set so the picker's chips are
+    stable across searches; ``total`` counts the filtered matches for pagination.
+    """
+    conditions = [ClipArt.is_active.is_(True)]
+    if q:
+        pattern = f"%{_escape_like(q)}%"
+        conditions.append(
+            or_(
+                ClipArt.name_ar.ilike(pattern, escape="\\"),
+                ClipArt.name_en.ilike(pattern, escape="\\"),
+            )
+        )
+    if category:
+        conditions.append(ClipArt.category == category)
+
+    total = await db.scalar(select(func.count()).select_from(ClipArt).where(*conditions)) or 0
+    items_stmt = (
+        select(ClipArt)
+        .where(*conditions)
+        .order_by(ClipArt.category, ClipArt.name_en)
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = (await db.execute(items_stmt)).scalars().all()
+    categories_stmt = (
+        select(ClipArt.category)
+        .where(ClipArt.is_active.is_(True))
+        .distinct()
+        .order_by(ClipArt.category)
+    )
+    categories = (await db.execute(categories_stmt)).scalars().all()
+
+    return ClipArtListOut(
+        items=[_clip_art_out(row, locale) for row in rows],
+        total=total,
+        categories=list(categories),
         locale=locale,
     )
 

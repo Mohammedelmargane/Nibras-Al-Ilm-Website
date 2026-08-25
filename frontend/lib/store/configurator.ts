@@ -34,6 +34,9 @@ export interface ConfiguratorState {
   activeObjectId: string | null;
   // The selected text object's editable props (null when nothing / a non-text object is selected).
   activeText: ActiveText | null;
+  // The `ClipArt` row id of the selected clip-art object, or null when the selection isn't a mark.
+  // Pushed one-way by the canvas alongside `activeText`; the picker reads it to enable recolour.
+  activeClipArtId: number | null;
   // A saved design's `canvas_json` staged for the canvas to load on mount (resume, §5.3). StoleCanvas
   // consumes and clears it; kept out of `canvasJson` so a resume can't be mistaken for a live edit.
   pendingResumeJson: unknown | null;
@@ -59,6 +62,7 @@ export interface ConfiguratorActions {
   setDesignId: (id: string | null) => void;
   setActiveObjectId: (id: string | null) => void;
   setActiveText: (activeText: ActiveText | null) => void;
+  setActiveClipArt: (id: number | null) => void;
   setActiveColor: (color: string | null) => void;
   setPendingResume: (canvasJson: unknown) => void;
   consumePendingResume: () => unknown | null;
@@ -76,6 +80,7 @@ const initialState: ConfiguratorState = {
   selectedMethod: null,
   activeObjectId: null,
   activeText: null,
+  activeClipArtId: null,
   pendingResumeJson: null,
   usedColors: [],
   activeColor: null,
@@ -98,6 +103,7 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
       selectedStoleId: id,
       activeObjectId: null,
       activeText: null,
+      activeClipArtId: null,
       activeColor: null,
       usedColors: [],
       canvasJson: null,
@@ -108,6 +114,7 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
   setDesignId: (id) => set({ designId: id }),
   setActiveObjectId: (id) => set({ activeObjectId: id }),
   setActiveText: (activeText) => set({ activeText }),
+  setActiveClipArt: (id) => set({ activeClipArtId: id }),
   setActiveColor: (color) => set({ activeColor: color }),
   setPendingResume: (canvasJson) => set({ pendingResumeJson: canvasJson }),
   consumePendingResume: () => {

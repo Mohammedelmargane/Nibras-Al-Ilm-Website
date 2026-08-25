@@ -85,6 +85,41 @@ class ConfiguratorConfigOut(BaseModel):
     locale: Locale
 
 
+class PublicClipArtOut(BaseModel):
+    """A clip-art mark as the customer picker consumes it (SPEC §5.7, §12).
+
+    Deliberately *not* the admin contract (``schemas/admin_configurator.ClipArtOut``): the bilingual
+    ``name_ar``/``name_en`` pair is resolved to one ``name`` for the requested locale (§12 — the
+    fallback lives in the read layer), and the admin-only identity/soft-delete columns
+    (``content_sha256``/``is_active``) are omitted. ``svg_path`` is the normalised, closed-contour
+    path ``d`` string in **millimetres** (T3) — the browser renders it as a ``fabric.Path`` at true
+    size, the same geometry the T4 renderer resolves from the row (the canvas carries only a
+    ``clipArtId`` reference, phase-5 Q3). ``view_width_mm``/``view_height_mm`` are the mark's mm
+    extents (its default placed size).
+    """
+
+    id: int
+    name: str
+    category: str
+    svg_path: str
+    view_width_mm: int
+    view_height_mm: int
+
+
+class ClipArtListOut(BaseModel):
+    """A page of active clip-art marks plus the picker's category chips (SPEC §5.7, §14).
+
+    ``total`` is the count of marks matching the search/category filter (for pagination);
+    ``categories`` is the **unfiltered** distinct set of active categories, so the picker's chips
+    stay stable as the search narrows the visible marks. ``items`` are already locale-resolved.
+    """
+
+    items: list[PublicClipArtOut]
+    total: int
+    categories: list[str]
+    locale: Locale
+
+
 class StoleListOut(BaseModel):
     """Active stole bases plus the resolved locale and active currency."""
 

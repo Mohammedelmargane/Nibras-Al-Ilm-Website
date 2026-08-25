@@ -4,17 +4,70 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **526** green, `make build` green.
-Last completed task: **T4 (Phase 5) — clip art through the validator and the production scene**.
-The manufacturing half of the clip-art slice, built **before** the editor can insert one: a clip-art
-object is now a thing the platform validates, prices and manufactures end to end. `path` is in
-`SUPPORTED_OBJECT_TYPES`, with both halves — validator rule and scene builder — in place. deps: T3.
-**Next: T5 (Phase 5) — public clip-art API + searchable picker + insert / recolour / vinyl snapping**
-(`docs/phases/phase-5.md`). It is the first customer-facing half of the slice: `GET
-/configurator/clip-art` with bilingual search, the picker UI, and insert/recolour/vinyl-palette
-snapping in the editor. Do not begin unprompted.
+Phase-5 planning time. `make lint` green, `make test` **532** green, `make build` green.
+Last completed task: **T5 (Phase 5) — public clip-art API + searchable picker + insert / recolour /
+vinyl snapping**. The first customer-facing half of the clip-art slice: `GET /configurator/clip-art`
+with bilingual search + category + pagination, a lazy-loaded searchable picker, and insert / recolour
+through the imperative canvas controller — closing the editor ⇄ validator ⇄ renderer loop so the
+platform can now *sell* the mark T4 taught it to manufacture. deps: T4.
+**Next: T6 (Phase 5) — text stroke: editor, validator, and both output families**
+(`docs/phases/phase-5.md`). The optional §5.7 decorative stroke (not §6 glyph outlining): a stroke
+colour is a vinyl colour (stock/cap/min-width apply), converted to closed glyph-outline paths for
+the cutter and painted for sublimation. deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **T5 (Phase 5) — Public clip-art API + searchable picker + insert / recolour / vinyl snapping**
+  (2026-08-25). The customer-facing half of the clip-art slice — the editor at last emits the
+  `clipArtId` reference T4's validator/renderer already consume. deps: T4. Suite **526 → 532 (+6)**.
+  **The mark the browser draws and the reference the server reads are two objects, on purpose.** The
+  picker renders each mark's normalised mm `svg_path` as an inline SVG thumbnail and, on insert,
+  builds a `fabric.Path` from that same geometry — but the canvas then carries only `clipArtId` +
+  placement + fill, and the server ignores the serialized `path` array and re-resolves the geometry
+  from the row (phase-5 Q3 / Rule 3). The browser copy is a *display + insert convenience*, never the
+  print authority. Proven live: a quote payload whose object declares a fake 1×1 `path` at `left=240`
+  is rejected `design.object_out_of_bounds` — because the server bounds-checks the mark's **real**
+  100 mm row geometry (240 + 100 > 250), not the client's box.
+  **Two Fabric-serialization facts settled by probing, not assumption.** (1) `canvas.toJSON()` takes
+  no arguments and drops unknown properties, so `clipArtId` would never reach the server; the
+  canvas→store sync now serialises with `canvas.toObject(["clipArtId"])`. (2) A fresh `Path` created
+  with the default `strokeWidth: 1` inflates its bbox by 0.5 mm and reports `left = -0.5`, which would
+  desync from `render/scene._placement`'s `translate(left, top)` over row geometry whose bbox
+  top-left is `(0, 0)`; clip-art paths are created with `strokeWidth: 0` so client placement equals
+  server placement exactly. `Path.fromObject` was confirmed to restore the custom `clipArtId`, so a
+  saved design resumes and re-saves without losing the reference.
+  **Recolour reuses the colour the method already constrains — no new colour path.** The vinyl
+  palette only surfaces in-stock swatches and sublimation shows the hex picker; both write the store's
+  single `activeColor`. The picker's "apply selected colour" applies exactly that to the selected
+  mark, so "snapping to the vinyl palette when vinyl is active" (§5.7) falls out of the existing
+  method-conditional rendering with zero extra logic. A new one-way store fact, `activeClipArtId`
+  (pushed by the canvas beside `activeText`, symmetric and never written back — Rule 6), gates the
+  recolour control so it lights up only when a mark is selected. Inserting/recolouring flows through
+  the same debounced canvas→store sync, so `deriveUsedColors` picks up the mark's fill, the vinyl
+  press-pass counter moves, and the live quote re-fetches — all existing wiring.
+  **Endpoint shape.** `GET /configurator/clip-art?locale&q&category&limit&offset` — active-only,
+  locale-resolved (`_pick` fallback, §12), `q` ILIKE-searches **both** `name_ar` and `name_en` (the
+  search term is `%`/`_`/`\`-escaped so a literal isn't a wildcard). The response carries `items`,
+  `total` (full match count, for pagination) and `categories` — the **unfiltered** distinct active
+  set, so the picker's chips stay stable as a search narrows the visible marks. `PublicClipArtOut`
+  drops the admin-only `content_sha256`/`is_active` and resolves the bilingual pair to one `name`,
+  deliberately not reusing `schemas/admin_configurator.ClipArtOut`.
+  **§14 lazy-load, verified in the build output.** `ClipArtPicker` is mounted through
+  `dynamic(() => import("./ClipArtPicker"), { ssr: false })`; the built bundle puts the component's
+  JSX (`clip-art-heading`) in an async numbered chunk, **not** the `/configure` page chunk.
+  Deviation from the plan's file list: none of substance — every named file was touched
+  (`schemas/services/api` configurator, `test_configurator_api.py`, `lib/api/{configurator,queries}`,
+  `lib/store/configurator`, `lib/canvas/controller`, `StoleCanvas`, new `ClipArtPicker`,
+  `ConfiguratorView`, `messages/{ar,en}`). No admin/validator/renderer code changed — T5 is purely
+  the read + editor half over T3/T4's foundations.
+  Verified: `make lint` green (ruff + `ruff format --check` 155 files + eslint); `make test`
+  **532 green**; `make build` green with the picker split into its own chunk; `tsc --noEmit` clean.
+  Live on `nibras_scratch` (`make scratch-reset` + `make dev-api-scratch`): the five seeded marks
+  list with mm geometry + integer extents; an Arabic `q=نجمة` finds the Star by `name_ar`;
+  `category=graduation` returns four marks while `categories` still lists `["graduation","shapes"]`;
+  `limit=2&offset=2` returns `total: 5` with `[Mortarboard, Tassel]`; a design quoting the seeded
+  mortarboard in gold vinyl prices **base 120000 + method 5000 + one press_pass 7000 = 132000** (the
+  server re-resolved and press-pass-counted the mark's colour from row 1), and the out-of-bounds
+  probe above is rejected from the real row geometry.
 - **T4 (Phase 5) — Clip art through the validator and the production scene** (2026-08-25). The
   manufacturing half, written **before** the editor can place a mark — so the platform can build one
   before a customer can buy one. deps: T3. Suite **501 → 526 (+25)**.

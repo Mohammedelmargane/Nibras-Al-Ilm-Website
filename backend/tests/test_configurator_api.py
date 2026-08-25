@@ -11,7 +11,7 @@ inserted directly appears in the API with no code change (the §15 data-driven c
 from __future__ import annotations
 
 import pytest
-from app.models.configurator import DesignFont, StoleBase, VinylColor, VinylFinish
+from app.models.configurator import ClipArt, DesignFont, StoleBase, VinylColor, VinylFinish
 from app.models.setting import Setting
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,6 +66,95 @@ async def _seed_font(db: AsyncSession, **kwargs) -> DesignFont:
     db.add(font)
     await db.flush()
     return font
+
+
+async def _seed_clip_art(db: AsyncSession, **kwargs) -> ClipArt:
+    defaults = {
+        "name_ar": "قبعة التخرج",
+        "name_en": "Mortarboard",
+        "svg_path": "M0 0 L100 0 L100 60 L0 60 Z",
+        "category": "graduation",
+        "view_width_mm": 100,
+        "view_height_mm": 60,
+        "content_sha256": "0" * 64,
+        "is_active": True,
+    }
+    mark = ClipArt(**{**defaults, **kwargs})
+    db.add(mark)
+    await db.flush()
+    return mark
+
+
+async def test_clip_art_search_matches_arabic_and_english_names(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    # §12: an Arabic search term must find a mark whose name_ar matches, not only name_en.
+    await _seed_clip_art(db_session, name_ar="نجمة", name_en="Star", category="shapes")
+    await _seed_clip_art(db_session, name_ar="شرابة", name_en="Tassel", category="graduation")
+
+    resp = await auth_client.get("/configurator/clip-art", params={"locale": "ar", "q": "نجمة"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert [m["name"] for m in body["items"]] == ["نجمة"]  # locale-resolved to Arabic
+    assert body["total"] == 1
+    assert body["items"][0]["svg_path"] == "M0 0 L100 0 L100 60 L0 60 Z"
+    assert body["items"][0]["view_width_mm"] == 100
+
+    # The English name of the same mark is searchable too (bilingual OR).
+    en = await auth_client.get("/configurator/clip-art", params={"locale": "en", "q": "Star"})
+    assert [m["name"] for m in en.json()["items"]] == ["Star"]
+
+
+async def test_clip_art_category_filter_and_categories_chip_list(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    await _seed_clip_art(db_session, name_en="Star", category="shapes")
+    await _seed_clip_art(db_session, name_en="Mortarboard", category="graduation")
+    await _seed_clip_art(db_session, name_en="Tassel", category="graduation")
+    await _seed_clip_art(db_session, name_en="Hidden", category="retired", is_active=False)
+
+    resp = await auth_client.get(
+        "/configurator/clip-art", params={"locale": "en", "category": "graduation"}
+    )
+    body = resp.json()
+    assert {m["name"] for m in body["items"]} == {"Mortarboard", "Tassel"}
+    assert body["total"] == 2
+    # categories is the *unfiltered* distinct active set (stable chips) — no inactive "retired".
+    assert body["categories"] == ["graduation", "shapes"]
+
+
+async def test_clip_art_pagination(db_session: AsyncSession, auth_client: AsyncClient) -> None:
+    for i in range(5):
+        await _seed_clip_art(db_session, name_en=f"Mark {i}", category="graduation")
+
+    page = await auth_client.get(
+        "/configurator/clip-art", params={"locale": "en", "limit": 2, "offset": 2}
+    )
+    body = page.json()
+    assert body["total"] == 5  # full match count, not the page size
+    assert len(body["items"]) == 2
+    assert [m["name"] for m in body["items"]] == ["Mark 2", "Mark 3"]  # ordered, offset applied
+
+
+async def test_clip_art_excludes_inactive_and_defaults_to_arabic(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    await _seed_clip_art(db_session, name_ar="نجمة", name_en="Star")
+    await _seed_clip_art(db_session, name_en="Retired", is_active=False)
+
+    resp = await auth_client.get("/configurator/clip-art")  # no locale param
+    body = resp.json()
+    assert body["locale"] == "ar"
+    assert [m["name"] for m in body["items"]] == ["نجمة"]  # inactive excluded, ar resolved
+
+
+async def test_clip_art_name_falls_back_when_translation_missing(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    await _seed_clip_art(db_session, name_ar="", name_en="Only English")
+
+    resp = await auth_client.get("/configurator/clip-art", params={"locale": "ar"})
+    assert resp.json()["items"][0]["name"] == "Only English"  # §12 fallback
 
 
 async def test_stoles_list_active_with_allowed_methods(

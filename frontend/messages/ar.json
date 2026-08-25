@@ -478,6 +478,18 @@
       "unitPrice": "سعر الوحدة",
       "total": "الإجمالي"
     },
+    "clipArt": {
+      "title": "الرسوم",
+      "searchPlaceholder": "ابحث عن رسم…",
+      "allCategories": "الكل",
+      "loading": "جارٍ تحميل الرسوم…",
+      "error": "تعذّر تحميل الرسوم. حاول مرة أخرى.",
+      "empty": "لا توجد رسوم تطابق بحثك.",
+      "insertLabel": "إدراج {name}",
+      "recolour": "تطبيق اللون المحدد",
+      "recolourHint": "اختر رسماً على اللوحة، ثم طبّق لوناً.",
+      "noColour": "اختر لوناً أولاً."
+    },
     "textTool": {
       "title": "النص",
       "addText": "إضافة نص",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Canvas, Rect, Textbox, type FabricObject } from "fabric";
+import { Canvas, Path, Rect, Textbox, type FabricObject } from "fabric";
 
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
 import { clampDelta, type Bounds, type Box } from "../../lib/canvas/bounds";
@@ -46,6 +46,10 @@ const SYNC_DEBOUNCE_MS = 300;
 // under the T5 conservative bounds estimate (the user can grow it and drag).
 const DEFAULT_FONT_SIZE_MM = 30;
 const PRINT_GUIDE_STROKE = "#64748b";
+// The custom Fabric property carrying a clip-art object's `ClipArt` row reference (phase-5 Q3).
+// `canvas.toJSON()` drops unknown props, so the sync serialises with `toObject([CLIP_ART_ID_KEY])`
+// to carry it to the server, where the validator/renderer re-resolve the geometry from the row.
+const CLIP_ART_ID_KEY = "clipArtId";
 // Transient stroke flashed on the print-area rect when an object is snapped back (§5.4).
 const WARNING_STROKE = "#dc2626";
 const WARNING_FLASH_MS = 600;
@@ -55,12 +59,7 @@ function readObjectId(object: FabricObject | undefined | null): string | null {
   return typeof id === "string" ? id : null;
 }
 
-export default function StoleCanvas({
-  widthMm,
-  heightMm,
-  backdropHex,
-  label,
-}: StoleCanvasProps) {
+export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: StoleCanvasProps) {
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useCanvasController();
 
@@ -133,7 +132,8 @@ export default function StoleCanvas({
     const scheduleSync = () => {
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
-        store.getState().syncDesign(deriveUsedColors(canvas), canvas.toJSON());
+        // toObject (not toJSON) so the custom `clipArtId` reference is serialized for the server.
+        store.getState().syncDesign(deriveUsedColors(canvas), canvas.toObject([CLIP_ART_ID_KEY]));
       }, SYNC_DEBOUNCE_MS);
     };
 
@@ -148,6 +148,13 @@ export default function StoleCanvas({
       }
     };
 
+    // The `ClipArt` row a clip-art object references, or null for text/other/no selection. Read from
+    // the live object's custom `clipArtId` prop (a positive integer); the picker's recolour reads it.
+    const readClipArtId = (object: FabricObject | null): number | null => {
+      const value = (object as { clipArtId?: unknown } | null)?.clipArtId;
+      return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
+    };
+
     const pushActiveText = () => {
       const active = canvas.getActiveObject();
       if (active instanceof Textbox) {
@@ -160,11 +167,12 @@ export default function StoleCanvas({
           charSpacing: active.charSpacing ?? 0,
           textAlign: active.textAlign ?? "left",
         });
-        store.getState().setActiveObjectId(readObjectId(active));
+        store.getState().setActiveClipArt(null);
       } else {
         store.getState().setActiveText(null);
-        store.getState().setActiveObjectId(readObjectId(active));
+        store.getState().setActiveClipArt(readClipArtId(active ?? null));
       }
+      store.getState().setActiveObjectId(readObjectId(active));
     };
 
     // The object's axis-aligned box in mm (Fabric's default top-left origin). For Arabic text, width
@@ -260,6 +268,35 @@ export default function StoleCanvas({
         active.set(props);
         enforceArabic(active);
         constrain(active);
+        canvas.requestRenderAll();
+        pushActiveText();
+        scheduleSync();
+      },
+      addClipArt: ({ clipArtId, svgPath, fill }) => {
+        // The row geometry is mm with its bbox top-left at (0,0); strokeWidth 0 keeps the object's
+        // left/top equal to that bbox top-left, so client placement matches the server's
+        // translate(left, top)·rotate·scale over the same geometry (Rule 1/3 parity with T4).
+        const path = new Path(svgPath, { strokeWidth: 0, fill });
+        (path as { clipArtId?: number }).clipArtId = clipArtId;
+        (path as { id?: string }).id = crypto.randomUUID();
+        // Centre the mark in the print area (clamped ≥ 0 for a mark larger than the platen — constrain
+        // then snaps it fully inside and flashes the warning, exactly like a dragged-out object).
+        path.set({
+          left: Math.max(0, (widthMm - (path.width ?? 0)) / 2),
+          top: Math.max(0, (heightMm - (path.height ?? 0)) / 2),
+        });
+        path.setCoords();
+        canvas.add(path);
+        canvas.setActiveObject(path);
+        if (constrain(path)) flashWarning();
+        canvas.requestRenderAll();
+        pushActiveText();
+        scheduleSync();
+      },
+      recolourActive: (fill) => {
+        const active = canvas.getActiveObject();
+        if (!active || (active as { excludeFromExport?: boolean }).excludeFromExport) return;
+        active.set("fill", fill);
         canvas.requestRenderAll();
         pushActiveText();
         scheduleSync();

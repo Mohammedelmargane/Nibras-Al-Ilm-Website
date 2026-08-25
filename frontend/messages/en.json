@@ -478,6 +478,18 @@
       "unitPrice": "Unit price",
       "total": "Total"
     },
+    "clipArt": {
+      "title": "Clip art",
+      "searchPlaceholder": "Search clip art…",
+      "allCategories": "All",
+      "loading": "Loading clip art…",
+      "error": "Couldn't load clip art. Please try again.",
+      "empty": "No clip art matches your search.",
+      "insertLabel": "Insert {name}",
+      "recolour": "Apply selected colour",
+      "recolourHint": "Select a mark on the canvas, then apply a colour.",
+      "noColour": "Choose a colour first."
+    },
     "textTool": {
       "title": "Text",
       "addText": "Add text",

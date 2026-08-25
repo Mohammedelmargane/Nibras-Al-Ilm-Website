@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_session
 from app.schemas.catalogue import Locale
 from app.schemas.configurator import (
+    ClipArtListOut,
     ConfiguratorConfigOut,
     FontOut,
     StoleListOut,
@@ -52,6 +53,20 @@ async def list_vinyl_colors(
     db: AsyncSession = Depends(get_session),
 ) -> VinylColorListOut:
     return await configurator_service.list_vinyl_colors(db, locale)
+
+
+@router.get("/clip-art")
+async def list_clip_art(
+    locale: Locale = Query(default="ar"),
+    q: str | None = Query(default=None),
+    category: str | None = Query(default=None),
+    limit: int = Query(default=60, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: AsyncSession = Depends(get_session),
+) -> ClipArtListOut:
+    return await configurator_service.list_clip_art(
+        db, locale, q=q, category=category, limit=limit, offset=offset
+    )
 
 
 @router.get("/fonts")
