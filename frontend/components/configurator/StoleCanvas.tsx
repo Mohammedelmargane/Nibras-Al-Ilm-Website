@@ -166,6 +166,8 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
           fill: typeof active.fill === "string" ? active.fill : "",
           charSpacing: active.charSpacing ?? 0,
           textAlign: active.textAlign ?? "left",
+          stroke: typeof active.stroke === "string" ? active.stroke : "",
+          strokeWidth: active.strokeWidth ?? 0,
         });
         store.getState().setActiveClipArt(null);
       } else {
@@ -251,6 +253,12 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
           fontFamily,
           fill,
           fontSize: DEFAULT_FONT_SIZE_MM,
+          // Unstroked to start: the §5.7 stroke is opt-in, and on vinyl it costs a second colour and
+          // a press pass, so it is never applied on the customer's behalf. `strokeUniform` is left at
+          // Fabric's default (false) so the stroke scales with the object — the behaviour the
+          // server's `render/stroke` dilation reproduces, which is what keeps the two tiers in step.
+          stroke: "",
+          strokeWidth: 0,
           editable: true,
           splitByGrapheme: true,
         });

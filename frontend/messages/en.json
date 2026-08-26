@@ -497,6 +497,12 @@
       "font": "Font",
       "size": "Size (mm)",
       "applyColour": "Apply selected colour",
+      "stroke": "Outline",
+      "strokeWidth": "Outline width (mm)",
+      "applyStrokeColour": "Apply selected colour to outline",
+      "removeStroke": "Remove outline",
+      "noStroke": "No outline",
+      "strokeCostsAColour": "An outline is cut as a second colour and adds a press pass.",
       "letterSpacing": "Letter spacing",
       "alignment": "Alignment",
       "align": {

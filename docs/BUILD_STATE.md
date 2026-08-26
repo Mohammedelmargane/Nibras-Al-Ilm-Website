@@ -4,18 +4,82 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **532** green, `make build` green.
-Last completed task: **T5 (Phase 5) — public clip-art API + searchable picker + insert / recolour /
-vinyl snapping**. The first customer-facing half of the clip-art slice: `GET /configurator/clip-art`
-with bilingual search + category + pagination, a lazy-loaded searchable picker, and insert / recolour
-through the imperative canvas controller — closing the editor ⇄ validator ⇄ renderer loop so the
-platform can now *sell* the mark T4 taught it to manufacture. deps: T4.
-**Next: T6 (Phase 5) — text stroke: editor, validator, and both output families**
-(`docs/phases/phase-5.md`). The optional §5.7 decorative stroke (not §6 glyph outlining): a stroke
-colour is a vinyl colour (stock/cap/min-width apply), converted to closed glyph-outline paths for
-the cutter and painted for sublimation. deps: T2. Do not begin unprompted.
+Phase-5 planning time. `make lint` green, `make test` **562** green, `make build` green.
+Last completed task: **T6 (Phase 5) — text stroke: editor, validator, and both output families**.
+The optional §5.7 decorative stroke, end to end: an outline colour + width in the text tool, a
+stroke that is a second vinyl colour in the validator (stock, cap, weeding minimum), and — for the
+cutter — closed dilated contours rather than a `stroke` attribute, so a stroked letter cuts as two
+layers. deps: T2.
+**Next: T7 (Phase 5) — curved/arc text, Latin only: editor control, Arabic gating, path-aware
+bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, product owner
+2026-08-24), so ADR-001 stands and the existing `design.arabic_curved` rejection is the gate.
+deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **T6 (Phase 5) — Text stroke: editor, validator, and both output families** (2026-08-27). §5.7's
+  optional decorative stroke, which had never been buildable: the validator refused any stroked
+  object (`design.unsupported_property`) and `build_scene` raised "text outline (stroke) is not
+  reconstructed". deps: T2. Suite **532 → 562 (+30)**.
+  **A stroke is not a stroke attribute — it is a second piece of vinyl.** §6 is blunt that a cutter
+  cannot interpret text objects, and it cannot interpret a `stroke` attribute either. So (phase-5
+  Q6) a stroked letter is **two cut layers**: the fill colour and the stroke colour, each its own
+  SVG, each stock-checked, each counting toward the §5.1 cap and each costing a press pass. For
+  sublimation a stroke is simply paint. New `services/render/stroke.py` does the conversion as a
+  **shadow silhouette** — the outline dilated outward by the stroke's half-width, cut solid in the
+  stroke colour and layered *under* the fill glyphs so only the border shows, which is how outlined
+  vinyl lettering is physically produced.
+  **The dilation carries no new dependency, which is why this shape was chosen.** A true two-sided
+  stroke ring needs boolean clipping; the render stack has none and a clipper is a large dependency
+  to add for one control. A Minkowski sum does not need one: emit the original contours, one
+  outward-extruded rectangle per boundary edge, and one polygonal disc per vertex, all under the
+  **nonzero** fill rule. Every helper shape is positively wound and lands only where the base is
+  empty, so helpers can only add area, never punch a spurious hole. Contours are re-oriented by
+  even/odd nesting depth and each edge extruded toward the empty side (a per-edge point-in-polygon
+  probe), so **counters survive**: an "o" keeps a shrunken hole and the stroke reads as an outline
+  rather than a blob. `tests/test_stroke.py` asserts that by sampling the winding number, not by eye.
+  **Nothing downstream needed a stroke branch.** `_stroke_path` returns an ordinary `ScenePath` in
+  the stroke colour, placed with the *same* transform as the fill line it borders — so vinyl
+  separation splits it into its own cut file by fill, sublimation mirrors it, `design_metrics` sums
+  its area into `inked_area_mm2`, and the bounds check covers it, all through existing code. The
+  stroke's priced area is the **band** (`perimeter × width`), not the silhouette's own area, which
+  would re-charge the glyph interior the fill layer already covers.
+  **The regression guard is explicit.** Strokes are collected apart from fills and returned first,
+  so an unstroked object's path list is exactly what Phase 4 produced;
+  `test_an_unstroked_design_is_unchanged_by_t6` asserts SVG equality against the same design with
+  the stroke properties absent.
+  **A correction to T2, agreed with the product owner.** `_stroke_width_mm` scaled by
+  `max(|scaleX|, |scaleY|)`. Fabric does not set `strokeUniform` on design text, so a non-uniformly
+  scaled object draws a band thin on two edges and thick on the other two — scaleX 1.0 / scaleY 0.15
+  turns a 2 mm stroke into a 0.3 mm sliver top and bottom. `max` reported the *widest* part, so a
+  hairline band cleared the weeding threshold. Now `min`: weeding fails at the narrowest point, and
+  §5.4 says such a design must be impossible to submit. Strictly more conservative — it rejects
+  designs T2 accepted, never the reverse.
+  **One new validator rejection, closing the hole the feature opened.** A stroke *colour* the
+  pipeline cannot name is as unmanufacturable as an unnameable fill: `_check_vinyl_colors` skips
+  non-hex values, so without a guard a stroked design could dodge the stock and cap checks entirely
+  by sending `rgb(0,0,0)`. A painted stroke with a non-hex (or missing) colour is now rejected
+  `design.unsupported_property`, the same rule the fill already had. A `strokeWidth` of 0 draws
+  nothing and is ignored throughout — no phantom cut layer, no press pass the customer never asked
+  for.
+  **Editor parity is a deliberate non-decision: `strokeUniform` is never set.** Fabric's default
+  (the stroke scales with the object) is exactly what the server's dilation reproduces by placing
+  the silhouette with the object's own transform. Setting `strokeUniform` would have made the editor
+  and the cut file disagree about the border. `deriveUsedColors` now counts a stroke colour when
+  `strokeWidth > 0`, mirroring the validator — otherwise the palette would show fewer colours than
+  the server enforces and a customer would hit the §5.1 cap with no warning from the UI. The tool
+  applies the picker's existing `activeColor` to the outline, so vinyl snapping falls out of the
+  method-conditional rendering with no new colour path, and applying a colour to a width-0 outline
+  gives it a visible width in the same gesture.
+  Deviation from the plan's file list: `services/design_metrics.py` was named but needed **no
+  change** — it measures by building the scene, so the stroke's area and extents flowed through
+  unmodified, which is the seam working as designed.
+  Verified: `make lint` green (ruff + `ruff format --check` 157 files + eslint); `make test`
+  **562 green**; `tsc --noEmit` clean; ar/en message-key parity checked. The manufacturing claims
+  are asserted by **re-parsing the emitted artefacts**, never by eye: a stroked letter emits two cut
+  files in press order (stroke sheet first), neither containing a live text object or the substring
+  `stroke=`, every design contour closed with `Z`, the stroke sheet's re-parsed extents exactly 3 mm
+  outside the fill sheet's for a 6 mm stroke, and both sheets mirroring together for HTV while the
+  registration marks stay put.
 - **T5 (Phase 5) — Public clip-art API + searchable picker + insert / recolour / vinyl snapping**
   (2026-08-25). The customer-facing half of the clip-art slice — the editor at last emits the
   `clipArtId` reference T4's validator/renderer already consume. deps: T4. Suite **526 → 532 (+6)**.
@@ -3663,3 +3727,10 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   estimate, Q3). The server bounds + §5.8 checks remain authoritative in the meantime; a below-threshold
   design is a print-quality risk, not a validation bypass. To be added as a small `design_validation`
   rule (with its own `design.*` code) in Phase 4.
+  **RESOLVED at Phase-5 T2/T6.** T2 added both thresholds as `Setting` rows
+  (`configurator.min_text_height_mm`, `configurator.min_vinyl_stroke_mm`, Rule 4) with their own
+  codes `design.text_too_small` / `design.vinyl_stroke_too_thin`. The stroke half stayed *unreachable*
+  until T6, because until then no stroked design could be submitted at all — the validator refused
+  every stroke as an unsupported property. T6 makes strokes buildable and the threshold live, and
+  corrects its scale factor from `max(|scaleX|, |scaleY|)` to `min`: weeding fails at the band's
+  narrowest point, which is what "impossible to submit" has to measure. No longer a deviation.

@@ -14,6 +14,9 @@ export interface ActiveText {
   fill: string;
   charSpacing: number;
   textAlign: string;
+  // The §5.7 decorative stroke, mirrored off the live object so TextTool can render its controls.
+  stroke: string;
+  strokeWidth: number;
 }
 
 // The configurator's **client session state** (SPEC §5.2). Server data — the stole/vinyl/font

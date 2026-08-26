@@ -497,6 +497,12 @@
       "font": "الخط",
       "size": "الحجم (مم)",
       "applyColour": "تطبيق اللون المحدد",
+      "stroke": "الحد الخارجي",
+      "strokeWidth": "عرض الحد (مم)",
+      "applyStrokeColour": "تطبيق اللون المحدد على الحد",
+      "removeStroke": "إزالة الحد",
+      "noStroke": "بدون حد",
+      "strokeCostsAColour": "يُقص الحد كلون ثانٍ ويضيف مرور كبس إضافي.",
       "letterSpacing": "تباعد الأحرف",
       "alignment": "المحاذاة",
       "align": {

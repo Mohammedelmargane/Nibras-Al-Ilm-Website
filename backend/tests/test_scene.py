@@ -21,6 +21,7 @@ from app.services.render.scene import (
     build_scene,
 )
 from app.services.render.shaping import text_extent
+from app.services.render.stroke import stroke_outline
 from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib import parse_path
@@ -485,3 +486,146 @@ def test_a_marks_area_counts_every_contour_whatever_its_winding(fonts: dict) -> 
 
     assert one.area_mm2 == pytest.approx(100.0, abs=0.01)
     assert two.area_mm2 == pytest.approx(200.0, abs=0.01)  # not 0.0 — both squares get ink
+
+
+# --- Text stroke (Phase-5 T6) -------------------------------------------------
+
+
+def test_a_stroked_object_emits_the_stroke_under_the_fill(fonts: dict) -> None:
+    """§5.7/Q6: a stroked letter is **two** paths — the stroke silhouette, then the fill on top.
+
+    Order is the manufacturing instruction: the stroke layer is pressed first, the fill lands over
+    it, so only the border shows. Both are ordinary filled paths in their own colour, which is what
+    lets vinyl separate them into two cut files with no stroke-specific code (§6 — a cutter cannot
+    interpret a `stroke` attribute).
+    """
+    scene = _scene(fonts, _text_object(text="Grad", fill=WHITE, stroke=GOLD, strokeWidth=2))
+
+    assert len(scene.paths) == 2
+    stroke, fill = scene.paths
+    assert stroke.fill == GOLD
+    assert fill.fill == WHITE
+    # Both belong to the same design object — they are one letter, cut twice.
+    assert stroke.object_index == fill.object_index == 0
+    # Rule 1: the stroke carries no text, so nothing can mistake it for a live text object.
+    assert stroke.text == ""
+
+
+def test_the_stroke_silhouette_surrounds_the_fill_by_the_half_width(fonts: dict) -> None:
+    """Fabric centres a stroke on the outline, so a 6 mm stroke shows 3 mm outside the glyph.
+
+    Asserted by re-parsing both emitted paths and comparing extents, never by eye.
+    """
+    scene = _scene(fonts, _text_object(text="Grad", fill=WHITE, stroke=GOLD, strokeWidth=6))
+    stroke_box = _bbox(scene.paths[0].path_d)
+    fill_box = _bbox(scene.paths[1].path_d)
+
+    for axis in (0, 1):  # min_x / min_y grew outward (down), max_x / max_y outward (up)
+        assert stroke_box[axis] == pytest.approx(fill_box[axis] - 3.0, abs=0.1)
+        assert stroke_box[axis + 2] == pytest.approx(fill_box[axis + 2] + 3.0, abs=0.1)
+
+
+def test_every_stroke_contour_is_closed(fonts: dict) -> None:
+    """§6: the cut file needs closed outlines, so the silhouette holds no open polyline."""
+    scene = _scene(fonts, _text_object(text="Nibras", fill=WHITE, stroke=GOLD, strokeWidth=3))
+    stroke_d = scene.paths[0].path_d
+
+    subpaths = [chunk for chunk in stroke_d.split("M") if chunk.strip()]
+    assert subpaths
+    for subpath in subpaths:
+        assert subpath.rstrip().endswith("Z")
+
+
+def test_the_stroke_is_placed_by_the_same_transform_as_its_fill(fonts: dict) -> None:
+    """Rotating and scaling the object must carry the border with the glyph, not leave it behind."""
+    upright = _scene(fonts, _text_object(text="Grad", stroke=GOLD, strokeWidth=3, left=40, top=200))
+    turned = _scene(
+        fonts,
+        _text_object(text="Grad", stroke=GOLD, strokeWidth=3, left=40, top=200, angle=90),
+    )
+
+    # A 90° turn about the object origin swaps the extents' roles — if the stroke were placed with a
+    # different (or no) transform, its box would not move with the fill's.
+    upright_stroke, upright_fill = (_bbox(path.path_d) for path in upright.paths)
+    turned_stroke, turned_fill = (_bbox(path.path_d) for path in turned.paths)
+
+    assert turned_stroke != upright_stroke
+    # The stroke keeps the same margin around its fill after the rotation.
+    assert turned_stroke[0] == pytest.approx(turned_fill[0] - 1.5, abs=0.1)
+    assert upright_stroke[0] == pytest.approx(upright_fill[0] - 1.5, abs=0.1)
+
+
+def test_scaling_scales_the_stroke_with_the_glyph(fonts: dict) -> None:
+    """Fabric does not set `strokeUniform` on design text, so the border scales with the object —
+    and the server must reproduce that, or the editor and the cut file disagree about the border."""
+    scene = _scene(fonts, _text_object(text="Grad", stroke=GOLD, strokeWidth=2, scaleX=3, scaleY=3))
+    stroke_box = _bbox(scene.paths[0].path_d)
+    fill_box = _bbox(scene.paths[1].path_d)
+
+    # 2 mm nominal → 1 mm half-width → 3 mm at 3× scale.
+    assert stroke_box[0] == pytest.approx(fill_box[0] - 3.0, abs=0.15)
+
+
+def test_the_stroke_area_is_the_band_it_adds(fonts: dict) -> None:
+    """§4: the stroke is priced as `perimeter × width`, the ink the fill layer does not already lay.
+
+    Measuring the silhouette's own area instead would re-charge the whole glyph interior a second
+    time, so a stroked letter would cost roughly twice what it should.
+    """
+    thin = _scene(fonts, _text_object(text="Grad", fill=WHITE, stroke=GOLD, strokeWidth=2))
+    thick = _scene(fonts, _text_object(text="Grad", fill=WHITE, stroke=GOLD, strokeWidth=4))
+
+    # The band is `perimeter × width`, so doubling the width doubles the stroke's priced area…
+    assert thick.paths[0].area_mm2 == pytest.approx(thin.paths[0].area_mm2 * 2, rel=1e-6)
+    # …while the fill underneath is untouched — the glyph interior is charged exactly once.
+    assert thick.paths[1].area_mm2 == pytest.approx(thin.paths[1].area_mm2, rel=1e-9)
+
+    # And the constant of proportionality is the outline's own perimeter, not the silhouette's area
+    # (which would re-charge the whole glyph interior a second time).
+    perimeter = stroke_outline(thin.paths[1].path_d, 0.0).source_perimeter_mm
+    assert thin.paths[0].area_mm2 == pytest.approx(perimeter * 2, rel=0.02)
+
+
+def test_a_stroked_mark_gets_the_same_treatment(fonts: dict) -> None:
+    """Clip art strokes through the identical code path — one rule, not two (§5.7)."""
+    scene = _scene(fonts, _mark_object(fill=GOLD, stroke=WHITE, strokeWidth=4))
+
+    assert len(scene.paths) == 2
+    stroke, fill = scene.paths
+    assert stroke.fill == WHITE
+    assert fill.fill == GOLD
+    # The 40 mm square grows 2 mm on each side.
+    assert _bbox(stroke.path_d) == pytest.approx((-2.0, -2.0, 42.0, 42.0), abs=0.05)
+
+
+def test_a_stroke_colour_with_no_width_inks_nothing(fonts: dict) -> None:
+    """Fabric paints a stroke only when both a colour and a width are set — so a width of 0 must not
+    add a cut layer (and must not quietly add a press pass the customer never asked for)."""
+    scene = _scene(fonts, _text_object(text="Grad", fill=WHITE, stroke=GOLD, strokeWidth=0))
+
+    assert len(scene.paths) == 1
+    assert scene.paths[0].fill == WHITE
+
+
+def test_an_unstroked_design_is_unchanged_by_t6(fonts: dict) -> None:
+    """The regression guard: T6 must not alter a single existing design.
+
+    A stroked object collects its silhouettes separately and returns them ahead of the fills; for an
+    unstroked object that list is empty, so the emitted paths — order, geometry and area — are
+    exactly what Phase 4 produced. Asserted against the same design with those properties absent.
+    """
+    without_props = _scene(
+        fonts,
+        _text_object(text="Class of 2026", left=20, top=100),
+        _mark_object(left=60, top=400),
+    )
+    with_inert_props = _scene(
+        fonts,
+        _text_object(text="Class of 2026", left=20, top=100, stroke=None, strokeWidth=0),
+        _mark_object(left=60, top=400, stroke="", strokeWidth=0),
+    )
+
+    assert without_props.to_svg() == with_inert_props.to_svg()
+    assert [(p.fill, p.path_d, p.area_mm2) for p in without_props.paths] == [
+        (p.fill, p.path_d, p.area_mm2) for p in with_inert_props.paths
+    ]

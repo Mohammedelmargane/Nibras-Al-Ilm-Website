@@ -461,11 +461,13 @@ async def test_hairline_vinyl_stroke_is_rejected(db_session: AsyncSession) -> No
     assert exc.value.code == dv.VINYL_STROKE_TOO_THIN
 
 
-async def test_the_stroke_minimum_is_vinyl_only(db_session: AsyncSession) -> None:
-    """Sublimation lays down ink, which has no weeding limit — the thin-stroke rule is about vinyl.
+async def test_the_stroke_minimum_measures_the_narrowest_band(db_session: AsyncSession) -> None:
+    """A non-uniformly scaled stroke is only as weedable as its thinnest edge (Phase-5 T6).
 
-    The design is still refused, but as an unsupported property (stroke arrives in T6), not as a
-    manufacturing-minimum violation: the distinction is the point.
+    Fabric does not set ``strokeUniform`` on design text, so squashing an object to 15 % height
+    a comfortable 2 mm stroke into a 0.3 mm sliver along its top and bottom edges — unweedable, even
+    though the left and right edges stay a full 2 mm. T2 scaled by the *larger* axis and let this
+    through; §5.4 asks whether the shop can weed it, and the answer is decided at the narrow edge.
     """
     seed = await _seed(db_session)
     db_session.add(Setting(key=dv.MIN_VINYL_STROKE_SETTING, value="1"))
@@ -475,10 +477,122 @@ async def test_the_stroke_minimum_is_vinyl_only(db_session: AsyncSession) -> Non
         await dv.validate_design(
             db_session,
             stole_base_id=seed.normal_stole_id,
-            method=PrintMethod.sublimation,
-            canvas_json=_canvas(_obj(stroke=_BLACK, strokeWidth=0.2)),
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(stroke=_BLACK, strokeWidth=2, scaleX=1.0, scaleY=0.15)),
         )
-    assert exc.value.code == dv.UNSUPPORTED_PROPERTY
+    assert exc.value.code == dv.VINYL_STROKE_TOO_THIN
+
+
+async def test_a_uniformly_scaled_stroke_is_measured_at_its_scaled_width(
+    db_session: AsyncSession,
+) -> None:
+    """The counterpart: scaling *up* uniformly makes a sub-threshold stroke legal, because the band
+    really is wider on every edge. The threshold is about printed millimetres, not the raw prop."""
+    seed = await _seed(db_session)
+    db_session.add(Setting(key=dv.MIN_VINYL_STROKE_SETTING, value="1"))
+    await db_session.flush()
+
+    # 0.6 mm nominal × 2 = a 1.2 mm band — over the threshold the raw property would fail.
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(
+            _obj(
+                text="A",
+                fontSize=10,
+                fill=_WHITE,
+                stroke=_BLACK,
+                strokeWidth=0.6,
+                scaleX=2.0,
+                scaleY=2.0,
+            )
+        ),
+    )
+    assert len(validated.press_pass_prices) == 2  # fill + stroke, both stocked
+
+
+async def test_the_stroke_minimum_is_vinyl_only(db_session: AsyncSession) -> None:
+    """Sublimation lays down ink, which has no weeding limit — the thin-stroke rule is about vinyl.
+
+    A hairline stroke that would be rejected on vinyl (``test_hairline_vinyl_stroke_is_rejected``)
+    is **accepted** on sublimation, where a stroke is simply paint (Phase-5 T6, Q6): no weeding
+    limit, and no vinyl stock lookup on the stroke colour either.
+    """
+    seed = await _seed(db_session)
+    db_session.add(Setting(key=dv.MIN_VINYL_STROKE_SETTING, value="1"))
+    await db_session.flush()
+
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_obj(stroke=_BLACK, strokeWidth=0.2)),
+    )
+    assert validated.press_pass_prices == []  # sublimation: the stroke is paint, not a cut layer
+
+
+# --- Text stroke (Phase-5 T6): a stroke colour is a second vinyl colour ------------------------
+
+
+async def test_stroke_colour_counts_as_its_own_vinyl_colour(db_session: AsyncSession) -> None:
+    """§5.7/Q6: a stroked letter is two cut layers — the fill colour and the stroke colour.
+
+    Like clip art, no code special-cases the stroke for this: it joins the distinct-colour set, the
+    stock check, the cap and the §4 ``press_pass_cost`` — a stroke raises the quote by one colour.
+    """
+    seed = await _seed(db_session)
+    result = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(_obj(text="Grad", fill=_WHITE, stroke=_GOLD, strokeWidth=2)),
+    )
+    # Fill white + stroke gold → two distinct press passes.
+    assert sorted(result.press_pass_prices) == sorted([seed.white_price, 7_000])
+    assert result.printed_area_mm2 > 0
+
+
+async def test_stroke_colour_is_checked_against_vinyl_stock(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(fill=_WHITE, stroke=_SILVER, strokeWidth=2)),  # stroke o.o.s.
+        )
+    assert exc.value.code == dv.VINYL_COLOR_OUT_OF_STOCK
+
+
+async def test_stroke_counts_towards_the_colour_cap(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)  # cap = 4
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(
+                _obj(text="a", fill=_WHITE, top=10),
+                _obj(text="b", fill=_BLACK, top=100),
+                _obj(text="c", fill=_GOLD, top=200),
+                _obj(text="d", fill=_RED, top=300, stroke=_BLUE, strokeWidth=2),  # the fifth colour
+            ),
+        )
+    assert exc.value.code == dv.TOO_MANY_COLORS
+
+
+async def test_a_zero_width_stroke_colour_is_ignored(db_session: AsyncSession) -> None:
+    """Fabric paints a stroke only when both a colour and a width are set — so a colour with
+    ``strokeWidth`` 0 draws nothing and must not add a cut layer or a press pass."""
+    seed = await _seed(db_session)
+    result = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(_obj(fill=_WHITE, stroke=_GOLD, strokeWidth=0)),
+    )
+    assert result.press_pass_prices == [seed.white_price]
 
 
 # --- Property parity with the renderer (T1's rule, one level down) ----------------------------
@@ -487,17 +601,23 @@ async def test_the_stroke_minimum_is_vinyl_only(db_session: AsyncSession) -> Non
 @pytest.mark.parametrize(
     "override",
     [
-        pytest.param({"stroke": _BLACK, "strokeWidth": 3}, id="stroke"),
         pytest.param({"flipX": True}, id="flipX"),
         pytest.param({"flipY": True}, id="flipY"),
         pytest.param({"fill": "rgb(255,0,0)"}, id="non-hex-fill"),
         pytest.param({"fill": None}, id="no-fill"),
+        # A stroke *width* with a colour the pipeline cannot separate into its own cut layer — the
+        # same hole the non-hex fill closes, one property over (Phase-5 T6).
+        pytest.param({"stroke": "rgb(0,0,0)", "strokeWidth": 3}, id="non-hex-stroke"),
     ],
 )
 async def test_properties_the_renderer_refuses_are_rejected(
     override: dict, db_session: AsyncSession
 ) -> None:
-    """Accepted before T2 and refused by ``build_scene`` — the T1 bug at the property level."""
+    """Accepted before T2 and refused by ``build_scene`` — the T1 bug at the property level.
+
+    A *valid* (hex-coloured) stroke is no longer here: T6 makes it a supported, manufacturable
+    property — see the text-stroke tests below.
+    """
     seed = await _seed(db_session)
     with pytest.raises(dv.DesignValidationError) as exc:
         await dv.validate_design(

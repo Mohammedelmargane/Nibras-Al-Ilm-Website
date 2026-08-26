@@ -69,10 +69,12 @@ from app.core.fabric import (
     is_clip_art,
     is_text,
     normalise_hex_fill,
+    normalise_hex_stroke,
     object_type,
 )
 from app.services.render.fonts import ResolvedFont
 from app.services.render.shaping import Direction, shape_text, text_extent
+from app.services.render.stroke import stroke_outline
 
 # --- Fabric layout constants (read from the pinned fabric@6.9.1 build, not guessed) -------------
 # `_fontSizeMult` (textDefaultValues) — the multiplier between fontSize and a line's box height, and
@@ -411,6 +413,41 @@ def _placement(obj: dict) -> Transform:
     )
 
 
+def _stroke_path(
+    obj: dict,
+    index: int,
+    local_outline_d: str,
+    transform: Transform,
+    scale_factor: float,
+) -> ScenePath | None:
+    """A text/clip-art object's decorative stroke as a closed silhouette (§5.7, §6, Rule 1).
+
+    Returns ``None`` when the object carries no stroke. Otherwise the object's outline in its own
+    local space (a shaped line, or a mark's row geometry) is *dilated* outward by the stroke's
+    half-width and placed with the **same** transform as the fill it borders — so the stroke tracks
+    any rotation and (non-uniform) scale exactly as the editor drew it. The result is an ordinary
+    ``ScenePath`` in the stroke colour, so vinyl separation, the sublimation mirror, pricing and
+    the bounds check all treat it like any other filled path (Phase-5 T6). A cutter never sees a
+    ``stroke`` attribute — only geometry (§6). The area is the stroke *band*
+    (``perimeter × stroke_width``), which the fill layer does not already cover.
+    """
+    stroke_hex = normalise_hex_stroke(obj)
+    width_mm = fnum(obj, "strokeWidth", 0.0)
+    if stroke_hex is None or width_mm <= 0 or not local_outline_d:
+        return None
+    geometry = stroke_outline(local_outline_d, width_mm / 2.0)
+    placed = _transform_path(geometry.path_d, transform)
+    if not placed:
+        return None
+    return ScenePath(
+        path_d=placed,
+        fill=stroke_hex,
+        object_index=index,
+        text="",
+        area_mm2=geometry.source_perimeter_mm * width_mm * scale_factor,
+    )
+
+
 def _clip_art_paths(obj: dict, index: int, clip_art: Mapping[int, str]) -> list[ScenePath]:
     """One placed clip-art mark as a single path at true mm (§5.7, §6, Rules 1/3).
 
@@ -440,11 +477,18 @@ def _clip_art_paths(obj: dict, index: int, clip_art: Mapping[int, str]) -> list[
         return []
 
     fill = _normalise_fill(obj, index)
-    placed = _transform_path(path_d, _placement(obj))
+    placement = _placement(obj)
+    placed = _transform_path(path_d, placement)
     if not placed:
         return []
 
-    return [
+    paths: list[ScenePath] = []
+    # The stroke silhouette is emitted first so the fill mark renders on top and only the border
+    # shows — the same layering the vinyl operator presses (Phase-5 T6).
+    stroke = _stroke_path(obj, index, path_d, placement, abs(scale_x * scale_y))
+    if stroke is not None:
+        paths.append(stroke)
+    paths.append(
         ScenePath(
             path_d=placed,
             fill=fill,
@@ -454,7 +498,8 @@ def _clip_art_paths(obj: dict, index: int, clip_art: Mapping[int, str]) -> list[
             text="",
             area_mm2=_path_area_mm2(path_d) * abs(scale_x * scale_y),
         )
-    ]
+    )
+    return paths
 
 
 class _ContourAreaPen(AreaPen):
@@ -533,9 +578,9 @@ def _object_paths(
         )
     if obj.get("flipX") or obj.get("flipY"):
         raise SceneError(f"object {index}: flipX/flipY is not reconstructed")
-    stroke = obj.get("stroke")
-    if isinstance(stroke, str) and stroke and fnum(obj, "strokeWidth", 0.0) > 0:
-        raise SceneError(f"object {index}: text outline (stroke) is not reconstructed")
+    # A decorative stroke (§5.7) is no longer refused: `_stroke_path` reconstructs it as a closed
+    # silhouette in the stroke colour (Phase-5 T6). §6 glyph outlining of the *text* is separate and
+    # always applied below.
 
     if is_clip_art(obj):
         return _clip_art_paths(obj, index, clip_art)
@@ -570,8 +615,13 @@ def _object_paths(
     line_advance = font_size_mm * FABRIC_FONT_SIZE_MULT * line_height
     first_baseline = font_size_mm * FABRIC_FONT_SIZE_MULT
     rtl = _resolve_direction(str(obj.get("text") or ""), declared_direction) == "rtl"
+    scale_factor = abs(fnum(obj, "scaleX", 1.0) * fnum(obj, "scaleY", 1.0))
 
-    paths: list[ScenePath] = []
+    # Strokes are collected apart from fills and returned first, so every fill glyph renders over
+    # every stroke silhouette and only the border shows — the layering a vinyl operator presses, and
+    # for an unstroked object an empty stroke list leaves the fill order identical (Phase-5 T6).
+    strokes: list[ScenePath] = []
+    fills: list[ScenePath] = []
     for line_index, (line, shaped) in enumerate(zip(lines, shaped_lines, strict=True)):
         if not shaped.path_d:  # empty or whitespace-only line — nothing is inked
             continue
@@ -579,17 +629,19 @@ def _object_paths(
             _align_offset(box_width_mm, shaped.extent.advance_mm, text_align, rtl=rtl),
             line_index * line_advance + first_baseline,
         )
-        paths.append(
+        stroke = _stroke_path(obj, index, shaped.path_d, local, scale_factor)
+        if stroke is not None:
+            strokes.append(stroke)
+        fills.append(
             ScenePath(
                 path_d=_transform_path(shaped.path_d, local),
                 fill=fill,
                 object_index=index,
                 text=line,
-                area_mm2=shaped.extent.area_mm2
-                * abs(fnum(obj, "scaleX", 1.0) * fnum(obj, "scaleY", 1.0)),
+                area_mm2=shaped.extent.area_mm2 * scale_factor,
             )
         )
-    return paths
+    return strokes + fills
 
 
 # --- SVG emission -------------------------------------------------------------------------------

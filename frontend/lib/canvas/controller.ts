@@ -11,6 +11,13 @@ export interface TextProps {
   fill: string;
   charSpacing: number;
   textAlign: string;
+  // The optional §5.7 decorative stroke — a colour and a width in mm the customer sets, *not* the
+  // mandatory §6 glyph outlining every artefact gets regardless. For vinyl the server cuts this as a
+  // second layer in its own colour (phase-5 Q6), so it is stock-checked and priced like any fill.
+  // `strokeWidth: 0` means no stroke; `strokeUniform` is deliberately never set, because Fabric's
+  // default (the stroke scales with the object) is what the server's `_stroke_path` reproduces.
+  stroke: string;
+  strokeWidth: number;
 }
 
 export interface CanvasController {

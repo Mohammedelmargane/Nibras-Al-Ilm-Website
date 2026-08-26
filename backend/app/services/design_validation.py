@@ -44,6 +44,7 @@ from app.core.fabric import (
     is_clip_art,
     is_text,
     normalise_hex_fill,
+    normalise_hex_stroke,
     object_type,
 )
 from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase, VinylColor
@@ -209,35 +210,46 @@ def _stroke_width_mm(obj: dict) -> float:
 
     Fabric only paints a stroke when both a colour and a width are set, so both are required here —
     a ``strokeWidth`` with no ``stroke`` draws nothing and must not trip a threshold.
+
+    **The scale factor is the smaller axis** (Phase-5 T6 correction to T2, which used the larger).
+    Fabric does not set ``strokeUniform`` on design text, so a non-uniformly scaled object draws a
+    band that is thin on two edges and thick on the other two — scaleX 1.0 / scaleY 0.15 turns 2 mm
+    stroke into a 0.3 mm sliver top and bottom. Weeding fails at the *narrowest* point, so that is
+    what the §5.4 threshold has to measure; taking the larger axis let a hairline band through.
     """
     stroke = obj.get("stroke")
     if not isinstance(stroke, str) or not stroke:
         return 0.0
-    scale = max(abs(fnum(obj, "scaleX", 1.0)), abs(fnum(obj, "scaleY", 1.0)))
+    scale = min(abs(fnum(obj, "scaleX", 1.0)), abs(fnum(obj, "scaleY", 1.0)))
     return fnum(obj, "strokeWidth", 0.0) * scale
 
 
 def _check_unsupported_properties(objects: list[dict]) -> None:
     """Reject properties the production renderer refuses (§13.1, Rules 1/3).
 
-    T1 closed this gap for object *types*; these are the same bug one level down — a stroked or
-    flipped object is accepted today and then refused by ``build_scene``, which means an order taken
-    for a design the shop cannot manufacture. Runs **after** the §5.4 minimums so that a hairline
-    stroke reports ``vinyl_stroke_too_thin`` (the specific, actionable message) rather than this
-    generic one.
+    T1 closed this gap for object *types*; these are the same bug one level down — a flipped object,
+    or one whose colour the pipeline cannot name, is accepted and then refused by ``build_scene``,
+    which means an order taken for a design the shop cannot manufacture. Runs **after** the §5.4
+    minimums so that a hairline stroke reports ``vinyl_stroke_too_thin`` (the specific, actionable
+    message) rather than this generic one.
 
-    **Phase-5 T6 removes the stroke branch** when the renderer learns to convert a customer's stroke
-    into cut geometry; the flip branch stays until something needs it.
+    **A stroke is no longer refused** (Phase-5 T6): the renderer converts it to a closed silhouette
+    (``render/scene._stroke_path``). But a stroke *colour* the pipeline cannot separate is just as
+    unmanufacturable as an unnameable fill — `_check_vinyl_colors` skips a non-hex stroke, so
+    this a stroked design could dodge the stock and colour-cap checks — so it is rejected here, the
+    same rule the fill already gets. The flip branch stays until something needs it.
     """
     for obj in objects:
-        if _stroke_width_mm(obj) > 0:
-            raise DesignValidationError(UNSUPPORTED_PROPERTY)
         if obj.get("flipX") or obj.get("flipY"):
             raise DesignValidationError(UNSUPPORTED_PROPERTY)
         # A fill the pipeline cannot name is not just unrenderable, it is a hole in the vinyl rules:
         # `_check_vinyl_colors` skips anything that is not a hex string, so before this check a
         # design could dodge the stock and colour-cap checks entirely by sending `rgb(255,0,0)`.
         if normalise_hex_fill(obj) is None:
+            raise DesignValidationError(UNSUPPORTED_PROPERTY)
+        # The same guard for a painted stroke: a width with a non-hex (or missing) colour is a
+        # stroke the renderer cannot separate into its own cut layer.
+        if fnum(obj, "strokeWidth", 0.0) > 0 and normalise_hex_stroke(obj) is None:
             raise DesignValidationError(UNSUPPORTED_PROPERTY)
 
 
@@ -349,18 +361,27 @@ async def _resolve_clip_art(db: AsyncSession, objects: list[dict]) -> dict[int, 
 
 
 async def _check_vinyl_colors(db: AsyncSession, objects: list[dict]) -> list[int]:
-    """Validate distinct vinyl fills against stock + the cap; return each colour's press price."""
+    """Validate distinct vinyl colours against stock + the cap; return each colour's press price.
+
+    A colour is every distinct object **fill** and every distinct **stroke** (§5.7): a stroked
+    is two cut layers in two colours (Phase-5 T6, Q6), so its stroke is stock-checked, counts toward
+    the cap and adds a press pass exactly like a fill — which is why a stroke raises the quote
+    colour.
+    """
     distinct_hexes: list[str] = []
     seen: set[str] = set()
-    for obj in objects:
+
+    def add(hex_value: str | None) -> None:
         # Normalised through the shared reader, so `#fff` and `#FFFFFF` are one colour here, one
         # press pass, and one lookup against the stocked hex — exactly as the cut files separate.
-        fill = normalise_hex_fill(obj)
-        if fill is None:  # rejected earlier by _check_unsupported_properties
-            continue
-        if fill not in seen:
-            seen.add(fill)
-            distinct_hexes.append(fill)
+        if hex_value is not None and hex_value not in seen:
+            seen.add(hex_value)
+            distinct_hexes.append(hex_value)
+
+    for obj in objects:
+        add(normalise_hex_fill(obj))  # None (non-hex) was rejected by _check_unsupported_properties
+        if fnum(obj, "strokeWidth", 0.0) > 0:
+            add(normalise_hex_stroke(obj))
 
     if not distinct_hexes:
         return []

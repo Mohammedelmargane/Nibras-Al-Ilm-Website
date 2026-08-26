@@ -107,6 +107,27 @@ def normalise_hex_fill(obj: dict[str, Any]) -> str | None:
     return value
 
 
+def normalise_hex_stroke(obj: dict[str, Any]) -> str | None:
+    """An object's **stroke** colour as a lowercase hex string, or ``None`` if it is not a hex
+    colour (§5.7 text stroke, Phase-5 T6).
+
+    The exact twin of :func:`normalise_hex_fill` reading ``stroke`` instead of ``fill`` — a stroke
+    is a second vinyl colour (its own cut layer, stock check, cap slot and press pass), so the
+    validator deciding it is acceptable and the renderer deciding it is separable must be the same
+    judgement, exactly as for a fill. Whether the object *has* a stroke (``strokeWidth > 0``)
+    is the caller's question; this only answers "is the stroke colour a printable hex".
+    """
+    raw = obj.get("stroke")
+    if not isinstance(raw, str):
+        return None
+    value = raw.strip().lower()
+    if not _HEX_FILL.match(value):
+        return None
+    if len(value) in (4, 5):  # #rgb / #rgba shorthand
+        return "#" + "".join(char * 2 for char in value[1:])
+    return value
+
+
 def fnum(obj: dict[str, Any], key: str, default: float = 0.0) -> float:
     """Read a numeric Fabric property tolerantly (missing/malformed → ``default``).
 

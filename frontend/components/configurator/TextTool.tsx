@@ -18,6 +18,13 @@ const ALIGNMENTS = ["left", "center", "right", "justify"] as const;
 const DEFAULT_FILL = "#000000";
 const MIN_FONT_SIZE = 8;
 const MAX_FONT_SIZE = 400;
+// §5.7 outline width, in mm (1 canvas unit = 1 mm). The floor is a nominal value only — the server
+// holds the real weeding minimum in the `configurator.min_vinyl_stroke_mm` Setting row and rejects a
+// too-thin outline with `design.vinyl_stroke_too_thin` (Rule 4: the rule lives in the database, not
+// here). `DEFAULT_STROKE_WIDTH` is what "add an outline" starts at, never applied automatically.
+const MIN_STROKE_WIDTH = 0.1;
+const MAX_STROKE_WIDTH = 20;
+const DEFAULT_STROKE_WIDTH = 2;
 
 export function TextTool() {
   const t = useTranslations("Configurator.textTool");
@@ -26,6 +33,9 @@ export function TextTool() {
   const activeColor = useConfiguratorStore((state) => state.activeColor);
 
   const arabic = activeText ? isArabic(activeText.text) : false;
+  // Fabric paints an outline only when both a colour and a width are set — the same pair the
+  // validator and the renderer require, so the UI reads "stroked" exactly as the server does.
+  const hasStroke = activeText !== null && activeText.stroke !== "" && activeText.strokeWidth > 0;
   // §5.7: filter to Arabic-supporting families when the text contains Arabic.
   const fonts = useQuery(fontsQuery(arabic ? true : undefined));
 
@@ -102,6 +112,79 @@ export function TextTool() {
             >
               {t("applyColour")}
             </button>
+          </div>
+
+          {/* §5.7: the optional decorative outline. It is a second vinyl colour — its own cut layer,
+              stock check and press pass (phase-5 Q6) — so the hint says so and the colour comes from
+              the same picker as the fill, which the vinyl palette already constrains to stocked
+              vinyl. Never applied on the customer's behalf; the server re-validates and re-prices. */}
+          <div className="space-y-2 border-t pt-3">
+            <span className="block text-xs text-neutral-600">{t("stroke")}</span>
+            <p className="text-xs text-neutral-500">{t("strokeCostsAColour")}</p>
+
+            <div className="flex items-center gap-2">
+              {hasStroke ? (
+                <span
+                  className="inline-block h-5 w-5 rounded-full border"
+                  style={{ backgroundColor: activeText.stroke }}
+                  aria-hidden
+                />
+              ) : (
+                <span className="text-xs text-neutral-500">{t("noStroke")}</span>
+              )}
+              <button
+                type="button"
+                disabled={activeColor === null}
+                onClick={() =>
+                  activeColor &&
+                  controllerRef.current?.updateActiveText({
+                    stroke: activeColor,
+                    // Applying a colour to an outline that has no width would draw nothing, so give
+                    // it a visible width in the same gesture.
+                    strokeWidth: hasStroke ? activeText.strokeWidth : DEFAULT_STROKE_WIDTH,
+                  })
+                }
+                className="rounded border px-2 py-1 text-sm disabled:opacity-50"
+              >
+                {t("applyStrokeColour")}
+              </button>
+            </div>
+
+            {hasStroke && (
+              <>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-xs text-neutral-600">{t("strokeWidth")}</span>
+                  <input
+                    type="number"
+                    min={MIN_STROKE_WIDTH}
+                    max={MAX_STROKE_WIDTH}
+                    step={0.1}
+                    value={activeText.strokeWidth}
+                    onChange={(event) => {
+                      const width = Number(event.target.value);
+                      if (
+                        Number.isFinite(width) &&
+                        width >= MIN_STROKE_WIDTH &&
+                        width <= MAX_STROKE_WIDTH
+                      ) {
+                        controllerRef.current?.updateActiveText({ strokeWidth: width });
+                      }
+                    }}
+                    className="w-24 rounded border px-2 py-1 text-sm"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    controllerRef.current?.updateActiveText({ stroke: "", strokeWidth: 0 })
+                  }
+                  className="rounded border px-2 py-1 text-xs"
+                >
+                  {t("removeStroke")}
+                </button>
+              </>
+            )}
           </div>
 
           {/* §5.8-2: letter spacing is unavailable on Arabic text — hide the control entirely. */}

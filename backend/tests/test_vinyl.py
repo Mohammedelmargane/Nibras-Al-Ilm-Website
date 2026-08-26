@@ -402,3 +402,131 @@ def test_text_and_a_mark_in_two_colours_emit_two_correct_cut_files() -> None:
     # The white sheet carries the shaped Arabic and nothing of the mark.
     white_paths = _design_paths(files[0].svg)
     assert white_paths and all(_bbox(d)[1] < 300.0 for d in white_paths)
+
+
+# --- Text stroke (Phase-5 T6) -------------------------------------------------
+
+
+def _stroked_scene(*, stroke_width: float = 6.0) -> Scene:
+    """A single stroked letter: white fill, gold border, placed at a known millimetre position."""
+    font = render_fonts.resolve_font("Roboto", ROBOTO_SHA)
+    canvas = {
+        "objects": [
+            {
+                "type": "Textbox",
+                "text": "Grad",
+                "fontFamily": "Roboto",
+                "fontSize": 40,
+                "fill": WHITE,
+                "stroke": GOLD,
+                "strokeWidth": stroke_width,
+                "left": 30,
+                "top": 200,
+                "width": 180,
+                "direction": "ltr",
+            }
+        ]
+    }
+    return build_scene(
+        canvas, width_mm=WIDTH_MM, height_mm=HEIGHT_MM, fonts={"Roboto": font}, clip_art={}
+    )
+
+
+def test_a_stroked_letter_cuts_as_two_layers_in_press_order() -> None:
+    """The T6 acceptance case (§5.7, Q6): a stroked letter is **two cut files**, not one.
+
+    The stroke sheet is pressed first and the fill sheet lands on top, so only the border shows
+    — which is why the stroke layer comes first and why the design costs one extra press pass.
+    """
+    files = render_vinyl_cut_files(_stroked_scene(), profile=VinylProfile(mirror_cut=False))
+
+    assert [f.color for f in files] == [GOLD, WHITE]  # stroke sheet first, fill over it
+    assert [f.layer_index for f in files] == [1, 2]
+    for cut in files:
+        assert {fill for fill, _ in _svg_paths(cut.svg)} == {cut.color}  # no colour leaks across
+
+
+def test_neither_stroke_sheet_contains_a_stroke_attribute_or_live_text() -> None:
+    """§6: "a cutter cannot interpret text objects" — and it cannot interpret a `stroke` attribute
+    either. The border must arrive as closed filled geometry on both sheets (Rule 1)."""
+    files = render_vinyl_cut_files(_stroked_scene(), profile=VinylProfile(mirror_cut=False))
+
+    for cut in files:
+        root = ElementTree.fromstring(cut.svg)
+        assert root.findall(f".//{SVG_NS}text") == []
+        assert root.findall(f".//{SVG_NS}tspan") == []
+        assert "<text" not in cut.svg
+        assert "stroke=" not in cut.svg  # geometry only — no stroke attribute anywhere
+        for path_d in _design_paths(cut.svg):
+            assert path_d.rstrip().endswith("Z")  # closed contours a plotter can follow
+
+
+def test_the_stroke_sheet_re_parses_to_the_fill_sheet_grown_by_the_half_width() -> None:
+    """The geometric claim, read back out of both artefacts: the border sits 3 mm outside the glyph
+    on every side for a 6 mm stroke (Fabric centres a stroke on the outline)."""
+    files = render_vinyl_cut_files(
+        _stroked_scene(stroke_width=6.0), profile=VinylProfile(mirror_cut=False)
+    )
+    stroke_sheet, fill_sheet = files
+
+    stroke_box = _bbox(" ".join(_design_paths(stroke_sheet.svg)))
+    fill_box = _bbox(" ".join(_design_paths(fill_sheet.svg)))
+
+    assert stroke_box[0] == pytest.approx(fill_box[0] - 3.0, abs=0.1)
+    assert stroke_box[1] == pytest.approx(fill_box[1] - 3.0, abs=0.1)
+    assert stroke_box[2] == pytest.approx(fill_box[2] + 3.0, abs=0.1)
+    assert stroke_box[3] == pytest.approx(fill_box[3] + 3.0, abs=0.1)
+
+
+def test_both_layers_mirror_together_for_heat_transfer() -> None:
+    """HTV is cut face-down, so both sheets flip — and they must flip *by the same amount*, or the
+    border no longer lines up with its glyph when the operator stacks them."""
+    unmirrored = render_vinyl_cut_files(_stroked_scene(), profile=VinylProfile(mirror_cut=False))
+    mirrored = render_vinyl_cut_files(_stroked_scene(), profile=VinylProfile(mirror_cut=True))
+
+    for plain, flipped in zip(unmirrored, mirrored, strict=True):
+        plain_box = _bbox(" ".join(_design_paths(plain.svg)))
+        flipped_box = _bbox(" ".join(_design_paths(flipped.svg)))
+        # x mirrors about the sheet width; y is untouched.
+        assert flipped_box[0] == pytest.approx(WIDTH_MM - plain_box[2], abs=0.05)
+        assert flipped_box[2] == pytest.approx(WIDTH_MM - plain_box[0], abs=0.05)
+        assert (flipped_box[1], flipped_box[3]) == pytest.approx(
+            (plain_box[1], plain_box[3]), abs=0.05
+        )
+
+    # The registration marks stay put either way, so the stacked layers still align.
+    assert [_bbox(d) for d in _mark_paths(unmirrored[0].svg, GOLD)] == [
+        _bbox(d) for d in _mark_paths(mirrored[0].svg, GOLD)
+    ]
+
+
+def test_a_stroke_in_the_fill_colour_stays_one_sheet() -> None:
+    """A border in the same colour as the fill is one vinyl colour, so it is one cut file and one
+    press pass — the separation follows the colours, not the number of objects."""
+    font = render_fonts.resolve_font("Roboto", ROBOTO_SHA)
+    scene = build_scene(
+        {
+            "objects": [
+                {
+                    "type": "Textbox",
+                    "text": "Grad",
+                    "fontFamily": "Roboto",
+                    "fontSize": 40,
+                    "fill": WHITE,
+                    "stroke": WHITE,
+                    "strokeWidth": 4,
+                    "left": 30,
+                    "top": 200,
+                    "width": 180,
+                    "direction": "ltr",
+                }
+            ]
+        },
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        fonts={"Roboto": font},
+        clip_art={},
+    )
+
+    files = render_vinyl_cut_files(scene, profile=VinylProfile(mirror_cut=False))
+    assert [f.color for f in files] == [WHITE]
