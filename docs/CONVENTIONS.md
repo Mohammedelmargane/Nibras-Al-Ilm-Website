@@ -138,6 +138,19 @@ Rule 6 governs the live canvas. There is no longer any rule you can ignore as "n
     arithmetic. Component and canvas-integration tests would need a DOM and are not set up; anything
     that only reproduces in a real browser still needs the live walkthrough.
   - Tests are co-located as `lib/**/*.test.ts`.
+  - **`canvas` is a dev dependency so the real pinned Fabric can be driven in Node.** It pulls
+    `fabric/node`, which lets a test exercise actual Textbox layout (`lib/canvas/textbox-wrap.test.ts`)
+    rather than reasoning about it from the dist. Requires the system headers once:
+    `sudo apt-get install -y build-essential pkg-config libcairo2-dev libpango1.0-dev libjpeg-dev
+    libgif-dev librsvg2-dev` (canvas 2.x cannot build on Node ≥ 24; the pinned dev dep is `^3`).
+  - **node-canvas is NOT a proxy for browser text shaping.** It shapes through Pango/Cairo. Measured
+    on the pinned faces, Fabric's per-character sum vs a whole-string `measureText` agree to 0.3 % for
+    Cairo and differ by −15 % for Amiri, where a browser shows ~+8.7 % (ADR-001). So use it to test
+    layout **mechanism** (does a narrow box wrap, does `dynamicMinWidth` push it back), never to
+    predict how wide Arabic will render. Shaping fidelity remains an ADR-001 browser-spike question.
+  - To register the real design faces in a test, convert them (node-canvas takes sfnt, not woff2) and
+    point `NIBRAS_TEST_FONT_DIR` at the output; the layout tests fall back to the default face
+    without it.
 
 ---
 

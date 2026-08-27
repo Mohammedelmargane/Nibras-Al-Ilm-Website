@@ -5,6 +5,7 @@ import { Canvas, Path, Rect, Textbox, type FabricObject } from "fabric";
 
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
 import { clampDelta, rotatedBounds, type Bounds, type Box } from "../../lib/canvas/bounds";
+import { canHugShapedInk, fitBoxWidth } from "../../lib/canvas/text-fit";
 import type { CanvasController } from "../../lib/canvas/controller";
 import { isArabic } from "../../lib/arabic";
 import { shaper } from "../../lib/shaper";
@@ -184,12 +185,11 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     // Measured per line through the shaper seam for Arabic (Fabric's bbox over-measures ligatures,
     // §5.8-5 — `measureWidth`'s own contract names auto-fit as a caller) and from Fabric's own line
     // widths otherwise. A no-op once the user has set a width by hand.
-    // An auto-fit box never soft-wraps — it grows instead — so Fabric's wrap pass is bypassed. That
-    // pass measures **per character**, which is exactly the measurement ADR-001 records as wrong for
-    // Arabic (isolated glyphs do not ligate, so the sum runs ~9 % over what the browser draws). It
-    // also computes `dynamicMinWidth`, which `initDimensions` uses to force the box back up to that
-    // over-measure — so bypassing it is what makes a shaped-width box hold. Explicit newlines still
-    // split, because those come from `super._splitTextIntoLines` before this runs.
+    // An auto-fit box never soft-wraps — it grows instead — so Fabric's wrap pass can be bypassed.
+    // That pass measures **per character**, the measurement ADR-001 records as wrong for Arabic, and
+    // it also computes `dynamicMinWidth`, which `initDimensions` uses to force the box back up to
+    // that measure — so bypassing it is what lets a shaped-width box hold. Explicit newlines still
+    // split: those come from `super._splitTextIntoLines`, before this runs.
     const setSoftWrap = (textbox: Textbox, enabled: boolean) => {
       const box = textbox as unknown as {
         _wrapText?: (lines: string[], desiredWidth: number) => string[][];
@@ -199,58 +199,40 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
       else box._wrapText = (lines) => lines.map((line) => box.graphemeSplit(line));
     };
 
-    // Whether shrinking the box below Fabric's own line width would misplace the text. Fabric's
-    // `_getLineLeftOffset` positions a line by `this.width - getLineWidth(i)`, so when those two
-    // disagree the offset is only harmless where it collapses to zero — which it does for
-    // rtl + right (and for ltr, where the two measures agree anyway because Latin does not ligate).
-    // rtl + left/center would shift the text out of its own box, so those keep Fabric's measure.
-    const canHugShapedInk = (textbox: Textbox) =>
-      textbox.direction !== "rtl" || textbox.textAlign === "right";
+    // Fabric's per-character line width — the width it wraps by. Measured with the box opened to the
+    // full platen so nothing soft-wraps, which makes `textLines` the *logical* lines; measuring the
+    // already-wrapped lines would be circular and could never grow past its own box.
+    const fabricLineWidth = (textbox: Textbox, maxLocal: number) => {
+      setSoftWrap(textbox, true);
+      textbox.set("width", maxLocal);
+      textbox.initDimensions();
+      const lines = textbox.textLines ?? [];
+      return lines.length ? Math.max(...lines.map((_, i) => textbox.getLineWidth(i))) : 0;
+    };
 
     const autoFitWidth = (textbox: Textbox) => {
       if ((textbox as { autoFitWidth?: unknown }).autoFitWidth === false) return;
       const maxLocal = widthMm / (textbox.scaleX || 1);
 
-      // The width the browser actually paints. Fabric renders an unstyled, charSpacing-0 line in one
-      // `fillText` (its `shortCut` path — the ADR-001 fast path we deliberately keep text in), so the
-      // rendered width is this whole-string measure, **not** the per-character sum the box was being
-      // sized from. Sizing from the sum is what left Arabic sitting in a box several percent too
-      // wide while Latin looked perfect.
+      // The width the browser actually paints: one whole-string measure, through the shaper seam.
       const font = { family: textbox.fontFamily || "sans-serif", sizePx: textbox.fontSize ?? 0 };
-      const shaped = Math.max(
+      const shapedWidth = Math.max(
         ...(textbox.text ?? "").split("\n").map((line) => shaper.measureWidth(line, font)),
       );
-      if (shaped > 0 && shaped + CARET_SLACK_MM <= maxLocal && canHugShapedInk(textbox)) {
-        setSoftWrap(textbox, false);
-        textbox.set("width", Math.max(shaped + CARET_SLACK_MM, MIN_TEXT_BOX_MM));
-        textbox.initDimensions();
-        textbox.setCoords();
-        return;
-      }
+      const fabricWidth = fabricLineWidth(textbox, maxLocal);
+      if (fabricWidth <= 0 && shapedWidth <= 0) return;
 
-      // Fallback: text too long for the platen (so it must wrap), or an alignment where shrinking
-      // would misplace it. Fabric wraps and measures on its own terms.
-      setSoftWrap(textbox, true);
+      const fit = fitBoxWidth({
+        shapedWidth,
+        fabricWidth,
+        maxWidth: maxLocal,
+        minWidth: MIN_TEXT_BOX_MM,
+        slack: CARET_SLACK_MM,
+        hugSafe: canHugShapedInk(textbox.direction, textbox.textAlign),
+      });
 
-      // Here the box must accommodate Fabric's wrapping, so it is measured on Fabric's terms.
-      // Measured at full platen width first so nothing soft-wraps: the resulting `textLines` are
-      // then the logical lines, which avoids the circular "measure the already-wrapped lines" that
-      // could never grow past its own box.
-      const previous = textbox.width ?? 0;
-      textbox.set("width", maxLocal);
-      textbox.initDimensions();
-      const lines = textbox.textLines ?? [];
-      const natural = lines.length
-        ? Math.max(...lines.map((_, index) => textbox.getLineWidth(index)))
-        : 0;
-      if (!Number.isFinite(natural) || natural <= 0) {
-        textbox.set("width", previous || MIN_TEXT_BOX_MM);
-        textbox.initDimensions();
-        return;
-      }
-      // A hair of slack so the caret and the last glyph are never clipped by the box edge.
-      const fitted = Math.min(Math.max(natural + CARET_SLACK_MM, MIN_TEXT_BOX_MM), maxLocal);
-      textbox.set("width", fitted);
+      setSoftWrap(textbox, fit.softWrap);
+      textbox.set("width", fit.width);
       textbox.initDimensions();
       textbox.setCoords();
     };

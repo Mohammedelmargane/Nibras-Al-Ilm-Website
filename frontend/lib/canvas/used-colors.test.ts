@@ -24,9 +24,7 @@ describe("deriveUsedColors", () => {
 
   it("ignores scaffolding — the backdrop and print-area guide are not design content (Rule 1)", () => {
     expect(
-      deriveUsedColors(
-        canvasOf({ fill: "#111111", excludeFromExport: true }, { fill: "#ffffff" }),
-      ),
+      deriveUsedColors(canvasOf({ fill: "#111111", excludeFromExport: true }, { fill: "#ffffff" })),
     ).toEqual(["#ffffff"]);
   });
 

@@ -2,7 +2,7 @@
   "name": "nibras-web",
   "version": "0.1.0",
   "private": true,
-  "description": "Nibras Al-Ilm \u2014 Arabic-first storefront and admin (Next.js App Router)",
+  "description": "Nibras Al-Ilm — Arabic-first storefront and admin (Next.js App Router)",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -32,6 +32,7 @@
     "@types/node": "^20.14.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "canvas": "^3.2.3",
     "eslint": "^9.9.0",
     "prettier": "^3.3.0",
     "typescript": "^5.5.0",
@@ -40,5 +41,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "allowScripts": {
+    "canvas@3.2.3": true
   }
 }

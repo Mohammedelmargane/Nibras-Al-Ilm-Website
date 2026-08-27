@@ -16,6 +16,32 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Tooling — the real Fabric can now be driven in Node; auto-fit extracted and tested**
+  (2026-08-27). The product owner installed the cairo/pango headers, closing the gap that had made
+  every text-layout fix a guess-and-check round-trip.
+  **Getting there needed a dependency bump, not just headers.** `canvas@2.11.2` — the version
+  `fabric@6.9.1` declares as an optional dep — fails to compile on Node 26: `src/Canvas.cc` calls
+  `v8::Context::GetIsolate`, removed from V8. `canvas@^3` is now a frontend **dev** dependency
+  (3.2.3 builds cleanly), and `fabric/node` loads against it. Dev-only; `make build-web` verified
+  unaffected.
+  **The first thing measuring did was disprove the mechanism I had assumed.** Driving the pinned
+  faces through node-canvas, Fabric's per-character sum vs a whole-string `measureText` agree to
+  **0.3 %** for Cairo and differ by **−15 %** for Amiri (whole-string *wider*) — neither resembling
+  the ~+8.7 % ADR-001 measured in a browser. **node-canvas shapes through Pango/Cairo and is not a
+  proxy for the browser's engine.** The fix still stands, because it is correct *by construction*
+  rather than by that ratio: Fabric paints an unstyled line with one `fillText`, so sizing the box
+  from the same whole-string measure makes box = painted width whatever the engine does, and the fit
+  handles the gap in either direction. But the divergence's *size* remains a browser-spike question,
+  and this is recorded in `CONVENTIONS.md` so nobody later mistakes node-canvas for a shaping oracle.
+  **The decision is now a pure module with tests.** `lib/canvas/text-fit.ts` — `fitBoxWidth()` and
+  `canHugShapedInk()` — holds the logic that was buried in the Fabric effect, which is where the
+  CONVENTIONS rule says it belongs. Suite **31 → 45 (+14)**: nine pure cases for the fit decision
+  (including the rtl+centre alignment guard and the whole-string-is-wider direction), and five
+  driving **real Fabric** to pin the two mechanical claims the fix rests on — that a box narrower
+  than Fabric's own line width *does* wrap, and that `_wrapLine` sets `dynamicMinWidth` which
+  `initDimensions` uses to push the width back up. Those are the reasons the wrap bypass exists, and
+  they were previously only asserted by reading the dist.
+  Verified: `make lint` green, `tsc --noEmit` clean, `make build-web` green, `make test` 562 + 45.
 - **Fix — the Arabic text box is sized from the shaped ink, not Fabric's per-character sum**
   (2026-08-27). Product owner, after the placeholder change: "on english it's perfectly but on
   arabic it still shows empty space" — the discriminator that identified this precisely.
