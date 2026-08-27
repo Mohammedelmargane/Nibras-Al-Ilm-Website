@@ -16,6 +16,42 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix — the Arabic text box is sized from the shaped ink, not Fabric's per-character sum**
+  (2026-08-27). Product owner, after the placeholder change: "on english it's perfectly but on
+  arabic it still shows empty space" — the discriminator that identified this precisely.
+  **Cause: the ADR-001 divergence, reappearing as a layout bug.** Read from the pinned dist: Fabric
+  renders an unstyled, `charSpacing`-0 line through its `shortCut` branch — **one `fillText` for the
+  whole line**, which is the fast path §5.8 deliberately keeps text in, so the browser shapes it and
+  the painted width is the *whole-string* width. But `getLineWidth()`, which the auto-fit sized the
+  box from, is the **sum of per-character measurements**, and isolated Arabic glyphs do not ligate,
+  so that sum runs several percent over (ADR-001 measured ~8.7 % on `الله`). Latin does not ligate,
+  so Latin hugged perfectly and only Arabic showed the gap — exactly the report.
+  **Fix: size from `shaper.measureWidth` (the whole-string measure) and bypass Fabric's wrap pass.**
+  The bypass is required, not incidental: Fabric decides wrapping from the same per-character sum, so
+  a box sized to the shaped ink would immediately wrap — and worse, `_wrapLine` sets `dynamicMinWidth`,
+  which `initDimensions` uses to force the width back up to the over-measure. An auto-fit box never
+  soft-wraps by definition (it grows instead), so `_wrapText` is replaced on the instance with a
+  plain `graphemeSplit` per logical line. Explicit newlines still split — they come from
+  `super._splitTextIntoLines`, before the wrap pass.
+  **Guarded on alignment, which is where this could have gone wrong.** `_getLineLeftOffset` positions
+  a line by `this.width - getLineWidth(i)`, so shrinking the box below Fabric's line width is only
+  safe where that offset collapses to zero. It does for **rtl + right** (verified in the dist: the
+  rtl branch sets `leftOffset = 0`), and for ltr the two measures agree anyway. **rtl + left/center
+  would shift the text out of its own box**, so those keep Fabric's measure and the old behaviour.
+  Text too long for the platen also falls back, because then it genuinely must wrap.
+  **Two lifecycle cases the naive version would have got wrong.** The wrap bypass is a *function on
+  the instance*, so it does not survive `toObject()` — a resumed design would re-wrap on its stored
+  (shaped) width until next edited, so every resumed textbox is re-fitted after load. And text
+  measured before its pinned face is registered is measured against a substitute (§5.8-6: the shipped
+  binary *is* the metric), so textboxes are re-fitted once `loadDesignFonts()` resolves.
+  **The print was never wrong.** The server aligns with harfbuzz advances against the box width, so
+  production output already hugged correctly; this was an editor-only artefact. Verified: `make lint`
+  green, `tsc --noEmit` clean, `make build-web` green, `make test` 562 + 31 green.
+  **Still not machine-verifiable here** — `npm rebuild canvas` needs cairo/pango headers and `sudo`
+  is password-gated in this environment, so Fabric cannot be driven in Node and this reasoning is
+  from the pinned source plus the product owner's Latin-vs-Arabic discriminator. Installing
+  `build-essential pkg-config libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev`
+  would let text layout be measured and regression-tested directly.
 - **Fix — placeholder text on insert, larger default type, box fitted before display**
   (2026-08-27). Product owner: "add text" produced an empty box that read as oversized empty space,
   and the default size was too small for stole lettering.

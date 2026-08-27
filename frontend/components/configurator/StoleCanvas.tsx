@@ -144,7 +144,13 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
 
     // Pinned design fonts must be registered before Arabic shapes correctly (§5.8-6 / ADR-001).
     void loadDesignFonts().then(() => {
-      if (!disposed) canvas.requestRenderAll();
+      if (disposed) return;
+      // Text measured before its pinned face was registered was measured against a substitute, so
+      // its box is wrong until re-fitted (§5.8-6 — the shipped font binary *is* the metric).
+      for (const object of canvas.getObjects()) {
+        if (object instanceof Textbox) autoFitWidth(object);
+      }
+      canvas.requestRenderAll();
     });
 
     // The print-area bounds in object (mm) space — the same box the server checks (§5.4).
@@ -178,21 +184,58 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     // Measured per line through the shaper seam for Arabic (Fabric's bbox over-measures ligatures,
     // §5.8-5 — `measureWidth`'s own contract names auto-fit as a caller) and from Fabric's own line
     // widths otherwise. A no-op once the user has set a width by hand.
+    // An auto-fit box never soft-wraps — it grows instead — so Fabric's wrap pass is bypassed. That
+    // pass measures **per character**, which is exactly the measurement ADR-001 records as wrong for
+    // Arabic (isolated glyphs do not ligate, so the sum runs ~9 % over what the browser draws). It
+    // also computes `dynamicMinWidth`, which `initDimensions` uses to force the box back up to that
+    // over-measure — so bypassing it is what makes a shaped-width box hold. Explicit newlines still
+    // split, because those come from `super._splitTextIntoLines` before this runs.
+    const setSoftWrap = (textbox: Textbox, enabled: boolean) => {
+      const box = textbox as unknown as {
+        _wrapText?: (lines: string[], desiredWidth: number) => string[][];
+        graphemeSplit(value: string): string[];
+      };
+      if (enabled) delete box._wrapText;
+      else box._wrapText = (lines) => lines.map((line) => box.graphemeSplit(line));
+    };
+
+    // Whether shrinking the box below Fabric's own line width would misplace the text. Fabric's
+    // `_getLineLeftOffset` positions a line by `this.width - getLineWidth(i)`, so when those two
+    // disagree the offset is only harmless where it collapses to zero — which it does for
+    // rtl + right (and for ltr, where the two measures agree anyway because Latin does not ligate).
+    // rtl + left/center would shift the text out of its own box, so those keep Fabric's measure.
+    const canHugShapedInk = (textbox: Textbox) =>
+      textbox.direction !== "rtl" || textbox.textAlign === "right";
+
     const autoFitWidth = (textbox: Textbox) => {
       if ((textbox as { autoFitWidth?: unknown }).autoFitWidth === false) return;
       const maxLocal = widthMm / (textbox.scaleX || 1);
 
-      // **Fabric's own measurement decides the fit, not the shaper's.** Wrapping is Fabric's
-      // decision, made from its per-character metrics, and those run wider than a whole-string
-      // `ctx.measureText` (that gap is exactly what §5.8-5 is about). Sizing the box from the
-      // narrower measure therefore hands Fabric a box it immediately wraps inside — the reported
-      // "it makes a new line under it". The shaper still owns the *print bounds* (`boxOf`), where
-      // being right about ligature width is a manufacturing question; here the only question is
-      // "how wide a box will Fabric not wrap in", and only Fabric can answer that.
-      //
-      // Measured at full platen width so nothing soft-wraps: the resulting `textLines` are then the
-      // logical lines (explicit newlines only), so this is not the circular "measure the wrapped
-      // lines" that could never grow past its own box.
+      // The width the browser actually paints. Fabric renders an unstyled, charSpacing-0 line in one
+      // `fillText` (its `shortCut` path — the ADR-001 fast path we deliberately keep text in), so the
+      // rendered width is this whole-string measure, **not** the per-character sum the box was being
+      // sized from. Sizing from the sum is what left Arabic sitting in a box several percent too
+      // wide while Latin looked perfect.
+      const font = { family: textbox.fontFamily || "sans-serif", sizePx: textbox.fontSize ?? 0 };
+      const shaped = Math.max(
+        ...(textbox.text ?? "").split("\n").map((line) => shaper.measureWidth(line, font)),
+      );
+      if (shaped > 0 && shaped + CARET_SLACK_MM <= maxLocal && canHugShapedInk(textbox)) {
+        setSoftWrap(textbox, false);
+        textbox.set("width", Math.max(shaped + CARET_SLACK_MM, MIN_TEXT_BOX_MM));
+        textbox.initDimensions();
+        textbox.setCoords();
+        return;
+      }
+
+      // Fallback: text too long for the platen (so it must wrap), or an alignment where shrinking
+      // would misplace it. Fabric wraps and measures on its own terms.
+      setSoftWrap(textbox, true);
+
+      // Here the box must accommodate Fabric's wrapping, so it is measured on Fabric's terms.
+      // Measured at full platen width first so nothing soft-wraps: the resulting `textLines` are
+      // then the logical lines, which avoids the circular "measure the already-wrapped lines" that
+      // could never grow past its own box.
       const previous = textbox.width ?? 0;
       textbox.set("width", maxLocal);
       textbox.initDimensions();
@@ -483,6 +526,10 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
           for (const object of canvas.getObjects()) {
             if ((object as { excludeFromExport?: boolean }).excludeFromExport) continue;
             object.setControlsVisibility(DISTORTING_CONTROLS);
+            // The soft-wrap bypass is a function on the instance, so it cannot be serialized — a
+            // resumed box would re-wrap on its stored (shaped) width until it was next edited.
+            // Re-fitting reinstalls it and restores the box the design was saved with.
+            if (object instanceof Textbox) autoFitWidth(object);
             if (constrain(object)) moved = true;
           }
           if (moved) flashWarning();
