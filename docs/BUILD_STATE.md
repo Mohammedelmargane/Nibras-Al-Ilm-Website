@@ -16,6 +16,30 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix — placeholder text on insert, larger default type, box fitted before display**
+  (2026-08-27). Product owner: "add text" produced an empty box that read as oversized empty space,
+  and the default size was too small for stole lettering.
+  **Add text now inserts a localized placeholder** (`Configurator.textTool.placeholder` —
+  "Text here" / "النص هنا", threaded through `addText({ text })` so no literal enters the canvas
+  layer, §12), created **already selected** via `selectAll()` so the first keystroke replaces it.
+  `autoFitWidth` + `constrain` now run *before* the object is drawn and the box is re-centred on its
+  fitted width, so a new object is never shown at the provisional starting width.
+  **`DEFAULT_FONT_SIZE_MM` 30 → 50.** The 30 mm default dated from Phase 3, when the conservative
+  pre-T2 bounds estimate made large text prone to false rejection; with harfbuzz-exact bounds that
+  reason is gone, and 30 mm on a 250 mm platen reads as a caption rather than stole lettering.
+  **What this does *not* remove, and why.** A text box is always at least one line tall, and Fabric's
+  `calcTextHeight` gives a single line `fontSize × _fontSizeMult` (1.13) — read from the pinned dist.
+  Cap height is roughly 0.7 em, so **~20–25 % of the box height is ascent/descent space above and
+  below the glyphs**, and that is inherent to text metrics, not padding this code adds; removing it
+  would mean clipping the very glyphs that need it (Arabic descenders especially). Horizontally the
+  box now hugs to within `CARET_SLACK_MM` (2 mm), which exists so the caret and final glyph are not
+  clipped and so a rounding difference cannot re-trigger a wrap. If space remains after this change
+  it is vertical and inherent; if it is horizontal, the fit calculation is the place to look.
+  **Not verifiable here.** `npm rebuild canvas` fails on this machine (the prebuilt binary targets a
+  different Node ABI and the source build needs cairo/pango headers), so Fabric cannot be driven in
+  Node and this layer still cannot be measured or tested automatically — the reason the last two
+  attempts at the box fit each needed a manual round-trip to correct. Verified: `make lint` green,
+  `tsc --noEmit` clean, `make build-web` green, `make test` 562 + 31 green, ar/en key parity checked.
 - **Fix — a stole *colour* change no longer rebuilds the canvas (Hard Rule 6 exception, approved)**
   (2026-08-27). The structural fix behind the two disposal crashes rather than another guard on them.
   `ConfiguratorCanvas` keyed `StoleCanvas` on `stole.id`, so picking a different swatch tore the

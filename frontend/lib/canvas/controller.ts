@@ -22,7 +22,10 @@ export interface TextProps {
 
 export interface CanvasController {
   // Add a new editable, RTL-capable text object at the print-area centre and start editing it.
-  addText(options: { fontFamily: string; fill: string }): void;
+  // `text` is the localized placeholder the tool supplies — the object is created carrying it and
+  // opens with it selected, so typing replaces it. An empty box would otherwise show the caret in a
+  // seemingly oversized rectangle, since a text box is always at least one line tall.
+  addText(options: { fontFamily: string; fill: string; text: string }): void;
   // Apply object-level props to the active text object (imperative; never writes `styles`).
   updateActiveText(props: Partial<TextProps>): void;
   // Insert a clip-art mark: a `fabric.Path` built from the row's normalised mm geometry, carrying

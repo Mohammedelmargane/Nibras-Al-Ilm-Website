@@ -42,9 +42,10 @@ const MAX_DISPLAY_HEIGHT = 640;
 // does not affect object coordinates).
 const VIEWPORT_PAD_PX = 12;
 const SYNC_DEBOUNCE_MS = 300;
-// Default height (mm) of a new text object — modest so typical Arabic text fits the platen width
-// under the T5 conservative bounds estimate (the user can grow it and drag).
-const DEFAULT_FONT_SIZE_MM = 30;
+// Default height (mm) of a new text object. Sized for the 250 mm-wide platen the seeded stoles use:
+// 30 mm read as small once the T2 bounds stopped over-estimating, so a new object now starts at a
+// size that looks like stole lettering rather than a caption. The user can still scale it freely.
+const DEFAULT_FONT_SIZE_MM = 50;
 const PRINT_GUIDE_STROKE = "#64748b";
 // The custom Fabric property carrying a clip-art object's `ClipArt` row reference (phase-5 Q3).
 // `canvas.toJSON()` drops unknown props, so the sync serialises with `toObject([CLIP_ART_ID_KEY])`
@@ -330,12 +331,12 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
 
     // The imperative bridge the toolbar drives (Rule 6 — user actions, not reactive sync).
     const controller: CanvasController = {
-      addText: ({ fontFamily, fill }) => {
-        const textbox = new Textbox("", {
+      addText: ({ fontFamily, fill, text }) => {
+        const textbox = new Textbox(text, {
           left: widthMm * 0.1,
           top: heightMm * 0.4,
-          // Starts narrow and grows with the content (`autoFitWidth`) instead of reserving a fixed
-          // slab of the platen, so a short word is not marooned in a huge selection box.
+          // Provisional only: `autoFitWidth` below sizes the box to the placeholder before the
+          // object is ever drawn, so it never reserves a fixed slab of the platen.
           width: MIN_TEXT_BOX_MM,
           // New text is created at the angle the tool remembers, so a side print does not have to be
           // rotated by hand after every insert.
@@ -358,8 +359,17 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         (textbox as { autoFitWidth?: boolean }).autoFitWidth = true;
         textbox.setControlsVisibility(DISTORTING_CONTROLS);
         canvas.add(textbox);
+        // Size the box to the placeholder before it is shown, so it never appears as an oversized
+        // empty rectangle, and re-centre on the fitted width rather than the starting guess.
+        enforceArabic(textbox);
+        autoFitWidth(textbox);
+        textbox.set("left", Math.max(0, (widthMm - textbox.getScaledWidth()) / 2));
+        textbox.setCoords();
+        if (constrain(textbox)) flashWarning();
         canvas.setActiveObject(textbox);
         textbox.enterEditing();
+        // Placeholder selected, so the first keystroke replaces it instead of appending to it.
+        textbox.selectAll();
         canvas.requestRenderAll();
         pushActiveText();
         scheduleSync();

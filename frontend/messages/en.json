@@ -493,6 +493,7 @@
     "textTool": {
       "title": "Text",
       "addText": "Add text",
+      "placeholder": "Text here",
       "noSelection": "Select a text object to edit it, or add one.",
       "font": "Font",
       "size": "Size (mm)",

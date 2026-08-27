@@ -58,7 +58,11 @@ export function TextTool() {
 
   const addText = () => {
     const fontFamily = fonts.data?.[0]?.family_name ?? "Cairo";
-    controllerRef.current?.addText({ fontFamily, fill: activeColor ?? DEFAULT_FILL });
+    controllerRef.current?.addText({
+      fontFamily,
+      fill: activeColor ?? DEFAULT_FILL,
+      text: t("placeholder"),
+    });
   };
 
   return (
@@ -277,7 +281,9 @@ export function TextTool() {
                     disabled={disabled}
                     aria-pressed={selected}
                     title={disabled ? t("justifyDisabledArabic") : undefined}
-                    onClick={() => controllerRef.current?.updateActiveText({ textAlign: alignment })}
+                    onClick={() =>
+                      controllerRef.current?.updateActiveText({ textAlign: alignment })
+                    }
                     className={`rounded border px-2 py-1 text-xs ${
                       selected ? "border-neutral-900 ring-2 ring-neutral-900" : "border-neutral-300"
                     } ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
