@@ -79,6 +79,10 @@ function readObjectId(object: FabricObject | undefined | null): string | null {
 export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: StoleCanvasProps) {
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useCanvasController();
+  // Handles the backdrop effect below needs. Held in refs, not state: they are Fabric instances, and
+  // putting a Fabric object in React state is exactly what Rule 6 forbids.
+  const fabricRef = useRef<Canvas | null>(null);
+  const backdropRef = useRef<Rect | null>(null);
 
   useEffect(() => {
     const element = canvasElementRef.current;
@@ -134,6 +138,8 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     };
     addScaffold();
     canvas.renderAll();
+    fabricRef.current = canvas;
+    backdropRef.current = backdrop;
 
     // Pinned design fonts must be registered before Arabic shapes correctly (§5.8-6 / ADR-001).
     void loadDesignFonts().then(() => {
@@ -429,6 +435,10 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     };
     controllerRef.current = controller;
 
+    // Report the selection state of this (still empty) canvas, so a remount cannot leave the toolbar
+    // pointing at an object that belonged to the previous one. Canvas → store, as always.
+    pushActiveText();
+
     // Resume (§5.3): a saved design's canvas_json holds only design objects (scaffold is excluded),
     // so load them, then re-seat the scaffold at the back and re-sync. This is also the path a stole
     // change takes — the cleanup below stages the live objects, so the design survives the remount.
@@ -500,13 +510,39 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         const design = canvas.toObject(CUSTOM_PROPS) as { objects?: unknown[] };
         if (design.objects?.length) store.getState().stageDesignForRemount(design);
       }
+      fabricRef.current = null;
+      backdropRef.current = null;
       // Dispose **synchronously**: `createLowerCanvas` refuses an element that still carries the
       // `data-fabric` attribute, and only `dispose()` removes it. Deferring this until the load
       // settled is what caused "Trying to initialize a canvas that has already been initialized" —
       // React's dev double-invoke re-runs the effect on the same element straight after the cleanup.
       canvas.dispose();
     };
-  }, [widthMm, heightMm, backdropHex, controllerRef]);
+    // `backdropHex` is deliberately **not** a dependency: it is read for the initial fill and then
+    // maintained by the effect below. Rebuilding the whole canvas for a swatch change is what made a
+    // stole-colour click tear down and reload the design (two disposal races, and a serialise/reload
+    // round-trip on every click). The platen dimensions genuinely do require a rebuild, so they stay.
+  }, [widthMm, heightMm, controllerRef]);
+
+  // Recolour the stole backdrop in place (SPEC §5.1 — the swatch is data-driven, from the row's own
+  // `hex`). **A considered exception to Hard Rule 6**, taken with the product owner 2026-08-27.
+  //
+  // Rule 6's subject is design geometry and configuration: Fabric owns the geometry, Zustand owns the
+  // config, and the sync runs canvas → store so a store→Fabric effect cannot start a render loop.
+  // The backdrop is neither. It is scene scaffolding — `excludeFromExport: true`, so it never enters
+  // `toObject()`, `deriveUsedColors`, the quote or any production artefact (Rule 1) — and its colour
+  // arrives as a *prop from TanStack server data*, not from the store, so there is no store→Fabric
+  // path here and nothing this writes can ever be read back into the store.
+  //
+  // It stays a Fabric object rather than a CSS background because `toThumbnailDataUrl` renders the
+  // canvas, and the saved thumbnail has to show the stole the design sits on.
+  useEffect(() => {
+    const canvas = fabricRef.current;
+    const backdrop = backdropRef.current;
+    if (!canvas || !backdrop) return;
+    backdrop.set("fill", backdropHex);
+    canvas.requestRenderAll();
+  }, [backdropHex]);
 
   // The canvas element is not mirrored under RTL — canvas geometry never flips (§12); only the
   // toolbar mirrors. The wrapper uses logical centring only.

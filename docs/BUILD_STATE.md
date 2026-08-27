@@ -16,6 +16,38 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix — a stole *colour* change no longer rebuilds the canvas (Hard Rule 6 exception, approved)**
+  (2026-08-27). The structural fix behind the two disposal crashes rather than another guard on them.
+  `ConfiguratorCanvas` keyed `StoleCanvas` on `stole.id`, so picking a different swatch tore the
+  canvas down, serialised the design, rebuilt, and reloaded it through `loadFromJSON` — a round-trip
+  that produced first a `clearRect` crash and then an "already been initialized" crash. But a colour
+  change does not change the drawing surface: **all four seeded stoles share the same 250×1600
+  platen**, and only the backdrop swatch differs. The canvas is now keyed on the **platen
+  dimensions**, so a colour click causes no remount at all — no teardown, no serialise/reload, and
+  the design simply stays because it was never disturbed. A future stole row with a different platen
+  still gets a clean re-init, and the staging path carries the design across it.
+  **The Hard Rule 6 exception, and why it is one.** The backdrop is recoloured in place by a small
+  `useEffect` on `backdropHex` — a React value writing a Fabric property, which is the letter of
+  Rule 6. It was put to the product owner rather than taken silently, and approved. The reasoning
+  recorded at the call site: Rule 6's subject is *design geometry and configuration* — Fabric owns
+  geometry, Zustand owns config, and the sync runs canvas → store precisely so a store→Fabric effect
+  cannot start a render loop. The backdrop is neither. It is scene scaffolding
+  (`excludeFromExport: true`, so it never reaches `toObject()`, `deriveUsedColors`, the quote or any
+  production artefact — Rule 1), and its colour arrives as a **prop from TanStack server data, not
+  from the store**, so there is no store→Fabric path and nothing this writes can be read back. It
+  stays a Fabric object rather than a CSS background because `toThumbnailDataUrl` renders the canvas
+  and the saved thumbnail has to show the stole the design sits on.
+  **One consequence worth naming.** With no remount, the previous `selectStole` — which cleared
+  `activeText`/`activeClipArtId`/`activeObjectId` — would have left the toolbar reporting "nothing
+  selected" while the canvas still drew handles around the live object. `selectStole` now sets only
+  `selectedStoleId` + `isDirty`, and the **canvas** reports selection on every fresh mount
+  (`pushActiveText()` after controller registration), so a remount cannot leave a stale selection
+  either. That moves selection fully onto the canvas → store direction Rule 6 actually asks for.
+  Pricing is unaffected: the quote's query key already carries `stoleBaseId`, so a colour change
+  re-quotes without the canvas being involved.
+  Verified: `make lint` green, `tsc --noEmit` clean, `make build-web` green, `make test` 562 + 31
+  green. As with the two crashes it removes, this is canvas-lifecycle behaviour the vitest suite does
+  not reach — it needs the live walkthrough.
 - **Fix — dispose synchronously and cancel the load instead of deferring dispose** (2026-08-27).
   My previous fix for the `clearRect` crash deferred `canvas.dispose()` until the in-flight
   `loadFromJSON` settled. That traded one race for another: **"Trying to initialize a canvas that
@@ -46,6 +78,7 @@ deps: T2. Do not begin unprompted.
   path. It is held back because it means writing one Fabric property from a React prop, which is
   the letter of Hard Rule 6 — even though the target is `excludeFromExport` scaffold rather than
   design geometry, and the rule's stated concern is the store→Fabric render loop.
+  **RESOLVED — the product owner approved it the same day; see the entry above.**
 - **Fix + tooling — two regressions from the editor-usability change, and the frontend test runner**
   (2026-08-27). Both regressions were mine, reported on the next manual pass.
   **1. `TypeError: Cannot read properties of undefined (reading 'clearRect')` on a stole change.**

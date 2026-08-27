@@ -118,21 +118,17 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
   // `pendingResumeJson` as it unmounts and the remounted canvas consumes them, so the design (and
   // the colours derived from it) survives and is re-synced from the reloaded canvas.
   //
-  // Only the *selection* is cleared: `activeText`/`activeClipArtId`/`activeObjectId` describe a live
-  // Fabric selection that does not outlive the remount. `usedColors`/`canvasJson` are deliberately
-  // left alone so the price panel does not blank out and refill between the two renders.
+  // **Nothing else is cleared, including the selection.** A colour change no longer rebuilds the
+  // canvas at all (ConfiguratorCanvas keys on the platen dimensions), so the selected object is
+  // still selected and blanking `activeText` here would leave the toolbar saying "nothing selected"
+  // while the canvas still draws handles around it. The canvas is the single source of truth for
+  // what is selected and pushes it (Rule 6, canvas → store) — including on the remount a genuine
+  // dimension change still causes, where `pushActiveText` reports the empty selection.
   //
   // The method is left to the picker, which auto-selects the first entry in the new stole's
   // `allowed_methods` per §5.1. (Resume sets `pendingResumeJson` *after* calling this, so it is
   // intentionally not cleared here.)
-  selectStole: (id) =>
-    set({
-      selectedStoleId: id,
-      activeObjectId: null,
-      activeText: null,
-      activeClipArtId: null,
-      isDirty: true,
-    }),
+  selectStole: (id) => set({ selectedStoleId: id, isDirty: true }),
 
   selectMethod: (method) => set({ selectedMethod: method, isDirty: true }),
   setDesignId: (id) => set({ designId: id }),

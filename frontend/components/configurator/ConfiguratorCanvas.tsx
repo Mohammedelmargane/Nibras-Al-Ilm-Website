@@ -46,11 +46,16 @@ export function ConfiguratorCanvas() {
     return <CanvasNotice messageKey="selectStolePrompt" />;
   }
 
-  // key={stole.id}: a stole change remounts the canvas so it re-inits cleanly from the new props,
-  // rather than an effect syncing store → Fabric (Rule 6).
+  // Keyed on the **platen dimensions**, not the stole id. A canvas rebuild is only warranted when the
+  // drawing surface itself changes size; a colour change is just a different swatch behind the same
+  // print area, and StoleCanvas recolours the backdrop in place. Keying on `stole.id` meant every
+  // colour click tore the canvas down and reloaded the design through `loadFromJSON` — a
+  // serialise/reload round-trip that produced two separate disposal races (2026-08-27). All four
+  // seeded stoles share 250×1600, so in practice this removes the remount entirely; a future stole
+  // row with a different platen still gets a clean re-init, and the design is staged across it.
   return (
     <StoleCanvas
-      key={stole.id}
+      key={`${stole.print_area_width_mm}x${stole.print_area_height_mm}`}
       widthMm={stole.print_area_width_mm}
       heightMm={stole.print_area_height_mm}
       backdropHex={stole.hex}
