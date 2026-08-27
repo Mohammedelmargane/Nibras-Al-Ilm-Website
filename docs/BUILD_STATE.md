@@ -16,6 +16,36 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix — dispose synchronously and cancel the load instead of deferring dispose** (2026-08-27).
+  My previous fix for the `clearRect` crash deferred `canvas.dispose()` until the in-flight
+  `loadFromJSON` settled. That traded one race for another: **"Trying to initialize a canvas that
+  has already been initialized"**. Read out of the dist — `createLowerCanvas` throws when the
+  element already carries a `data-fabric` attribute, and only `dispose()` removes it — so with
+  dispose deferred, React's dev double-invoke (which re-runs the effect on the **same** element
+  immediately after the cleanup) hits an element the previous canvas still owns.
+  **The right lever was Fabric's own cancellation, not ordering.** `loadFromJSON(json, reviver,
+  { signal })` passes the signal to `enlivenObjects`, which subscribes to it and **rejects** on
+  abort — so the internal `.then` that calls `clear()` → `clearContext(this.contextContainer)` never
+  runs. Cancelling first therefore removes the reason dispose had to wait, and dispose goes back to
+  being synchronous, which is what the next mount needs. Both crashes come from the same root:
+  the load's trailing `clear()` and the element's `data-fabric` attribute pull in opposite
+  directions, and only cancellation satisfies both.
+  **Why this surfaced now:** before the design-persistence change, `pendingResumeJson` was set only
+  by an explicit `?design=` resume, so `loadFromJSON` almost never ran; now every stole change
+  resumes, so every stole change exercises this path — twice, under StrictMode.
+  **Not automatically covered.** Both of these are Fabric-lifecycle bugs in a `useEffect`; the new
+  vitest suite is scoped to pure `lib/` modules and would not catch either. Verified by reading the
+  pinned dist for the exact guards (`createLowerCanvas`, `enlivenObjects`, `StaticCanvas.clear`) plus
+  `make lint` / `tsc --noEmit` / `make build-web` / `make test` (562 + 31) — the behaviour itself
+  needs the live walkthrough.
+  **Open follow-up, not taken unilaterally (Rule 6 judgement, product owner to decide):** a stole
+  **colour** change does not actually need a canvas rebuild — all four seeded stoles share the same
+  250×1600 platen, and only the backdrop swatch differs. Keying `ConfiguratorCanvas` on the platen
+  dimensions instead of `stole.id`, and updating the backdrop `Rect` imperatively, would remove the
+  remount, the serialise/reload round-trip and this whole class of disposal race from the common
+  path. It is held back because it means writing one Fabric property from a React prop, which is
+  the letter of Hard Rule 6 — even though the target is `excludeFromExport` scaffold rather than
+  design geometry, and the rule's stated concern is the store→Fabric render loop.
 - **Fix + tooling — two regressions from the editor-usability change, and the frontend test runner**
   (2026-08-27). Both regressions were mine, reported on the next manual pass.
   **1. `TypeError: Cannot read properties of undefined (reading 'clearRect')` on a stole change.**
@@ -26,7 +56,8 @@ deps: T2. Do not begin unprompted.
   `pendingResumeJson` was only set by an explicit `?design=` resume, and now every stole change
   stages a design, so every stole change resumes — and React's dev double-invoke (mount → cleanup →
   mount) disposes the first canvas mid-load every time. Fixed by holding the load promise and
-  disposing only once it settles. Two related holes closed at the same time: a resume that never
+  **aborting the load** (see the follow-up below) and disposing synchronously. Two related holes
+  closed at the same time: a resume that never
   finished would have staged the *empty* canvas over the payload it was still loading (so the design
   would vanish anyway), and a `loadInFlight !== null` check would have kept re-staging the stale
   payload after the load completed, discarding every later edit — hence a separate `loaded` flag,

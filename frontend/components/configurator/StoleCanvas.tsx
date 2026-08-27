@@ -433,42 +433,55 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     // so load them, then re-seat the scaffold at the back and re-sync. This is also the path a stole
     // change takes — the cleanup below stages the live objects, so the design survives the remount.
     const pending = store.getState().consumePendingResume();
-    // Held so the cleanup can (a) wait for the load before disposing and (b) hand the payload back
-    // untouched if the canvas dies mid-load. `loadFromJSON` resolves its `enlivenObjects` promise
-    // and *then* calls `clear()`, which does `clearContext(this.contextContainer)` — so disposing
-    // while a load is in flight deletes the context out from under it and throws
-    // "Cannot read properties of undefined (reading 'clearRect')". React's dev double-invoke
-    // (mount → cleanup → mount) makes that the *normal* path once every stole change resumes.
+    // Held so the cleanup can tell a load that never finished from one that did, and hand the
+    // payload back untouched in the first case.
     let loadInFlight: Promise<unknown> | null = null;
     // Distinct from `loadInFlight !== null`: the promise handle stays around after it settles, but
     // once the objects are in the canvas the canvas — not the payload — is the source of truth again.
     let loaded = false;
+    // Fabric's own cancellation path. `enlivenObjects` subscribes to this signal and *rejects* on
+    // abort, so the internal `.then` — the one that calls `clear()` → `clearContext` — never runs.
+    // That is what makes it safe to dispose immediately in the cleanup below, which in turn is what
+    // the *next* mount needs: `createLowerCanvas` refuses an element that still carries the
+    // `data-fabric` attribute, and only `dispose()` removes it. Deferring dispose until the load
+    // settled fixed the first crash and caused the second ("already been initialized"), because
+    // React's dev double-invoke re-runs the effect on the same element straight after the cleanup.
+    const loadAbort = new AbortController();
     if (pending) {
-      loadInFlight = canvas.loadFromJSON(pending).then(() => {
-        // Set before the disposed check: `loadFromJSON` resolves *after* clear() + add(), so by here
-        // the objects really are in the canvas even if this component is on its way out.
-        loaded = true;
-        if (disposed) return;
-        addScaffold();
-        // Controls are runtime state, not serialized data, so re-apply the distortion lock; and
-        // re-clamp, because a different stole's platen may be smaller than the one the design was
-        // built on. Snapping here keeps "impossible to submit out of bounds" true across the switch.
-        let moved = false;
-        for (const object of canvas.getObjects()) {
-          if ((object as { excludeFromExport?: boolean }).excludeFromExport) continue;
-          object.setControlsVisibility(DISTORTING_CONTROLS);
-          if (constrain(object)) moved = true;
-        }
-        if (moved) flashWarning();
-        canvas.requestRenderAll();
-        scheduleSync();
-      });
-      // A failed resume must not take the editor down with it — the canvas stays usable and empty.
+      loadInFlight = canvas
+        .loadFromJSON(pending, undefined, { signal: loadAbort.signal })
+        .then(() => {
+          // Set before the disposed check: `loadFromJSON` resolves *after* clear() + add(), so by here
+          // the objects really are in the canvas even if this component is on its way out.
+          loaded = true;
+          if (disposed) return;
+          addScaffold();
+          // Controls are runtime state, not serialized data, so re-apply the distortion lock; and
+          // re-clamp, because a different stole's platen may be smaller than the one the design was
+          // built on. Snapping here keeps "impossible to submit out of bounds" true across the switch.
+          let moved = false;
+          for (const object of canvas.getObjects()) {
+            if ((object as { excludeFromExport?: boolean }).excludeFromExport) continue;
+            object.setControlsVisibility(DISTORTING_CONTROLS);
+            if (constrain(object)) moved = true;
+          }
+          if (moved) flashWarning();
+          canvas.requestRenderAll();
+          scheduleSync();
+        });
+      // A failed *or aborted* resume must not take the editor down with it: an abort rejects this
+      // promise by design, so swallowing it here is the normal path, not just the error path.
       void loadInFlight.catch(() => undefined);
     }
 
     return () => {
       disposed = true;
+      // Cancel any in-flight enliven before anything else touches the canvas: `loadFromJSON`
+      // resolves `enlivenObjects` and *then* calls `clear()` → `clearContext(this.contextContainer)`,
+      // so a load still running when this canvas is disposed would render into a deleted context
+      // ("Cannot read properties of undefined (reading 'clearRect')"). Aborting rejects that promise
+      // instead, so the trailing `clear()` never happens.
+      loadAbort.abort();
       if (syncTimer) clearTimeout(syncTimer);
       if (flashTimer) clearTimeout(flashTimer);
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -487,11 +500,11 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         const design = canvas.toObject(CUSTOM_PROPS) as { objects?: unknown[] };
         if (design.objects?.length) store.getState().stageDesignForRemount(design);
       }
-      // Dispose only once any in-flight load has settled, or its trailing `clear()` renders into a
-      // context this call has already deleted. `finally` on an already-settled promise just defers
-      // one microtask, so the completed-load case costs nothing.
-      if (loadInFlight) void loadInFlight.finally(() => canvas.dispose());
-      else canvas.dispose();
+      // Dispose **synchronously**: `createLowerCanvas` refuses an element that still carries the
+      // `data-fabric` attribute, and only `dispose()` removes it. Deferring this until the load
+      // settled is what caused "Trying to initialize a canvas that has already been initialized" —
+      // React's dev double-invoke re-runs the effect on the same element straight after the cleanup.
+      canvas.dispose();
     };
   }, [widthMm, heightMm, backdropHex, controllerRef]);
 
