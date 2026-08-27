@@ -32,6 +32,11 @@ export interface CanvasController {
   // Recolour the active (non-scaffold) object — the §5.7 clip-art recolour. Applies the picker's
   // selected colour, which the vinyl palette / hex picker already constrain per method.
   recolourActive(fill: string): void;
+  // Rotate the active (non-scaffold) object to an absolute angle in degrees. Rotation belongs to
+  // every object type, not just text, so it is deliberately not part of `TextProps`. The canvas
+  // rotates about the object's own `left`/`top` pivot — the same pivot `render/scene._placement`
+  // uses server-side — and re-clamps, so a turned object cannot end up off the platen (§5.4).
+  rotateActive(angle: number): void;
   // Remove the active object from the canvas.
   deleteActive(): void;
   // A small PNG preview of the current design for the saved thumbnail (Rule 1 — a preview, not a

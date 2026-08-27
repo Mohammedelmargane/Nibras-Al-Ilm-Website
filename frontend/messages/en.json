@@ -512,6 +512,13 @@
         "justify": "Justify"
       },
       "justifyDisabledArabic": "Justify is not available for Arabic text.",
+      "rotation": "Rotation",
+      "rotationHint": "New text starts at this angle — set it once for a side print.",
+      "angle": "Angle (°)",
+      "rotate0": "Upright",
+      "rotate90": "Side ↓",
+      "rotate180": "Upside down",
+      "rotate270": "Side ↑",
       "curve": "Curve",
       "curveDisabled": "Curved text is coming soon.",
       "curveDisabledArabic": "Curved text is not available for Arabic text.",

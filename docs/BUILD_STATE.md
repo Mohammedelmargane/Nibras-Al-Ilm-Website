@@ -16,6 +16,65 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix (Phase 3 editor usability, found at T6 acceptance) — box fit, rotated typing, distortion
+  lock, design persistence** (2026-08-27). Four defects reported by the product owner while laying
+  out a real stole. Frontend only; the backend is untouched (562 green throughout). Every root cause
+  was read out of the pinned `fabric@6.9.1` dist or measured, not assumed.
+  **1. The text box was far wider than its text.** `addText` hardcoded `width: widthMm * 0.6` — 60 %
+  of the platen whatever you typed — so a short word sat in a huge selection rectangle. The box now
+  auto-fits: on insert and on `text:changed` its width becomes the widest **unwrapped** logical
+  line's measured ink, clamped to the platen, and auto-fit stands down permanently once the user
+  drags the `ml`/`mr` width handle (Fabric reports that as `action === "resizing"` — the deliberate
+  "this is the width I want" gesture), tracked as a serialized `autoFitWidth` prop so the choice
+  survives save/resume and a stole change. **Measuring the *unwrapped* lines is the whole trick:** an
+  earlier cut of this measured Fabric's wrapped `textLines`, which is circular — with
+  `splitByGrapheme` a narrow box wraps to one character per line, so the measured width can never
+  exceed the box and it never grows. Both scripts go through one path, `shaper.measureWidth`, whose
+  §5.8-5 whole-string native measure is *required* for Arabic ligatures and simply correct for Latin.
+  **2. No way to type already-rotated.** Stole prints run along the side, so every object had to be
+  turned by hand after typing. `TextTool` gains a rotation block — 0/90/180/270 presets plus a
+  numeric angle — driving a new `CanvasController.rotateActive(angle)`. It sits **outside** the
+  selection branch on purpose: with nothing selected it sets the store's `textAngle`, which is the
+  angle `addText` creates the next object at, so you set 90° once and keep typing rotated. Rotation
+  is deliberately not part of `TextProps` — it belongs to every object type, not just text — and
+  `rotateActive` re-clamps after the turn, because a rotation moves an object's real extent exactly
+  as a drag does.
+  **3. Dragging to resize stretched the text.** `createObjectDefaultControls()` gives `mt`/`mb` the
+  `scalingYOrSkewingX` handler — vertical-only scale, i.e. distortion. The other handles were already
+  right: corners are `scalingEqually` (and `Canvas.uniformScaling` defaults to `true`), and
+  `createTextboxDefaultControls()` overrides `ml`/`mr` to `changeWidth`, which reflows. So the fix is
+  to hide exactly those two via `setControlsVisibility`, on text **and on clip-art marks** (product
+  owner's call), and re-apply them after a resume since controls are runtime state, not serialized
+  data. Corner-drag-to-enlarge and side-drag-to-set-width both still work; squashing is now impossible.
+  **4. Changing the stole colour deleted the whole design.** Two causes, both live:
+  `ConfiguratorCanvas` keys `StoleCanvas` on `stole.id`, so a colour click **remounted and discarded
+  the canvas**, and `selectStole` additionally cleared `canvasJson`/`usedColors`/`activeColor`. Now
+  `StoleCanvas` stages its objects into the existing `pendingResumeJson` in its unmount cleanup and
+  the mount path consumes them — reusing the resume machinery rather than inventing a second one —
+  and `selectStole` clears only the *selection* (`activeText`/`activeClipArtId`/`activeObjectId`),
+  which genuinely does not outlive the remount. Staged live from `toObject` rather than from the
+  debounced `canvasJson`, so the last few hundred ms of typing survive too. Objects are re-clamped
+  after the load, so a stole whose platen is smaller cannot leave ink outside it (all four seeded
+  stoles are 250×1600 today, but the row is free to differ).
+  **A precedence rule the obvious version gets wrong.** Staging on unmount must not overwrite a
+  resume someone staged *deliberately*. `ConfiguratorView` restores a saved design with
+  `selectStole(...)` then `setPendingResume(saved)` inside one handler; the remount cleanup runs
+  afterwards, so a naive `setPendingResume` there would clobber the design being restored with the
+  one being replaced — you would ask for design A and get design B. Hence a separate
+  `stageDesignForRemount`, which only fills `pendingResumeJson` when it is empty.
+  **§5.1 and Rule 4 untouched.** `allowed_methods` still comes from the DB row (Black is
+  `["vinyl"]`), and `MethodSelector`'s auto-switch, disabled state and `disabled_reason` tooltip are
+  unchanged. **Colour clash on switch (product owner's decision):** a design carrying free
+  sublimation hex colours keeps them across a switch to a vinyl-only stole; the live quote reports
+  `design.vinyl_color_out_of_stock` and the customer recolours. Nothing is silently remapped — §13.1
+  requires rejecting with a specific error rather than correcting.
+  **Reported as a fifth item but needed no change:** changing the *print method* already preserved
+  the design — nothing keys on the method, `selectMethod` only sets `selectedMethod`/`isDirty`, and
+  neither colour picker resets `activeColor`.
+  Verified: `make lint` green, `tsc --noEmit` clean, `make build-web` green, `make test` 562 green,
+  ar/en message-key parity checked, Hard Rule 5 checked (no physical horizontal classes added).
+  Still no frontend test runner — see the `ac582a2` caveat; this change is guarded by the live
+  walkthrough plus typecheck/lint/build.
 - **Fix (Phase 3 regression, found at T6 acceptance) — the print-area clamp ignored rotation**
   (2026-08-27). Reported by the product owner while exercising T6: rotated text "sticks to the left
   side and doesn't move freely", and a design that looks fully on the stole still reports ink out of

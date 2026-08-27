@@ -22,6 +22,9 @@ const MAX_FONT_SIZE = 400;
 // holds the real weeding minimum in the `configurator.min_vinyl_stroke_mm` Setting row and rejects a
 // too-thin outline with `design.vinyl_stroke_too_thin` (Rule 4: the rule lives in the database, not
 // here). `DEFAULT_STROKE_WIDTH` is what "add an outline" starts at, never applied automatically.
+// §5.7 rotation presets. Stole prints usually run along the side, so the two 90° turns are the
+// common cases and get first-class buttons; the numeric field covers anything between.
+const ANGLE_PRESETS = [0, 90, 180, 270] as const;
 const MIN_STROKE_WIDTH = 0.1;
 const MAX_STROKE_WIDTH = 20;
 const DEFAULT_STROKE_WIDTH = 2;
@@ -31,6 +34,8 @@ export function TextTool() {
   const controllerRef = useCanvasController();
   const activeText = useConfiguratorStore((state) => state.activeText);
   const activeColor = useConfiguratorStore((state) => state.activeColor);
+  const textAngle = useConfiguratorStore((state) => state.textAngle);
+  const setTextAngle = useConfiguratorStore((state) => state.setTextAngle);
 
   const arabic = activeText ? isArabic(activeText.text) : false;
   // Fabric paints an outline only when both a colour and a width are set — the same pair the
@@ -38,6 +43,18 @@ export function TextTool() {
   const hasStroke = activeText !== null && activeText.stroke !== "" && activeText.strokeWidth > 0;
   // §5.7: filter to Arabic-supporting families when the text contains Arabic.
   const fonts = useQuery(fontsQuery(arabic ? true : undefined));
+
+  // One gesture, two effects: turn the selected object now, and remember the angle so the *next*
+  // "Add text" starts there too — which is the point, so a side print needs no manual rotation.
+  const applyAngle = (angle: number) => {
+    const normalised = ((angle % 360) + 360) % 360;
+    setTextAngle(normalised);
+    controllerRef.current?.rotateActive(normalised);
+  };
+
+  // With a selection the control mirrors that object; with none it shows the angle the next text
+  // object will be created at.
+  const currentAngle = activeText ? activeText.angle : textAngle;
 
   const addText = () => {
     const fontFamily = fonts.data?.[0]?.family_name ?? "Cairo";
@@ -57,6 +74,47 @@ export function TextTool() {
       >
         {t("addText")}
       </button>
+
+      {/* Rotation sits outside the selection branch on purpose: setting it with nothing selected is
+          how you choose the angle new text will be created at (a side print), and with something
+          selected it turns that object too. Not part of `TextProps` — rotation belongs to every
+          object type, so it goes through the controller's `rotateActive`, which re-clamps to the
+          platen after the turn (§5.4). */}
+      <div className="space-y-2 border-t pt-3">
+        <span className="block text-xs text-neutral-600">{t("rotation")}</span>
+        <div className="flex flex-wrap gap-1">
+          {ANGLE_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              aria-pressed={Math.round(currentAngle) % 360 === preset}
+              onClick={() => applyAngle(preset)}
+              className={`rounded border px-2 py-1 text-xs ${
+                Math.round(currentAngle) % 360 === preset
+                  ? "border-neutral-900 ring-2 ring-neutral-900"
+                  : "border-neutral-300"
+              }`}
+            >
+              {t(`rotate${preset}`)}
+            </button>
+          ))}
+        </div>
+        <label className="block text-sm">
+          <span className="mb-1 block text-xs text-neutral-600">{t("angle")}</span>
+          <input
+            type="number"
+            min={0}
+            max={359}
+            value={Math.round(currentAngle)}
+            onChange={(event) => {
+              const angle = Number(event.target.value);
+              if (Number.isFinite(angle)) applyAngle(angle);
+            }}
+            className="w-24 rounded border px-2 py-1 text-sm"
+          />
+        </label>
+        <p className="text-xs text-neutral-500">{t("rotationHint")}</p>
+      </div>
 
       {activeText === null ? (
         <p className="text-xs text-neutral-500">{t("noSelection")}</p>

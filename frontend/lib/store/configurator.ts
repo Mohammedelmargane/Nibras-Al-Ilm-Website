@@ -17,6 +17,8 @@ export interface ActiveText {
   // The §5.7 decorative stroke, mirrored off the live object so TextTool can render its controls.
   stroke: string;
   strokeWidth: number;
+  // The object's rotation in degrees, so the tool's rotation control reflects the live object.
+  angle: number;
 }
 
 // The configurator's **client session state** (SPEC §5.2). Server data — the stole/vinyl/font
@@ -47,6 +49,11 @@ export interface ConfiguratorState {
   usedColors: string[];
   // The colour the picker selected — what T10's text tool will paint with. Not a design object yet.
   activeColor: string | null;
+  // The angle (degrees) new text is created at. Stole prints usually run along the side, so the tool
+  // remembers the last rotation the user chose and starts new objects there instead of making them
+  // rotate every object by hand after typing. A tool preference, not design geometry — the angle of
+  // an existing object lives on the Fabric object, like every other geometric fact (Rule 6).
+  textAngle: number;
   // `canvas.toJSON()` snapshot for the server quote; bumped-count paired with `designRevision`.
   canvasJson: unknown | null;
   designRevision: number;
@@ -67,7 +74,14 @@ export interface ConfiguratorActions {
   setActiveText: (activeText: ActiveText | null) => void;
   setActiveClipArt: (id: number | null) => void;
   setActiveColor: (color: string | null) => void;
+  setTextAngle: (angle: number) => void;
   setPendingResume: (canvasJson: unknown) => void;
+  // Hand the live canvas forward across a remount (a stole change), **without** overwriting a resume
+  // someone staged deliberately. An explicit `setPendingResume` — restoring a saved design — always
+  // wins: that call happens in the event handler, while this one happens later in the unmount
+  // cleanup, so without the precedence rule the design being replaced would clobber the one being
+  // restored and the customer would get back the wrong drawing.
+  stageDesignForRemount: (canvasJson: unknown) => void;
   consumePendingResume: () => unknown | null;
   // The one-way canvas → store sync (§5.3): the derived colours + the serialized snapshot, marking
   // the design dirty and bumping the revision so the live quote re-fetches.
@@ -87,6 +101,7 @@ const initialState: ConfiguratorState = {
   pendingResumeJson: null,
   usedColors: [],
   activeColor: null,
+  textAngle: 0,
   canvasJson: null,
   designRevision: 0,
   isDirty: false,
@@ -97,19 +112,25 @@ const initialState: ConfiguratorState = {
 export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActions>((set, get) => ({
   ...initialState,
 
-  // Selecting a stole starts a fresh design surface: geometry/colours belong to the previous stole's
-  // canvas, so clear the derived facts. The method is left to the picker, which auto-selects the
-  // first entry in the new stole's `allowed_methods` per §5.1. (Resume sets `pendingResumeJson`
-  // *after* calling this, so it is intentionally not cleared here.)
+  // Selecting a stole **keeps the design**. A stole change is a change of backdrop and platen, not a
+  // new drawing: the customer's text and marks are their work, and discarding them on a colour click
+  // destroyed real effort (reported 2026-08-27). `StoleCanvas` stages its objects into
+  // `pendingResumeJson` as it unmounts and the remounted canvas consumes them, so the design (and
+  // the colours derived from it) survives and is re-synced from the reloaded canvas.
+  //
+  // Only the *selection* is cleared: `activeText`/`activeClipArtId`/`activeObjectId` describe a live
+  // Fabric selection that does not outlive the remount. `usedColors`/`canvasJson` are deliberately
+  // left alone so the price panel does not blank out and refill between the two renders.
+  //
+  // The method is left to the picker, which auto-selects the first entry in the new stole's
+  // `allowed_methods` per §5.1. (Resume sets `pendingResumeJson` *after* calling this, so it is
+  // intentionally not cleared here.)
   selectStole: (id) =>
     set({
       selectedStoleId: id,
       activeObjectId: null,
       activeText: null,
       activeClipArtId: null,
-      activeColor: null,
-      usedColors: [],
-      canvasJson: null,
       isDirty: true,
     }),
 
@@ -119,7 +140,11 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
   setActiveText: (activeText) => set({ activeText }),
   setActiveClipArt: (id) => set({ activeClipArtId: id }),
   setActiveColor: (color) => set({ activeColor: color }),
+  setTextAngle: (angle) => set({ textAngle: angle }),
   setPendingResume: (canvasJson) => set({ pendingResumeJson: canvasJson }),
+  stageDesignForRemount: (canvasJson) => {
+    if (get().pendingResumeJson === null) set({ pendingResumeJson: canvasJson });
+  },
   consumePendingResume: () => {
     const pending = get().pendingResumeJson;
     if (pending !== null) set({ pendingResumeJson: null });

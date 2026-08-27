@@ -50,6 +50,20 @@ const PRINT_GUIDE_STROKE = "#64748b";
 // `canvas.toJSON()` drops unknown props, so the sync serialises with `toObject([CLIP_ART_ID_KEY])`
 // to carry it to the server, where the validator/renderer re-resolve the geometry from the row.
 const CLIP_ART_ID_KEY = "clipArtId";
+// Custom Fabric prop: whether a text box still hugs its content. A new box does; dragging the ml/mr
+// (width) handle is the deliberate "I want this width" gesture and turns it off for good. Serialized
+// alongside `clipArtId` so the flag survives a save/resume and a stole change.
+const AUTO_FIT_KEY = "autoFitWidth";
+// The custom props `toObject()` must carry — Fabric drops anything it does not know about.
+const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY];
+// The middle top/bottom handles are the only controls that distort: fabric@6.9.1 gives them
+// `scalingYOrSkewingX` (vertical-only scale), while corners are `scalingEqually` (and
+// `Canvas.uniformScaling` defaults to true) and a Textbox's ml/mr are overridden to `changeWidth`,
+// which reflows rather than stretches. Hiding these two makes squashing text or a mark impossible
+// while leaving "drag a corner to make it bigger" and "drag a side to set the width" intact.
+const DISTORTING_CONTROLS = { mt: false, mb: false } as const;
+// Minimum auto-fit box width (mm) — an empty box still needs somewhere to put the caret.
+const MIN_TEXT_BOX_MM = 20;
 // Transient stroke flashed on the print-area rect when an object is snapped back (§5.4).
 const WARNING_STROKE = "#dc2626";
 const WARNING_FLASH_MS = 600;
@@ -133,7 +147,7 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
         // toObject (not toJSON) so the custom `clipArtId` reference is serialized for the server.
-        store.getState().syncDesign(deriveUsedColors(canvas), canvas.toObject([CLIP_ART_ID_KEY]));
+        store.getState().syncDesign(deriveUsedColors(canvas), canvas.toObject(CUSTOM_PROPS));
       }, SYNC_DEBOUNCE_MS);
     };
 
@@ -146,6 +160,30 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         if (textbox.charSpacing !== 0) textbox.set("charSpacing", 0);
         if (textbox.textAlign === "justify") textbox.set("textAlign", "right");
       }
+    };
+
+    // Shrink a text box to the width its content actually needs (clamped to the platen). Fabric's
+    // Textbox holds a *fixed* width and wraps into it, so a box created at some arbitrary fraction of
+    // the platen leaves a short word sitting in a huge selection rectangle — the reported clunkiness.
+    // Measured per line through the shaper seam for Arabic (Fabric's bbox over-measures ligatures,
+    // §5.8-5 — `measureWidth`'s own contract names auto-fit as a caller) and from Fabric's own line
+    // widths otherwise. A no-op once the user has set a width by hand.
+    const autoFitWidth = (textbox: Textbox) => {
+      if ((textbox as { autoFitWidth?: unknown }).autoFitWidth === false) return;
+      const scaleX = textbox.scaleX ?? 1;
+      // The **unwrapped** logical lines, measured through the shaper seam. Measuring Fabric's wrapped
+      // `textLines` instead would be circular: with `splitByGrapheme` a narrow box wraps to one
+      // character per line, so the measured width could never exceed the box and it would never grow.
+      // One path for both scripts — `measureWidth` is a whole-string native measure, which §5.8-5
+      // *requires* for Arabic ligatures and which is simply correct for Latin.
+      const font = { family: textbox.fontFamily || "sans-serif", sizePx: textbox.fontSize ?? 0 };
+      const natural = Math.max(
+        ...(textbox.text ?? "").split("\n").map((line) => shaper.measureWidth(line, font)),
+      );
+      if (!Number.isFinite(natural) || natural <= 0) return;
+      // A hair of slack so the caret and the last glyph are never clipped by the box edge.
+      const fitted = Math.min(Math.max(natural + 2, MIN_TEXT_BOX_MM), widthMm / (scaleX || 1));
+      if (Math.abs((textbox.width ?? 0) - fitted) > 0.5) textbox.set("width", fitted);
     };
 
     // The `ClipArt` row a clip-art object references, or null for text/other/no selection. Read from
@@ -168,6 +206,7 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
           textAlign: active.textAlign ?? "left",
           stroke: typeof active.stroke === "string" ? active.stroke : "",
           strokeWidth: active.strokeWidth ?? 0,
+          angle: active.angle ?? 0,
         });
         store.getState().setActiveClipArt(null);
       } else {
@@ -223,9 +262,18 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
       }, WARNING_FLASH_MS);
     };
 
-    const onModified = (event: { target?: FabricObject }) => {
+    // Fabric reports the handle that produced a modification as `action`; `resizing` is the ml/mr
+    // width drag (`changeWidth`), which is the user saying "this is the width I want" — so auto-fit
+    // stands down for that object from then on.
+    const onModified = (event: { target?: FabricObject; action?: string }) => {
       if (event.target) {
-        if (event.target instanceof Textbox) enforceArabic(event.target);
+        if (event.target instanceof Textbox) {
+          if (event.action === "resizing") {
+            (event.target as { autoFitWidth?: boolean }).autoFitWidth = false;
+          }
+          enforceArabic(event.target);
+          autoFitWidth(event.target);
+        }
         if (constrain(event.target)) flashWarning();
         canvas.requestRenderAll();
       }
@@ -236,7 +284,11 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
       if (event.target) constrain(event.target);
     };
     const onTextChanged = (event: { target?: FabricObject }) => {
-      if (event.target instanceof Textbox) enforceArabic(event.target);
+      if (event.target instanceof Textbox) {
+        enforceArabic(event.target);
+        autoFitWidth(event.target);
+        constrain(event.target);
+      }
       pushActiveText();
       scheduleSync();
     };
@@ -257,7 +309,12 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         const textbox = new Textbox("", {
           left: widthMm * 0.1,
           top: heightMm * 0.4,
-          width: widthMm * 0.6,
+          // Starts narrow and grows with the content (`autoFitWidth`) instead of reserving a fixed
+          // slab of the platen, so a short word is not marooned in a huge selection box.
+          width: MIN_TEXT_BOX_MM,
+          // New text is created at the angle the tool remembers, so a side print does not have to be
+          // rotated by hand after every insert.
+          angle: store.getState().textAngle,
           direction: "rtl",
           textAlign: "right",
           fontFamily,
@@ -273,6 +330,8 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
           splitByGrapheme: true,
         });
         (textbox as { id?: string }).id = crypto.randomUUID();
+        (textbox as { autoFitWidth?: boolean }).autoFitWidth = true;
+        textbox.setControlsVisibility(DISTORTING_CONTROLS);
         canvas.add(textbox);
         canvas.setActiveObject(textbox);
         textbox.enterEditing();
@@ -297,6 +356,7 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         const path = new Path(svgPath, { strokeWidth: 0, fill });
         (path as { clipArtId?: number }).clipArtId = clipArtId;
         (path as { id?: string }).id = crypto.randomUUID();
+        path.setControlsVisibility(DISTORTING_CONTROLS);
         // Centre the mark in the print area (clamped ≥ 0 for a mark larger than the platen — constrain
         // then snaps it fully inside and flashes the warning, exactly like a dragged-out object).
         path.set({
@@ -315,6 +375,18 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         const active = canvas.getActiveObject();
         if (!active || (active as { excludeFromExport?: boolean }).excludeFromExport) return;
         active.set("fill", fill);
+        canvas.requestRenderAll();
+        pushActiveText();
+        scheduleSync();
+      },
+      rotateActive: (angle) => {
+        const active = canvas.getActiveObject();
+        if (!active || (active as { excludeFromExport?: boolean }).excludeFromExport) return;
+        active.set("angle", angle);
+        active.setCoords();
+        // A turn moves the object's real extent (see `rotatedBounds`), so it can push ink off the
+        // platen exactly like a drag can — re-clamp and warn on the same terms (§5.4).
+        if (constrain(active)) flashWarning();
         canvas.requestRenderAll();
         pushActiveText();
         scheduleSync();
@@ -339,12 +411,23 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     controllerRef.current = controller;
 
     // Resume (§5.3): a saved design's canvas_json holds only design objects (scaffold is excluded),
-    // so load them, then re-seat the scaffold at the back and re-sync.
+    // so load them, then re-seat the scaffold at the back and re-sync. This is also the path a stole
+    // change takes — the cleanup below stages the live objects, so the design survives the remount.
     const pending = store.getState().consumePendingResume();
     if (pending) {
       void canvas.loadFromJSON(pending).then(() => {
         if (disposed) return;
         addScaffold();
+        // Controls are runtime state, not serialized data, so re-apply the distortion lock; and
+        // re-clamp, because a different stole's platen may be smaller than the one the design was
+        // built on. Snapping here keeps "impossible to submit out of bounds" true across the switch.
+        let moved = false;
+        for (const object of canvas.getObjects()) {
+          if ((object as { excludeFromExport?: boolean }).excludeFromExport) continue;
+          object.setControlsVisibility(DISTORTING_CONTROLS);
+          if (constrain(object)) moved = true;
+        }
+        if (moved) flashWarning();
         canvas.requestRenderAll();
         scheduleSync();
       });
@@ -355,6 +438,13 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
       if (syncTimer) clearTimeout(syncTimer);
       if (flashTimer) clearTimeout(flashTimer);
       if (controllerRef.current === controller) controllerRef.current = null;
+      // Hand the design forward before the canvas goes away. A stole change remounts this component
+      // (ConfiguratorCanvas keys it on the stole id), and without this the customer's work was
+      // silently destroyed by a colour click. Staged live rather than reusing the debounced
+      // `canvasJson`, so the last few hundred ms of typing are not lost either. Writing to the store
+      // on the way out is the same canvas → store direction as the normal sync (Rule 6).
+      const design = canvas.toObject(CUSTOM_PROPS) as { objects?: unknown[] };
+      if (design.objects?.length) store.getState().stageDesignForRemount(design);
       void canvas.dispose();
     };
   }, [widthMm, heightMm, backdropHex, controllerRef]);
