@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { Canvas, Path, Rect, Textbox, type FabricObject } from "fabric";
 
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
-import { clampDelta, type Bounds, type Box } from "../../lib/canvas/bounds";
+import { clampDelta, rotatedBounds, type Bounds, type Box } from "../../lib/canvas/bounds";
 import type { CanvasController } from "../../lib/canvas/controller";
 import { isArabic } from "../../lib/arabic";
 import { shaper } from "../../lib/shaper";
@@ -180,6 +180,13 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     // The object's axis-aligned box in mm (Fabric's default top-left origin). For Arabic text, width
     // comes from the T7 shaper's whole-string native measure — Fabric's bbox over-measures ligatures
     // (§5.8-5).
+    //
+    // `getScaledWidth()`/`getScaledHeight()` are the object's **unrotated** scaled size — Fabric's
+    // `_getTransformedDimensions()` applies scale/skew/strokeWidth but never `angle` — so the local
+    // box is turned about the object's `left`/`top` pivot before it is measured. Without that a
+    // rotated object reports the same extent at every angle, and since stole prints are usually
+    // rotated (side prints) the clamp would fight the drag and still let real ink off the platen.
+    // `rotatedBounds` mirrors `render/scene._placement`, so the editor and the server agree.
     const boxOf = (object: FabricObject): Box => {
       const height = object.getScaledHeight();
       let width = object.getScaledWidth();
@@ -190,7 +197,10 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         });
         if (measured > 0) width = measured;
       }
-      return { left: object.left ?? 0, top: object.top ?? 0, width, height };
+      return rotatedBounds(
+        { left: object.left ?? 0, top: object.top ?? 0, width, height },
+        object.angle ?? 0,
+      );
     };
 
     // Snap an object back inside the print area (§5.4). Returns whether it had to move.

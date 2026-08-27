@@ -16,6 +16,37 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix (Phase 3 regression, found at T6 acceptance) — the print-area clamp ignored rotation**
+  (2026-08-27). Reported by the product owner while exercising T6: rotated text "sticks to the left
+  side and doesn't move freely", and a design that looks fully on the stole still reports ink out of
+  bounds. Both symptoms, one cause. `StoleCanvas.boxOf()` built the clamp box from
+  `object.left`/`top` plus `getScaledWidth()`/`getScaledHeight()`. Fabric derives those from
+  `_getTransformedDimensions()`, which applies scale, skew and `strokeWidth` but **never `angle`**
+  (read from the pinned `fabric@6.9.1` dist, not assumed) — and under the default top-left origin
+  `left`/`top` is the rotation **pivot**, not the visual corner. So the box was angle-blind: measured
+  live, it reported the identical extent `[20,100 .. 170,133.9]` at 0°, 30°, 45°, 90° and 180° while
+  the server's real ink swung from x=+21.4 to x=−89.1. The clamp therefore fought the drag (using an
+  extent that never turned) and still let real ink off the platen — and the server, which *does*
+  rotate (`render/scene._placement` = `translate(left, top) · rotate(angle) · scale(...)`), rejected
+  it with `design.object_out_of_bounds`. This silently broke the **primary** stole layout: side
+  prints are rotated.
+  **Fix:** a pure `rotatedBounds(box, angleDeg)` in `lib/canvas/bounds.ts` (kept Fabric-decoupled
+  like the rest of that module) turns the local box about the same `left`/`top` pivot the server
+  uses and returns its axis-aligned extent; `boxOf` now passes through it. The §5.8-5 Arabic width
+  correction is applied to the *local* box first, so the shaper's whole-string measure still wins
+  over Fabric's ligature-wrong bbox — using Fabric's own `getBoundingRect()` would have been the
+  one-line fix but would have thrown that correction away.
+  **This restores a documented invariant**, not just the UX: `design_validation._check_bounds` states
+  that "the editor already clamps by the object box, which is the more generous measure — so anything
+  the editor allowed is comfortably inside what this checks". That was false for any rotated object.
+  Verified by compiling the **shipped** `bounds.ts` and checking its output against the server's
+  measured ink at 0/15/30/45/90/135/180/270/315°: the client box now contains the server ink at
+  **every** angle (it did not at any angle but 0° before), and a 90° object hanging 13.9 mm off the
+  platen snaps back on. `make lint` green, `tsc --noEmit` clean, `make build-web` green, `make test`
+  562 green (backend untouched).
+  **Caveat — no frontend test runner exists** (`package.json` has no vitest/jest), so `bounds.ts`'s
+  "unit-checkable off-DOM" comment is still aspirational and this fix is guarded only by the manual
+  verification above. Adding a runner is a real gap but a separate decision, not folded in here.
 - **T6 (Phase 5) — Text stroke: editor, validator, and both output families** (2026-08-27). §5.7's
   optional decorative stroke, which had never been buildable: the validator refused any stroked
   object (`design.unsupported_property`) and `build_scene` raised "text outline (stroke) is not
