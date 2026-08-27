@@ -64,6 +64,9 @@ const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY];
 const DISTORTING_CONTROLS = { mt: false, mb: false } as const;
 // Minimum auto-fit box width (mm) — an empty box still needs somewhere to put the caret.
 const MIN_TEXT_BOX_MM = 20;
+// Slack (mm) added to the measured text so the caret and the final glyph are not clipped by the box
+// edge, and so a sub-pixel rounding difference cannot re-trigger a wrap.
+const CARET_SLACK_MM = 2;
 // Transient stroke flashed on the print-area rect when an object is snapped back (§5.4).
 const WARNING_STROKE = "#dc2626";
 const WARNING_FLASH_MS = 600;
@@ -170,20 +173,36 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     // widths otherwise. A no-op once the user has set a width by hand.
     const autoFitWidth = (textbox: Textbox) => {
       if ((textbox as { autoFitWidth?: unknown }).autoFitWidth === false) return;
-      const scaleX = textbox.scaleX ?? 1;
-      // The **unwrapped** logical lines, measured through the shaper seam. Measuring Fabric's wrapped
-      // `textLines` instead would be circular: with `splitByGrapheme` a narrow box wraps to one
-      // character per line, so the measured width could never exceed the box and it would never grow.
-      // One path for both scripts — `measureWidth` is a whole-string native measure, which §5.8-5
-      // *requires* for Arabic ligatures and which is simply correct for Latin.
-      const font = { family: textbox.fontFamily || "sans-serif", sizePx: textbox.fontSize ?? 0 };
-      const natural = Math.max(
-        ...(textbox.text ?? "").split("\n").map((line) => shaper.measureWidth(line, font)),
-      );
-      if (!Number.isFinite(natural) || natural <= 0) return;
+      const maxLocal = widthMm / (textbox.scaleX || 1);
+
+      // **Fabric's own measurement decides the fit, not the shaper's.** Wrapping is Fabric's
+      // decision, made from its per-character metrics, and those run wider than a whole-string
+      // `ctx.measureText` (that gap is exactly what §5.8-5 is about). Sizing the box from the
+      // narrower measure therefore hands Fabric a box it immediately wraps inside — the reported
+      // "it makes a new line under it". The shaper still owns the *print bounds* (`boxOf`), where
+      // being right about ligature width is a manufacturing question; here the only question is
+      // "how wide a box will Fabric not wrap in", and only Fabric can answer that.
+      //
+      // Measured at full platen width so nothing soft-wraps: the resulting `textLines` are then the
+      // logical lines (explicit newlines only), so this is not the circular "measure the wrapped
+      // lines" that could never grow past its own box.
+      const previous = textbox.width ?? 0;
+      textbox.set("width", maxLocal);
+      textbox.initDimensions();
+      const lines = textbox.textLines ?? [];
+      const natural = lines.length
+        ? Math.max(...lines.map((_, index) => textbox.getLineWidth(index)))
+        : 0;
+      if (!Number.isFinite(natural) || natural <= 0) {
+        textbox.set("width", previous || MIN_TEXT_BOX_MM);
+        textbox.initDimensions();
+        return;
+      }
       // A hair of slack so the caret and the last glyph are never clipped by the box edge.
-      const fitted = Math.min(Math.max(natural + 2, MIN_TEXT_BOX_MM), widthMm / (scaleX || 1));
-      if (Math.abs((textbox.width ?? 0) - fitted) > 0.5) textbox.set("width", fitted);
+      const fitted = Math.min(Math.max(natural + CARET_SLACK_MM, MIN_TEXT_BOX_MM), maxLocal);
+      textbox.set("width", fitted);
+      textbox.initDimensions();
+      textbox.setCoords();
     };
 
     // The `ClipArt` row a clip-art object references, or null for text/other/no selection. Read from
@@ -414,8 +433,21 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     // so load them, then re-seat the scaffold at the back and re-sync. This is also the path a stole
     // change takes — the cleanup below stages the live objects, so the design survives the remount.
     const pending = store.getState().consumePendingResume();
+    // Held so the cleanup can (a) wait for the load before disposing and (b) hand the payload back
+    // untouched if the canvas dies mid-load. `loadFromJSON` resolves its `enlivenObjects` promise
+    // and *then* calls `clear()`, which does `clearContext(this.contextContainer)` — so disposing
+    // while a load is in flight deletes the context out from under it and throws
+    // "Cannot read properties of undefined (reading 'clearRect')". React's dev double-invoke
+    // (mount → cleanup → mount) makes that the *normal* path once every stole change resumes.
+    let loadInFlight: Promise<unknown> | null = null;
+    // Distinct from `loadInFlight !== null`: the promise handle stays around after it settles, but
+    // once the objects are in the canvas the canvas — not the payload — is the source of truth again.
+    let loaded = false;
     if (pending) {
-      void canvas.loadFromJSON(pending).then(() => {
+      loadInFlight = canvas.loadFromJSON(pending).then(() => {
+        // Set before the disposed check: `loadFromJSON` resolves *after* clear() + add(), so by here
+        // the objects really are in the canvas even if this component is on its way out.
+        loaded = true;
         if (disposed) return;
         addScaffold();
         // Controls are runtime state, not serialized data, so re-apply the distortion lock; and
@@ -431,6 +463,8 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         canvas.requestRenderAll();
         scheduleSync();
       });
+      // A failed resume must not take the editor down with it — the canvas stays usable and empty.
+      void loadInFlight.catch(() => undefined);
     }
 
     return () => {
@@ -443,9 +477,21 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
       // silently destroyed by a colour click. Staged live rather than reusing the debounced
       // `canvasJson`, so the last few hundred ms of typing are not lost either. Writing to the store
       // on the way out is the same canvas → store direction as the normal sync (Rule 6).
-      const design = canvas.toObject(CUSTOM_PROPS) as { objects?: unknown[] };
-      if (design.objects?.length) store.getState().stageDesignForRemount(design);
-      void canvas.dispose();
+      //
+      // If a resume never finished, the canvas holds nothing yet — staging it would serialise an
+      // empty design over the payload we were still loading and lose it. Hand the payload back
+      // instead, so the next mount picks up exactly what this one failed to finish.
+      if (loadInFlight && !loaded) {
+        store.getState().stageDesignForRemount(pending);
+      } else {
+        const design = canvas.toObject(CUSTOM_PROPS) as { objects?: unknown[] };
+        if (design.objects?.length) store.getState().stageDesignForRemount(design);
+      }
+      // Dispose only once any in-flight load has settled, or its trailing `clear()` renders into a
+      // context this call has already deleted. `finally` on an already-settled promise just defers
+      // one microtask, so the completed-load case costs nothing.
+      if (loadInFlight) void loadInFlight.finally(() => canvas.dispose());
+      else canvas.dispose();
     };
   }, [widthMm, heightMm, backdropHex, controllerRef]);
 

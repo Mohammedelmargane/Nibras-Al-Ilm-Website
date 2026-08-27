@@ -19,7 +19,7 @@ SCRATCH_DB_NAME ?= nibras_scratch
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
         dev-worker dev-worker-scratch \
         proof-reminders \
-        scratch-reset build build-web test test-api test-fast lint lint-api lint-web \
+        scratch-reset build build-web test test-api test-web test-fast lint lint-api lint-web \
         lint-changed format clean
 
 help: ## Show this help
@@ -115,7 +115,7 @@ build-web: ## Production build of the Next.js frontend (next build)
 
 ## --- Quality -----------------------------------------------------------------
 
-test: test-api ## Run all tests
+test: test-api test-web ## Run all tests
 
 test-api: ## Run the backend test suite (incl. DB tests; needs nibras_test)
 	@cd $(BACKEND_DIR) && .venv/bin/python -m pytest; code=$$?; \
@@ -123,6 +123,9 @@ test-api: ## Run the backend test suite (incl. DB tests; needs nibras_test)
 	  echo "No tests collected yet — Phase 1 tests land with auth and migrations."; \
 	  exit 0; \
 	fi; exit $$code
+
+test-web: ## Run the frontend unit tests (pure modules; no browser needed)
+	cd $(FRONTEND_DIR) && npm test
 
 test-fast: ## Run only the DB-free unit tests (no Postgres required)
 	cd $(BACKEND_DIR) && .venv/bin/python -m pytest -m "not db"

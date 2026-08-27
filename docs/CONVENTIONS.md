@@ -126,6 +126,18 @@ Rule 6 governs the live canvas. There is no longer any rule you can ignore as "n
   - If `TEST_DATABASE_URL` is unset or unreachable, the DB tests **fail with a clear
     message** rather than skipping — a green suite that silently ran nothing is worse than
     a red one.
+- **Frontend tests:** vitest, `make test-web` (folded into `make test`). Scope is deliberately
+  narrow — the **pure** modules under `frontend/lib`, run in vitest's `node` environment so the
+  runner needs no jsdom and no browser. That covers the geometry and derivation helpers that must
+  agree with the server: `lib/canvas/bounds.ts` (the §5.4 print-area clamp, which has to contain the
+  ink `render/scene._placement` produces), `lib/canvas/used-colors.ts` (the §5.1 colour count, which
+  must match `_check_vinyl_colors`), and `lib/arabic.ts` (the §5.8-7 shared detector, the twin of
+  `backend/app/core/arabic.py`).
+  - **Keep that maths in `lib/` as pure functions, not inside the Fabric component**, so it stays
+    testable off-DOM. `bounds.ts` is the model: `StoleCanvas` reads Fabric, `bounds.ts` does the
+    arithmetic. Component and canvas-integration tests would need a DOM and are not set up; anything
+    that only reproduces in a real browser still needs the live walkthrough.
+  - Tests are co-located as `lib/**/*.test.ts`.
 
 ---
 

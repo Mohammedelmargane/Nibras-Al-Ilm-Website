@@ -16,6 +16,51 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix + tooling — two regressions from the editor-usability change, and the frontend test runner**
+  (2026-08-27). Both regressions were mine, reported on the next manual pass.
+  **1. `TypeError: Cannot read properties of undefined (reading 'clearRect')` on a stole change.**
+  Read out of the pinned dist rather than guessed: `loadFromJSON` resolves its async
+  `enlivenObjects` and *then* calls `this.clear()`, which does `clearContext(this.contextContainer)`
+  — and `dispose()` deletes that context. So disposing while a load is in flight tears the context
+  out from under the load. The previous change made this the **normal** path: before it,
+  `pendingResumeJson` was only set by an explicit `?design=` resume, and now every stole change
+  stages a design, so every stole change resumes — and React's dev double-invoke (mount → cleanup →
+  mount) disposes the first canvas mid-load every time. Fixed by holding the load promise and
+  disposing only once it settles. Two related holes closed at the same time: a resume that never
+  finished would have staged the *empty* canvas over the payload it was still loading (so the design
+  would vanish anyway), and a `loadInFlight !== null` check would have kept re-staging the stale
+  payload after the load completed, discarding every later edit — hence a separate `loaded` flag,
+  with the canvas becoming the source of truth once the objects are actually in it.
+  **2. The box was still wider than the text, and text wrapped to a new line under it.** The
+  auto-fit measured with `shaper.measureWidth` (a whole-string `ctx.measureText`), but **wrapping is
+  Fabric's decision, made from its per-character metrics, and those run wider** — that gap is
+  precisely what §5.8-5 is about. Sizing the box from the narrower measure hands Fabric a box it
+  immediately wraps inside. Now measured Fabric's own way: set the box to the full platen width so
+  nothing soft-wraps, `initDimensions()`, read `getLineWidth(i)` over the resulting `textLines`
+  (which are then the *logical* lines), then shrink to fit. Confirmed safe from the dist —
+  `Textbox.initDimensions()` documents that, unlike its superclass, it does **not** update width, and
+  it handles the editing cursor itself. **The split is deliberate:** Fabric's measure owns the *box*
+  (a layout question only Fabric can answer); the shaper still owns the *print bounds* in `boxOf`,
+  where ligature-exact width is a manufacturing question. The cost is that an Arabic box may sit a
+  few percent wider than the ink — cosmetic, and the bounds check is unaffected.
+  **3. The frontend test runner now exists** (product owner asked for it; it was the open caveat on
+  the two previous fixes). **vitest**, `make test-web`, folded into `make test`. Deliberately narrow:
+  the **pure** modules under `frontend/lib`, in vitest's `node` environment, so the runner adds one
+  dev dependency and needs no jsdom or browser. **31 tests** covering exactly the code that has to
+  agree with the server — `lib/canvas/bounds.ts` (the §5.4 clamp, including a regression case
+  asserting that the unrotated box reads as inside while the rotated one does not, which is the bug
+  that shipped), `lib/canvas/used-colors.ts` (the §5.1 colour count incl. the T6 stroke-as-a-colour
+  rule), and `lib/arabic.ts` (the §5.8-7 detector, asserted at every block boundary the backend
+  declares, so a drift in either tier's list fails). `docs/CONVENTIONS.md` records the scope and the
+  rule that keeps it useful: **keep this maths in `lib/` as pure functions rather than inside the
+  Fabric component.**
+  **Honest limit:** both bugs above were *Fabric-interaction* bugs — a disposal race and a
+  measurement mismatch — and neither would have been caught by this suite. Component and
+  canvas-integration tests need a DOM and are not set up; that class of bug still needs the live
+  walkthrough. What the suite does buy is that the geometry both tiers depend on can no longer drift
+  silently.
+  Verified: `make lint` green, `tsc --noEmit` clean, `make build-web` green, `make test` **562
+  backend + 31 frontend** green.
 - **Fix (Phase 3 editor usability, found at T6 acceptance) — box fit, rotated typing, distortion
   lock, design persistence** (2026-08-27). Four defects reported by the product owner while laying
   out a real stole. Frontend only; the backend is untouched (562 green throughout). Every root cause
