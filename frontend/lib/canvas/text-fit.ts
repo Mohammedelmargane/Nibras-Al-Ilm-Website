@@ -1,77 +1,74 @@
-// How wide should an auto-fitting text box be? (SPEC §5.7, §5.8-5, ADR-001.)
+// How wide should an auto-fitting text box be, and how much room does it actually have?
+// (SPEC §5.4, §5.7, §5.8-5, ADR-001.)
 //
-// Two different widths exist for the same line of text, and confusing them is what made the box
-// wrong twice:
+// **This module used to arbitrate between two different widths for the same line** — the shaped
+// width the browser paints and the (inflated) per-character sum Fabric wrapped by — and hand the
+// caller a flag saying whether Fabric's wrap pass had to be bypassed. `ShapedTextbox` removes that
+// divergence at its source: Fabric now measures Arabic as a whole run, so `getLineWidth()` *is* the
+// painted advance, wrapping happens where the ink does, and `_getLineLeftOffset` places every
+// alignment correctly. The arbitration, and the `rtl` + left/centre carve-out it needed, are gone.
 //
-//   * **shaped** — one `ctx.measureText` over the whole string. This is what the browser actually
-//     paints, because Fabric renders an unstyled, `charSpacing`-0 line through its `shortCut` branch
-//     as a single `fillText` (the ADR-001 fast path §5.8 keeps text in).
-//   * **fabric** — the sum of Fabric's per-character measurements. This is what Fabric *wraps* by,
-//     and for Arabic it disagrees with the shaped width because isolated glyphs do not ligate.
-//
-// The box should hug the shaped width, since that is the ink the customer sees. But shrinking below
-// the fabric width has two consequences that must be handled by the caller, and are reported here:
-// Fabric would soft-wrap the line, and `_getLineLeftOffset` positions a line by
-// `width - fabricWidth`, which only stays correct where that offset collapses to zero.
+// What remains is the part that was always geometry rather than measurement: the box's width, and
+// **how much run length the platen actually offers at the angle the text sits at** — the bug that
+// survived the measurement fix. A stole platen is a tall narrow strip (the seeded stoles are
+// 250 x 1600 mm) and a side print is rotated 90 degrees, so capping a rotated box at the platen's
+// *width* limits it to 250 mm of a 1600 mm run and wraps it six times too early.
 //
 // Kept pure and Fabric-free so it is unit-testable off-DOM (CONVENTIONS §Frontend tests).
 
 export interface FitInputs {
-  // Whole-string measure of the widest logical line — the painted width.
-  shapedWidth: number;
-  // Fabric's per-character sum for the same line — the width it wraps by.
-  fabricWidth: number;
-  // The print area's width in the object's local units (platen ÷ scaleX).
+  // The widest logical line, as Fabric now measures it — the painted advance.
+  lineWidth: number;
+  // The usable run length in the object's local units: `platenRunLength(...) / scaleX`.
   maxWidth: number;
   // Floor, so an empty box still has somewhere to put the caret.
   minWidth: number;
   // Padding so the caret and final glyph are not clipped, and a rounding difference cannot
   // re-trigger a wrap.
   slack: number;
-  // Whether this object's direction/alignment tolerate a box narrower than `fabricWidth`.
-  hugSafe: boolean;
 }
 
-export interface FitResult {
-  // The width to set on the box, in local units.
-  width: number;
-  // Whether Fabric's own wrapping must stay enabled. When false the caller must bypass the wrap
-  // pass, or Fabric will wrap the line inside a box deliberately narrower than its own measure.
-  softWrap: boolean;
-}
-
-// Whether the box may be narrower than Fabric's own line width without misplacing the text.
+// The longest run of text, in mm, that fits inside a `widthMm` x `heightMm` print area when the
+// text baseline is turned `angleDeg` from horizontal.
 //
-// Fabric's `_getLineLeftOffset` returns `width - fabricWidth` for right-aligned text and half that
-// for centred text, so when the two widths disagree the offset is only harmless where it collapses
-// to zero. In the dist's rtl branch, `rtl` + `right` sets it to exactly 0. For ltr the two measures
-// agree anyway (Latin does not ligate), so any alignment is fine. **rtl + left/center would shift
-// the text out of its own box**, so those keep Fabric's measure and its (slightly wide) box.
-export function canHugShapedInk(direction: string | undefined, textAlign: string | undefined) {
-  return direction !== "rtl" || textAlign === "right";
+// A rotated text box of length `L` and cross-axis height `h` occupies
+// `L*|cos| + h*|sin|` horizontally and `L*|sin| + h*|cos|` vertically, so both must fit:
+//
+//     L <= (widthMm  - h*|sin|) / |cos|
+//     L <= (heightMm - h*|cos|) / |sin|
+//
+// Either denominator is zero at an axis-aligned angle, which is the degenerate case where that axis
+// imposes no limit at all — hence `Infinity` rather than a guard clause, so `Math.min` picks the
+// other one. At 0 or 180 degrees this is the platen width; at 90 or 270 it is the platen height,
+// which is the whole point.
+//
+// `heightMm` is the platen's *long* axis for a stole, so this is deliberately not "width" — the
+// caller passes the print area as it is and the angle decides which axis bounds the run.
+export function platenRunLength(
+  widthMm: number,
+  heightMm: number,
+  angleDeg: number,
+  crossAxisMm = 0,
+): number {
+  const radians = (angleDeg * Math.PI) / 180;
+  const cos = Math.abs(Math.cos(radians));
+  const sin = Math.abs(Math.sin(radians));
+  // Rounded away from the axis-aligned cases: `Math.cos(Math.PI / 2)` is 6.1e-17, not 0, which would
+  // otherwise make a 90-degree box's horizontal limit a finite but astronomical number instead of
+  // no limit. The threshold is far below any angle a user can express through the 1-degree control.
+  const EPSILON = 1e-9;
+  const horizontal = cos < EPSILON ? Infinity : (widthMm - crossAxisMm * sin) / cos;
+  const vertical = sin < EPSILON ? Infinity : (heightMm - crossAxisMm * cos) / sin;
+  // A cross-axis taller than the platen makes both terms negative; the caller's `minWidth` floor is
+  // what keeps the box usable, and the §5.4 bounds clamp is what refuses to let it be submitted.
+  return Math.max(0, Math.min(horizontal, vertical));
 }
 
-// The width to give an auto-fitting box, and whether Fabric may still wrap inside it.
-export function fitBoxWidth({
-  shapedWidth,
-  fabricWidth,
-  maxWidth,
-  minWidth,
-  slack,
-  hugSafe,
-}: FitInputs): FitResult {
-  const hugged = shapedWidth + slack;
-  // Hug the painted ink when it fits the platen and the alignment tolerates it. Note this also
-  // covers `shapedWidth > fabricWidth` (some faces measure wider as a whole string than
-  // per-character): the box is then wider than Fabric's measure, so it would not have wrapped
-  // anyway, and disabling the wrap pass changes nothing.
-  if (shapedWidth > 0 && hugged <= maxWidth && hugSafe) {
-    return { width: Math.max(hugged, minWidth), softWrap: false };
-  }
-  // Otherwise the box lives on Fabric's terms: the text is too long for the platen and genuinely
-  // must wrap, or the alignment would misplace a narrower box.
-  return {
-    width: Math.min(Math.max(fabricWidth + slack, minWidth), maxWidth),
-    softWrap: true,
-  };
+// The width to give an auto-fitting box: hug the line, floored at `minWidth` and capped at the run
+// length the platen offers. At the cap the text genuinely no longer fits on one line, and Fabric's
+// own wrapping — now measuring the same shaped widths this does — takes over and breaks it where
+// the ink runs out.
+export function fitBoxWidth({ lineWidth, maxWidth, minWidth, slack }: FitInputs): number {
+  const hugged = lineWidth > 0 ? lineWidth + slack : minWidth;
+  return Math.min(Math.max(hugged, minWidth), Math.max(maxWidth, minWidth));
 }

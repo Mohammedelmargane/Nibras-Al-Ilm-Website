@@ -1,6 +1,7 @@
 // Print-area bounds geometry (SPEC §5.4). Pure box math, decoupled from Fabric so it is
 // unit-checkable off-DOM. The caller (StoleCanvas) builds the object's box in canvas-mm space —
-// using the T7 shaper's `measureWidth` for Arabic text (Fabric's bbox is ligature-wrong, §5.8-5) —
+// where `ShapedTextbox` has already made Fabric's own width the shaped one (§5.8-5), and its height
+// the face's real ascent + descent rather than an em-box estimate of it —
 // and applies the returned delta to snap it back inside the platen. It must be impossible to submit
 // an out-of-bounds design, and the server re-checks bounds regardless (Rule 3).
 

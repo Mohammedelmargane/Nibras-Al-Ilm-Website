@@ -1,85 +1,91 @@
 import { describe, expect, it } from "vitest";
 
-import { canHugShapedInk, fitBoxWidth, type FitInputs } from "./text-fit";
+import { fitBoxWidth, platenRunLength, type FitInputs } from "./text-fit";
 
-// The auto-fit decision (SPEC §5.7, §5.8-5). The box being wider than its text was reported twice
-// before this logic was pulled out of the Fabric component and given tests, so the cases below are
-// the ones that were actually got wrong, not invented ones.
+// The auto-fit decision (SPEC §5.4, §5.7, §5.8-5). The box being wider than its text was reported
+// twice, and then a rotated box wrapping six times too early was reported a third time, so the
+// cases below are the ones that were actually got wrong rather than invented ones.
+//
+// The old two-width arbitration (shaped vs Fabric's per-character sum, plus a `softWrap` flag and
+// an `rtl` + left/centre carve-out) is gone: `ShapedTextbox` makes Fabric measure Arabic as a whole
+// run, so there is only one width now and Fabric wraps on the same number this fits to.
 
 const base: FitInputs = {
-  shapedWidth: 100,
-  fabricWidth: 110,
+  lineWidth: 100,
   maxWidth: 250,
   minWidth: 20,
   slack: 2,
-  hugSafe: true,
 };
 
-describe("canHugShapedInk", () => {
-  it("allows any alignment for ltr, where the two measures agree", () => {
-    // Latin does not ligate, so the per-character sum matches the whole-string measure and the
-    // alignment offset is right whichever width is used.
-    for (const align of ["left", "center", "right", "justify"]) {
-      expect(canHugShapedInk("ltr", align)).toBe(true);
-    }
-    expect(canHugShapedInk(undefined, "center")).toBe(true);
+describe("platenRunLength", () => {
+  // The seeded stoles: a tall narrow strip, which is what makes the angle matter at all.
+  const W = 250;
+  const H = 1600;
+
+  it("gives the platen width for horizontal text", () => {
+    expect(platenRunLength(W, H, 0)).toBeCloseTo(W, 6);
+    expect(platenRunLength(W, H, 180)).toBeCloseTo(W, 6);
   });
 
-  it("allows rtl only when the text is right-aligned", () => {
-    // Fabric's rtl branch sets leftOffset = 0 for right alignment, so a narrower box cannot
-    // misplace the line. Left/centre position by `width - fabricWidth` and would shift the text
-    // out of its own box.
-    expect(canHugShapedInk("rtl", "right")).toBe(true);
-    expect(canHugShapedInk("rtl", "left")).toBe(false);
-    expect(canHugShapedInk("rtl", "center")).toBe(false);
+  it("gives the platen LENGTH for a side print, not its width", () => {
+    // The bug: a 90-degree box was capped at 250 mm of a 1600 mm run, so a name that fits the
+    // stole end to end wrapped after a quarter of it. `Math.cos(Math.PI / 2)` is 6.1e-17 rather
+    // than 0, so this also pins the epsilon that keeps the horizontal limit infinite here.
+    expect(platenRunLength(W, H, 90)).toBeCloseTo(H, 6);
+    expect(platenRunLength(W, H, 270)).toBeCloseTo(H, 6);
+  });
+
+  it("is symmetric in the angle's quadrant", () => {
+    // Only |sin| and |cos| matter, so turning the text over must not change how much room it has.
+    for (const angle of [30, 150, 210, 330]) {
+      expect(platenRunLength(W, H, angle)).toBeCloseTo(platenRunLength(W, H, 30), 6);
+    }
+  });
+
+  it("takes the tighter of the two axes off-axis", () => {
+    // At 45 degrees a run of length L spans L/sqrt(2) on both axes, so the narrow axis binds.
+    expect(platenRunLength(W, H, 45)).toBeCloseTo(W * Math.SQRT2, 6);
+  });
+
+  it("charges the cross-axis height against the run", () => {
+    // A 40 mm-tall line of horizontal type still gets the full width...
+    expect(platenRunLength(W, H, 0, 40)).toBeCloseTo(W, 6);
+    // ...but turned 90 degrees it eats into the platen's width, not its length, so the run keeps
+    // the full 1600 and the height is what has to fit across 250.
+    expect(platenRunLength(W, H, 90, 40)).toBeCloseTo(H, 6);
+    // Off-axis both axes charge for it.
+    expect(platenRunLength(W, H, 45, 40)).toBeLessThan(platenRunLength(W, H, 45));
+  });
+
+  it("never returns a negative run for type taller than the platen", () => {
+    // Off-axis, a cross-axis bigger than the platen makes the horizontal term negative. Clamped at
+    // 0 rather than allowed through: a negative cap would invert `fitBoxWidth`'s min/max and hand
+    // back a box wider than the platen instead of a narrow one.
+    expect(platenRunLength(W, H, 45, 5000)).toBe(0);
+    // Axis-aligned it is not the *run* that overflows but the height, which the §5.4 bounds clamp
+    // is what catches — so the run is still the full platen width and this stays positive.
+    expect(platenRunLength(W, H, 0, 5000)).toBeCloseTo(W, 6);
   });
 });
 
 describe("fitBoxWidth", () => {
-  it("hugs the painted ink, not Fabric's per-character sum", () => {
-    // The Arabic bug: the box was sized from `fabricWidth` (110) while the browser painted 100, so
-    // 10 units of empty space sat beside the text.
-    expect(fitBoxWidth(base)).toEqual({ width: 102, softWrap: false });
+  it("hugs the line plus caret slack", () => {
+    // The original report: the box was sized from a measure the browser did not paint, leaving
+    // empty space beside the text.
+    expect(fitBoxWidth(base)).toBe(102);
   });
 
-  it("reports that the wrap pass must be bypassed when hugging", () => {
-    // Not cosmetic: Fabric wraps by `fabricWidth`, so a 102-wide box would wrap a line it measures
-    // at 110 — and `_wrapLine` would then set dynamicMinWidth and push the width back to 110.
-    expect(fitBoxWidth(base).softWrap).toBe(false);
-  });
-
-  it("keeps Fabric's wrapping when the text is too long for the platen", () => {
-    const fit = fitBoxWidth({ ...base, shapedWidth: 400, fabricWidth: 420, maxWidth: 250 });
-    expect(fit.softWrap).toBe(true);
-    expect(fit.width).toBe(250); // capped at the platen, where it genuinely must wrap
-  });
-
-  it("keeps Fabric's measure when the alignment would misplace a narrower box", () => {
-    // rtl + centre: correctness beats hugging. The box stays slightly wide rather than shifting the
-    // customer's text outside it.
-    const fit = fitBoxWidth({ ...base, hugSafe: false });
-    expect(fit).toEqual({ width: 112, softWrap: true });
+  it("caps at the run length the platen offers, where Fabric's wrapping takes over", () => {
+    expect(fitBoxWidth({ ...base, lineWidth: 400 })).toBe(250);
   });
 
   it("honours the minimum width for an empty box", () => {
-    const fit = fitBoxWidth({ ...base, shapedWidth: 0, fabricWidth: 0 });
-    expect(fit.width).toBe(20);
+    expect(fitBoxWidth({ ...base, lineWidth: 0 })).toBe(20);
   });
 
-  it("hugs even when the whole-string measure is the wider of the two", () => {
-    // Measured on the real pinned faces: some (Amiri) measure *wider* as a whole string than
-    // per-character, the opposite of Cairo. The box then exceeds Fabric's measure, so it would not
-    // have wrapped anyway and bypassing the wrap pass changes nothing — but it must still hug the
-    // painted width rather than the narrower sum.
-    const fit = fitBoxWidth({ ...base, shapedWidth: 120, fabricWidth: 100 });
-    expect(fit.width).toBe(122);
-    expect(fit.softWrap).toBe(false);
-  });
-
-  it("takes the platen edge as the boundary between hugging and wrapping", () => {
-    // Exactly fits (248 + 2 = 250): still hugs.
-    expect(fitBoxWidth({ ...base, shapedWidth: 248 }).softWrap).toBe(false);
-    // One unit over: falls back to wrapping.
-    expect(fitBoxWidth({ ...base, shapedWidth: 249 }).softWrap).toBe(true);
+  it("keeps a usable box when the run length collapses below the minimum", () => {
+    // A text object rotated into a corner can be promised almost no run; the caret still needs
+    // somewhere to sit, and the §5.4 clamp — not the box width — is what refuses the design.
+    expect(fitBoxWidth({ ...base, maxWidth: 5 })).toBe(20);
   });
 });

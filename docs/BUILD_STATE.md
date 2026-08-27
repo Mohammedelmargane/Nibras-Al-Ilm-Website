@@ -4,7 +4,7 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **562** green, `make build` green.
+Phase-5 planning time. `make lint` green, `make test` **562** backend + **83** frontend green, `make build` green.
 Last completed task: **T6 (Phase 5) — text stroke: editor, validator, and both output families**.
 The optional §5.7 decorative stroke, end to end: an outline colour + width in the text tool, a
 stroke that is a second vinyl colour in the validator (stock, cap, weeding minimum), and — for the
@@ -16,6 +16,83 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix — Arabic wraps where the ink runs out: shaped measurement inside Fabric, and a run length
+  that knows which way the text is turned** (2026-08-27). Product owner: Arabic "wraps to a second
+  line well before it visually fills the text box… one more typed letter triggers the wrap even
+  though there is obvious empty space left", Latin fine in the same box.
+  **Two independent causes, and the previous fix had only bounded the first.**
+  *(1) The ADR-001 divergence, still live inside Fabric.* The 2026-08-27 fix below sized the *box* from the
+  whole-string measure and monkey-patched `_wrapText` off, but Fabric itself still measured by
+  summing per-character widths — so every path that fix did not cover stayed wrong: wrapping
+  whenever the text exceeded the platen, `_getLineLeftOffset` for `rtl`+left/centre (which the fit
+  had to refuse to hug at all, `canHugShapedInk`), and `__charBounds`, which positions the caret,
+  the selection rectangles and pointer hit-testing.
+  *(2) A geometry bug the measurement fix could never reach.* `autoFitWidth` capped every box at
+  `widthMm` — the platen's **narrow** axis. The seeded stoles are 250 x 1600 mm and a side print is
+  text turned 90°, so a rotated box was limited to 250 mm of a 1600 mm run and wrapped roughly six
+  times too early, in Arabic and Latin alike.
+  **Fix (1): `lib/canvas/shaped-textbox.ts` — a `Textbox` subclass that measures Arabic as a run.**
+  The load-bearing override is `_measureLine`, not `getLineWidth`: it is what populates
+  `__charBounds`, and everything else (line width, alignment offset, caret, selection, hit-testing)
+  reads either those bounds or the width it returns, so one override fixes them together. Per-index
+  offsets come from the advance of each prefix, clamped monotonic; the total is exact because it is
+  one measurement of the whole run. `_measureWord` and `_wrapLine` are also overridden — **`_measureWord`
+  alone cannot fix wrapping**, because under `splitByGrapheme` Fabric hands it one isolated letter at a
+  time, which is the very thing that over-measures; `_wrapLine` re-measures the candidate line as a
+  whole run at each step instead. `getLineWidth` is deliberately **not** overridden: a one-measurement
+  fast path there would answer correctly and leave `__charBounds` empty, and the caret would silently
+  collapse to the start of the line. Non-Arabic falls straight through to `super`. Measured at
+  `CACHE_FONT_SIZE` and scaled, mirroring Fabric's own `fontMultiplier`; memoized per
+  (font shorthand, direction, string), so an N-character name does not cost O(N²) `measureText` calls.
+  A factory rather than a bound class, because `fabric`'s package exports map the `node` condition to
+  `null` and a module importing the browser build could not be unit-tested. No shaping dependency
+  added: in the browser `ctx.measureText` *is* the engine that will paint the run, so it is exact by
+  construction; the `TextShaper` seam remains the ADR-001 escalation path.
+  **Fix (2): `platenRunLength(w, h, angle, crossAxis)` in `text-fit.ts`**, the platen extent along
+  the text's own baseline — the platen width at 0°/180°, its *length* at 90°/270°,
+  `min(w/|cos|, h/|sin|)` off-axis with the cross-axis charged against both. Applied on insert, on
+  edit, on a font/size change, and on rotation — `updateActiveText` and `rotateActive` did not
+  re-fit at all before, so bigger type wrapped inside a box sized for smaller type and a turn never
+  reconsidered its ceiling.
+  **What this let us delete.** The two-width arbitration, the `softWrap` flag, the `_wrapText`
+  monkey-patch and the `rtl`+left/centre carve-out are all gone: Fabric now wraps on the same
+  numbers the fit uses, so its wrap pass is simply left alone. `boxOf` no longer re-measures width
+  either — `getScaledWidth()` is the shaped advance now.
+  **Also fixed while in here.** *Vertical clipping (§5.4):* the bounds box took its height from
+  Fabric's `fontSize * 1.13 * lineHeight` em-box estimate, which does not cover Arabic descenders or
+  tashkeel; it now takes the face's own `fontBoundingBoxAscent/Descent`, as a **maximum** against
+  Fabric's value so a Latin box is never shrunk and the clamp never loosened. *Font loading:*
+  `designFontsReady()` now awaits `document.fonts.load()` for every family at every shorthand the
+  editor measures and renders with, plus `document.fonts.ready` — `FontFace.load()` alone resolves
+  before the font set settles — and on arrival clears **both** measurement caches (Fabric's
+  `charWidthsCache` and the run memo) and re-fits, so a substitute face's metrics cannot outlive it.
+  *Script switching (§5.8-7):* direction and alignment are now derived from content on every edit, so
+  a field going Arabic ↔ Latin flips both and re-measures rather than laying out on the old script's
+  cached width. *The §5.8 constraints:* `charSpacing`, per-character styles and text-on-path each
+  break shaping, so `ShapedTextbox` detects them and stands down to Fabric's per-glyph path (which is
+  then the *correct* measure, since Fabric leaves its one-`fillText` shortCut), with a dev-time
+  `console.error` naming the rule. The style check reads `styles` directly rather than calling
+  `isEmptyStyles(lineIndex)` — that override needs `_styleMap`/`_textLines`, and the wrapping path
+  calls into measurement *while building them*, which throws.
+  **Resumed designs.** `classRegistry.setClass(ShapedTextbox)` so `loadFromJSON` enlivens the
+  subclass; it inherits Fabric's static `type`, so the payload is still `"Textbox"` and the T5 server
+  validator is untouched (Rule 3). Asserted in the suite.
+  **Tests: 45 → 83 (+38).** `shaped-textbox.test.ts` drives real `fabric@6.9.1` over node-canvas: the
+  acceptance test **renders the run, scans the pixel bounding box and compares it to
+  `getLineWidth()`** at every offered size. **The report's "~1px" is asserted as ~2 % + 1px, and the
+  gap is the side bearings, measured not guessed** — an advance and an ink box are different
+  quantities (glyphs paint inside their advance box, here a steady ~1.6 %), and layout must use the
+  advance or the last glyph's bearing is clipped. It still fails hard on any non-shaped measure: the
+  naive per-glyph sum is 42 % out here, ~8.7 % in a browser. Latin is pinned as **exactly** equal to
+  stock Fabric — same wrap points, same line widths, same `__charBounds` — not approximately. Also
+  covered: mixed Arabic/Latin/digits, caret monotonicity and end-of-line agreement, the constraint
+  fallbacks, memo isolation across sizes, the script switch, and the composed platen fit at 0° vs 90°.
+  **What node cannot tell us, restated.** Fabric does not sum bare glyphs, it sums *kerned couples*,
+  and Pango recovers most of a two-glyph ligature that way — stock Fabric lands within 0.05 % here
+  where a browser showed ~+8.7 % (a couple-wise sum cannot recover a ligature spanning three or more
+  glyphs). So the suite asserts stock is *not* the run measurement, never the size of its error. The
+  ADR-001 browser/Safari-iOS gate is unchanged and still open.
+  Verified: `make lint` green, `tsc --noEmit` clean, `next build` green, `make test` 562 + 83.
 - **Tooling — the real Fabric can now be driven in Node; auto-fit extracted and tested**
   (2026-08-27). The product owner installed the cairo/pango headers, closing the gap that had made
   every text-layout fix a guess-and-check round-trip.
