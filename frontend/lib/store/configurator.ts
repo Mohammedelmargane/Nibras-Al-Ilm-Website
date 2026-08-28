@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import type { PrintMethod } from "../api/configurator";
+import type { Panel } from "../canvas/panels";
 import type { DesignQuote } from "../api/pricing";
 
 // The editable text object currently selected on the canvas, pushed one-way by the canvas
@@ -50,6 +51,11 @@ export interface ConfiguratorState {
   // A saved design's `canvas_json` staged for the canvas to load on mount (resume, §5.3). StoleCanvas
   // consumes and clears it; kept out of `canvasJson` so a resume can't be mistaken for a live edit.
   pendingResumeJson: unknown | null;
+  // The panel layout `pendingResumeJson` was drawn against. Set when a design is staged across a
+  // style change, so the remounting canvas can carry content over by role (`lib/canvas/style-switch`)
+  // instead of loading coordinates that mean something else now. Null for an ordinary resume, where
+  // the design already belongs to the style it is opening on.
+  pendingResumeLayout: Panel[] | null;
   // Distinct object fills derived from the canvas, kept for the §5.1 vinyl-colour rule checks.
   usedColors: string[];
   // The colour the picker selected — what T10's text tool will paint with. Not a design object yet.
@@ -91,8 +97,10 @@ export interface ConfiguratorActions {
   // wins: that call happens in the event handler, while this one happens later in the unmount
   // cleanup, so without the precedence rule the design being replaced would clobber the one being
   // restored and the customer would get back the wrong drawing.
-  stageDesignForRemount: (canvasJson: unknown) => void;
-  consumePendingResume: () => unknown | null;
+  stageDesignForRemount: (canvasJson: unknown, layout: Panel[]) => void;
+  // Returns the staged design *and* the layout it was drawn against, so the canvas knows
+  // whether it is resuming a design of its own or carrying one across a style change.
+  consumePendingResume: () => { canvasJson: unknown; layout: Panel[] | null } | null;
   // The one-way canvas → store sync (§5.3): the derived colours + the serialized snapshot, marking
   // the design dirty and bumping the revision so the live quote re-fetches.
   syncDesign: (usedColors: string[], canvasJson: unknown) => void;
@@ -111,6 +119,7 @@ const initialState: ConfiguratorState = {
   activeText: null,
   activeClipArtId: null,
   pendingResumeJson: null,
+  pendingResumeLayout: null,
   usedColors: [],
   activeColor: null,
   textAngle: 0,
@@ -155,13 +164,16 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
   setActiveColor: (color) => set({ activeColor: color }),
   setTextAngle: (angle) => set({ textAngle: angle }),
   setPendingResume: (canvasJson) => set({ pendingResumeJson: canvasJson }),
-  stageDesignForRemount: (canvasJson) => {
-    if (get().pendingResumeJson === null) set({ pendingResumeJson: canvasJson });
+  stageDesignForRemount: (canvasJson, layout) => {
+    if (get().pendingResumeJson === null) {
+      set({ pendingResumeJson: canvasJson, pendingResumeLayout: layout });
+    }
   },
   consumePendingResume: () => {
-    const pending = get().pendingResumeJson;
-    if (pending !== null) set({ pendingResumeJson: null });
-    return pending;
+    const { pendingResumeJson, pendingResumeLayout } = get();
+    if (pendingResumeJson === null) return null;
+    set({ pendingResumeJson: null, pendingResumeLayout: null });
+    return { canvasJson: pendingResumeJson, layout: pendingResumeLayout };
   },
   syncDesign: (usedColors, canvasJson) =>
     set((state) => ({

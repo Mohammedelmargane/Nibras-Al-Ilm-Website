@@ -11,9 +11,11 @@ import {
   panelBounds,
   panelLayout,
   panelWraps,
+  sameLayout,
   type Panel,
   type StyleLayout,
 } from "../../lib/canvas/panels";
+import { migrateDesign, type DesignObject } from "../../lib/canvas/style-switch";
 import { fitBoxWidth, platenRunLength } from "../../lib/canvas/text-fit";
 import { createShapedTextbox, invalidateShapedRuns } from "../../lib/canvas/shaped-textbox";
 import type { CanvasController } from "../../lib/canvas/controller";
@@ -83,8 +85,14 @@ const CLIP_ART_ID_KEY = "clipArtId";
 // (width) handle is the deliberate "I want this width" gesture and turns it off for good. Serialized
 // alongside `clipArtId` so the flag survives a save/resume and a stole change.
 const AUTO_FIT_KEY = "autoFitWidth";
+// Custom Fabric prop: which panel role this object was placed on (`lib/canvas/panels`). An
+// **editor hint, never a source of truth** — the server derives an object's panel from its measured
+// ink and would be wrong to trust a client-supplied label (Rule 3). It exists so a style switch can
+// match LEFT to LEFT without re-deriving geometry, and so that match survives a save and resume.
+// A design saved before this prop existed simply has none, and the switch falls back to geometry.
+const PANEL_ROLE_KEY = "panelRole";
 // The custom props `toObject()` must carry — Fabric drops anything it does not know about.
-const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY];
+const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY, PANEL_ROLE_KEY];
 // The middle top/bottom handles are the only controls that distort: fabric@6.9.1 gives them
 // `scalingYOrSkewingX` (vertical-only scale), while corners are `scalingEqually` (and
 // `Canvas.uniformScaling` defaults to true) and a Textbox's ml/mr are overridden to `changeWidth`,
@@ -232,6 +240,7 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
     // where it only ever matters for a single word longer than the whole platen.
     const applyPanelDefaults = (textbox: Textbox, panel: Panel) => {
       const wraps = panelWraps(panel);
+      (textbox as { panelRole?: string }).panelRole = panel.role;
       textbox.set({
         // A side print runs along the strip; the back yoke is ordinary horizontal text.
         angle: panel.orientation === "HORIZONTAL" ? 0 : store.getState().textAngle,
@@ -290,12 +299,8 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
     const runLengthFor = (textbox: Textbox) => {
       const panel = panelFor(boxOf(textbox));
       return (
-        platenRunLength(
-          panel.width,
-          panel.height,
-          textbox.angle ?? 0,
-          textbox.getScaledHeight(),
-        ) / (textbox.scaleX || 1)
+        platenRunLength(panel.width, panel.height, textbox.angle ?? 0, textbox.getScaledHeight()) /
+        (textbox.scaleX || 1)
       );
     };
 
@@ -328,7 +333,9 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
       textbox.set("width", maxLocal);
       textbox.initDimensions();
       const lines = textbox.textLines ?? [];
-      const lineWidth = lines.length ? Math.max(...lines.map((_, i) => textbox.getLineWidth(i))) : 0;
+      const lineWidth = lines.length
+        ? Math.max(...lines.map((_, i) => textbox.getLineWidth(i)))
+        : 0;
 
       textbox.set(
         "width",
@@ -466,12 +473,12 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
           const panel = panelFor(boxOf(event.target));
           if (panel.role !== (event.target as { panelRole?: string }).panelRole) {
             applyPanelDefaults(event.target, panel);
-            (event.target as { panelRole?: string }).panelRole = panel.role;
           }
           enforceArabic(event.target);
           autoFitWidth(event.target);
         }
         if (constrain(event.target)) flashWarning();
+        (event.target as { panelRole?: string }).panelRole = panelFor(boxOf(event.target)).role;
         canvas.requestRenderAll();
       }
       pushActiveText();
@@ -573,6 +580,7 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
         // starts at the panel's own origin — constrain then snaps it fully inside and flashes the
         // warning, exactly like a dragged-out object).
         const home = panels[0];
+        (path as { panelRole?: string }).panelRole = home.role;
         path.set({
           left: home.left + Math.max(0, (home.width - (path.width ?? 0)) / 2),
           top: home.top + Math.max(0, (home.height - (path.height ?? 0)) / 2),
@@ -636,7 +644,18 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
     // Resume (§5.3): a saved design's canvas_json holds only design objects (scaffold is excluded),
     // so load them, then re-seat the scaffold at the back and re-sync. This is also the path a stole
     // change takes — the cleanup below stages the live objects, so the design survives the remount.
-    const pending = store.getState().consumePendingResume();
+    const staged = store.getState().consumePendingResume();
+    // A design staged against a *different* panel set is carried across by role before it is
+    // loaded: content survives, placement is re-run for the new geometry, and anything whose panel
+    // this style does not have was already confirmed away by the picker (`lib/canvas/style-switch`).
+    const pending = staged
+      ? (() => {
+          if (!staged.layout || sameLayout(staged.layout, panels)) return staged.canvasJson;
+          const design = staged.canvasJson as { objects?: DesignObject[] };
+          const { kept } = migrateDesign(design.objects ?? [], staged.layout, panels);
+          return { ...design, objects: kept };
+        })()
+      : null;
     // Held so the cleanup can tell a load that never finished from one that did, and hand the
     // payload back untouched in the first case.
     let loadInFlight: Promise<unknown> | null = null;
@@ -670,7 +689,14 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
             // The soft-wrap bypass is a function on the instance, so it cannot be serialized — a
             // resumed box would re-wrap on its stored (shaped) width until it was next edited.
             // Re-fitting reinstalls it and restores the box the design was saved with.
-            if (object instanceof Textbox) autoFitWidth(object);
+            // A carried-across run belongs to a panel that may lay text out differently — the yoke
+            // is horizontal, centred and wrapping where a side strip is none of those — so the
+            // panel's defaults are stamped before it is fitted.
+            if (object instanceof Textbox) {
+              applyPanelDefaults(object, panelFor(boxOf(object)));
+              enforceArabic(object);
+              autoFitWidth(object);
+            }
             if (constrain(object)) moved = true;
           }
           if (moved) flashWarning();
@@ -702,11 +728,15 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
       // If a resume never finished, the canvas holds nothing yet — staging it would serialise an
       // empty design over the payload we were still loading and lose it. Hand the payload back
       // instead, so the next mount picks up exactly what this one failed to finish.
+      // The layout is staged with it, so a remount onto a *different* style can carry the design
+      // over by role rather than loading coordinates that now mean somewhere else (step 6).
       if (loadInFlight && !loaded) {
-        store.getState().stageDesignForRemount(pending);
+        // `pending` has already been carried across into *this* layout, so that is what it is
+        // staged against — the next mount must not migrate the same design twice.
+        store.getState().stageDesignForRemount(pending, panels);
       } else {
         const design = canvas.toObject(CUSTOM_PROPS) as { objects?: unknown[] };
-        if (design.objects?.length) store.getState().stageDesignForRemount(design);
+        if (design.objects?.length) store.getState().stageDesignForRemount(design, panels);
       }
       fabricRef.current = null;
       backdropsRef.current = [];

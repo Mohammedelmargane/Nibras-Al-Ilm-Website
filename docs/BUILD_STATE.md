@@ -4,7 +4,7 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **589** backend + **90** frontend green, `make build` green.
+Phase-5 planning time. `make lint` green, `make test` **605** backend + **113** frontend green, `make build` green.
 Last completed task: **T6 (Phase 5) — text stroke: editor, validator, and both output families**.
 The optional §5.7 decorative stroke, end to end: an outline colour + width in the text tool, a
 stroke that is a second vinyl colour in the validator (stock, cap, weeding minimum), and — for the
@@ -16,6 +16,73 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Feature — stole styles as a first-class product dimension** (2026-08-28). Product owner brief:
+  three physical cuts — `STANDARD` (two side panels), `THREE_PLACE` (the sides plus a 450 x 450 back
+  panel across the yoke) and `AMERICAN` (a single 250 x 1600 band) — with style chosen **before** the
+  canvas opens, price on the **style x colour** pair, and switching styles that never silently wipes
+  a design. Delivered as the brief's seven steps; the two dimensions the brief left blank (back
+  panel 450 x 450, American band = a side panel) were supplied by the owner before step 2.
+  **A spec amendment**, recorded under *Deviations*: §3 gave `StoleBase` one print area, §5.4 drew
+  one dashed rect, §6 emitted one artefact set.
+  **Step 2 — panels are descriptors, not dimensions.** `core/panels` gained `PanelRole`
+  (LEFT/RIGHT/BACK/BAND), `TextOrientation`, `LinePolicy`, `TextAlign` and `CrossAlign` as enums, and
+  `PanelSpec`/`Panel` carry a panel's size **and its text behaviour** — a side strip runs text along
+  its length and must never wrap, the yoke is horizontal, centred and wraps on purpose. Structural
+  facts are enums; **dimensions stay DB rows** (`stole_style` + `stole_panel`, migration
+  `d7f1b3c5e9a4`), the same split `PrintMethod`/`allowed_methods` already use — a new platen is a
+  row, not a deploy (Rule 4). Three judgments were raised for review and taken: `px-per-mm` stayed a
+  derived viewport value (§5.4 scales the *viewport*, and a per-panel scale would draw the yoke at a
+  different scale from the sides); dimensions stayed data; and §5.8 keeps *direction* content-derived
+  while *alignment* comes from the panel.
+  **Step 3 — wrapping differs per panel, deliberately.** The back panel sets `splitByGrapheme` off,
+  so tokens are words and each candidate line is measured as one shaped run on **both** tiers
+  (`ShapedTextbox._wrapLine`, `render/scene._wrap`). Pinned to arithmetic, not a snapshot:
+  `مبروك للخريجين` is 372.8 mm at 60 mm and fits the 450 mm yoke, `+ دفعة` is 524.2 mm and does not,
+  so it breaks to `["مبروك للخريجين", "دفعة ٢٠٢٦"]`; a companion test asserts the isolated-glyph sum
+  *would* have broken it earlier, so the test cannot pass if measurement regresses.
+  **Step 4 — style x colour, with price on the pair** (owner's choice over price-on-style).
+  `stole_colour` holds the fabric facts — including `allowed_methods`, since "sublimation does not
+  work on dark fabrics" is a property of the cloth, not of where it is printed — and `stole_base`
+  **keeps its name and every primary key** and becomes the matrix: one row per pair the shop sells,
+  carrying that pair's price (migration `e9b2d4f6a8c1`). That last point is what makes it safe:
+  `Design`, `OrderItem.design_json` and the quote request all name a stole by that id. **The §4
+  formula needed no change at all** — it already read `base_price` off the resolved row, which is now
+  the pair. **Availability is the presence of a row**, so there is no flag to fall out of step.
+  The editor gained a `StylePicker` (three buttons) and a `ColourPicker` (four swatches, greying a
+  colour the chosen cut is not offered in rather than hiding it); `selectedStoleId` is *derived*
+  from the pair, never stored beside it.
+  **Step 5 — the yoke is top-aligned**, as a `stole_style.cross_align` column rather than a code
+  constant, so flipping it to CENTER is a row edit. Asserted on both tiers, along with the display
+  budget: the widest cut is 1030 x 1600 mm and still fits the editor's 360 x 640 px surface.
+  **Step 6 — switching a style never silently wipes.** `lib/canvas/style-switch` is a pure module:
+  content is carried **by role** (LEFT→LEFT — panel *index* would move a side print onto the yoke),
+  placement is **dropped rather than remapped** (a rotation that suited a 1600 mm strip is not a fact
+  about a 450 mm yoke), and anything on a role the target cut lacks is discarded **only after a
+  confirm that names the text**. `planStyleSwitch` answers "what would be lost" without mutating, so
+  the warning is computed from the same code that performs the switch. Objects now carry a
+  `panelRole` custom prop — an **editor hint, never trusted by the server** (Rule 3) — with a
+  geometry fallback so designs saved before it still switch.
+  **Step 7 — per-style export.** One artefact set per panel, named by **role** (`_left`/`_right`/
+  `_back`, untagged for a one-panel cut). Asserted per style, including that the yoke's cut file is
+  450 x 450 while the same design's side file is 250 x 1600, and that the wrap the editor showed is
+  the wrap in the pressed file.
+  **Backwards compatibility.** Both migrations preserve geometry exactly — `d7f1b3c5e9a4` creates one
+  style per *distinct* geometry actually present rather than assuming one platen, and refuses to
+  downgrade a style whose panels differ rather than truncating a yoke to a side panel.
+  `services/stole_layout` reads all three frozen-snapshot shapes, so orders placed before panels,
+  before styles, and after both all still render. Both round-trip on live `nibras_dev`.
+  **A bug only the new geometry could expose:** `nearestPanel` scored by centre-to-centre distance,
+  which works only while panels are the same size — a side panel's centre is at y=800 and the yoke's
+  at y=225, so any object near the top of a tall side panel was captured by the yoke. It now scores
+  by clamp distance, which is independent of panel height.
+  **Tests: 589 → 605 backend, 90 → 113 frontend.** New: `test_panels.py` + `panels.test.ts`
+  (heterogeneous layout, containment, cross-align, the display budget), `catalogue.test.ts` (the
+  matrix), `style-switch.test.ts` (carry by role, drop placement, name the losses), the back-panel
+  wrap pair in `test_scene.py`, the per-style export set and the two legacy-snapshot renders in
+  `test_production.py`, and the matrix round-trip in `test_admin_configurator.py`.
+  **Seed prices are demo data** (100/120/150k by cut, +10k for maroon, and maroon deliberately not
+  offered as a band so the picker's availability path is exercised by the catalogue). The shop's real
+  numbers and gaps go in through the admin API.
 - **Feature — a stole has two sides: two print areas, two pressings** (2026-08-28). Product owner:
   *"the stole typically has two sides so i want you to add another one next to it so one is left
   side and the other is right side"*, and, asked what the second panel is for, chose **a real second
@@ -4106,6 +4173,19 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **A stole is a style x colour pair, and a style is a set of per-panel print areas** (2026-08-28;
+  decided with the product owner across three rounds — a real second print surface, then per-colour
+  panel geometry, then price on the pair). SPEC §3 gives `StoleBase` a single
+  `print_area_width_mm/height_mm` plus the colour fields; §5.4 draws "the print area" as one dashed
+  rectangle; §6 emits one artefact set per order item. **Reason:** a graduation stole is sold in
+  three cuts, each pressed panel by panel, and the back yoke is 450 x 450 where a side is
+  250 x 1600 — one width and one height cannot describe that. Modelled as `stole_style` +
+  `stole_panel` (geometry and text behaviour per panel) and `stole_colour` (fabric facts), with
+  `stole_base` as the availability matrix carrying each pair's price; one shared layout module per
+  tier (`core/panels`, `lib/canvas/panels`); bounds checked per panel; a press pass per colour *per
+  panel*; and one artefact set per panel. A dimensional refinement of §3/§5.4/§6 — the same rules
+  applied to each pressing and each pair — not a new concept: a single-panel stole in one colour
+  behaves exactly as the spec describes.
 - **A stole has `panel_count` print areas, not one** (2026-08-28; decided with the product owner,
   who chose "a real second print surface" over a mirror or a preview). SPEC §3 gives `StoleBase` a
   single `print_area_width_mm/height_mm`, §5.4 draws "the print area" as one dashed rectangle, and

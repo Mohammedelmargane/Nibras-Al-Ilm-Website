@@ -137,3 +137,28 @@ describe("panelByRole", () => {
     expect(panelByRole(panelLayout(THREE_PLACE), "BACK")?.width).toBe(450);
   });
 });
+
+describe("editor layout (step 5)", () => {
+  // The back yoke sits high on the garment, so top alignment communicates where the customer's
+  // text actually lands. `crossAlign` is the single named value that flips it.
+  it("renders the three-place cut as two tall sides with the short yoke top-aligned", () => {
+    const [left, right, yoke] = panelLayout(THREE_PLACE);
+
+    expect([left.top, right.top, yoke.top]).toEqual([0, 0, 0]);
+    // The yoke is beside the sides, not below or between them.
+    expect(yoke.left).toBeGreaterThan(right.left + right.width);
+    expect(yoke.height).toBeLessThan(left.height);
+  });
+
+  it("keeps the whole surface inside the editor's display budget", () => {
+    // StoleCanvas fits the *surface* into 360 x 640 screen px; the widest cut must still fit, or
+    // the panels would be scaled down until the canvas overflowed its column.
+    const { width, height } = canvasSize(panelLayout(THREE_PLACE));
+    const scale = Math.min(360 / width, 640 / height);
+
+    expect(width * scale).toBeLessThanOrEqual(360);
+    expect(height * scale).toBeLessThanOrEqual(640);
+    // Both side panels stay legible rather than collapsing to a sliver.
+    expect(250 * scale).toBeGreaterThan(60);
+  });
+});

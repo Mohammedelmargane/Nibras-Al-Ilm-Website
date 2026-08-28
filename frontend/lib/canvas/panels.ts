@@ -137,3 +137,21 @@ export function nearestPanel(box: Box, panels: readonly Panel[]): Panel {
 export function panelByRole(panels: readonly Panel[], role: PanelRole): Panel | undefined {
   return panels.find((panel) => panel.role === role);
 }
+
+// Whether two layouts describe the same drawing surface — the check a remount makes before
+// deciding whether a staged design needs carrying across (step 6).
+export function sameLayout(a: readonly Panel[], b: readonly Panel[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((panel, index) => {
+      const other = b[index];
+      return (
+        panel.role === other.role &&
+        panel.left === other.left &&
+        panel.top === other.top &&
+        panel.width === other.width &&
+        panel.height === other.height
+      );
+    })
+  );
+}

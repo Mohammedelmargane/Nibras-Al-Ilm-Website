@@ -454,7 +454,12 @@
       "title": "Style",
       "loading": "Loading styles…",
       "error": "Couldn't load styles. Please try again.",
-      "panelCount": "{count, plural, one {# print area} other {# print areas}}"
+      "panelCount": "{count, plural, one {# print area} other {# print areas}}",
+      "switchWarning": "Changing style moves your text — positions and sizes are reset for the new print areas.",
+      "switchDiscards": "{count, plural, one {This will be removed:} other {These will be removed:}}",
+      "switchDiscardsMark": "a clip-art mark",
+      "switchConfirm": "Change style",
+      "switchCancel": "Keep current style"
     },
     "methodSelector": {
       "title": "Print method"

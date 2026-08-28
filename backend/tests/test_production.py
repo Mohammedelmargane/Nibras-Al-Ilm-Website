@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from tests.stole_factory import colour, uniform_style
+from tests.stole_factory import american_style, colour, three_place_style, uniform_style
 
 pytestmark = pytest.mark.db
 
@@ -74,6 +74,14 @@ def _canvas(*, fill: str = GOLD, family: str = "Amiri", second_fill: str | None 
             }
         )
     return {"objects": objects}
+
+
+def _bbox(path_d: str) -> tuple[float, float, float, float]:
+    """Re-parse an emitted path and return its (min_x, min_y, max_x, max_y) in mm."""
+    pen = BoundsPen(None)
+    parse_path(path_d, pen)
+    assert pen.bounds is not None, "path inked nothing"
+    return pen.bounds
 
 
 async def _seed_fonts(db: AsyncSession) -> None:
@@ -702,3 +710,148 @@ async def test_a_legacy_snapshot_lays_out_identically_to_the_style_it_became(
         (p.left_mm, p.top_mm, p.width_mm, p.height_mm) for p in modern
     ]
     assert [p.role for p in legacy] == [p.role for p in modern]
+
+
+# --- Step 7: one artefact set per panel, for every style (2026-08-28) ---------------------------
+
+
+def _canvas_for(panels: list[tuple[float, float, float, str]]) -> dict:
+    """Text objects placed inside each given panel: (left, top, size, text)."""
+    return {
+        "objects": [
+            {
+                "type": "Textbox",
+                "text": body,
+                "fontFamily": "Amiri",
+                "fontSize": size,
+                "fill": GOLD,
+                "left": left,
+                "top": top,
+                "width": 150 if size < 50 else 400,
+                "direction": "rtl",
+                "textAlign": "center",
+                "splitByGrapheme": size < 50,
+            }
+            for left, top, size, body in panels
+        ]
+    }
+
+
+async def test_the_standard_cut_presses_two_sides(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_order(
+        db_session,
+        method="vinyl",
+        style=uniform_style("STANDARD", panel_count=2),
+        canvas=_canvas_for([(20, 100, 30, "مبروك"), (310, 100, 30, "خريج")]),
+    )
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    names = sorted(row.storage_key.rsplit("/", 1)[-1] for row in created)
+    assert sum("_left" in name for name in names) == 4
+    assert sum("_right" in name for name in names) == 4
+    assert not any("_back" in name for name in names)
+
+
+async def test_the_three_place_cut_presses_the_yoke_at_its_own_size(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Per-panel geometry, as a file: the yoke prints 450 x 450, not a side panel's 250 x 1600."""
+    await _seed_fonts(db_session)
+    back_left = 2 * (WIDTH_MM + 40)
+    order = await _seed_order(
+        db_session,
+        method="vinyl",
+        style=three_place_style(),
+        canvas=_canvas_for(
+            [(20, 100, 30, "مبروك"), (310, 100, 30, "خريج"), (back_left + 10, 20, 60, "دفعة ٢٠٢٦")]
+        ),
+    )
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    names = sorted(row.storage_key.rsplit("/", 1)[-1] for row in created)
+    assert sum("_back" in name for name in names) == 4  # cut + guide + proof + job sheet
+
+    back_cut = next(
+        row
+        for row in created
+        if row.kind is ProductionFileKind.vinyl_cut and "_back" in row.storage_key
+    )
+    svg = ElementTree.fromstring(storage.read(back_cut.storage_key).decode("utf-8"))
+    assert svg.get("width") == "450mm" and svg.get("height") == "450mm"
+    assert svg.get("viewBox") == "0 0 450 450"
+
+    # And a side panel's own file is still the side platen — one design, two different page sizes.
+    left_cut = next(
+        row
+        for row in created
+        if row.kind is ProductionFileKind.vinyl_cut and "_left" in row.storage_key
+    )
+    side_svg = ElementTree.fromstring(storage.read(left_cut.storage_key).decode("utf-8"))
+    assert side_svg.get("viewBox") == f"0 0 {WIDTH_MM} {HEIGHT_MM}"
+
+
+async def test_the_american_cut_presses_one_band_with_unsuffixed_files(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """One panel, so nothing to distinguish — the shop's folder looks as it always did."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(
+        db_session,
+        method="vinyl",
+        style=american_style(),
+        canvas=_canvas_for([(20, 100, 30, "مبروك")]),
+    )
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    assert {row.storage_key.rsplit("/", 1)[-1] for row in created} == {
+        "cut_1_c9a227.svg",
+        "weeding_guide.pdf",
+        "proof.pdf",
+        "job_sheet.pdf",
+    }
+
+
+async def test_the_yoke_wraps_in_the_print_file_where_the_editor_wrapped_it(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Step 3 as an artefact, not just a scene: the printed back panel really is two lines.
+
+    The §5.5 authority argument only pays off if the *file* the shop presses carries the break, so
+    this asserts on the emitted cut geometry rather than on the scene it came from.
+    """
+    await _seed_fonts(db_session)
+    back_left = 2 * (WIDTH_MM + 40)
+    order = await _seed_order(
+        db_session,
+        method="vinyl",
+        style=three_place_style(),
+        canvas=_canvas_for([(back_left + 10, 20, 60, "مبروك للخريجين دفعة ٢٠٢٦")]),
+    )
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    back_cut = next(
+        row
+        for row in created
+        if row.kind is ProductionFileKind.vinyl_cut and "_back" in row.storage_key
+    )
+    svg = ElementTree.fromstring(storage.read(back_cut.storage_key).decode("utf-8"))
+    # A cut file also carries the §6 registration marks; the glyph lines are what is being asserted,
+    # so they are separated by extent — a mark is a few millimetres, a line of 60 mm type is not.
+    boxes = sorted(
+        box
+        for box in (_bbox(str(path.get("d"))) for path in svg.findall(f"{SVG_NS}path"))
+        if box[2] - box[0] > 20
+    )
+
+    assert len(boxes) == 2  # two wrapped lines, each its own emitted path
+    # Stacked, not side by side, and both inside the yoke.
+    assert boxes[0][1] < boxes[1][1]
+    for min_x, min_y, max_x, max_y in boxes:
+        assert 0 <= min_x and max_x <= 450
+        assert 0 <= min_y and max_y <= 450

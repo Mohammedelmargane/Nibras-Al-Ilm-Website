@@ -454,7 +454,12 @@
       "title": "الطراز",
       "loading": "جارٍ تحميل الطرازات…",
       "error": "تعذّر تحميل الطرازات. حاول مرة أخرى.",
-      "panelCount": "{count, plural, zero {# مواضع طباعة} one {موضع طباعة واحد} two {موضعا طباعة} few {# مواضع طباعة} many {# موضع طباعة} other {# موضع طباعة}}"
+      "panelCount": "{count, plural, zero {# مواضع طباعة} one {موضع طباعة واحد} two {موضعا طباعة} few {# مواضع طباعة} many {# موضع طباعة} other {# موضع طباعة}}",
+      "switchWarning": "تغيير الطراز يُحرّك النص — تُعاد المواضع والأحجام لمناطق الطباعة الجديدة.",
+      "switchDiscards": "{count, plural, zero {سيُحذف ما يلي:} one {سيُحذف ما يلي:} two {سيُحذف ما يلي:} few {سيُحذف ما يلي:} many {سيُحذف ما يلي:} other {سيُحذف ما يلي:}}",
+      "switchDiscardsMark": "رسم مضاف",
+      "switchConfirm": "تغيير الطراز",
+      "switchCancel": "الإبقاء على الطراز الحالي"
     },
     "methodSelector": {
       "title": "طريقة الطباعة"
