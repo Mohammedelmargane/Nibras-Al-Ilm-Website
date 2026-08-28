@@ -4,7 +4,7 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **562** backend + **83** frontend green, `make build` green.
+Phase-5 planning time. `make lint` green, `make test` **568** backend + **83** frontend green, `make build` green.
 Last completed task: **T6 (Phase 5) — text stroke: editor, validator, and both output families**.
 The optional §5.7 decorative stroke, end to end: an outline colour + width in the text tool, a
 stroke that is a second vinyl colour in the validator (stock, cap, weeding minimum), and — for the
@@ -16,6 +16,44 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix — the renderer wrapped Arabic on its isolated glyphs, so every fitted design was refused as
+  out of bounds** (2026-08-28). Product owner: the Arabic text box "is working perfectly good now
+  but even tho i can clearly see the text inside the stole perfectly, not a single line is even
+  touching the edges, it says in the price that *Some text is outside the print area*".
+  **Cause: ADR-001 / §5.8-5 again, one tier late.** The 2026-08-27 fix taught the *editor* to
+  measure Arabic as a whole shaped run; `render/scene._wrap` still measured each grapheme in its
+  **isolated** form and summed them, which for the seeded faces overshoots the joined run by
+  15-40 % (Cairo `خريج`: 116.0 mm summed vs 91.5 mm shaped). Since the editor now hugs a box to the
+  run's shaped width, *every* Arabic text object arrived at a box the summing wrap declared too
+  narrow — so the server broke a four-letter name onto a second line, **mid-word**. That phantom
+  line stacks one line-height further along the object's cross axis, which for the usual side print
+  (turned 90° on a 250 x 1600 platen) is straight off the platen: `design_metrics` measured ink at
+  x = −38 mm and `_check_bounds` refused the quote, correctly, for geometry no customer could see
+  and no customer had asked for. Verified against all three seeded faces before the fix: 9/9 realistic
+  designs re-wrapped, 9/9 out of bounds.
+  **Fix: `_wrap` now measures the candidate line as one shaped run**, mirroring
+  `ShapedTextbox._wrapLine` exactly — greedy accumulation, break when the *joined* candidate exceeds
+  `max(box width, widest token)`. Both tiers now break on the width of the same run, so line breaks
+  agree wherever harfbuzz and the browser agree on that run's advance; a hair's difference on a
+  boundary token remains the §5.5 divergence the proof gate exists to surface.
+  **`shaping.advance_mm` — a shaping-only measurement path.** Wrapping asks for the width of every
+  prefix of every line, and `shape_text` answers by drawing each glyph into three fontTools pens:
+  measuring one 38-glyph line's prefixes that way costs **137 ms**, which is not a thing to put on
+  the quote path. `advance_mm` shapes and sums advances without touching an outline — the same
+  38 prefixes in **0.23 ms** — and returns bit-identical numbers to `text_extent(...).advance_mm`
+  (both accumulate through the same `_shape_buffer`/`_spacing_units` helpers; asserted in
+  `test_shaping.py`). A full `measure_design` of a multi-line Arabic design: ~13 ms, in line with the
+  ~17 ms the module already documents.
+  **Note on print files, not just quotes.** The refusal was the visible half. The other half is that
+  a design which *did* pass would have been printed with the name broken across two lines — the
+  §5.5 "server render is the authority" failure mode, caught before any material was consumed.
+  **Tests: 562 → 568.** `test_scene.py` — an Arabic run in a box hugging its shaped width stays on
+  one line, with the isolated sum asserted larger than the box so the test cannot pass by accident.
+  `test_design_validation.py` — the reported symptom end to end: a rotated Arabic name in a fitted
+  box, placed with clear margin on the platen, validates. Both fail on the pre-fix renderer
+  (`['خري', 'ج']`, and `design.object_out_of_bounds`). `test_shaping.py` — `advance_mm` equals
+  `text_extent(...).advance_mm` exactly, over every prefix of three runs at three sizes, and tracks
+  letter spacing the same way.
 - **Fix — Arabic wraps where the ink runs out: shaped measurement inside Fabric, and a run length
   that knows which way the text is turned** (2026-08-27). Product owner: Arabic "wraps to a second
   line well before it visually fills the text box… one more typed letter triggers the wrap even

@@ -14,6 +14,7 @@ from app.services.render import fonts as render_fonts
 from app.services.render.shaping import (
     ShapedText,
     TextExtent,
+    advance_mm,
     shape_text,
     text_extent,
 )
@@ -138,6 +139,44 @@ def test_text_extent_matches_shape_text_extent() -> None:
 
     assert isinstance(extent, TextExtent)
     assert extent == shaped.extent
+
+
+@pytest.mark.parametrize(
+    "family,text,direction",
+    [
+        ("Cairo", "خريج", "rtl"),
+        ("Amiri", "مبروك للخريجين", "rtl"),
+        ("Roboto", "Class of 2026", "ltr"),
+    ],
+)
+def test_advance_only_path_agrees_with_the_outline_path(
+    family: str, text: str, direction: str
+) -> None:
+    """``advance_mm`` is the wrapping hot path (`scene._wrap`) and must not be a second opinion.
+
+    It exists only because line breaking measures every prefix of a line and ``shape_text`` answers
+    by drawing each glyph into three pens (~137 ms for one 38-glyph line's prefixes, against
+    ~0.23 ms here). Equality is exact, not approximate: both accumulate the same harfbuzz advances
+    in the same order, so a divergence would mean the renderer wraps on numbers it does not lay out
+    with.
+    """
+    font = _font(family)
+    for size in (8.0, 40.0, 120.0):
+        for length in range(1, len(text) + 1):
+            prefix = text[:length]
+            assert advance_mm(prefix, font, font_size_mm=size, direction=direction) == (
+                text_extent(prefix, font, font_size_mm=size, direction=direction).advance_mm
+            )
+
+
+def test_advance_only_path_tracks_letter_spacing_and_empty_runs() -> None:
+    font = _font("Roboto")
+    spaced = advance_mm("Nibras", font, font_size_mm=20.0, direction="ltr", letter_spacing_mm=1.5)
+    plain = advance_mm("Nibras", font, font_size_mm=20.0, direction="ltr")
+
+    # Five gaps between six glyphs — the trailing one is excluded, as Fabric's `measureLine` does.
+    assert spaced - plain == pytest.approx(1.5 * 5, abs=1e-9)
+    assert advance_mm("", font, font_size_mm=20.0) == 0.0
 
 
 def test_shaping_font_context_is_cached_per_binary() -> None:

@@ -129,6 +129,53 @@ def _load_shaping_font(font: ResolvedFont) -> _ShapingFont:
     return ctx
 
 
+def _shape_buffer(text: str, ctx: _ShapingFont, direction: Direction) -> hb.Buffer:
+    """Shape ``text`` into a harfbuzz buffer — the one place a run is handed to harfbuzz."""
+    buf = hb.Buffer()
+    buf.add_str(text)
+    if direction in ("rtl", "ltr"):
+        buf.direction = direction
+    buf.guess_segment_properties()  # fills script/language (and direction when "auto")
+    hb.shape(ctx.hb_font, buf)
+    return buf
+
+
+def _spacing_units(letter_spacing_mm: float, upem: int, font_size_mm: float) -> float:
+    """Fabric tracking in font units, so it rides the same pen as the harfbuzz advances."""
+    return (letter_spacing_mm * upem / font_size_mm) if font_size_mm else 0.0
+
+
+def advance_mm(
+    text: str,
+    font: ResolvedFont,
+    *,
+    font_size_mm: float,
+    direction: Direction = "auto",
+    letter_spacing_mm: float = 0.0,
+) -> float:
+    """The pen advance of a run in mm — **shaping only, no outlines** (the wrapping hot path).
+
+    Identical to ``text_extent(...).advance_mm`` (asserted by test_shaping.py) and deliberately so:
+    this exists purely because line breaking asks for the width of *every prefix of a line*, and
+    :func:`shape_text` draws each glyph into three fontTools pens to answer. Measuring a 38-glyph
+    line's prefixes through the outline path costs ~137 ms; through this one, well under a
+    millisecond. Nothing that needs geometry should use it — it knows only how far the pen moved.
+    """
+    if not text:
+        return 0.0
+    ctx = _load_shaping_font(font)
+    buf = _shape_buffer(text, ctx, direction)
+    if not buf.glyph_infos:
+        return 0.0
+    spacing_units = _spacing_units(letter_spacing_mm, ctx.upem, font_size_mm)
+    pen_x = 0.0
+    # Accumulated glyph by glyph, in the same order as `shape_text`'s pen loop, so the two paths
+    # agree to the last bit rather than merely to a tolerance.
+    for pos in buf.glyph_positions:
+        pen_x += pos.x_advance + spacing_units
+    return pen_x * (font_size_mm / ctx.upem) - letter_spacing_mm
+
+
 def shape_text(
     text: str,
     font: ResolvedFont,
@@ -156,16 +203,11 @@ def shape_text(
     if not text:
         return ShapedText("", _EMPTY_EXTENT, ascent_mm, descent_mm)
 
-    buf = hb.Buffer()
-    buf.add_str(text)
-    if direction in ("rtl", "ltr"):
-        buf.direction = direction
-    buf.guess_segment_properties()  # fills script/language (and direction when "auto")
-    hb.shape(ctx.hb_font, buf)
+    buf = _shape_buffer(text, ctx, direction)
 
     # Tracking is accumulated in font units alongside the harfbuzz advances (converted back to mm
     # by `scale` at the end), so it rides the same pen as the shaped positions.
-    spacing_units = (letter_spacing_mm * ctx.upem / font_size_mm) if font_size_mm else 0.0
+    spacing_units = _spacing_units(letter_spacing_mm, ctx.upem, font_size_mm)
 
     svg_pen = SVGPathPen(ctx.glyph_set)
     bounds_pen = BoundsPen(ctx.glyph_set)

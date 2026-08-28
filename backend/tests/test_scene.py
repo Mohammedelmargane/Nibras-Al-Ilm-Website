@@ -190,6 +190,41 @@ def test_long_text_wraps_at_the_box_width(fonts: dict) -> None:
     )
 
 
+def test_arabic_wraps_on_its_shaped_width_not_on_its_isolated_glyphs(fonts: dict) -> None:
+    """A box that hugs the shaped run must not be re-wrapped here (§5.8-5, ADR-001; 2026-08-28).
+
+    ``_wrap`` used to sum each grapheme's *isolated* advance, which for Arabic overshoots the
+    joined run by 15-40 %. A four-letter name in a box the editor sized to hold it was therefore
+    broken onto a second line, mid-word — a print file that reads differently from the approved
+    proof, and a phantom line whose ink lands off the platen.
+    """
+    text, font_size = "خريج", 50.0
+    font = fonts["Cairo"]
+
+    def advance(value: str) -> float:
+        return text_extent(value, font, font_size_mm=font_size, direction="rtl").advance_mm
+
+    # The width `ShapedTextbox` reports and `autoFitWidth` gives the box: the widest prefix (its
+    # char bounds are clamped monotonic) plus the editor's 2 mm caret slack.
+    box = max(advance(text[: i + 1]) for i in range(len(text))) + 2.0
+    isolated_sum = sum(advance(char) for char in text)
+    assert isolated_sum > box  # the summing wrap broke this line; the shaped one must not
+
+    scene = _scene(
+        fonts,
+        _text_object(
+            text=text,
+            fontFamily="Cairo",
+            fontSize=font_size,
+            width=box,
+            direction="rtl",
+            textAlign="right",
+        ),
+    )
+
+    assert [path.text for path in scene.paths] == [text]
+
+
 def test_rotation_turns_the_geometry_about_the_objects_origin(fonts: dict) -> None:
     flat = _bbox(_scene(fonts, _text_object(left=0, top=0)).paths[0].path_d)
     turned = _bbox(_scene(fonts, _text_object(left=0, top=0, angle=90)).paths[0].path_d)

@@ -73,7 +73,7 @@ from app.core.fabric import (
     object_type,
 )
 from app.services.render.fonts import ResolvedFont
-from app.services.render.shaping import Direction, shape_text, text_extent
+from app.services.render.shaping import Direction, advance_mm, shape_text
 from app.services.render.stroke import stroke_outline
 
 # --- Fabric layout constants (read from the pinned fabric@6.9.1 build, not guessed) -------------
@@ -299,44 +299,57 @@ def _wrap(
     box_width_mm: float,
     split_by_grapheme: bool,
 ) -> list[str]:
-    """Wrap one hard-break-delimited paragraph the way ``Textbox._wrapLine`` does.
+    """Wrap one hard-break-delimited paragraph the way the editor's ``ShapedTextbox`` does.
 
-    Fabric greedily accumulates **individually measured** tokens (graphemes when
-    ``splitByGrapheme``, otherwise words joined by a space) and breaks when the running width
-    exceeds ``max(box width, widest token)`` — the widest-token floor is what stops an unbreakable
-    token from wrapping forever. The measurements here are harfbuzz's, not the browser's summed
-    per-character widths, so a break point on a boundary case can differ by one token; that is the
-    divergence the §5.5 proof gate exists to surface.
+    Greedy accumulation of tokens (graphemes when ``splitByGrapheme``, otherwise words joined by a
+    space), breaking when the **candidate line, measured as one shaped run**, exceeds
+    ``max(box width, widest token)`` — the widest-token floor is what stops an unbreakable token
+    from wrapping forever.
+
+    **Measuring the candidate rather than summing the tokens is the whole point** (2026-08-28; the
+    §5.8-5 / ADR-001 bug, one tier late). Arabic tokens are measured in their *isolated* forms, and
+    a joined run is far narrower than their sum — for the seeded faces, 15–40 % narrower. Summing
+    them here meant the server broke a line the editor holds on one: a four-letter name in a box
+    hugging its own shaped width wrapped onto a second line, mid-word. That is two failures at
+    once — a print file that reads differently from the proof the customer approved, and a phantom
+    line whose ink lands off the platen, which is why every Arabic design was being refused with
+    ``design.object_out_of_bounds`` while sitting visibly inside the print area. The editor fixed
+    its half of this in ``lib/canvas/shaped-textbox.ts``; this is the same fix, on the tier that
+    decides.
+
+    Both tiers now break on the width of the same joined run, so line breaks agree wherever
+    harfbuzz and the browser agree on that run's advance. Where they differ by a hair, a boundary
+    token can still fall the other way — the §5.5 divergence the proof gate exists to surface.
     """
     tokens = _grapheme_clusters(paragraph) if split_by_grapheme else _WORD_JOINERS.split(paragraph)
     if not tokens:
         return [paragraph]
 
     def measure(value: str) -> float:
-        return text_extent(
+        # Advance only: wrapping measures every prefix of every line, and shaping the outlines to
+        # answer that costs ~100x what the advance alone does.
+        return advance_mm(
             value,
             font,
             font_size_mm=font_size_mm,
             direction=direction,
             letter_spacing_mm=letter_spacing_mm,
-        ).advance_mm
+        )
 
-    widths = [measure(token) for token in tokens]
     infix = "" if split_by_grapheme else " "
-    infix_width = 0.0 if split_by_grapheme else measure(" ")
-    max_width = max(box_width_mm, max(widths, default=0.0))
+    max_width = max(box_width_mm, max((measure(token) for token in tokens), default=0.0))
 
     lines: list[str] = []
     current: list[str] = []
-    line_width = 0.0
-    for token, width in zip(tokens, widths, strict=True):
-        gap = infix_width if current else 0.0
-        if current and line_width + gap + width > max_width:
+    for token in tokens:
+        candidate = infix.join([*current, token])
+        # `current` guards the first token: a token wider than the box has nowhere to go and must
+        # stay on its own line rather than opening an empty one.
+        if current and measure(candidate) > max_width:
             lines.append(infix.join(current))
-            current, line_width = [token], width
+            current = [token]
         else:
             current.append(token)
-            line_width += gap + width
     lines.append(infix.join(current))
     return lines
 

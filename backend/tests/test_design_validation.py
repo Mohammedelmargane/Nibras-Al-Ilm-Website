@@ -22,6 +22,8 @@ from app.models.configurator import (
 )
 from app.models.setting import Setting
 from app.services import design_validation as dv
+from app.services.render import fonts as render_fonts
+from app.services.render.shaping import text_extent
 from sqlalchemy.ext.asyncio import AsyncSession
 
 pytestmark = pytest.mark.db
@@ -377,6 +379,50 @@ async def test_ink_past_the_platen_edge_is_still_rejected(db_session: AsyncSessi
             canvas_json=_canvas(_obj(text="مبروك للخريجين", left=100, textAlign="right")),
         )
     assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
+
+
+async def test_rotated_arabic_in_a_fitted_box_is_accepted(db_session: AsyncSession) -> None:
+    """The reported symptom (2026-08-28): a side print sitting visibly inside the platen, refused.
+
+    The editor hugs a text box to the run's **shaped** width, so a rotated name occupies ~94 mm
+    across a 250 mm platen and the customer sees clear margin on every edge. The renderer's wrapper
+    measured each grapheme in its *isolated* form and summed them (~116 mm for this name), decided
+    the line overflowed its own box, and broke it in two. The second line stacks one line-height
+    further across the platen — off the edge — so the bounds check refused a design that fits, with
+    ``design.object_out_of_bounds`` and no way for the customer to act on it.
+    """
+    seed = await _seed(db_session)
+    font = render_fonts.resolve_font("Cairo", CAIRO_SHA256)
+
+    def advance(value: str) -> float:
+        return text_extent(value, font, font_size_mm=50.0, direction="rtl").advance_mm
+
+    text = "خريج"
+    # The box `autoFitWidth` sets: the widest prefix (what `ShapedTextbox` reports) + 2 mm slack.
+    box = max(advance(text[: i + 1]) for i in range(len(text))) + 2.0
+    assert sum(advance(char) for char in text) > box  # the isolated-sum wrap would break this
+
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        # Turned 90° for a side print, then clamped inside the platen exactly as the editor does:
+        # the box turns about (left, top), so it occupies x ∈ [left - height, left].
+        canvas_json=_canvas(
+            _obj(
+                text=text,
+                fontSize=50,
+                width=box,
+                angle=90,
+                left=120,
+                top=640,
+                direction="rtl",
+                textAlign="right",
+                splitByGrapheme=True,
+            )
+        ),
+    )
+    assert validated.printed_area_mm2 > 0
 
 
 async def test_measured_area_is_reported_for_pricing(db_session: AsyncSession) -> None:
