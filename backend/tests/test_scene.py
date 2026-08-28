@@ -15,6 +15,7 @@ import pytest
 from app.core.fabric import CLIP_ART_TYPES, SUPPORTED_OBJECT_TYPES
 from app.core.panels import PanelRole, canvas_size, panel_layout, side_panel_spec
 from app.services.render import fonts as render_fonts
+from app.services.render.curve import arc_for
 from app.services.render.scene import (
     FABRIC_FONT_SIZE_MULT,
     Scene,
@@ -25,6 +26,7 @@ from app.services.render.shaping import text_extent
 from app.services.render.stroke import stroke_outline
 from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
+from fontTools.pens.recordingPen import RecordingPen
 from fontTools.svgLib import parse_path
 
 # The seeded family hashes (T4 SEED_FONT_HASHES) — resolve the verified server binaries.
@@ -106,6 +108,13 @@ def _bbox(path_d: str) -> tuple[float, float, float, float]:
     parse_path(path_d, pen)
     assert pen.bounds is not None, "path inked nothing"
     return pen.bounds
+
+
+def _points(path_d: str) -> list[tuple[float, float]]:
+    """Every coordinate in an emitted path — the raw vector re-parsed, never eyeballed (§14)."""
+    pen = RecordingPen()
+    parse_path(path_d, pen)
+    return [point for _, args in pen.value for point in args if isinstance(point, tuple)]
 
 
 def test_two_objects_render_as_outlined_paths_at_true_mm(fonts: dict) -> None:
@@ -819,3 +828,156 @@ def test_the_back_panel_wrap_is_not_the_isolated_glyph_sum(fonts: dict) -> None:
     )
 
     assert shaped < BACK_PANEL_MM < isolated
+
+
+# --- Curved/arc text, Latin only (SPEC §5.7, §5.8 item 4, Phase-5 T7) ---------------------------
+
+
+def test_a_straight_object_is_untouched_by_the_curve_branch(fonts: dict) -> None:
+    """The regression that matters most: curves must cost straight text nothing.
+
+    `curvature` absent, zero, or malformed all mean *no arc*, and all three must take the original
+    layout path and emit the identical bytes — not "the same to a tolerance".
+    """
+    baseline = _scene(fonts, _text_object(text="Nibras", left=20, top=100))
+    for payload in ({}, {"curvature": 0}, {"curvature": 0.0}, {"curvature": "wobbly"}):
+        scene = _scene(fonts, _text_object(text="Nibras", left=20, top=100, **payload))
+        assert scene.paths == baseline.paths
+
+
+def test_a_curved_line_emits_one_path_carrying_the_whole_line(fonts: dict) -> None:
+    """A `ScenePath` is one laid-out *line*, curved or not — §6's personalisation list needs it.
+
+    Placing glyph by glyph must not shatter the line into one path per character, which would turn a
+    name into forty entries in `document.design_text_lines`.
+    """
+    scene = _scene(fonts, _text_object(text="Nibras", left=20, top=100, curvature=60))
+    assert len(scene.paths) == 1
+    assert scene.paths[0].text == "Nibras"
+    assert scene.paths[0].fill == WHITE
+    assert scene.paths[0].object_index == 0
+
+
+def test_curved_glyph_outlines_lie_on_the_arc(fonts: dict) -> None:
+    """The §5.7 claim, measured by re-parsing the emitted vector: the ink follows the arc.
+
+    Every drawn point sits within one em of the arc — the band a baseline-anchored glyph occupies —
+    while the *flat* baseline it would otherwise have been laid on is left far behind at the ends.
+    """
+    font_size = 20.0
+    obj = _text_object(
+        text="Nibras Al Ilm", fontSize=font_size, left=20, top=100, width=200, curvature=100
+    )
+    scene = _scene(fonts, obj)
+    arc = arc_for(200.0, 100)
+    assert arc is not None
+
+    # The arc in absolute canvas mm: the object's placement, plus the apex offset Fabric's
+    # `pathOffset` centring implies (one line, so the box is one em box tall).
+    apex_x, apex_y = arc.apex_in(200.0, font_size * FABRIC_FONT_SIZE_MULT)
+    samples = [arc.point_at(200.0 * i / 400) for i in range(401)]
+    curve_points = [(20 + apex_x + x, 100 + apex_y + y) for x, y, _ in samples]
+
+    drawn = _points(scene.paths[0].path_d)
+    assert drawn, "the curved line inked nothing"
+    for point in drawn:
+        nearest = min((point[0] - cx) ** 2 + (point[1] - cy) ** 2 for cx, cy in curve_points) ** 0.5
+        assert nearest <= font_size * FABRIC_FONT_SIZE_MULT
+
+    # And it is genuinely curved: the ink reaches far above the flat baseline the same object would
+    # have used, which is exactly what the flat-box bounds check could not see.
+    flat_baseline_y = 100 + font_size * FABRIC_FONT_SIZE_MULT
+    assert _bbox(scene.paths[0].path_d)[1] < flat_baseline_y - font_size
+
+
+def test_curving_moves_ink_the_flat_box_never_reported(fonts: dict) -> None:
+    """The T7 bounds claim: a curve changes the measured extent, in the bend's direction."""
+    straight = _scene(fonts, _text_object(text="Nibras Al Ilm", left=20, top=100, width=200))
+    arched = _scene(
+        fonts, _text_object(text="Nibras Al Ilm", left=20, top=100, width=200, curvature=80)
+    )
+    dipped = _scene(
+        fonts, _text_object(text="Nibras Al Ilm", left=20, top=100, width=200, curvature=-80)
+    )
+
+    flat = _bbox(straight.paths[0].path_d)
+    up = _bbox(arched.paths[0].path_d)
+    down = _bbox(dipped.paths[0].path_d)
+
+    assert up[1] < flat[1]  # an arch reaches higher than the flat line ever did
+    assert down[3] > flat[3]  # a dip reaches lower
+    assert up[3] - up[1] > flat[3] - flat[1]  # and both are taller overall
+    assert down[3] - down[1] > flat[3] - flat[1]
+
+
+def test_an_arch_splays_its_letters_outward_where_a_dip_pulls_them_in(fonts: dict) -> None:
+    """Each glyph stands perpendicular to the arc, so the curve's *sign* changes the run width.
+
+    Not an incidental detail — it is why the bounds check has to be path-aware in both axes, not
+    just vertically. An arch points its letters away from the circle's centre and spreads them; a
+    dip points them inward and pulls them together. Both are narrower than the flat line, whose
+    full advance runs straight along x.
+    """
+    flat = _bbox(
+        _scene(fonts, _text_object(text="Nibras", left=20, top=100, width=200)).paths[0].path_d
+    )
+    arch = _bbox(
+        _scene(fonts, _text_object(text="Nibras", left=20, top=100, width=200, curvature=70))
+        .paths[0]
+        .path_d
+    )
+    dip = _bbox(
+        _scene(fonts, _text_object(text="Nibras", left=20, top=100, width=200, curvature=-70))
+        .paths[0]
+        .path_d
+    )
+
+    def width(box: tuple[float, float, float, float]) -> float:
+        return box[2] - box[0]
+
+    assert width(flat) > width(arch) > width(dip)
+
+
+def test_a_curved_stroked_letter_still_cuts_as_two_layers(fonts: dict) -> None:
+    """§5.7's decorative stroke survives the curve: one silhouette path, emitted under the fill."""
+    scene = _scene(
+        fonts,
+        _text_object(
+            text="Nibras", left=20, top=100, width=200, curvature=60, stroke=GOLD, strokeWidth=1.5
+        ),
+    )
+    assert [path.fill for path in scene.paths] == [GOLD, WHITE]
+    stroke_box, fill_box = (_bbox(path.path_d) for path in scene.paths)
+    # The dilated silhouette surrounds the glyphs it borders, on the arc, in every direction.
+    assert stroke_box[0] < fill_box[0] and stroke_box[1] < fill_box[1]
+    assert stroke_box[2] > fill_box[2] and stroke_box[3] > fill_box[3]
+    # It is one path per line, not one per grapheme, exactly like the fill.
+    assert scene.paths[0].text == ""
+    assert scene.paths[1].text == "Nibras"
+
+
+def test_a_curved_object_is_still_placed_rotated_and_scaled(fonts: dict) -> None:
+    """The arc composes with `_placement` — a curved side print is the common stole layout."""
+    upright = _scene(fonts, _text_object(text="Nibras", left=60, top=300, width=200, curvature=60))
+    turned = _scene(
+        fonts, _text_object(text="Nibras", left=60, top=300, width=200, curvature=60, angle=90)
+    )
+    up_box, turned_box = _bbox(upright.paths[0].path_d), _bbox(turned.paths[0].path_d)
+    # A quarter turn about the object's own left/top pivot swaps the extents.
+    assert (turned_box[3] - turned_box[1]) == pytest.approx(up_box[2] - up_box[0], abs=0.5)
+    assert (turned_box[2] - turned_box[0]) == pytest.approx(up_box[3] - up_box[1], abs=0.5)
+
+
+def test_curved_arabic_is_refused_rather_than_shaped_grapheme_by_grapheme(fonts: dict) -> None:
+    """§5.8 item 4 / ADR-001: the renderer refuses what it cannot reconstruct faithfully.
+
+    Unreachable through the ordinary flow (`design_validation` rejects it as `design.arabic_curved`
+    and the editor straightens the box on the first Arabic keystroke), but per-grapheme placement
+    would shape Arabic in its isolated forms — the disconnected, reversed letterforms ADR-001 exists
+    to prevent — so it must fail loudly instead of printing.
+    """
+    with pytest.raises(SceneError, match="curved Arabic"):
+        _scene(
+            fonts,
+            _text_object(text="مبروك", fontFamily="Amiri", direction="rtl", curvature=50),
+        )

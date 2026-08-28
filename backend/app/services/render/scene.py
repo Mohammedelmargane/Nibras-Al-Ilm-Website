@@ -32,6 +32,13 @@ render matches what the customer composed. In an object's top-left local space (
     baseline(i)    = i * fontSize * 1.13 * lineHeight  +  fontSize * 1.13
     placement      = translate(left, top) · rotate(angle) · scale(scaleX, scaleY)
 
+A **curved** text object (§5.7, Phase-5 T7) replaces the second and third lines only: the baseline
+is the arc :mod:`app.services.render.curve` derives from the object's ``curvature`` scalar and box
+width, and each grapheme is anchored at its own centre along it and rotated to the tangent —
+``placement · translate(arc point) · rotate(tangent) · translate(−advance/2, 0)``. Everything else
+(the placement transform, the alignment arithmetic, the stroke silhouette) is shared with the
+straight branch, and a straight object never enters the curved one.
+
 ``1.13`` is Fabric's ``_fontSizeMult`` and the baseline is where ``fillText`` draws with
 ``textBaseline = 'alphabetic'``. Fabric's synthetic vertical metrics are used **in preference to the
 font's real ascent** precisely because the goal is agreeing with the editor preview. Alignment is
@@ -66,6 +73,7 @@ from app.core.arabic import contains_arabic
 from app.core.fabric import (
     SUPPORTED_OBJECT_TYPES,
     clip_art_id,
+    curvature,
     fnum,
     is_clip_art,
     is_text,
@@ -74,6 +82,7 @@ from app.core.fabric import (
     object_type,
 )
 from app.core.panels import Box, Panel
+from app.services.render.curve import Arc, arc_for
 from app.services.render.fonts import ResolvedFont
 from app.services.render.shaping import Direction, advance_mm, shape_text
 from app.services.render.stroke import stroke_outline
@@ -489,6 +498,175 @@ def _stroke_path(
     )
 
 
+def _merge_line(parts: Sequence[ScenePath], *, text: str) -> ScenePath | None:
+    """Collapse a curved line's per-grapheme paths into the **one** ``ScenePath`` a line emits.
+
+    Curved text is placed grapheme by grapheme (each one rotated to its own tangent), but a
+    ``ScenePath`` is *"one laid-out line of a design"* and consumers depend on that granularity:
+    :func:`~app.services.render.document.design_text_lines` reads ``text`` to build §6's per-unit
+    personalisation list, and emitting a path per character would turn one name into forty entries.
+    The ``d`` strings concatenate cleanly because every glyph outline starts with its own ``M``, and
+    the areas sum, so the merged path measures and separates exactly like a straight line's.
+    """
+    drawn = [part for part in parts if part.path_d]
+    if not drawn:
+        return None
+    return ScenePath(
+        path_d=" ".join(part.path_d for part in drawn),
+        fill=drawn[0].fill,
+        object_index=drawn[0].object_index,
+        text=text,
+        area_mm2=sum(part.area_mm2 for part in drawn),
+    )
+
+
+def _curved_paths(
+    obj: dict,
+    index: int,
+    lines: Sequence[str],
+    *,
+    font: ResolvedFont,
+    font_size_mm: float,
+    letter_spacing_mm: float,
+    declared_direction: str,
+    fill: str,
+    arc: Arc,
+    box_height_mm: float,
+    text_align: str,
+    placement: Transform,
+    scale_factor: float,
+) -> list[ScenePath]:
+    """A curved text object's lines, laid along the arc the ``curvature`` scalar describes (§5.7).
+
+    **Every line rides the same arc.** Fabric restarts ``positionInPath`` at each line
+    (``_measureLine``) and takes the grapheme's y straight off the path, so a wrapped curved box
+    draws its lines on top of one another — this reproduces that rather than inventing a stacking
+    the editor does not show. A curved box is a single-line gesture in practice, and the editor's
+    auto-fit keeps it one.
+
+    Strokes come back before fills for the same reason as the straight branch: the fill glyphs must
+    render over the silhouettes so only the border shows (Phase-5 T6).
+    """
+    if contains_arabic(str(obj.get("text") or "")):
+        # Unreachable through the ordinary flow — `design_validation` rejects this as
+        # `design.arabic_curved` at quote, save, cart-add and checkout (§5.8 item 4), and the editor
+        # straightens a box the moment Arabic is typed into it. Loud rather than best-effort,
+        # because per-grapheme placement shapes Arabic in its *isolated* forms: the artefact would
+        # be disconnected, reversed letterforms — the exact failure ADR-001 exists to prevent.
+        raise SceneError(
+            f"object {index}: curved Arabic text is not reconstructible (SPEC §5.8 item 4, ADR-001)"
+        )
+
+    # The arc's length *is* the box width (`arc_for`), and its box is centred on the object's.
+    apex = arc.apex_in(arc.length_mm, box_height_mm)
+    strokes: list[ScenePath] = []
+    fills: list[ScenePath] = []
+    for line in lines:
+        stroke, filled = _curved_line_paths(
+            obj,
+            index,
+            line,
+            font=font,
+            font_size_mm=font_size_mm,
+            letter_spacing_mm=letter_spacing_mm,
+            direction=_resolve_direction(line, declared_direction),
+            fill=fill,
+            arc=arc,
+            apex=apex,
+            text_align=text_align,
+            placement=placement,
+            scale_factor=scale_factor,
+        )
+        if stroke is not None:
+            strokes.append(stroke)
+        if filled is not None:
+            fills.append(filled)
+    return strokes + fills
+
+
+def _curved_line_paths(
+    obj: dict,
+    index: int,
+    line: str,
+    *,
+    font: ResolvedFont,
+    font_size_mm: float,
+    letter_spacing_mm: float,
+    direction: Direction,
+    fill: str,
+    arc: Arc,
+    apex: tuple[float, float],
+    text_align: str,
+    placement: Transform,
+    scale_factor: float,
+) -> tuple[ScenePath | None, ScenePath | None]:
+    """One line laid along the arc, as ``(stroke, fill)`` — the §5.7 curve, outlined (§6, Rule 1).
+
+    A mirror of Fabric's ``_measureLine``/``_setGraphemeOnPath``: the line starts at the arc
+    distance its ``textAlign`` puts it at, each grapheme is anchored at **its own centre** on the
+    arc and rotated to the tangent there, and a distance past the end wraps around exactly as it
+    does on screen. The result is glyph outlines on the arc — never a ``textPath``, which no cutter
+    could follow (§6).
+
+    **Graphemes are shaped one at a time here, which is the Phase-5 T8 upgrade point.** It is what
+    Fabric itself measures with (``_measureChar`` walks the string character by character), so the
+    two tiers place the same way; but it forgoes kerning and any cross-grapheme ligature, so a
+    kerned Latin pair sits a fraction wider than the editor drew it. T8 replaces this with one
+    shaped run whose per-glyph advances drive the same parameterisation. Until then the divergence
+    is the ordinary §5.5 kind the proof gate surfaces, and it is bounded by a few tenths of a
+    millimetre per pair.
+    """
+    clusters = _grapheme_clusters(line)
+    shaped = [
+        shape_text(cluster, font, font_size_mm=font_size_mm, direction=direction)
+        for cluster in clusters
+    ]
+    # Fabric's `kernedWidth` carries the tracking, so the step between anchors does too; the run's
+    # own width excludes the trailing gap, the same convention `shape_text` uses for `advance_mm`.
+    steps = [run.extent.advance_mm + letter_spacing_mm for run in shaped]
+    if not steps:
+        return (None, None)
+    run_mm = sum(steps) - letter_spacing_mm
+
+    # `_align_offset` is Fabric's `positionInPath` for left/centre/right alike — the same
+    # `box_width − advance` arithmetic, so a curved line aligns exactly as a straight one does.
+    # Curved text is Latin-only (§5.8-4), so the rtl branch cannot be reached from here.
+    position = _align_offset(arc.length_mm, run_mm, text_align, rtl=False)
+
+    apex_x, apex_y = apex
+    strokes: list[ScenePath] = []
+    fills: list[ScenePath] = []
+    for run, step in zip(shaped, steps, strict=True):
+        centre = position + step / 2
+        position += step
+        if not run.path_d:  # a space or a mark that inks nothing still advances the pen
+            continue
+        # Fabric wraps a position that runs off either end of the path rather than clamping it.
+        wrapped = centre % arc.length_mm if arc.length_mm else 0.0
+        point_x, point_y, angle = arc.point_at(wrapped)
+        local = (
+            placement.translate(apex_x + point_x, apex_y + point_y)
+            .rotate(angle)
+            # Fabric draws the grapheme with its left edge at −width/2 and its baseline on the
+            # path, which is what makes the *centre* of each grapheme the thing that follows it.
+            .translate(-step / 2, 0.0)
+        )
+        stroke = _stroke_path(obj, index, run.path_d, local, scale_factor)
+        if stroke is not None:
+            strokes.append(stroke)
+        fills.append(
+            ScenePath(
+                path_d=_transform_path(run.path_d, local),
+                fill=fill,
+                object_index=index,
+                text="",  # the merged line carries the text; a grapheme is not a line
+                area_mm2=run.extent.area_mm2 * scale_factor,
+            )
+        )
+
+    return (_merge_line(strokes, text=""), _merge_line(fills, text=line))
+
+
 def _clip_art_paths(obj: dict, index: int, clip_art: Mapping[int, str]) -> list[ScenePath]:
     """One placed clip-art mark as a single path at true mm (§5.7, §6, Rules 1/3).
 
@@ -679,6 +857,27 @@ def _object_paths(
     first_baseline = font_size_mm * FABRIC_FONT_SIZE_MULT
     rtl = _resolve_direction(str(obj.get("text") or ""), declared_direction) == "rtl"
     scale_factor = abs(fnum(obj, "scaleX", 1.0) * fnum(obj, "scaleY", 1.0))
+
+    arc = arc_for(box_width_mm, curvature(obj))
+    if arc is not None:
+        return _curved_paths(
+            obj,
+            index,
+            lines,
+            font=font,
+            font_size_mm=font_size_mm,
+            letter_spacing_mm=letter_spacing_mm,
+            declared_direction=declared_direction,
+            fill=fill,
+            arc=arc,
+            # Fabric's `calcTextHeight`: every line contributes its full height except the last,
+            # which contributes one em box. Derived rather than read from the payload so the arc's
+            # vertical centring cannot be shifted by a client-supplied `height` (Rule 3).
+            box_height_mm=max(0, len(lines) - 1) * line_advance + first_baseline,
+            text_align=text_align,
+            placement=placement,
+            scale_factor=scale_factor,
+        )
 
     # Strokes are collected apart from fills and returned first, so every fill glyph renders over
     # every stroke silhouette and only the border shows — the layering a vinyl operator presses, and

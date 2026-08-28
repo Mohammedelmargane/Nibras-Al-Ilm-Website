@@ -25,6 +25,12 @@ asks the only question that matters: **does the ink that will actually be printe
 This module still renders nothing itself (Rule 1) — it measures through the seam and discards the
 geometry.
 
+That is also what makes a **curved** object's bounds path-aware for free (§5.7, Phase-5 T7): the
+renderer places its glyphs along the arc, so the extent this checks is the arc's, not the flat
+box's. An arc that swings past the platen edge is rejected ``object_out_of_bounds`` even though the
+object's own box sits comfortably inside it — precisely because nothing here re-derives a size of
+its own.
+
 Every rule value comes from a DB row (Rule 4): the stole's ``allowed_methods``, the vinyl stock, the
 font table, and the ``configurator.*`` Settings (the vinyl-colour cap and the §5.4 minimum text
 height / vinyl stroke width) — no hardcoded colours, methods, caps or thresholds.
@@ -42,6 +48,7 @@ from app.core.arabic import contains_arabic
 from app.core.fabric import (
     SUPPORTED_OBJECT_TYPES,
     clip_art_id,
+    curvature,
     fnum,
     is_clip_art,
     is_text,
@@ -295,8 +302,14 @@ def _check_arabic_constraints(objects: list[dict]) -> None:
         # Item 3: justify disabled for Arabic.
         if str(obj.get("textAlign", "")).lower() == "justify":
             raise DesignValidationError(ARABIC_JUSTIFY)
-        # Item 4: curved/arc (text-on-path) disabled for Arabic.
-        if obj.get("path"):
+        # Item 4: curved/arc (text-on-path) disabled for Arabic — the §5.7 curve is Latin-only,
+        # settled and not re-opened (ADR-001; phase-5 Q1, product owner 2026-08-24).
+        #
+        # **Both spellings are refused.** `curvature` is the scalar the platform actually curves by
+        # (phase-5 T7, `core.fabric.curvature`); `path` is the geometry Fabric serializes alongside
+        # it, which the renderer ignores. A payload carrying either is asking for curved Arabic, and
+        # §13.1 names the `path` form explicitly — so neither is quietly dropped.
+        if obj.get("path") or curvature(obj) != 0:
             raise DesignValidationError(ARABIC_CURVED)
 
 

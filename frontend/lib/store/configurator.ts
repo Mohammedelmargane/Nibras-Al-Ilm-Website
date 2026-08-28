@@ -20,6 +20,9 @@ export interface ActiveText {
   strokeWidth: number;
   // The object's rotation in degrees, so the tool's rotation control reflects the live object.
   angle: number;
+  // The §5.7 curve as a signed percentage (0 = straight), so the tool's slider reflects the live
+  // object. The arc itself lives on the Fabric object as a `Path`; only the number reaches here.
+  curvature: number;
 }
 
 // The configurator's **client session state** (SPEC §5.2). Server data — the stole/vinyl/font

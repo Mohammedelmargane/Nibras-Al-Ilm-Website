@@ -30,6 +30,16 @@ TEXT_TYPES = frozenset({"textbox", "text", "i-text", "itext"})
 # creates one — the editor's only other tool makes text.
 CLIP_ART_TYPES = frozenset({"path"})
 
+# The §5.7 curve control's range, as a signed percentage: ±100 is the tightest arc the platform
+# draws (a half turn — see `services/render/curve`), 0 is straight. The **frontend twin** is
+# `MAX_CURVATURE` in `frontend/lib/canvas/curve.ts`; the two are asserted equal by
+# `tests/test_curve.py`, the same parity discipline `app.core.arabic` / `lib/arabic.ts` keep.
+#
+# Geometry, not a business rule: it is the shape of the control and of the arc it generates, in the
+# same category as the Fabric layout constants in `render/scene` (Rule 4 governs colours, methods
+# and prices, all of which remain DB rows).
+MAX_CURVATURE = 100.0
+
 # A plain hex fill, the only colour form the pipeline can carry: vinyl separates by it (§6) and the
 # sublimation correction table is keyed on it. Shared, because the validator deciding a fill is
 # acceptable and the renderer deciding it is separable must be the same judgement.
@@ -139,3 +149,34 @@ def fnum(obj: dict[str, Any], key: str, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError):
         return default
+
+
+def curvature(obj: dict[str, Any]) -> float:
+    """An object's §5.7 curve as a signed percentage in ``[-100, 100]``; ``0.0`` when straight.
+
+    **The scalar is the entire curve payload the server reads** — Fabric also serializes the
+    generated ``path`` it draws the text along, and both tiers ignore it, re-deriving the arc from
+    this number and the object's own ``width`` (:mod:`app.services.render.curve`). That is the same
+    Rule-3 shape as :func:`clip_art_id`: the canvas carries a *parameter*, never geometry, so a
+    customer cannot inject arbitrary path data into a print file and the drawn curve cannot drift
+    from the one the platform knows how to manufacture.
+
+    Reading it lives here, beside the registry, so the validator's §5.8-4 Arabic gate and the
+    renderer's placement cannot come to disagree about whether an object is curved.
+
+    ``True``/``False`` are rejected explicitly (``bool`` is an ``int`` subclass), and anything
+    outside the control's range is clamped rather than refused — an out-of-range number is a stale
+    or forged payload, and the nearest buildable arc is a truthful reading of it, not a correction
+    of the customer's intent (§13.1 forbids silently correcting a *rule* violation, which this is
+    not).
+    """
+    value = obj.get("curvature")
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return 0.0
+    if number != number:  # NaN — not a curve, and it would poison every downstream coordinate
+        return 0.0
+    return max(-MAX_CURVATURE, min(MAX_CURVATURE, number))

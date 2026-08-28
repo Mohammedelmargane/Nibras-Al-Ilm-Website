@@ -142,3 +142,35 @@ def test_an_unresolvable_font_is_reported_as_unavailable() -> None:
 
     with pytest.raises(design_metrics.FontUnavailable):
         design_metrics.resolve_fonts([_Row()])  # type: ignore[list-item]
+
+
+# --- Curved/arc text: the extent is the arc's, not the box's (§5.7, Phase-5 T7) -----------------
+
+
+def test_a_curved_object_is_measured_along_its_arc(fonts: dict) -> None:
+    """The seam's half of the T7 claim, stated as geometry rather than as a rejection code.
+
+    Nothing here knows what a curve is — the renderer placed the glyphs on the arc and this reports
+    where they landed. That is precisely why the bounds check became path-aware without the
+    validator growing a second way to size an object (CONVENTIONS §6).
+    """
+    flat = _measure(fonts, _obj(text="Nibras Al Ilm", width=200))
+    arched = _measure(fonts, _obj(text="Nibras Al Ilm", width=200, curvature=90))
+
+    (flat_box,) = flat.bounds
+    (arc_box,) = arched.bounds
+
+    flat_height = flat_box.max_y_mm - flat_box.min_y_mm
+    arc_height = arc_box.max_y_mm - arc_box.min_y_mm
+    # A near-half-turn on a 200 mm box bends the run through tens of millimetres of rise and fall,
+    # none of which the object's own box reports.
+    assert arc_height > flat_height * 2
+    assert arc_box.min_y_mm < flat_box.min_y_mm
+    assert arc_box.max_y_mm > flat_box.max_y_mm
+
+
+def test_a_straight_object_measures_identically_with_or_without_the_curve_key(fonts: dict) -> None:
+    """`curvature: 0` is *no arc*, not a very flat one — the straight branch stays reachable."""
+    assert _measure(fonts, _obj(text="Nibras", width=200)) == _measure(
+        fonts, _obj(text="Nibras", width=200, curvature=0)
+    )

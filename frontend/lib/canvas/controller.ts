@@ -35,6 +35,13 @@ export interface CanvasController {
   // Recolour the active (non-scaffold) object — the §5.7 clip-art recolour. Applies the picker's
   // selected colour, which the vinyl palette / hex picker already constrain per method.
   recolourActive(fill: string): void;
+  // Set the §5.7 curve on the active text object: a signed percentage in ±`MAX_CURVATURE`, 0 being
+  // straight. Deliberately not part of `TextProps` — the tool sets a *number* and the canvas
+  // derives the arc `Path` Fabric draws along from it plus the box's current width
+  // (`lib/canvas/curve`), so the geometry never round-trips through React. Latin only: §5.8 item 4
+  // disables it for Arabic in the tool, and the canvas straightens a box the moment Arabic is typed
+  // into it.
+  setCurve(curvature: number): void;
   // Rotate the active (non-scaffold) object to an absolute angle in degrees. Rotation belongs to
   // every object type, not just text, so it is deliberately not part of `TextProps`. The canvas
   // rotates about the object's own `left`/`top` pivot — the same pivot `render/scene._placement`

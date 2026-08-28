@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { clampDelta, isWithin, rotatedBounds, type Bounds } from "./bounds";
+import {
+  clampDelta,
+  isWithin,
+  rotatedBounds,
+  rotatedBoundsAbout,
+  type Bounds,
+} from "./bounds";
 
 // Print-area geometry (SPEC §5.4). This is the maths that decides whether a design can be
 // submitted, and it has to agree with the server's `render/scene._placement`
@@ -124,5 +130,37 @@ describe("the rotated clamp, end to end", () => {
     const local = { left: 20, top: 100, width: 150, height: 40 };
     expect(isWithin(local, PLATEN)).toBe(true);
     expect(isWithin(rotatedBounds(local, 90), PLATEN)).toBe(false);
+  });
+});
+
+describe("rotatedBoundsAbout", () => {
+  // The general form the §5.7 curve needed: a curved object's ink is a box **offset from** its
+  // left/top pivot (Fabric places the letters around the object's centre), and turning it about its
+  // own corner instead of the pivot would put a rotated curved side print somewhere else entirely.
+  it("is `rotatedBounds` when the local box starts at the pivot", () => {
+    const box = { left: 20, top: 100, width: 150, height: 40 };
+    for (const angle of [0, 30, 90, 200, -45]) {
+      expect(rotatedBoundsAbout({ x: box.left, y: box.top }, { ...box, left: 0, top: 0 }, angle))
+        .toEqual(rotatedBounds(box, angle));
+    }
+  });
+
+  it("carries the offset through the rotation", () => {
+    // A 10 x 10 box sitting 100 mm to the right of the pivot swings to 100 mm *below* it at 90°.
+    const turned = rotatedBoundsAbout(
+      { x: 50, y: 50 },
+      { left: 100, top: 0, width: 10, height: 10 },
+      90,
+    );
+    expect(turned.left).toBeCloseTo(50 - 10, 9);
+    expect(turned.top).toBeCloseTo(50 + 100, 9);
+    expect(turned.width).toBeCloseTo(10, 9);
+    expect(turned.height).toBeCloseTo(10, 9);
+  });
+
+  it("leaves an offset box where it is at zero degrees", () => {
+    expect(
+      rotatedBoundsAbout({ x: 50, y: 50 }, { left: -20, top: -30, width: 10, height: 12 }, 0),
+    ).toEqual({ left: 30, top: 20, width: 10, height: 12 });
   });
 });

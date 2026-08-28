@@ -4,18 +4,91 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **605** backend + **113** frontend green, `make build` green.
-Last completed task: **T6 (Phase 5) — text stroke: editor, validator, and both output families**.
-The optional §5.7 decorative stroke, end to end: an outline colour + width in the text tool, a
-stroke that is a second vinyl colour in the validator (stock, cap, weeding minimum), and — for the
-cutter — closed dilated contours rather than a `stroke` attribute, so a stroked letter cuts as two
-layers. deps: T2.
-**Next: T7 (Phase 5) — curved/arc text, Latin only: editor control, Arabic gating, path-aware
-bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, product owner
-2026-08-24), so ADR-001 stands and the existing `design.arabic_curved` rejection is the gate.
-deps: T2. Do not begin unprompted.
+Phase-5 planning time. `make lint` green, `make test` **660** backend + **143** frontend green, `make build` green.
+Last completed task: **T7 (Phase 5) — curved/arc text, Latin only: editor control, Arabic gating,
+path-aware bounds**. A curve slider on the text tool, an arc both tiers derive from one `curvature`
+scalar, glyphs laid along it in the production renderer — so the platen check follows the arc
+without the validator growing a second way to size an object — and the §5.8-4 Arabic gate enforced
+in the tool, on the canvas and in the validator. deps: T2.
+**Next: T8 (Phase 5) — curved text in the production render: glyphs along the path**
+(`docs/phases/phase-5.md`). T7 placed the arc already; T8 replaces its per-grapheme shaping with a
+single shaped run whose per-glyph advances drive the same parameterisation, so kerning and
+cross-grapheme ligatures survive, and adds the artefact-level checks (proof/cut agreement, the
+no-`<text>`/no-`textPath` assertion on a curved artefact). deps: T7. Do not begin unprompted.
 
 ## Completed tasks
+- **T7 (Phase 5) — curved/arc text, Latin only: editor control, Arabic gating, path-aware bounds**
+  (2026-08-28). §5.7's *"curve/arc along a path (very common on stoles)"*, end to end and
+  **Latin only** (§5.8 item 4 — Q1, product owner 2026-08-24: curved Arabic is not demanded, so
+  ADR-001 is not re-opened and there is no flag, no fallback and no branch for it anywhere).
+  - **The canvas carries a number, not geometry.** A curved text object serializes a `curvature`
+    percentage (`core/fabric.curvature`, tolerant + clamped, `bool`/NaN refused) and — incidentally
+    — the `Path` Fabric drew it along. **Both tiers ignore that path** and re-derive the arc from
+    the scalar plus the object's own box width. Same Rule-3 shape as phase-5 Q3's clip art, where
+    the object carries a `clipArtId` and the server re-resolves the row's geometry: a customer
+    cannot inject path data into a print file, and the arc the shop manufactures cannot drift from
+    the arc the platform knows how to build. The §5.8-4 validator rule refuses **both** spellings on
+    Arabic (`curvature` and a forged `path`), both `design.arabic_curved`.
+  - **The arc, stated once and held twice.** `render/curve.py` and `lib/canvas/curve.ts`:
+    `θ = (c/100)·π`, `R = L/θ` signed, `φ(s) = s/R − θ/2`, `P(s) = (R sin φ, R(1−cos φ))`, tangent
+    angle `φ(s)`, apex at the origin, y-down mm. `L` is the **textbox's width**, which is the choice
+    that keeps the two tiers honest: the arc comes from a number already in the payload, so no
+    `measureText`/harfbuzz parity question enters the geometry at all. The bbox is closed-form (the
+    sweep is capped at a half turn, so |φ| ≤ π/2 and sin/cos are monotonic), and Fabric centres a
+    text path by its bbox (`pathOffset`), which `Arc.apex_in` mirrors. The TS twin emits cubics
+    rather than an `A` command so neither tier has to reproduce the other's arc conversion;
+    `tests/test_curve.py` reads `curve.ts` and asserts the shared constants match, the same parity
+    discipline `app.core.arabic` / `lib/arabic.ts` keep.
+  - **The renderer places the arc, so the bounds check follows it for free** (decided with the
+    product owner before implementation). `design_metrics.measure_design` measures by *building the
+    design through the production renderer*, and CONVENTIONS §6 forbids a second way to size an
+    object — so "bounds computed along the path" was delivered by teaching `render/scene` to lay a
+    curved line's glyphs along the arc, not by adding a curved estimate beside the flat one. The
+    validator gained no bounds code at all: an arc that swings past the platen is now
+    `design.object_out_of_bounds` while the object's own box sits comfortably inside it. It also
+    means there is no window in which a curved design measures curved and renders flat.
+  - **One `ScenePath` per line, not per grapheme.** Placement is grapheme by grapheme (each anchored
+    at its own centre on the arc and turned to the tangent, mirroring Fabric's `_measureLine` +
+    `_setGraphemeOnPath`, including the wrap-around past the path end), but the transformed `d`
+    strings are concatenated and the areas summed before the line is emitted — `ScenePath` is *"one
+    laid-out line"* and `document.design_text_lines` reads `text` for §6's per-unit personalisation
+    list, which one path per character would have turned into forty entries. The §5.7 stroke rides
+    the same path: dilated per grapheme, merged, emitted before the fills. Every line rides the
+    *same* arc, because Fabric restarts `positionInPath` per line — reproduced rather than
+    invented. A curved Arabic object reaches `SceneError`, not a best-effort render.
+  - **Straight text is untouched.** `curvature` absent, 0, or malformed all mean *no arc* — modelled
+    as `arc_for(...) → None` rather than approximated by a huge radius — so a straight object takes
+    the original layout branch and emits byte-identical paths (asserted).
+  - **The editor.** `TextTool` gains a curve slider (±100 %, step 5, with a "straighten" reset) that
+    calls the imperative controller's new `setCurve` (Rule 6 — an event handler, never a
+    store→Fabric effect); `StoleCanvas.applyCurve` derives the arc `Path` and sets it through
+    `set()` so Fabric's `setPathInfo()` runs, re-running after **every** auto-fit because the box
+    width *is* the arc length. The §5.4 clamp reads the real extent from Fabric's own `__charBounds`
+    (`curvedInkBox` + the new `rotatedBoundsAbout`, which rotates a box **offset from** the pivot —
+    `rotatedBounds` could only rotate one starting at it): Fabric sizes a text object from the flat
+    text and never moves that box with the path, so clamping by it would have left real ink off the
+    platen with the very feature that moves ink furthest. That placement contract is pinned against
+    real Fabric through `fabric/node` — anchors, tangents and the centre-relative offset the
+    server's `apex_in` mirrors.
+  - **§5.8-4 in three places.** The tool disables the slider on Arabic and shows the explanation in
+    **Arabic and English together** (both locale files carry both languages, which is what §15's
+    acceptance clause asks for and what makes it pass in either locale); `enforceArabic` straightens
+    a curved box on the first Arabic keystroke, so `ShapedTextbox` never drops out of its shaped-run
+    measurement; and the validator refuses the combination outright. The client is never the
+    authority (Rule 3) — `setCurve` re-checks `isArabic` itself rather than trusting the tool.
+  - **Verified live** (scratch API, seeded stole 4 / sublimation): the same Latin object at the top
+    of the panel quotes fine flat and returns `design.object_out_of_bounds` arched at 100 %; arched
+    with room, it quotes normally; `curvature` on Arabic and a forged `path` on Arabic both return
+    `design.arabic_curved`. `make lint` green, `make test` **660** backend + **143** frontend green,
+    `make build` green.
+  - Files: `backend/app/services/render/curve.py` (new), `backend/app/core/fabric.py`,
+    `backend/app/services/render/scene.py`, `backend/app/services/design_validation.py`,
+    `frontend/lib/canvas/curve.ts` (new), `frontend/lib/canvas/bounds.ts`,
+    `frontend/lib/canvas/controller.ts`, `frontend/components/configurator/StoleCanvas.tsx`,
+    `frontend/components/configurator/TextTool.tsx`, `frontend/lib/store/configurator.ts`,
+    `frontend/messages/{ar,en}.json`, `backend/tests/test_curve.py` (new),
+    `frontend/lib/canvas/curve.test.ts` (new), `backend/tests/test_{scene,design_validation,
+    design_metrics}.py`, `frontend/lib/canvas/bounds.test.ts`.
 - **Feature — stole styles as a first-class product dimension** (2026-08-28). Product owner brief:
   three physical cuts — `STANDARD` (two side panels), `THREE_PLACE` (the sides plus a 450 x 450 back
   panel across the yoke) and `AMERICAN` (a single 250 x 1600 band) — with style chosen **before** the
@@ -3766,6 +3839,27 @@ deps: T2. Do not begin unprompted.
   belong to T2/T3/T8. Verified: `make install`, `make lint`, `make test` all green.
 
 ## Decisions made
+
+### Phase 5 decisions (2026-08-28, during T7)
+- **A curved text object carries a `curvature` scalar; the arc is re-derived, never trusted.**
+  Fabric serializes the `Path` it draws the letters along, and both tiers ignore it — the server
+  rebuilds the arc from `curvature` + the box width (`render/curve.py`, `lib/canvas/curve.ts`).
+  *Rationale:* the phase-5 Q3 clip-art precedent applied to the second thing on the canvas that has
+  geometry. The alternative — parsing the client's path command array — puts arbitrary
+  customer-supplied geometry on the validation hot path and needs a command allowlist and a
+  segment cap to be safe. The cost is one formula held in two languages, the same arrangement
+  `app.core.arabic` / `lib/arabic.ts` already have, and `tests/test_curve.py` reads the TS source
+  to keep the shared constants honest.
+- **"Bounds computed along the path" is delivered by the renderer, not by a curved estimate in the
+  validator.** `design_metrics.measure_design` measures by building the design through the
+  production renderer, and CONVENTIONS §6 forbids a second way to size an object — *"a parallel
+  estimate beside the renderer's layout is free to drift from what actually prints"*. So T7 taught
+  `render/scene` to place a curved line's glyphs on the arc and the bounds check followed for free,
+  rather than overriding the flat bounds with an envelope that T8 would have deleted. It also
+  closed, before it opened, the window in which a curved design would have measured curved and
+  rendered flat. The residue for T8 is narrower than planned: swap per-grapheme shaping for one
+  shaped run with per-glyph advances, and add the artefact-level checks.
+
 - No Docker. Native dev setup; systemd + Caddy in production.
 - Database: PostgreSQL 16 local, database `nibras_dev`, role `nibras`.
 - Arabic text rendering — two-tier architecture (ADR-001, supersedes SPEC §5.5):
@@ -4097,6 +4191,13 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **Curved text is shaped grapheme by grapheme until T8** (Phase 5, T7). `scene._curved_line_paths`
+  shapes each grapheme on its own to place it on the arc, which is what Fabric itself measures with
+  (`_measureChar` walks the string character by character), so the two tiers place the same way —
+  but it forgoes kerning and any cross-grapheme ligature, so a kerned Latin pair sits a fraction
+  wider than the editor drew it. Bounded by a few tenths of a millimetre per pair, and the ordinary
+  §5.5 divergence the proof gate surfaces. T8 replaces it with a single shaped run whose per-glyph
+  advances drive the same parameterisation.
 - **Admin-uploaded design fonts are not resolvable by the render/measure tier** (found at Phase-5
   T2, 2026-08-25; a Phase-4 T4 gap, not a T2 regression). `POST /admin/configurator/fonts` saves the
   binary through the `StorageBackend` as `fonts/<uuid>.woff2` and records its sha256, but

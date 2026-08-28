@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 
 import { fontsQuery } from "../../lib/api/queries";
 import { isArabic } from "../../lib/arabic";
+import { MAX_CURVATURE } from "../../lib/canvas/curve";
 import { useConfiguratorStore } from "../../lib/store/configurator";
 import { useCanvasController } from "./CanvasControllerContext";
 
@@ -12,8 +13,8 @@ import { useCanvasController } from "./CanvasControllerContext";
 // controller (Rule 6 — event handlers, never a store→Fabric effect). The §5.8 Arabic constraints
 // are enforced here in the UI **and** on the canvas **and** by the T5 validator: when the active
 // text is Arabic the letter-spacing control is hidden (item 2), justify is disabled (item 3), and
-// the curve/arc control renders disabled with a bilingual tooltip (item 4). Uniform styling only —
-// nothing here writes per-character `styles` (item 1).
+// the curve/arc control renders disabled with a bilingual explanation (item 4). Uniform styling
+// only — nothing here writes per-character `styles` (item 1).
 const ALIGNMENTS = ["left", "center", "right", "justify"] as const;
 const DEFAULT_FILL = "#000000";
 const MIN_FONT_SIZE = 8;
@@ -25,6 +26,10 @@ const MAX_FONT_SIZE = 400;
 // §5.7 rotation presets. Stole prints usually run along the side, so the two 90° turns are the
 // common cases and get first-class buttons; the numeric field covers anything between.
 const ANGLE_PRESETS = [0, 90, 180, 270] as const;
+// §5.7 curve: the slider's granularity. The range itself is `MAX_CURVATURE`, which the arc module
+// and its Python twin share — the control is not free to offer a curvature the geometry does not
+// define.
+const CURVE_STEP = 5;
 const MIN_STROKE_WIDTH = 0.1;
 const MAX_STROKE_WIDTH = 20;
 const DEFAULT_STROKE_WIDTH = 2;
@@ -295,17 +300,51 @@ export function TextTool() {
             </div>
           </div>
 
-          {/* §5.8-4: curved/arc text is disabled for Arabic (bilingual tooltip). Curved text itself
-              is a Phase-5 feature, so the control is disabled in Phase 3 regardless. */}
-          <button
-            type="button"
-            disabled
-            aria-disabled
-            title={arabic ? t("curveDisabledArabic") : t("curveDisabled")}
-            className="cursor-not-allowed rounded border px-2 py-1 text-xs opacity-50"
-          >
-            {t("curve")}
-          </button>
+          {/* §5.7 curve/arc along a path — and §5.8 item 4, which makes it **Latin only**: on any
+              text containing Arabic the control renders disabled with the explanation in Arabic
+              *and* English (the §15 acceptance clause, which is why the message carries both
+              languages in both locale files rather than relying on the current one). The canvas
+              enforces the same rule independently, and the server rejects the combination outright
+              — the client is never the authority (Rule 3). */}
+          <div className="space-y-2 border-t pt-3">
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs text-neutral-600">
+                {t("curve")}
+                {!arabic && ` (${Math.round(activeText.curvature)}%)`}
+              </span>
+              <input
+                type="range"
+                min={-MAX_CURVATURE}
+                max={MAX_CURVATURE}
+                step={CURVE_STEP}
+                value={Math.round(activeText.curvature)}
+                disabled={arabic}
+                aria-disabled={arabic}
+                title={arabic ? t("curveDisabledArabic") : undefined}
+                onChange={(event) => {
+                  const curvature = Number(event.target.value);
+                  if (Number.isFinite(curvature)) controllerRef.current?.setCurve(curvature);
+                }}
+                className="w-full disabled:cursor-not-allowed disabled:opacity-50"
+              />
+            </label>
+            {arabic ? (
+              <p className="text-xs text-neutral-500">{t("curveDisabledArabic")}</p>
+            ) : (
+              <>
+                <p className="text-xs text-neutral-500">{t("curveHint")}</p>
+                {activeText.curvature !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => controllerRef.current?.setCurve(0)}
+                    className="rounded border px-2 py-1 text-xs"
+                  >
+                    {t("straighten")}
+                  </button>
+                )}
+              </>
+            )}
+          </div>
 
           <button
             type="button"

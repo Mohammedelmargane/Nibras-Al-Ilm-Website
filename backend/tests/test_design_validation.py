@@ -780,6 +780,10 @@ async def test_a_text_object_naming_no_font_is_rejected(db_session: AsyncSession
         ({"charSpacing": 50}, dv.ARABIC_CHAR_SPACING),
         ({"textAlign": "justify"}, dv.ARABIC_JUSTIFY),
         ({"path": [["M", 0, 0], ["L", 10, 10]]}, dv.ARABIC_CURVED),
+        # The curve the platform actually draws by is the `curvature` scalar (Phase-5 T7); the
+        # serialized `path` above is the geometry Fabric emits beside it. Both are refused.
+        ({"curvature": 60}, dv.ARABIC_CURVED),
+        ({"curvature": -60}, dv.ARABIC_CURVED),
     ],
 )
 async def test_arabic_structural_constraints(
@@ -1144,3 +1148,72 @@ async def test_the_colour_cap_counts_colours_not_pressings(db_session: AsyncSess
     )
 
     assert len(validated.press_pass_prices) == 8
+
+
+# --- Curved/arc text, Latin only (SPEC §5.7, §5.8 item 4, Phase-5 T7) ---------------------------
+
+
+async def test_a_curve_the_flat_box_would_have_passed_is_rejected(db_session: AsyncSession) -> None:
+    """The T7 bounds claim: the platen check follows the arc, not the object's box.
+
+    The same "Grad" at the same place is fine flat — its box sits comfortably below the platen's top
+    edge — and its arch swings the ink clean off it. Nothing in the validator computes that: the
+    renderer places the glyphs on the arc and :mod:`design_metrics` measures where they landed, so
+    a curve is bounds-checked for free and cannot be sized by the client (§13.1, Rule 3).
+    """
+    seed = await _seed(db_session)
+    flat = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_obj(left=20, top=5, width=200)),
+    )
+    assert flat.printed_area_mm2 > 0
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_obj(left=20, top=5, width=200, curvature=100)),
+        )
+    assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
+
+
+async def test_a_curve_that_stays_on_the_platen_is_accepted_and_priced(
+    db_session: AsyncSession,
+) -> None:
+    """Path-aware does not mean pessimistic — a curve with room around it is an ordinary design."""
+    seed = await _seed(db_session)
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(_obj(left=20, top=400, width=200, curvature=60)),
+    )
+    assert validated.press_pass_prices == [seed.white_price]
+    assert validated.printed_area_mm2 > 0
+
+
+async def test_curving_does_not_change_how_much_ink_is_laid_down(db_session: AsyncSession) -> None:
+    """Bending a run moves the ink; it does not create or destroy any (§4 `printed_area_cost`).
+
+    Worth pinning because the curved branch measures grapheme by grapheme where the straight one
+    measures a whole shaped line — a different accounting of the *same* glyphs, which must still
+    total the same area.
+    """
+    seed = await _seed(db_session)
+    common = {"left": 20, "top": 400, "width": 200}
+    flat = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_obj(**common)),
+    )
+    curved = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_obj(**common, curvature=70)),
+    )
+    assert curved.printed_area_mm2 == pytest.approx(flat.printed_area_mm2, rel=0.01)

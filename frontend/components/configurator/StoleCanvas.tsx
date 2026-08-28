@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react";
 import { Canvas, Path, Rect, Textbox, cache, classRegistry, type FabricObject } from "fabric";
 
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
-import { clampDelta, rotatedBounds, type Box } from "../../lib/canvas/bounds";
+import { clampDelta, rotatedBounds, rotatedBoundsAbout, type Box } from "../../lib/canvas/bounds";
+import { arcPathD, curvedInkBox, isCurved, type PlacedGrapheme } from "../../lib/canvas/curve";
 import {
   canvasSize,
   nearestPanel,
@@ -91,8 +92,14 @@ const AUTO_FIT_KEY = "autoFitWidth";
 // match LEFT to LEFT without re-deriving geometry, and so that match survives a save and resume.
 // A design saved before this prop existed simply has none, and the switch falls back to geometry.
 const PANEL_ROLE_KEY = "panelRole";
+// Custom Fabric prop: the §5.7 curve, a signed percentage (0 = straight). **This, and not the arc,
+// is the design datum** — Fabric also serializes the `Path` it draws the letters along, and the
+// server ignores it and re-derives the arc from this number plus the box width
+// (`lib/canvas/curve`, `app/services/render/curve`). Same shape as `clipArtId`: the canvas carries
+// a parameter, never geometry, so a customer cannot inject path data into a print file (Rule 3).
+const CURVATURE_KEY = "curvature";
 // The custom props `toObject()` must carry — Fabric drops anything it does not know about.
-const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY, PANEL_ROLE_KEY];
+const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY, PANEL_ROLE_KEY, CURVATURE_KEY];
 // The middle top/bottom handles are the only controls that distort: fabric@6.9.1 gives them
 // `scalingYOrSkewingX` (vertical-only scale), while corners are `scalingEqually` (and
 // `Canvas.uniformScaling` defaults to true) and a Textbox's ml/mr are overridden to `changeWidth`,
@@ -277,6 +284,15 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
       const flipped = textbox.direction !== direction;
       textbox.set("direction", direction);
       if (arabic && textbox.charSpacing !== 0) textbox.set("charSpacing", 0);
+      // §5.8-4: curved text is Latin-only, and the constraint is enforced **on the canvas**, not
+      // only in the tool — typing Arabic into a curved box straightens it. Without this the box
+      // would keep a path Fabric measures grapheme by grapheme, which is precisely what drops
+      // `ShapedTextbox` out of its shaped-run measurement and paints disconnected letterforms
+      // (ADR-001). The server refuses the same combination outright (`design.arabic_curved`).
+      if (arabic && curvatureOf(textbox) !== 0) {
+        (textbox as { curvature?: number }).curvature = 0;
+        applyCurve(textbox);
+      }
       // Alignment is the **panel's** call, resolved against the run's own direction (Rule 5): a
       // side print sits at the start edge, the back yoke is centred. Re-applied on a script flip so
       // a box that was Latin-left does not keep a left alignment its new Arabic content did not ask
@@ -327,6 +343,7 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
         textbox.set("width", Math.max(maxLocal, MIN_TEXT_BOX_MM));
         textbox.initDimensions();
         textbox.setCoords();
+        applyCurve(textbox);
         return;
       }
 
@@ -348,6 +365,8 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
       );
       textbox.initDimensions();
       textbox.setCoords();
+      // The arc's length *is* the box width (`lib/canvas/curve`), so a re-fit re-draws it.
+      applyCurve(textbox);
     };
 
     // The `ClipArt` row a clip-art object references, or null for text/other/no selection. Read from
@@ -371,6 +390,7 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
           stroke: typeof active.stroke === "string" ? active.stroke : "",
           strokeWidth: active.strokeWidth ?? 0,
           angle: active.angle ?? 0,
+          curvature: curvatureOf(active),
         });
         store.getState().setActiveClipArt(null);
       } else {
@@ -407,6 +427,76 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
       return Math.max(textbox.height ?? 0, (metrics.ascent + metrics.descent) * lineCount);
     };
 
+    // A text object's `curvature` — the §5.7 curve as a signed percentage, 0 when straight.
+    const curvatureOf = (object: FabricObject): number => {
+      const value = (object as { curvature?: unknown }).curvature;
+      return typeof value === "number" && Number.isFinite(value) ? value : 0;
+    };
+
+    // Rebuild (or clear) the arc Fabric draws a curved box's letters along (§5.7).
+    //
+    // **The arc's length is the box's width**, so this has to re-run whenever that width moves —
+    // after every auto-fit, not just when the slider does. Set through `set()` rather than by
+    // assignment because Fabric's setter is what calls `setPathInfo()`, which builds the segment
+    // table `_setGraphemeOnPath` walks; assigning would leave the letters on the previous arc.
+    // The path itself carries no paint (`fill`/`stroke` null) — it positions text, it is not part
+    // of the design, and it never reaches the server, which re-derives it from `curvature`.
+    const applyCurve = (textbox: Textbox) => {
+      const curvature = curvatureOf(textbox);
+      const width = textbox.width ?? 0;
+      const d = isCurved(width, curvature) ? arcPathD(width, curvature) : null;
+      // A no-op for straight text, which is most text: this runs on every keystroke (via the
+      // auto-fit) and `set("path", …)` re-runs `initDimensions()`, so an unconditional write would
+      // charge every uncurved design for a feature it does not use.
+      if (d === null && !textbox.path) return;
+      textbox.set("path", d ? new Path(d, { fill: null, stroke: null }) : undefined);
+      textbox.setCoords();
+    };
+
+    // The ink a curved text object occupies, in the object's local space **relative to its
+    // left/top pivot** — or null when it is not curved.
+    //
+    // Fabric sizes a text object from the flat text and never accounts for the path
+    // (`initDimensions` ignores it), so `getScaledWidth()`/`getScaledHeight()` describe a box the
+    // curved letters have long since left, and clamping by it would leave real ink off the platen —
+    // the §5.4 "impossible to submit an out-of-bounds design" rule, broken by exactly the feature
+    // that moves ink furthest. The placement comes from Fabric's own `__charBounds`, which
+    // `_setGraphemeOnPath` has already filled with each grapheme's anchor and tangent, so this
+    // measures what is on screen rather than re-deriving it.
+    const curvedBox = (textbox: Textbox): Box | null => {
+      if (!textbox.path) return null;
+      const placed: PlacedGrapheme[] = [];
+      for (const line of (textbox as unknown as { __charBounds?: PlacedGrapheme[][] })
+        .__charBounds ?? []) {
+        for (const grapheme of line) {
+          if (typeof grapheme?.angle === "number") placed.push(grapheme);
+        }
+      }
+      const metrics = measureRunMetrics(
+        textbox.text ?? "",
+        {
+          family: textbox.fontFamily ?? "",
+          sizePx: textbox.fontSize ?? 0,
+          weight: textbox.fontWeight,
+          style: textbox.fontStyle,
+        },
+        "ltr",
+      );
+      const ink = curvedInkBox(placed, metrics.ascent, metrics.descent);
+      if (!ink) return null;
+
+      // `__charBounds` is centre-relative; the pivot is the object's top-left, and the scale is
+      // applied about the same origin `render/scene._placement` uses.
+      const scaleX = Math.abs(textbox.scaleX || 1);
+      const scaleY = Math.abs(textbox.scaleY || 1);
+      return {
+        left: ((textbox.width ?? 0) / 2 + ink.left) * scaleX,
+        top: ((textbox.height ?? 0) / 2 + ink.top) * scaleY,
+        width: ink.width * scaleX,
+        height: ink.height * scaleY,
+      };
+    };
+
     // The object's axis-aligned box in mm (Fabric's default top-left origin).
     //
     // Width comes straight from Fabric now: `ShapedTextbox` measures Arabic as a whole run, so
@@ -421,6 +511,16 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
     // rotated (side prints) the clamp would fight the drag and still let real ink off the platen.
     // `rotatedBounds` mirrors `render/scene._placement`, so the editor and the server agree.
     const boxOf = (object: FabricObject): Box => {
+      if (object instanceof Textbox) {
+        // A curved object's ink is a box offset from its pivot, not one starting at it, so it
+        // rotates about the pivot rather than about its own corner.
+        const curved = curvedBox(object);
+        if (curved) return rotatedBoundsAbout(
+          { x: object.left ?? 0, y: object.top ?? 0 },
+          curved,
+          object.angle ?? 0,
+        );
+      }
       const width = object.getScaledWidth();
       const height =
         object instanceof Textbox
@@ -597,6 +697,22 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
         const active = canvas.getActiveObject();
         if (!active || (active as { excludeFromExport?: boolean }).excludeFromExport) return;
         active.set("fill", fill);
+        canvas.requestRenderAll();
+        pushActiveText();
+        scheduleSync();
+      },
+      setCurve: (curvature) => {
+        const active = canvas.getActiveObject();
+        if (!(active instanceof Textbox)) return;
+        // §5.8-4: never on Arabic. The tool disables the control, but the canvas is the surface
+        // that owns geometry (Rule 6) and it does not take the tool's word for it.
+        if (isArabic(active.text ?? "")) return;
+        (active as { curvature?: number }).curvature = curvature;
+        applyCurve(active);
+        // Bending a run moves its ink well outside the box Fabric reports, so the same §5.4
+        // snap-back a drag gets applies here — the curve is the gesture most able to push ink off
+        // the platen without the object appearing to move at all.
+        if (constrain(active)) flashWarning();
         canvas.requestRenderAll();
         pushActiveText();
         scheduleSync();

@@ -30,17 +30,41 @@ export interface Bounds {
 // the same extent at 0° and 90° while its real ink swings far outside the platen. Rotated text is
 // the common case on a stole (side prints), so the clamp has to turn the box before measuring it.
 export function rotatedBounds(box: Box, angleDeg: number): Box {
-  if (!angleDeg) return box;
+  // An object's own box starts at its pivot, so its local origin is (0, 0).
+  return rotatedBoundsAbout(
+    { x: box.left, y: box.top },
+    { left: 0, top: 0, width: box.width, height: box.height },
+    angleDeg,
+  );
+}
+
+// The axis-aligned canvas box a **pivot-relative** local box occupies after the same rotation.
+//
+// The general form of `rotatedBounds`, needed because not every extent starts at the object's
+// `left`/`top`. Curved text is the case that forced it: Fabric places the letters relative to the
+// object's *centre* (`_setGraphemeOnPath`), so the ink they occupy is a box offset from the pivot,
+// and rotating it about its own corner would put a turned curved object in the wrong place
+// entirely. `local` is in the object's unrotated local space with the pivot at the origin.
+export function rotatedBoundsAbout(
+  pivot: { x: number; y: number },
+  local: Box,
+  angleDeg: number,
+): Box {
+  if (!angleDeg) {
+    return { left: pivot.x + local.left, top: pivot.y + local.top, ...sizeOf(local) };
+  }
   const theta = (angleDeg * Math.PI) / 180;
   const cos = Math.cos(theta);
   const sin = Math.sin(theta);
   // The local box's four corners relative to the pivot, turned by `theta` (canvas axes are y-down,
   // which is why this is a plain rotation and not a mirrored one).
+  const right = local.left + local.width;
+  const bottom = local.top + local.height;
   const corners: ReadonlyArray<readonly [number, number]> = [
-    [0, 0],
-    [box.width, 0],
-    [box.width, box.height],
-    [0, box.height],
+    [local.left, local.top],
+    [right, local.top],
+    [right, bottom],
+    [local.left, bottom],
   ];
   const xs = corners.map(([x, y]) => x * cos - y * sin);
   const ys = corners.map(([x, y]) => x * sin + y * cos);
@@ -48,11 +72,15 @@ export function rotatedBounds(box: Box, angleDeg: number): Box {
   const minY = Math.min(...ys);
 
   return {
-    left: box.left + minX,
-    top: box.top + minY,
+    left: pivot.x + minX,
+    top: pivot.y + minY,
     width: Math.max(...xs) - minX,
     height: Math.max(...ys) - minY,
   };
+}
+
+function sizeOf(box: Box): { width: number; height: number } {
+  return { width: box.width, height: box.height };
 }
 
 // The {dx, dy} to move `box` so it sits fully within `bounds`; {0,0} when already inside. A box

@@ -533,8 +533,9 @@
       "rotate180": "مقلوب",
       "rotate270": "جانبي ↑",
       "curve": "منحنى",
-      "curveDisabled": "النص المنحني قريباً.",
-      "curveDisabledArabic": "النص المنحني غير متاح للنص العربي.",
+      "curveHint": "اثنِ السطر إلى قوس لأعلى أو لأسفل. للنص اللاتيني فقط.",
+      "straighten": "استقامة",
+      "curveDisabledArabic": "النص المنحني غير متاح للنص العربي. — Curved text is not available for Arabic text.",
       "delete": "حذف"
     },
     "actions": {
