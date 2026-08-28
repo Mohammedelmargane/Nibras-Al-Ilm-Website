@@ -19,12 +19,15 @@ from pathlib import Path
 import pytest
 from app.core.config import settings
 from app.core.security import hash_password
-from app.models.configurator import VinylFinish
+from app.models.configurator import StoleStyle, VinylFinish
 from app.models.user import User, UserRole
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib.path import parse_path
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from tests.stole_factory import three_place_style, uniform_style
 
 pytestmark = pytest.mark.db
 
@@ -43,6 +46,16 @@ def _clip_art_svg(*, extra: str = "") -> bytes:
 def _files_under(root: Path, pattern: str = "*") -> list[Path]:
     """Sync filesystem scan (kept out of the async test bodies for ASYNC240)."""
     return [p for p in root.rglob(pattern) if p.is_file()]
+
+
+async def _seed_style(db: AsyncSession, code: str = "ADMIN_STD") -> int:
+    """A style for the payload to name — a stole cannot exist without one."""
+    style = await db.scalar(select(StoleStyle).where(StoleStyle.code == code))
+    if style is None:
+        style = uniform_style(code, panel_count=2)
+        db.add(style)
+        await db.flush()
+    return style.id
 
 
 async def _login_admin(db: AsyncSession, client: AsyncClient) -> dict[str, str]:
@@ -72,8 +85,8 @@ def _stole_payload(**overrides: object) -> dict:
         "hex": "#0B6E4F",
         "fabric_type": "polyester",
         "allowed_methods": ["sublimation", "vinyl"],
-        "print_area_width_mm": 250,
-        "print_area_height_mm": 1600,
+        # The cut this colour is offered in; its print areas are the style's panels (§5.4).
+        "stole_style_id": 0,  # replaced per test by _with_style
         "base_price": 120_000,
         "stock_qty": 30,
     }
@@ -133,9 +146,12 @@ async def test_stole_create_appears_in_public_list(
     db_session: AsyncSession, auth_client: AsyncClient
 ) -> None:
     headers = await _login_admin(db_session, auth_client)
+    style_id = await _seed_style(db_session)
 
     resp = await auth_client.post(
-        "/admin/configurator/stoles", json=_stole_payload(), headers=headers
+        "/admin/configurator/stoles",
+        json=_stole_payload(stole_style_id=style_id),
+        headers=headers,
     )
     assert resp.status_code == 201, resp.text
     body = resp.json()
@@ -152,8 +168,13 @@ async def test_stole_update_and_deactivate_removes_from_public(
     db_session: AsyncSession, auth_client: AsyncClient
 ) -> None:
     headers = await _login_admin(db_session, auth_client)
+    style_id = await _seed_style(db_session)
     stole_id = (
-        await auth_client.post("/admin/configurator/stoles", json=_stole_payload(), headers=headers)
+        await auth_client.post(
+            "/admin/configurator/stoles",
+            json=_stole_payload(stole_style_id=style_id),
+            headers=headers,
+        )
     ).json()["id"]
 
     patched = await auth_client.patch(
@@ -468,39 +489,43 @@ async def test_clip_art_added_at_runtime_needs_no_code_change(
     assert fetched.json()["name_ar"] == "شعار الكلية"
 
 
-async def test_stole_panel_layout_round_trips_to_the_public_list(
+async def test_a_stole_is_offered_in_a_style_and_the_public_list_carries_its_panels(
     db_session: AsyncSession, auth_client: AsyncClient
 ) -> None:
-    """The shop configures how many panels a stole offers (Rule 4 — it is a row, not a constant).
+    """A stole names its cut; the geometry the editor lays out comes from that style's panels.
 
-    The editor places its print-area rects from these two numbers and the validator bounds-checks
-    against the same layout, so a stole created without them must keep the pre-panel geometry.
+    Rule 4 in its strongest form: offering the same colour as a three-place stole is a row, not a
+    deploy — and the public list gains the back panel with no code change.
     """
     headers = await _login_admin(db_session, auth_client)
-
-    default = await auth_client.post(
-        "/admin/configurator/stoles", json=_stole_payload(name_en="One Panel"), headers=headers
-    )
-    assert default.status_code == 201, default.text
-    assert default.json()["panel_count"] == 1 and default.json()["panel_gap_mm"] == 0
+    standard = uniform_style("STD", panel_count=2)
+    three = three_place_style()
+    db_session.add_all([standard, three])
+    await db_session.flush()
 
     created = await auth_client.post(
         "/admin/configurator/stoles",
-        json=_stole_payload(name_en="Two Panel", panel_count=2, panel_gap_mm=40),
+        json=_stole_payload(name_en="Three Place Emerald", stole_style_id=three.id),
         headers=headers,
     )
     assert created.status_code == 201, created.text
-    assert created.json()["panel_count"] == 2 and created.json()["panel_gap_mm"] == 40
+    assert created.json()["stole_style_id"] == three.id
 
     public = await auth_client.get("/configurator/stoles?locale=en")
-    by_name = {s["name"]: s for s in public.json()["stoles"]}
-    assert (by_name["Two Panel"]["panel_count"], by_name["Two Panel"]["panel_gap_mm"]) == (2, 40)
-    assert (by_name["One Panel"]["panel_count"], by_name["One Panel"]["panel_gap_mm"]) == (1, 0)
+    row = next(s for s in public.json()["stoles"] if s["name"] == "Three Place Emerald")
+    assert row["style"]["code"] == "THREE_PLACE"
+    assert [p["role"] for p in row["style"]["panels"]] == ["LEFT", "RIGHT", "BACK"]
+    back = row["style"]["panels"][2]
+    assert (back["print_area_width_mm"], back["print_area_height_mm"]) == (450, 450)
+    assert back["line_policy"] == "MULTI_LINE_WRAP" and back["default_align"] == "center"
 
+    # Re-cutting the same colour in another style is a PATCH, and the geometry follows.
     patched = await auth_client.patch(
         f"/admin/configurator/stoles/{created.json()['id']}",
-        json={"panel_gap_mm": 60},
+        json={"stole_style_id": standard.id},
         headers=headers,
     )
     assert patched.status_code == 200, patched.text
-    assert patched.json()["panel_gap_mm"] == 60 and patched.json()["panel_count"] == 2
+    public = await auth_client.get("/configurator/stoles?locale=en")
+    row = next(s for s in public.json()["stoles"] if s["name"] == "Three Place Emerald")
+    assert [p["role"] for p in row["style"]["panels"]] == ["LEFT", "RIGHT"]

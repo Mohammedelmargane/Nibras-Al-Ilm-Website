@@ -40,11 +40,9 @@ class StoleCreate(BaseModel):
     hex: str = _Hex
     fabric_type: str = Field(min_length=1, max_length=64)
     allowed_methods: list[PrintMethod] = Field(default_factory=list)
-    print_area_width_mm: int = Field(ge=1)
-    print_area_height_mm: int = Field(ge=1)
-    # Panel layout (`core/panels`); the defaults are the pre-panel geometry — one platen, no gap.
-    panel_count: int = Field(default=1, ge=1, le=4)
-    panel_gap_mm: int = Field(default=0, ge=0)
+    # The cut this stole is offered in — its print areas come from the style's panels
+    # (`core/panels`), not from this row.
+    stole_style_id: int = Field(ge=1)
     base_price: int = Field(ge=0)  # minor units (dirham)
     stock_qty: int = Field(default=0, ge=0)
     is_active: bool = True
@@ -58,10 +56,7 @@ class StoleUpdate(BaseModel):
     hex: str | None = Field(default=None, pattern=r"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
     fabric_type: str | None = Field(default=None, min_length=1, max_length=64)
     allowed_methods: list[PrintMethod] | None = None
-    print_area_width_mm: int | None = Field(default=None, ge=1)
-    print_area_height_mm: int | None = Field(default=None, ge=1)
-    panel_count: int | None = Field(default=None, ge=1, le=4)
-    panel_gap_mm: int | None = Field(default=None, ge=0)
+    stole_style_id: int | None = Field(default=None, ge=1)
     base_price: int | None = Field(default=None, ge=0)
     stock_qty: int | None = Field(default=None, ge=0)
     is_active: bool | None = None
@@ -76,10 +71,7 @@ class StoleOut(BaseModel):
     hex: str
     fabric_type: str
     allowed_methods: list[str]
-    print_area_width_mm: int
-    print_area_height_mm: int
-    panel_count: int
-    panel_gap_mm: int
+    stole_style_id: int
     base_price: int
     stock_qty: int
     is_active: bool

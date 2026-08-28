@@ -1,27 +1,46 @@
-// Stole panel geometry — where the print areas sit in canvas space (SPEC §5.4, §3).
+// Stole panel geometry — the print areas a style offers, and where they sit (SPEC §5.4, §3).
 //
-// **The frontend twin of `backend/app/core/panels.py`**, and held to the same rule as the Arabic
-// block list (§5.8 item 7): the editor's clamp and the server's bounds check must agree on exactly
-// where each panel starts, or a design that looks placed will be refused — change one, change the
-// other.
+// **The frontend twin of `backend/app/core/panels.py`**, held to the same rule as the Arabic block
+// list (§5.8 item 7): the editor clamps into these rects and the validator refuses anything outside
+// them, so a disagreement is a design that looks placed and is then rejected.
 //
-// A graduation stole hangs as two panels, one down each side, and each is pressed as its own job:
-// `print_area_width_mm/height_mm` is the platen limit of *one* panel, not of the garment. Panel `i`
-// occupies `x ∈ [i * (width + gap), i * (width + gap) + width]`, `y ∈ [0, height]`, in millimetres
-// with the origin at the first panel's top-left — the space `canvas.toJSON()` coordinates are
-// already in (§5.4's 1-unit-per-mm rule).
+// A stole is sold in **styles**, and a style is a named set of panels, each one pressing:
 //
-// A one-panel stole is exactly what it was before this existed: a single rect at the origin, no
-// offset, no gap. That is why the defaults are 1 and 0.
+//   STANDARD      LEFT + RIGHT, 250 x 1600            the two sides that hang down
+//   THREE_PLACE   + BACK, 450 x 450                   the back sits across the yoke
+//   AMERICAN      a single BAND, 250 x 1600           one side only
+//
+// **A panel is not just a rectangle.** A side panel is a tall strip whose text runs along its
+// length and must never wrap — a wrapped side print is a failure, so text auto-fits to one line.
+// The back panel is wide and short, its text horizontal, centred, and wrapping is *intended*. Those
+// travel with the panel so no component re-decides them.
+//
+// Values come from the server (`stole.style`), never from constants here: how big a panel is, is
+// shop data (Rule 4). This module owns the vocabulary and the placement maths only.
 //
 // Pure and Fabric-free so it is unit-checkable off-DOM (CONVENTIONS §Frontend tests).
 
-import type { Box, Bounds } from "./bounds";
+import { clampDelta, type Bounds, type Box } from "./bounds";
 
-export const DEFAULT_PANEL_COUNT = 1;
-export const DEFAULT_PANEL_GAP_MM = 0;
+export type PanelRole = "LEFT" | "RIGHT" | "BACK" | "BAND";
+export type TextOrientation = "ALONG_LENGTH" | "HORIZONTAL";
+export type LinePolicy = "SINGLE_LINE_AUTOFIT" | "MULTI_LINE_WRAP";
+// Logical, so RTL is built in rather than retrofitted (Rule 5) — never "left"/"right".
+export type TextAlign = "start" | "center" | "end";
+export type CrossAlign = "TOP" | "CENTER";
 
-export interface Panel {
+// One print area's description, before it is placed — what a `stole_panel` row carries.
+export interface PanelSpec {
+  role: PanelRole;
+  widthMm: number;
+  heightMm: number;
+  orientation: TextOrientation;
+  linePolicy: LinePolicy;
+  defaultAlign: TextAlign;
+}
+
+// A `PanelSpec` placed in canvas space.
+export interface Panel extends PanelSpec {
   index: number;
   left: number;
   top: number;
@@ -29,39 +48,49 @@ export interface Panel {
   height: number;
 }
 
-export interface PanelLayoutInputs {
-  panelWidthMm: number;
-  panelHeightMm: number;
-  panelCount?: number;
-  panelGapMm?: number;
+export interface StyleLayout {
+  panels: PanelSpec[];
+  gapMm: number;
+  crossAlign: CrossAlign;
 }
 
-// The stole's panels, left to right, in canvas millimetres. `panelCount` is floored at 1: a stole
-// with no panels is not a thing a customer can buy, and an empty layout would leave the clamp with
-// nowhere to put an object.
-export function panelLayout({
-  panelWidthMm,
-  panelHeightMm,
-  panelCount = DEFAULT_PANEL_COUNT,
-  panelGapMm = DEFAULT_PANEL_GAP_MM,
-}: PanelLayoutInputs): Panel[] {
-  const count = Math.max(1, Math.floor(panelCount));
-  const gap = Math.max(0, panelGapMm);
-  return Array.from({ length: count }, (_, index) => ({
-    index,
-    left: index * (panelWidthMm + gap),
-    top: 0,
-    width: panelWidthMm,
-    height: panelHeightMm,
-  }));
+// Whether text on this panel may break onto another line (§5.4, step 3).
+export function panelWraps(panel: PanelSpec): boolean {
+  return panel.linePolicy === "MULTI_LINE_WRAP";
+}
+
+// Place the style's panels left to right in canvas millimetres.
+//
+// Each starts after everything before it plus one gap per boundary, so panels of differing widths
+// pack correctly — a 450 mm back panel does not leave the hole a uniform stride would. On the cross
+// axis, TOP puts every panel at y=0 and CENTER centres the short ones against the tallest: the one
+// value step 5's constant flips, because the back yoke physically sits high on the garment and top
+// alignment communicates where the customer's text actually lands.
+export function panelLayout({ panels, gapMm, crossAlign }: StyleLayout): Panel[] {
+  const gap = Math.max(0, gapMm);
+  const tallest = panels.reduce((max, panel) => Math.max(max, panel.heightMm), 0);
+
+  let cursor = 0;
+  return panels.map((spec, index) => {
+    const top = crossAlign === "TOP" ? 0 : (tallest - spec.heightMm) / 2;
+    const placed: Panel = {
+      ...spec,
+      index,
+      left: cursor,
+      top,
+      width: spec.widthMm,
+      height: spec.heightMm,
+    };
+    cursor += spec.widthMm + gap;
+    return placed;
+  });
 }
 
 // The full drawing surface the panels span — what the canvas element is sized and scaled to.
 export function canvasSize(panels: readonly Panel[]): { width: number; height: number } {
   if (panels.length === 0) return { width: 0, height: 0 };
-  const last = panels[panels.length - 1];
   return {
-    width: last.left + last.width,
+    width: Math.max(...panels.map((panel) => panel.left + panel.width)),
     height: Math.max(...panels.map((panel) => panel.top + panel.height)),
   };
 }
@@ -76,26 +105,35 @@ export function panelBounds(panel: Panel): Bounds {
   };
 }
 
-// The panel an object belongs to: the one it is already inside, else the nearest.
+// The panel an object belongs to: the one it is already inside, else the one it is **cheapest to
+// move into**.
 //
-// "Nearest" is measured between centres rather than by edge distance, so an object straddling the
-// gap goes to the panel it mostly sits on rather than the one whose edge it happens to overlap by a
-// millimetre. The server refuses anything not wholly inside a single panel (`core/panels.panel_of`),
-// so this is what decides *which* panel the clamp then snaps it into — the editor's job is to make
-// that refusal unreachable (§5.4, "impossible to submit an out-of-bounds design").
+// Cost is the clamp itself — the distance `constrain` would have to shift the object to fit it —
+// so a box already inside a panel costs nothing and wins outright, and one straddling the gap goes
+// to the panel it mostly covers. The server refuses anything not wholly inside a single panel, so
+// this decides *which* panel the clamp then snaps it into; the editor's job is to make that
+// refusal unreachable (§5.4, "impossible to submit an out-of-bounds design").
+//
+// **Not centre-to-centre distance** (2026-08-28). That worked only while every panel was the same
+// size: a side panel's centre sits at y=800 and the back panel's at y=225, so any object near the
+// top of a tall side panel was closer to the *back* panel's centre and got captured by it — a run
+// typed at the top of the left side would jump to the yoke. Measuring the move instead makes the
+// answer independent of how tall a panel happens to be.
 export function nearestPanel(box: Box, panels: readonly Panel[]): Panel {
-  const centreX = box.left + box.width / 2;
-  const centreY = box.top + box.height / 2;
   let best = panels[0];
-  let bestDistance = Infinity;
+  let bestCost = Infinity;
   for (const panel of panels) {
-    const dx = centreX - (panel.left + panel.width / 2);
-    const dy = centreY - (panel.top + panel.height / 2);
-    const distance = dx * dx + dy * dy;
-    if (distance < bestDistance) {
-      bestDistance = distance;
+    const { dx, dy } = clampDelta(box, panelBounds(panel));
+    const cost = dx * dx + dy * dy;
+    if (cost < bestCost) {
+      bestCost = cost;
       best = panel;
     }
   }
   return best;
+}
+
+// The placed panel filling `role` — how a style change matches panels up (step 6).
+export function panelByRole(panels: readonly Panel[], role: PanelRole): Panel | undefined {
+  return panels.find((panel) => panel.role === role);
 }

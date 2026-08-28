@@ -171,7 +171,10 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
     assert "sublimation" not in dark.allowed_methods and "vinyl" in dark.allowed_methods
     # Money is integer minor units; print area is integer millimetres (§2 / §5.4).
     assert isinstance(dark.base_price, int) and dark.base_price > 0
-    assert isinstance(dark.print_area_width_mm, int) and isinstance(dark.print_area_height_mm, int)
+    assert all(
+        isinstance(panel.print_area_width_mm, int) and isinstance(panel.print_area_height_mm, int)
+        for panel in dark.style.panels
+    )
 
     # At least one out-of-stock vinyl colour (stock_length_mm == 0 → greyed swatch, §5.1).
     vinyls = (await db_session.scalars(select(VinylColor))).all()

@@ -37,17 +37,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.fabric import clip_art_id, is_clip_art
-from app.core.panels import (
-    DEFAULT_PANEL_COUNT,
-    DEFAULT_PANEL_GAP_MM,
-    Panel,
-    canvas_size,
-    panel_layout,
-)
+from app.core.panels import Panel, canvas_size
 from app.core.storage import StorageBackend, get_storage
 from app.models.configurator import ClipArt, DesignFont, PrintMethod
 from app.models.order import Order, OrderItem
 from app.models.production import ProductionFile, ProductionFileKind
+from app.services import stole_layout
 from app.services.render.document import OrderFacts
 from app.services.render.fonts import ResolvedFont, resolve_design_font
 from app.services.render.jobsheet import render_job_sheet_pdf
@@ -224,20 +219,16 @@ async def _render_item(
     canvas_json = _frozen(design_json, "canvas_json")
     if not isinstance(canvas_json, dict):
         raise RenderFailed("frozen canvas_json is not an object")
-    width_mm = float(_frozen(design_json, "print_area_width_mm"))  # type: ignore[arg-type]
-    height_mm = float(_frozen(design_json, "print_area_height_mm"))  # type: ignore[arg-type]
     method = str(design_json.get("method") or "")
 
-    # The panel layout is read **tolerantly**, unlike the platen above: an order frozen before the
-    # columns existed carries no layout and was, by definition, a single-panel design (`core/panels`
-    # defaults). A missing key there is history, not corruption, so it must not fail a render of an
-    # order the shop has already been paid for.
-    layout = panel_layout(
-        panel_width_mm=width_mm,
-        panel_height_mm=height_mm,
-        panel_count=int(design_json.get("panel_count") or DEFAULT_PANEL_COUNT),
-        panel_gap_mm=float(design_json.get("panel_gap_mm") or DEFAULT_PANEL_GAP_MM),
-    )
+    # The panel geometry comes from the **frozen snapshot**, never a live style row (Rule 3): a
+    # design's coordinates are absolute canvas millimetres, so re-reading a style the shop has since
+    # edited would move ink on an order already paid for. `layout_from_frozen` also reads the two
+    # older snapshot shapes, because orders exist in all three.
+    try:
+        layout = stole_layout.layout_from_frozen(design_json)
+    except stole_layout.StoleLayoutError as exc:
+        raise RenderFailed(str(exc)) from exc
     canvas_width_mm, canvas_height_mm = canvas_size(layout)
 
     fonts = await _resolve_fonts(db, _families_in(canvas_json), fonts_dir=fonts_dir)
@@ -291,10 +282,12 @@ async def _render_item(
 def _panel_suffix(panel: Panel, panel_count: int) -> str:
     """The filename tag distinguishing one panel's artefacts, empty for a single-panel stole.
 
-    A one-panel design therefore produces byte-identical filenames to before panels existed —
-    there is nothing to distinguish, and a `_1` on every file would be noise in the shop's folder.
+    Named by **role** (`_left`, `_right`, `_back`) rather than by position: the operator presses a
+    back yoke differently from a side strip, and `_panel3` would make them look up which one that
+    was. A one-panel stole produces byte-identical filenames to before panels existed — there is
+    nothing to distinguish, and a tag on every file would be noise in the shop's folder.
     """
-    return "" if panel_count <= 1 else f"_panel{panel.index + 1}"
+    return "" if panel_count <= 1 else f"_{panel.role.value.lower()}"
 
 
 async def _panel_artefacts(

@@ -5,7 +5,15 @@ import { Canvas, Path, Rect, Textbox, cache, classRegistry, type FabricObject } 
 
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
 import { clampDelta, rotatedBounds, type Box } from "../../lib/canvas/bounds";
-import { canvasSize, nearestPanel, panelBounds, panelLayout } from "../../lib/canvas/panels";
+import {
+  canvasSize,
+  nearestPanel,
+  panelBounds,
+  panelLayout,
+  panelWraps,
+  type Panel,
+  type StyleLayout,
+} from "../../lib/canvas/panels";
 import { fitBoxWidth, platenRunLength } from "../../lib/canvas/text-fit";
 import { createShapedTextbox, invalidateShapedRuns } from "../../lib/canvas/shaped-textbox";
 import type { CanvasController } from "../../lib/canvas/controller";
@@ -49,11 +57,9 @@ const ShapedTextbox = createShapedTextbox(Textbox);
 classRegistry.setClass(ShapedTextbox);
 
 type StoleCanvasProps = {
-  // The platen limits of **one** panel (§5.4) — the stole draws `panelCount` of them side by side.
-  widthMm: number;
-  heightMm: number;
-  panelCount: number;
-  panelGapMm: number;
+  // How this stole is cut: its print areas and how text behaves on each (`lib/canvas/panels`).
+  // Every dimension the canvas uses comes from here — nothing about a platen is known locally.
+  style: StyleLayout;
   backdropHex: string;
   label: string;
 };
@@ -99,14 +105,7 @@ function readObjectId(object: FabricObject | undefined | null): string | null {
   return typeof id === "string" ? id : null;
 }
 
-export default function StoleCanvas({
-  widthMm,
-  heightMm,
-  panelCount,
-  panelGapMm,
-  backdropHex,
-  label,
-}: StoleCanvasProps) {
+export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasProps) {
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useCanvasController();
   // Handles the backdrop effect below needs. Held in refs, not state: they are Fabric instances, and
@@ -122,12 +121,7 @@ export default function StoleCanvas({
 
     // The stole's print areas in canvas mm — one per panel, laid out side by side (§5.4). The
     // *canvas* is what they span; a panel is what an object has to fit inside.
-    const panels = panelLayout({
-      panelWidthMm: widthMm,
-      panelHeightMm: heightMm,
-      panelCount,
-      panelGapMm,
-    });
+    const panels = panelLayout(style);
     const surface = canvasSize(panels);
 
     // mm → px display scale, over the whole surface so both panels are visible at once.
@@ -214,9 +208,38 @@ export default function StoleCanvas({
     });
 
     // The panel an object is on — the one it is already inside, else the nearest (`lib/canvas/
-    // panels`). This is what the object is clamped into and what bounds its run length, because a
-    // panel is one pressing: the server refuses anything not wholly inside a *single* panel.
+    // panels`). This is what the object is clamped into, what bounds its run length, and where its
+    // text behaviour comes from, because a panel is one pressing: the server refuses anything not
+    // wholly inside a *single* panel.
     const panelFor = (box: Box) => nearestPanel(box, panels);
+
+    // A panel's logical alignment as the physical one Fabric takes. `start`/`end` resolve against
+    // the run's direction, which is what keeps Arabic and Latin both landing where a reader expects
+    // without the panel knowing which script it holds (Rule 5, §5.8).
+    const physicalAlign = (align: Panel["defaultAlign"], direction: "rtl" | "ltr") => {
+      if (align === "center") return "center";
+      const atStart = align === "start";
+      return (atStart ? direction === "rtl" : direction === "ltr") ? "right" : "left";
+    };
+
+    // Stamp a panel's text behaviour onto an object (§5.4, step 3). Called on insert, and again
+    // whenever an object lands on a different panel, so a run dragged from a side strip to the back
+    // yoke stops being a rotated single line and becomes centred, horizontal, wrapping text.
+    //
+    // `splitByGrapheme` is the wrap-granularity switch and it is what makes the back panel break at
+    // **word boundaries**: with it off, Fabric (and `render/scene._wrap` server-side) tokenises on
+    // spaces and measures each candidate line as a whole shaped run. A side panel keeps it on,
+    // where it only ever matters for a single word longer than the whole platen.
+    const applyPanelDefaults = (textbox: Textbox, panel: Panel) => {
+      const wraps = panelWraps(panel);
+      textbox.set({
+        // A side print runs along the strip; the back yoke is ordinary horizontal text.
+        angle: panel.orientation === "HORIZONTAL" ? 0 : store.getState().textAngle,
+        splitByGrapheme: !wraps,
+      });
+      const direction = isArabic(textbox.text ?? "") ? "rtl" : "ltr";
+      textbox.set("textAlign", physicalAlign(panel.defaultAlign, direction));
+    };
 
     // canvas → store, debounced (§5.3). Actions read via getState() so they stay out of the effect
     // deps (they are stable); the effect re-runs only when the stole dimensions/colour change.
@@ -244,46 +267,63 @@ export default function StoleCanvas({
       const direction = arabic ? "rtl" : "ltr";
       const flipped = textbox.direction !== direction;
       textbox.set("direction", direction);
-      if (arabic) {
-        if (textbox.charSpacing !== 0) textbox.set("charSpacing", 0);
-        // Right is both the §5.8-3 replacement for the forbidden `justify` and the natural
-        // alignment for rtl; applied on the flip so a box that was Latin-left does not keep a
-        // left alignment its new Arabic content did not ask for.
-        if (flipped || textbox.textAlign === "justify") textbox.set("textAlign", "right");
-      } else if (flipped && textbox.textAlign === "right") {
-        textbox.set("textAlign", "left");
+      if (arabic && textbox.charSpacing !== 0) textbox.set("charSpacing", 0);
+      // Alignment is the **panel's** call, resolved against the run's own direction (Rule 5): a
+      // side print sits at the start edge, the back yoke is centred. Re-applied on a script flip so
+      // a box that was Latin-left does not keep a left alignment its new Arabic content did not ask
+      // for, and always when `justify` appears — §5.8-3 forbids it on Arabic.
+      if (flipped || textbox.textAlign === "justify") {
+        textbox.set("textAlign", physicalAlign(panelFor(boxOf(textbox)).defaultAlign, direction));
       }
     };
 
-    // The run length (mm) the platen offers a text object at its own angle — the box's real ceiling.
+    // The run length (mm) **this object's panel** offers it at its own angle — the box's ceiling.
     //
-    // **Not `widthMm`.** A stole platen is a tall strip (the seeded stoles are 250 x 1600 mm) and a
-    // side print is text turned 90°, where the run has the platen's *1600 mm* to fill. Capping every
-    // box at the platen width wrapped rotated text at 250 mm — six times too early, and entirely
-    // independently of the §5.8-5 measurement bug. `platenRunLength` takes the angle and returns the
-    // axis that actually bounds the run; the object's own cross-axis height is fed in so a tall line
-    // of type is not promised length it would have to leave the platen to use.
-    // Every panel is the same platen, so this does not depend on *which* panel the text sits on,
-    // only on its angle: panels are what an object is clamped into, not what it is measured against.
-    const runLengthFor = (textbox: Textbox) =>
-      platenRunLength(widthMm, heightMm, textbox.angle ?? 0, textbox.getScaledHeight()) /
-      (textbox.scaleX || 1);
+    // **Not the canvas width.** A side panel is a tall strip (250 x 1600 mm) and a side print is
+    // text turned 90°, where the run has the panel's *1600 mm* to fill. Capping every box at the
+    // panel width wrapped rotated text at 250 mm — six times too early. `platenRunLength` takes the
+    // angle and returns the axis that actually bounds the run; the object's own cross-axis height is
+    // fed in so a tall line of type is not promised length it would have to leave the panel to use.
+    //
+    // The panel matters now that they are not all the same size: a back panel offers 450 mm of
+    // horizontal run where a side panel offers 1600 mm of vertical run.
+    const runLengthFor = (textbox: Textbox) => {
+      const panel = panelFor(boxOf(textbox));
+      return (
+        platenRunLength(
+          panel.width,
+          panel.height,
+          textbox.angle ?? 0,
+          textbox.getScaledHeight(),
+        ) / (textbox.scaleX || 1)
+      );
+    };
 
-    // Shrink a text box to the width its content actually needs (clamped to that run length).
-    // Fabric's Textbox holds a *fixed* width and wraps into it, so a box created at some arbitrary
-    // fraction of the platen leaves a short word sitting in a huge selection rectangle — the
-    // reported clunkiness. A no-op once the user has set a width by hand.
+    // Size a text box for its panel's **line policy** (§5.4, step 3).
     //
-    // The line is measured with the box opened to the full run length so nothing soft-wraps, which
-    // makes `textLines` the *logical* lines; measuring the already-wrapped lines would be circular
-    // and could never grow past its own box. `getLineWidth` is `ShapedTextbox`'s, so for Arabic that
-    // is the whole-run advance the browser will paint — which is what removed the old two-width
-    // arbitration here (a shaped measure, a Fabric measure, and a monkey-patched `_wrapText` to stop
-    // Fabric re-wrapping inside the narrower of the two). Fabric now wraps on the same numbers this
-    // does, so its wrap pass is left alone and simply never fires below the cap.
+    // *Side panels and the American band* (`SINGLE_LINE_AUTOFIT`): wrapping is a failure, so the box
+    // hugs the run's own width and the text stays on one line. Fabric's Textbox holds a fixed width
+    // and wraps into it, so a box at some arbitrary fraction of the panel leaves a short word in a
+    // huge selection rectangle; the line is measured with the box opened to the full run length so
+    // nothing soft-wraps, making `textLines` the *logical* lines. `getLineWidth` is
+    // `ShapedTextbox`'s, so for Arabic that is the whole-run advance the browser will paint.
+    //
+    // *The back panel* (`MULTI_LINE_WRAP`): wrapping is the point. The box is pinned to the panel's
+    // full run so Fabric breaks the text where the ink actually runs out — and because
+    // `splitByGrapheme` is off there, it breaks at **word boundaries** rather than mid-word.
+    // Hugging it would defeat the wrap by shrinking the box to one line's width.
+    //
+    // A no-op once the user has set a width by hand (the ml/mr drag).
     const autoFitWidth = (textbox: Textbox) => {
       if ((textbox as { autoFitWidth?: unknown }).autoFitWidth === false) return;
       const maxLocal = runLengthFor(textbox);
+
+      if (panelWraps(panelFor(boxOf(textbox)))) {
+        textbox.set("width", Math.max(maxLocal, MIN_TEXT_BOX_MM));
+        textbox.initDimensions();
+        textbox.setCoords();
+        return;
+      }
 
       textbox.set("width", maxLocal);
       textbox.initDimensions();
@@ -421,6 +461,13 @@ export default function StoleCanvas({
           if (event.action === "resizing") {
             (event.target as { autoFitWidth?: boolean }).autoFitWidth = false;
           }
+          // Dragging a run from a side strip onto the back yoke changes what it *is* — horizontal,
+          // centred, wrapping at words — so the panel's behaviour is re-stamped on every drop.
+          const panel = panelFor(boxOf(event.target));
+          if (panel.role !== (event.target as { panelRole?: string }).panelRole) {
+            applyPanelDefaults(event.target, panel);
+            (event.target as { panelRole?: string }).panelRole = panel.role;
+          }
           enforceArabic(event.target);
           autoFitWidth(event.target);
         }
@@ -456,8 +503,8 @@ export default function StoleCanvas({
     // The imperative bridge the toolbar drives (Rule 6 — user actions, not reactive sync).
     const controller: CanvasController = {
       addText: ({ fontFamily, fill, text }) => {
-        // New objects land on the **first** panel; the customer drags them to the other one, and
-        // `constrain` re-homes them the moment their centre crosses (`panelFor`).
+        // New objects land on the **first** panel; the customer drags them to another, and
+        // `constrain` + `onModified` re-home them the moment their centre crosses (`panelFor`).
         const home = panels[0];
         const textbox = new ShapedTextbox(text, {
           left: home.left + home.width * 0.1,
@@ -465,11 +512,9 @@ export default function StoleCanvas({
           // Provisional only: `autoFitWidth` below sizes the box to the placeholder before the
           // object is ever drawn, so it never reserves a fixed slab of the platen.
           width: MIN_TEXT_BOX_MM,
-          // New text is created at the angle the tool remembers, so a side print does not have to be
-          // rotated by hand after every insert.
-          angle: store.getState().textAngle,
+          // Angle, alignment and wrap granularity are stamped by `applyPanelDefaults` below, from
+          // the panel this lands on — a side print is turned, the back yoke is not.
           direction: "rtl",
-          textAlign: "right",
           fontFamily,
           fill,
           fontSize: DEFAULT_FONT_SIZE_MM,
@@ -480,7 +525,6 @@ export default function StoleCanvas({
           stroke: "",
           strokeWidth: 0,
           editable: true,
-          splitByGrapheme: true,
         });
         (textbox as { id?: string }).id = crypto.randomUUID();
         (textbox as { autoFitWidth?: boolean }).autoFitWidth = true;
@@ -488,6 +532,7 @@ export default function StoleCanvas({
         canvas.add(textbox);
         // Size the box to the placeholder before it is shown, so it never appears as an oversized
         // empty rectangle, and re-centre on the fitted width rather than the starting guess.
+        applyPanelDefaults(textbox, home);
         enforceArabic(textbox);
         autoFitWidth(textbox);
         textbox.set("left", home.left + Math.max(0, (home.width - textbox.getScaledWidth()) / 2));
@@ -675,7 +720,7 @@ export default function StoleCanvas({
     // maintained by the effect below. Rebuilding the whole canvas for a swatch change is what made a
     // stole-colour click tear down and reload the design (two disposal races, and a serialise/reload
     // round-trip on every click). The platen dimensions genuinely do require a rebuild, so they stay.
-  }, [widthMm, heightMm, panelCount, panelGapMm, controllerRef]);
+  }, [style, controllerRef]);
 
   // Recolour the stole backdrop in place (SPEC §5.1 — the swatch is data-driven, from the row's own
   // `hex`). **A considered exception to Hard Rule 6**, taken with the product owner 2026-08-27.

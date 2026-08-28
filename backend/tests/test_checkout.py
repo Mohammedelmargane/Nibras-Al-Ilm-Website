@@ -35,6 +35,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from tests.stole_factory import uniform_style
+
 pytestmark = pytest.mark.db
 
 _CSRF = settings.csrf_header_name
@@ -135,14 +137,16 @@ async def _seed(db: AsyncSession) -> CheckoutSeed:
     # A configurator stole so a configured-design line can be checked out (Phase-4 T1). No pricing
     # Settings for the method surcharge / setup fee → they default to 0 (Rule 4), so a sublimation
     # design with an empty canvas prices at its base_price.
+    style = uniform_style()
+    db.add(style)
+    await db.flush()
     stole_base = StoleBase(
         name_ar="أبيض",
         name_en="White",
         hex="#FFFFFF",
         fabric_type="polyester",
         allowed_methods=["sublimation", "vinyl"],
-        print_area_width_mm=250,
-        print_area_height_mm=1600,
+        stole_style_id=style.id,
         base_price=120_000,
         stock_qty=50,
         is_active=True,
@@ -581,14 +585,30 @@ async def test_checkout_freezes_configured_design_snapshot(checkout_client, seed
         "canvas_json": {},
         "stole_base_id": seed.stole_base_id,
         "method": "sublimation",
-        # The platen the design was validated against, frozen so a later edit to the stole's print
-        # area cannot change what this order prints (Rule 3, Phase-4 T10).
-        "print_area_width_mm": 250,
-        "print_area_height_mm": 1600,
-        # The panel layout those coordinates are expressed in (`core/panels`), frozen for the same
-        # reason: it is what resolves an object's `left` to the panel it is pressed on.
-        "panel_count": 1,
-        "panel_gap_mm": 0,
+        # The panel geometry the design was validated against, frozen so a later edit to the
+        # style — or re-cutting this stole in another one — cannot move ink on a placed order
+        # (Rule 3, Phase-4 T10). Self-contained: dimensions, roles and text behaviour, no live row.
+        "style_code": "STANDARD",
+        "panel_gap_mm": 40,
+        "cross_align": "TOP",
+        "panels": [
+            {
+                "role": "LEFT",
+                "print_area_width_mm": 250,
+                "print_area_height_mm": 1600,
+                "orientation": "ALONG_LENGTH",
+                "line_policy": "SINGLE_LINE_AUTOFIT",
+                "default_align": "start",
+            },
+            {
+                "role": "RIGHT",
+                "print_area_width_mm": 250,
+                "print_area_height_mm": 1600,
+                "orientation": "ALONG_LENGTH",
+                "line_policy": "SINGLE_LINE_AUTOFIT",
+                "default_align": "start",
+            },
+        ],
     }
     assert item.product_snapshot["type"] == "configured_stole"
     assert item.product_snapshot["stole_name_en"] == "White"

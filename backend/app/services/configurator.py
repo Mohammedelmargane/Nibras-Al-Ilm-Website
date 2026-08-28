@@ -13,16 +13,25 @@ from __future__ import annotations
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase, VinylColor
+from app.models.configurator import (
+    ClipArt,
+    DesignFont,
+    PrintMethod,
+    StoleBase,
+    StoleStyle,
+    VinylColor,
+)
 from app.models.setting import Setting
 from app.schemas.catalogue import Locale
 from app.schemas.configurator import (
     ClipArtListOut,
     ConfiguratorConfigOut,
     FontOut,
+    PanelOut,
     PublicClipArtOut,
     StoleListOut,
     StoleOut,
+    StoleStyleOut,
     VinylColorListOut,
     VinylColorOut,
 )
@@ -48,11 +57,30 @@ def _stole_out(stole: StoleBase, locale: str) -> StoleOut:
         hex=stole.hex,
         fabric_type=stole.fabric_type,
         allowed_methods=list(stole.allowed_methods),
-        print_area_width_mm=stole.print_area_width_mm,
-        print_area_height_mm=stole.print_area_height_mm,
-        panel_count=stole.panel_count,
-        panel_gap_mm=stole.panel_gap_mm,
+        style=_style_out(stole.style, locale),
         base_price=stole.base_price,
+    )
+
+
+def _style_out(style: StoleStyle, locale: str) -> StoleStyleOut:
+    """A style and its panels for ``locale`` (§12 — the name is bilingual, the code is not)."""
+    return StoleStyleOut(
+        id=style.id,
+        code=style.code,
+        name=_pick(style.name_ar, style.name_en, locale) or "",
+        panel_gap_mm=style.panel_gap_mm,
+        cross_align=style.cross_align,
+        panels=[
+            PanelOut(
+                role=panel.role,
+                print_area_width_mm=panel.print_area_width_mm,
+                print_area_height_mm=panel.print_area_height_mm,
+                orientation=panel.orientation,
+                line_policy=panel.line_policy,
+                default_align=panel.default_align,
+            )
+            for panel in style.panels
+        ],
     )
 
 
@@ -78,7 +106,7 @@ def _font_out(font: DesignFont) -> FontOut:
 
 
 async def list_stoles(db: AsyncSession, locale: Locale) -> StoleListOut:
-    """Active stole bases with their ``allowed_methods``, print-area dims and base price."""
+    """Active stole bases with their ``allowed_methods``, style geometry and base price."""
     result = await db.execute(
         select(StoleBase).where(StoleBase.is_active.is_(True)).order_by(StoleBase.id)
     )

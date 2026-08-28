@@ -11,23 +11,38 @@ inserted directly appears in the API with no code change (the §15 data-driven c
 from __future__ import annotations
 
 import pytest
-from app.models.configurator import ClipArt, DesignFont, StoleBase, VinylColor, VinylFinish
+from app.models.configurator import (
+    ClipArt,
+    DesignFont,
+    StoleBase,
+    StoleStyle,
+    VinylColor,
+    VinylFinish,
+)
 from app.models.setting import Setting
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from tests.stole_factory import uniform_style
 
 pytestmark = pytest.mark.db
 
 
 async def _seed_stole(db: AsyncSession, **kwargs) -> StoleBase:
+    if "stole_style_id" not in kwargs:
+        style = await db.scalar(select(StoleStyle).where(StoleStyle.code == "TWO"))
+        if style is None:
+            style = uniform_style("TWO", panel_count=2)
+            db.add(style)
+            await db.flush()
+        kwargs["stole_style_id"] = style.id
     defaults = {
         "name_ar": "وشاح",
         "name_en": "Stole",
         "hex": "#111111",
         "fabric_type": "polyester",
         "allowed_methods": ["sublimation", "vinyl"],
-        "print_area_width_mm": 250,
-        "print_area_height_mm": 1600,
         "base_price": 120_000,
         "stock_qty": 10,
         "is_active": True,
@@ -180,7 +195,12 @@ async def test_stoles_list_active_with_allowed_methods(
     # The data-driven rule input: sublimation is absent from a dark stole (§5.1).
     assert "sublimation" not in black["allowed_methods"]
     assert black["allowed_methods"] == ["vinyl"]
-    assert black["print_area_width_mm"] == 250 and black["print_area_height_mm"] == 1600
+    # The stole's geometry now travels as its style's panels (§5.4) — dimensions, and how text
+    # behaves on each, so the editor needs no second call to lay the canvas out.
+    assert black["style"]["code"] == "TWO"
+    assert [p["role"] for p in black["style"]["panels"]] == ["LEFT", "RIGHT"]
+    assert black["style"]["panels"][0]["print_area_width_mm"] == 250
+    assert black["style"]["panels"][0]["print_area_height_mm"] == 1600
     assert black["base_price"] == 120_000  # integer dirham, passed straight through (Rule 2)
     # Currency is echoed from the currency.* Settings (or the config fallback under test).
     assert set(body["currency"]) == {"code", "minor_unit_scale"}

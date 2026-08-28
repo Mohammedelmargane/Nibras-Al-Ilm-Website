@@ -30,6 +30,8 @@ from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tests.stole_factory import uniform_style
+
 # The seeded Cairo binary's sha256 (assets/fonts/cairo.woff2) — the validator resolves and
 # hash-verifies the real font to measure text exactly (§13.1, §5.8-6).
 CAIRO_SHA256 = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
@@ -52,6 +54,10 @@ class DesignSeed:
 
 
 async def _seed(db: AsyncSession) -> DesignSeed:
+    style = uniform_style()
+    db.add(style)
+    await db.flush()
+
     def stole(name: str, methods: list[str]) -> StoleBase:
         return StoleBase(
             name_ar=f"وشاح-{name}",
@@ -59,8 +65,7 @@ async def _seed(db: AsyncSession) -> DesignSeed:
             hex="#111111",
             fabric_type="polyester",
             allowed_methods=methods,
-            print_area_width_mm=250,
-            print_area_height_mm=1600,
+            stole_style_id=style.id,
             base_price=120_000,
             stock_qty=10,
             is_active=True,

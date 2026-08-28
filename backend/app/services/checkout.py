@@ -39,7 +39,7 @@ from app.models.payment import Payment
 from app.schemas.checkout import CheckoutAddress, CheckoutRequest, CheckoutResponse
 from app.schemas.pricing import PriceBreakdown
 from app.services import cart as cart_service
-from app.services import pricing, shipping
+from app.services import pricing, shipping, stole_layout
 from app.services.catalogue import _pick
 from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.payments import PaymentContext, get_payment_provider
@@ -189,18 +189,13 @@ async def place_order(
                         "canvas_json": design.canvas_json,
                         "stole_base_id": design.stole_base_id,
                         "method": design.method.value,
-                        # The platen the design was validated against (§5.4). Frozen, not looked up
-                        # at render time: a later edit to the stole's print area must not change
-                        # what an already-placed order prints (Rule 3, Phase-4 T10).
-                        "print_area_width_mm": stole.print_area_width_mm,
-                        "print_area_height_mm": stole.print_area_height_mm,
-                        # The panel layout the coordinates mean something in (`core/panels`), frozen
-                        # for the same reason and doubly so: without it an object's `left` cannot
-                        # be resolved to the panel it prints on, so a later change to the stole's
-                        # panel count would silently re-assign a paid order's geometry to another
-                        # pressing.
-                        "panel_count": stole.panel_count,
-                        "panel_gap_mm": stole.panel_gap_mm,
+                        # The panel geometry the design was validated against (§5.4), frozen rather
+                        # than looked up at render time: object coordinates are absolute canvas
+                        # millimetres, so a later edit to the style — or re-cutting this stole in a
+                        # different one — would move ink on an order already placed (Rule 3,
+                        # Phase-4 T10). The snapshot is self-contained: every dimension, role and
+                        # text behaviour the renderer needs, with no live row dereferenced.
+                        **stole_layout.freeze_style(stole.style),
                     },
                     price_breakdown=line.model_dump(),
                     quantity=item.quantity,

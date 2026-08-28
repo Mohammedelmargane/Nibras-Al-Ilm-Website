@@ -21,6 +21,32 @@ from app.schemas.catalogue import Locale
 from app.schemas.pricing import CurrencyOut
 
 
+class PanelOut(BaseModel):
+    """One print area of a style (SPEC §5.4) — dimensions plus how text behaves on it.
+
+    ``role`` / ``orientation`` / ``line_policy`` / ``default_align`` are the `core/panels` enums as
+    their string values; the client mirrors the same vocabulary in `lib/canvas/panels.ts`.
+    """
+
+    role: str
+    print_area_width_mm: int
+    print_area_height_mm: int
+    orientation: str
+    line_policy: str
+    default_align: str
+
+
+class StoleStyleOut(BaseModel):
+    """A named set of panels — how a stole is cut, independent of its colour."""
+
+    id: int
+    code: str
+    name: str
+    panel_gap_mm: int
+    cross_align: str
+    panels: list[PanelOut]
+
+
 class StoleOut(BaseModel):
     """A stole base as the configurator consumes it (SPEC §5.1 / §5.4)."""
 
@@ -32,14 +58,10 @@ class StoleOut(BaseModel):
     # The §5.1 rule input: availableMethods = stoleBase.allowed_methods. Methods absent from
     # this list render disabled in the UI (with the Setting-sourced disabled_reason tooltip).
     allowed_methods: list[str]
-    # Platen limits of the heat press, integer millimetres (§5.4 — the print-area dashed rect).
-    # **Per panel**: the editor draws `panel_count` of these side by side, `panel_gap_mm` apart
-    # (`core/panels`), because a stole hangs as two panels pressed as two separate jobs. The client
-    # needs both to place its print-area rects in the same canvas space the validator checks.
-    print_area_width_mm: int
-    print_area_height_mm: int
-    panel_count: int
-    panel_gap_mm: int
+    # The stole's cut — which print areas it offers and how text behaves on each (`core/panels`).
+    # The editor lays these out in the same canvas space the validator bounds-checks, so the client
+    # needs the whole descriptor, not a count and a size.
+    style: StoleStyleOut
     base_price: int
 
 

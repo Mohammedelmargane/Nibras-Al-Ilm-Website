@@ -13,7 +13,7 @@ from xml.etree import ElementTree
 
 import pytest
 from app.core.fabric import CLIP_ART_TYPES, SUPPORTED_OBJECT_TYPES
-from app.core.panels import canvas_size, panel_layout
+from app.core.panels import PanelRole, canvas_size, panel_layout, side_panel_spec
 from app.services.render import fonts as render_fonts
 from app.services.render.scene import (
     FABRIC_FONT_SIZE_MULT,
@@ -233,7 +233,11 @@ def test_subset_by_panel_re_origins_one_pressing(fonts: dict) -> None:
     is what lets the sublimation, vinyl, proof and job-sheet renderers stay panel-agnostic.
     """
     layout = panel_layout(
-        panel_width_mm=WIDTH_MM, panel_height_mm=HEIGHT_MM, panel_count=2, panel_gap_mm=40
+        (
+            side_panel_spec(PanelRole.left, WIDTH_MM, HEIGHT_MM),
+            side_panel_spec(PanelRole.right, WIDTH_MM, HEIGHT_MM),
+        ),
+        gap_mm=40,
     )
     left_panel, right_panel = layout
     canvas_width, canvas_height = canvas_size(layout)
@@ -274,7 +278,11 @@ def test_subset_by_panel_re_origins_one_pressing(fonts: dict) -> None:
 
 def test_subset_by_panel_drops_ink_belonging_to_another_panel(fonts: dict) -> None:
     layout = panel_layout(
-        panel_width_mm=WIDTH_MM, panel_height_mm=HEIGHT_MM, panel_count=2, panel_gap_mm=40
+        (
+            side_panel_spec(PanelRole.left, WIDTH_MM, HEIGHT_MM),
+            side_panel_spec(PanelRole.right, WIDTH_MM, HEIGHT_MM),
+        ),
+        gap_mm=40,
     )
     canvas_width, canvas_height = canvas_size(layout)
     scene = build_scene(
@@ -729,3 +737,85 @@ def test_an_unstroked_design_is_unchanged_by_t6(fonts: dict) -> None:
     assert [(p.fill, p.path_d, p.area_mm2) for p in without_props.paths] == [
         (p.fill, p.path_d, p.area_mm2) for p in with_inert_props.paths
     ]
+
+
+# --- The back panel: wrapping is the point there (§5.4 line policy, step 3; 2026-08-28) --------
+
+# "Congratulations to the graduates, class of 2026" — a realistic yoke line, and long enough at
+# 60 mm to need two lines on the 450 mm back panel.
+BACK_PANEL_MM = 450.0
+YOKE_TEXT = "مبروك للخريجين دفعة ٢٠٢٦"
+
+
+def test_back_panel_arabic_wraps_at_the_word_boundary_a_shaped_measure_predicts(
+    fonts: dict,
+) -> None:
+    """The wrap point is decided by the **shaped run**, and it lands between words (§5.8-5).
+
+    The back panel is the one place wrapping is a feature rather than a failure, so its break point
+    has to be right. ``splitByGrapheme`` is off there, which makes the tokens words; each candidate
+    line is then measured as one shaped run, so the break falls exactly where the ink runs out.
+
+    The assertion is pinned to arithmetic, not to a snapshot: "مبروك للخريجين" measures 372.8 mm at
+    60 mm and fits the 450 mm panel, and adding "دفعة" takes it to 524.2 mm, which does not.
+    """
+    font_size = 60.0
+    font = fonts["Cairo"]
+
+    def advance(value: str) -> float:
+        return text_extent(value, font, font_size_mm=font_size, direction="rtl").advance_mm
+
+    words = YOKE_TEXT.split(" ")
+    assert advance(" ".join(words[:2])) < BACK_PANEL_MM < advance(" ".join(words[:3]))
+
+    scene = build_scene(
+        {
+            "objects": [
+                _text_object(
+                    text=YOKE_TEXT,
+                    fontFamily="Cairo",
+                    fontSize=font_size,
+                    width=BACK_PANEL_MM,
+                    left=0,
+                    top=0,
+                    direction="rtl",
+                    textAlign="center",
+                    # The back panel's line policy: break at words, not mid-word.
+                    splitByGrapheme=False,
+                )
+            ]
+        },
+        width_mm=BACK_PANEL_MM,
+        height_mm=BACK_PANEL_MM,
+        fonts=fonts,
+        clip_art={},
+    )
+
+    # Two lines, split between the second and third word — never inside one.
+    assert [path.text for path in scene.paths] == ["مبروك للخريجين", "دفعة ٢٠٢٦"]
+    # Wrapping splits the source text; it never invents, drops or reorders a word.
+    assert " ".join(path.text for path in scene.paths).split() == words
+    # Every line's ink stays inside the panel — the point of breaking at all.
+    for path in scene.paths:
+        min_x, _, max_x, _ = _bbox(path.path_d)
+        assert 0 <= min_x and max_x <= BACK_PANEL_MM
+
+
+def test_the_back_panel_wrap_is_not_the_isolated_glyph_sum(fonts: dict) -> None:
+    """The ADR-001 guard, on the panel where wrapping actually happens.
+
+    Summing each word's isolated advance over-measures Arabic, so a per-character wrap would break
+    "مبروك للخريجين" onto two lines when it comfortably fits one. Asserting the sum *would* have
+    broken it is what stops this test passing by accident if the measurement regresses.
+    """
+    font_size = 60.0
+    font = fonts["Cairo"]
+    first_two = "مبروك للخريجين"
+
+    shaped = text_extent(first_two, font, font_size_mm=font_size, direction="rtl").advance_mm
+    isolated = sum(
+        text_extent(char, font, font_size_mm=font_size, direction="rtl").advance_mm
+        for char in first_two
+    )
+
+    assert shaped < BACK_PANEL_MM < isolated

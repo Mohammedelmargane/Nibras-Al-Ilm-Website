@@ -24,13 +24,15 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     Enum,
+    ForeignKey,
     Integer,
     String,
     Text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.core.panels import CrossAlign
 from app.db.base import Base
 from app.models.base import IntPKMixin, TimestampMixin
 
@@ -54,6 +56,85 @@ class VinylFinish(enum.StrEnum):
     flock = "flock"
 
 
+class StoleStyle(IntPKMixin, TimestampMixin, Base):
+    """A named set of print areas — how a stole is cut, independent of what colour it is.
+
+    The shop sells three (SPEC §5.4 as amended 2026-08-28): ``STANDARD`` (two side panels),
+    ``THREE_PLACE`` (the sides plus a back panel across the yoke) and ``AMERICAN`` (a single band).
+    ``code`` is the stable identifier the client and the tests name a style by; ``name_ar``/
+    ``name_en`` are what the customer reads (§12 — every displayed string is bilingual).
+
+    Geometry lives in the child :class:`StolePanel` rows rather than here, because panels within one
+    style are **not** the same size.
+    """
+
+    __tablename__ = "stole_style"
+
+    # Stable machine identifier (STANDARD / THREE_PLACE / AMERICAN). Not an enum column: adding a
+    # fourth cut of stole must be a row, not a migration (Rule 4). The *behaviours* a panel can
+    # have are enums in `core/panels`; which sets of panels the shop sells is data.
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    name_ar: Mapped[str] = mapped_column(String(255), nullable=False)
+    name_en: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Canvas-space separation between panels — layout, not a physical dimension: the panels are
+    # pressed separately and nothing is ever printed in the gap. It is still a row because both
+    # tiers derive panel positions from it and a design's coordinates are meaningless without it.
+    panel_gap_mm: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
+    # How panels of differing heights line up (`core/panels.CrossAlign`). TOP for THREE_PLACE: the
+    # back yoke sits high on the garment, so top-aligning it shows where the text really lands.
+    # A column, so flipping it to CENTER is a row edit rather than a hunt through layout code.
+    cross_align: Mapped[str] = mapped_column(
+        String(16),
+        default=CrossAlign.top.value,
+        server_default=CrossAlign.top.value,
+        nullable=False,
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    panels: Mapped[list[StolePanel]] = relationship(
+        "StolePanel",
+        back_populates="style",
+        cascade="all, delete-orphan",
+        order_by="StolePanel.position",
+        lazy="selectin",
+    )
+
+
+class StolePanel(IntPKMixin, TimestampMixin, Base):
+    """One print area of a style — one pressing on the platen (§5.4, `core/panels.PanelSpec`).
+
+    Carries its own dimensions *and its own text behaviour*, because those differ within a style: a
+    side panel is a tall strip whose text runs along its length and must never wrap, while the back
+    panel is wide and short, its text horizontal, centred, and wrapping on purpose. A consumer that
+    re-decided those per panel would be the hardcoded rule Rule 4 forbids.
+
+    ``role`` is the identity that survives a style change: switching STANDARD → THREE_PLACE carries
+    a design's LEFT and RIGHT content across by matching roles (step 6).
+    """
+
+    __tablename__ = "stole_panel"
+
+    stole_style_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("stole_style.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # Left-to-right order on the canvas; also the order artefacts are emitted in.
+    position: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # `core/panels.PanelRole` — structural (the physical places a stole can be printed), stored as
+    # its string value. Non-native VARCHAR like every other enum here, for a clean downgrade.
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Platen limits of this panel, integer millimetres (§5.4 — the print-area dashed rect).
+    print_area_width_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    print_area_height_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    # `core/panels.TextOrientation` / `.LinePolicy` / `.TextAlign` — how text behaves here.
+    orientation: Mapped[str] = mapped_column(String(16), nullable=False)
+    line_policy: Mapped[str] = mapped_column(String(24), nullable=False)
+    default_align: Mapped[str] = mapped_column(String(8), nullable=False)
+
+    style: Mapped[StoleStyle] = relationship("StoleStyle", back_populates="panels")
+
+
 class StoleBase(IntPKMixin, TimestampMixin, Base):
     __tablename__ = "stole_base"
 
@@ -68,23 +149,23 @@ class StoleBase(IntPKMixin, TimestampMixin, Base):
     # PrintMethod values (following the ShippingZone.regions list precedent); membership/validity
     # is enforced by the T5 validator (Rule 4), not the DB.
     allowed_methods: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
-    # Platen limits of the heat press, integer millimetres (§5.4 — the print-area dashed rect).
-    # **Per panel, not per garment**: a stole hangs as two panels and each is pressed on its own.
-    print_area_width_mm: Mapped[int] = mapped_column(Integer, nullable=False)
-    print_area_height_mm: Mapped[int] = mapped_column(Integer, nullable=False)
-    # How many print areas this stole offers and how far apart they sit in canvas space
-    # (`core/panels`). A graduation stole is two panels, one down each side, designed independently
-    # and pressed as two jobs; the default of one panel with no gap is exactly the pre-panel
-    # geometry, so a single-surface product is unaffected. The gap is canvas layout, not a physical
-    # dimension — nothing is ever printed in it.
-    panel_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
-    panel_gap_mm: Mapped[int] = mapped_column(
-        Integer, default=0, server_default="0", nullable=False
+    # The style this stole is cut in — which print areas it offers and how they are laid out
+    # (`core/panels`). RESTRICT, like the Design → StoleBase edge: a style is retired via
+    # `is_active`, never hard-deleted, because a stole must always resolve its geometry.
+    #
+    # **The platen dimensions moved here from this table** (2026-08-28): they were one width and
+    # one height multiplied across `panel_count` identical panels, which cannot describe a stole
+    # whose back panel is 450 x 450 while its sides are 250 x 1600. Each panel is now a
+    # `StolePanel` row of its own.
+    stole_style_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("stole_style.id", ondelete="RESTRICT"), nullable=False, index=True
     )
     # Integer minor units (dirham); a pricing input for the T5 configured-stole formula (§4).
     base_price: Mapped[int] = mapped_column(BigInteger, nullable=False)
     stock_qty: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    style: Mapped[StoleStyle] = relationship("StoleStyle", lazy="selectin")
 
 
 class VinylColor(IntPKMixin, TimestampMixin, Base):

@@ -17,6 +17,7 @@ from app.models.configurator import (
     DesignFont,
     PrintMethod,
     StoleBase,
+    StoleStyle,
     VinylColor,
     VinylFinish,
 )
@@ -25,6 +26,8 @@ from app.services import design_validation as dv
 from app.services.render import fonts as render_fonts
 from app.services.render.shaping import text_extent
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from tests.stole_factory import three_place_style, uniform_style
 
 pytestmark = pytest.mark.db
 
@@ -38,7 +41,8 @@ class ValidationSeed:
     dark_stole_id: int  # allowed_methods = ["vinyl"] only
     normal_stole_id: int  # ["sublimation", "vinyl"]
     inactive_stole_id: int
-    two_panel_stole_id: int  # panel_count=2 — a real graduation stole
+    two_panel_stole_id: int  # STANDARD — two side panels
+    three_place_stole_id: int  # STANDARD plus the 450 x 450 back panel
     white_price: int
     black_price: int
     mark_id: int  # an active ClipArt row
@@ -61,29 +65,37 @@ _SILVER = "#AAB2BD"
 
 
 async def _seed(db: AsyncSession) -> ValidationSeed:
-    def stole(name: str, methods: list[str], active: bool = True) -> StoleBase:
+    # `normal`/`dark` keep the two-panel geometry every pre-existing test in this file was
+    # written against, so their assertions still mean what they meant.
+    two_panel_style = uniform_style("TWO", panel_count=2)
+    three_place = three_place_style()
+    db.add_all([two_panel_style, three_place])
+    await db.flush()
+
+    def stole(
+        name: str, methods: list[str], active: bool = True, style: StoleStyle | None = None
+    ) -> StoleBase:
         return StoleBase(
             name_ar=name,
             name_en=name,
             hex="#111111",
             fabric_type="polyester",
             allowed_methods=methods,
-            print_area_width_mm=250,
-            print_area_height_mm=1600,
+            stole_style_id=(style or two_panel_style).id,
             base_price=120_000,
             stock_qty=10,
             is_active=active,
         )
 
-    dark = stole("dark", ["vinyl"])
-    normal = stole("normal", ["sublimation", "vinyl"])
-    inactive = stole("inactive", ["sublimation", "vinyl"], active=False)
+    dark = stole("dark", ["vinyl"], style=two_panel_style)
+    normal = stole("normal", ["sublimation", "vinyl"], style=two_panel_style)
+    inactive = stole("inactive", ["sublimation", "vinyl"], active=False, style=two_panel_style)
     # A graduation stole: two panels, each its own platen and its own pressing (`core/panels`).
     # Panel 0 is x ∈ [0, 250]; panel 1 is x ∈ [290, 540].
-    two_panel = stole("two panel", ["sublimation", "vinyl"])
-    two_panel.panel_count = 2
-    two_panel.panel_gap_mm = _PANEL_GAP_MM
-    db.add_all([dark, normal, inactive, two_panel])
+    two_panel = stole("two panel", ["sublimation", "vinyl"], style=two_panel_style)
+    # Three-place: the sides plus the 450 x 450 back at x ∈ [580, 1030], y ∈ [0, 450].
+    three = stole("three place", ["sublimation", "vinyl"], style=three_place)
+    db.add_all([dark, normal, inactive, two_panel, three])
 
     def vinyl(hex_: str, price: int, stock: int) -> VinylColor:
         return VinylColor(
@@ -139,6 +151,7 @@ async def _seed(db: AsyncSession) -> ValidationSeed:
         normal_stole_id=normal.id,
         inactive_stole_id=inactive.id,
         two_panel_stole_id=two_panel.id,
+        three_place_stole_id=three.id,
         white_price=5_000,
         black_price=5_000,
         mark_id=active_mark.id,

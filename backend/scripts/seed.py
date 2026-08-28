@@ -35,6 +35,13 @@ from decimal import Decimal
 
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
+from app.core.panels import (
+    CrossAlign,
+    LinePolicy,
+    PanelRole,
+    TextAlign,
+    TextOrientation,
+)
 from app.core.security import hash_password
 from app.core.svgclipart import sanitise_clip_art
 from app.models.catalogue import (
@@ -56,6 +63,8 @@ from app.models.configurator import (
     ClipArt,
     DesignFont,
     StoleBase,
+    StolePanel,
+    StoleStyle,
     VinylColor,
     VinylFinish,
 )
@@ -561,6 +570,84 @@ async def _upsert_coupon(db: AsyncSession) -> int:
 # get-or-create-by-natural-key pattern as categories-by-slug). Money is dirham via _dirham.
 
 
+# The three cuts of stole the shop sells (SPEC §5.4 as amended 2026-08-28). Panel dimensions are
+# the shop's real platens; the behaviours come from `core/panels`, which is why a side strip and the
+# back yoke lay text out differently without any consumer deciding that for itself.
+#
+# The back panel is the one that could not be expressed before styles: 450 x 450 against the sides'
+# 250 x 1600, horizontal rather than along the length, centred, and **wrapping on purpose**.
+SIDE_PANEL_MM = (250, 1600)
+BACK_PANEL_MM = (450, 450)
+PANEL_GAP_MM = 40
+
+
+def _side(role: PanelRole) -> dict:
+    return {
+        "role": role.value,
+        "print_area_width_mm": SIDE_PANEL_MM[0],
+        "print_area_height_mm": SIDE_PANEL_MM[1],
+        "orientation": TextOrientation.along_length.value,
+        "line_policy": LinePolicy.single_line_autofit.value,
+        "default_align": TextAlign.start.value,
+    }
+
+
+def _back() -> dict:
+    return {
+        "role": PanelRole.back.value,
+        "print_area_width_mm": BACK_PANEL_MM[0],
+        "print_area_height_mm": BACK_PANEL_MM[1],
+        "orientation": TextOrientation.horizontal.value,
+        "line_policy": LinePolicy.multi_line_wrap.value,
+        "default_align": TextAlign.center.value,
+    }
+
+
+STYLES: list[dict] = [
+    {
+        "code": "STANDARD",
+        "name_ar": "قياسي",
+        "name_en": "Standard",
+        "panels": [_side(PanelRole.left), _side(PanelRole.right)],
+    },
+    {
+        "code": "THREE_PLACE",
+        "name_ar": "ثلاثة مواضع",
+        "name_en": "Three Place",
+        "panels": [_side(PanelRole.left), _side(PanelRole.right), _back()],
+    },
+    {
+        "code": "AMERICAN",
+        "name_ar": "أمريكي",
+        "name_en": "American",
+        "panels": [_side(PanelRole.band)],
+    },
+]
+
+
+async def _upsert_style(db: AsyncSession, spec: dict) -> StoleStyle:
+    """Get-or-create a style by its ``code``, replacing its panel set.
+
+    Panels are rewritten rather than merged: the panel list *is* the style's geometry, so a seed
+    re-run must converge on exactly what is declared above rather than accumulating stale rows.
+    """
+    row = await db.scalar(select(StoleStyle).where(StoleStyle.code == spec["code"]))
+    if row is None:
+        row = StoleStyle(code=spec["code"])
+        db.add(row)
+    row.name_ar = spec["name_ar"]
+    row.name_en = spec["name_en"]
+    row.panel_gap_mm = PANEL_GAP_MM
+    # TOP: the back yoke sits high on the garment, so top-aligning it shows where the text lands.
+    row.cross_align = CrossAlign.top.value
+    row.is_active = True
+    row.panels = [
+        StolePanel(position=position, **panel) for position, panel in enumerate(spec["panels"])
+    ]
+    await db.flush()
+    return row
+
+
 async def _upsert_stole(
     db: AsyncSession,
     *,
@@ -569,10 +656,7 @@ async def _upsert_stole(
     hex_: str,
     fabric_type: str,
     allowed_methods: list[str],
-    print_area_width_mm: int,
-    print_area_height_mm: int,
-    panel_count: int,
-    panel_gap_mm: int,
+    style: StoleStyle,
     base_price_lyd: Decimal | int,
     stock_qty: int,
 ) -> None:
@@ -584,10 +668,7 @@ async def _upsert_stole(
     row.hex = hex_
     row.fabric_type = fabric_type
     row.allowed_methods = allowed_methods
-    row.print_area_width_mm = print_area_width_mm
-    row.print_area_height_mm = print_area_height_mm
-    row.panel_count = panel_count
-    row.panel_gap_mm = panel_gap_mm
+    row.stole_style_id = style.id
     row.base_price = _dirham(base_price_lyd)
     row.stock_qty = stock_qty
     row.is_active = True
@@ -652,6 +733,9 @@ async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
         ("أزرق ملكي", "Royal Blue", "#1D3B8B", "polyester", ["sublimation", "vinyl"], 120, 40),
         ("عنابي", "Maroon", "#7B1E3B", "polyester", ["sublimation", "vinyl"], 130, 25),
     ]
+    styles = {spec["code"]: await _upsert_style(db, spec) for spec in STYLES}
+    # Every seeded colour is offered in the standard cut; which colours a shop offers in which style
+    # is a catalogue decision, not a seed one.
     for name_ar, name_en, hex_, fabric, methods, price_lyd, stock in stoles:
         await _upsert_stole(
             db,
@@ -660,13 +744,7 @@ async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
             hex_=hex_,
             fabric_type=fabric,
             allowed_methods=methods,
-            print_area_width_mm=250,
-            print_area_height_mm=1600,
-            # A graduation stole hangs as two panels, designed independently and pressed as two
-            # jobs (`core/panels`). The gap is canvas-space separation so the editor shows two
-            # distinct surfaces and an object's panel is unambiguous — nothing prints in it.
-            panel_count=2,
-            panel_gap_mm=40,
+            style=styles["STANDARD"],
             base_price_lyd=price_lyd,
             stock_qty=stock,
         )

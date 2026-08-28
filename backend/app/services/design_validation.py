@@ -51,7 +51,7 @@ from app.core.fabric import (
 )
 from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase, VinylColor
 from app.models.setting import Setting
-from app.services import design_metrics
+from app.services import design_metrics, stole_layout
 
 # --- Error codes (machine keys the client localizes; no user-facing literals) ------------------
 
@@ -164,13 +164,15 @@ def _check_object_types(objects: list[dict]) -> None:
 
 
 def _panels_of(stole: StoleBase) -> tuple[panels.Panel, ...]:
-    """The stole's print areas in canvas space (§5.4, ``core/panels``); the row is the authority."""
-    return panels.panel_layout(
-        panel_width_mm=float(stole.print_area_width_mm),
-        panel_height_mm=float(stole.print_area_height_mm),
-        panel_count=stole.panel_count,
-        panel_gap_mm=stole.panel_gap_mm,
-    )
+    """The stole's print areas in canvas space (§5.4); its style's rows are the authority."""
+    try:
+        return stole_layout.layout_of_stole(stole)
+    except stole_layout.StoleLayoutError as exc:
+        # A stole whose geometry cannot be resolved cannot be sold: we do not know where the ink
+        # goes, so there is no honest answer to "does this fit". Reported as unrenderable, the
+        # existing code for "the pipeline cannot build this", rather than as a bounds failure the
+        # customer would try to fix by moving text.
+        raise DesignValidationError(UNRENDERABLE) from exc
 
 
 def _assign_panels(

@@ -15,6 +15,26 @@ import type { Locale } from "../../i18n/routing";
 export const printMethodSchema = z.enum(["sublimation", "vinyl"]);
 export type PrintMethod = z.infer<typeof printMethodSchema>;
 
+// One print area of a style (§5.4). The enum-ish fields are kept as raw strings, like
+// `allowed_methods`, so a vocabulary the server grows never fails the parse (Rule 4).
+export const panelSchema = z.object({
+  role: z.string(),
+  print_area_width_mm: z.number().int(),
+  print_area_height_mm: z.number().int(),
+  orientation: z.string(),
+  line_policy: z.string(),
+  default_align: z.string(),
+});
+
+export const stoleStyleSchema = z.object({
+  id: z.number().int(),
+  code: z.string(),
+  name: z.string(),
+  panel_gap_mm: z.number().int(),
+  cross_align: z.string(),
+  panels: z.array(panelSchema).min(1),
+});
+
 export const stoleSchema = z.object({
   id: z.number().int(),
   name: z.string(),
@@ -24,14 +44,10 @@ export const stoleSchema = z.object({
   // The §5.1 rule input: availableMethods = stole.allowed_methods. Kept as raw strings (not the
   // enum) so an unknown future method from the DB never fails the parse (Rule 4).
   allowed_methods: z.array(z.string()),
-  // Platen limits in integer millimetres — the dashed print-area rect the canvas draws (§5.4).
-  // **Per panel**: a stole hangs as `panel_count` panels laid out `panel_gap_mm` apart, each its
-  // own print area and its own pressing (`lib/canvas/panels`). Defaulted so a server that predates
-  // the columns still parses as the single-panel geometry it described.
-  print_area_width_mm: z.number().int(),
-  print_area_height_mm: z.number().int(),
-  panel_count: z.number().int().default(1),
-  panel_gap_mm: z.number().int().default(0),
+  // How this stole is cut: the print areas it offers and how text behaves on each
+  // (`lib/canvas/panels`). Platen dimensions live on the panels, because a three-place stole's
+  // 450 x 450 back is not its 250 x 1600 side.
+  style: stoleStyleSchema,
   base_price: z.number().int(),
 });
 

@@ -15,16 +15,19 @@ from xml.etree import ElementTree
 
 import pytest
 from app.core.storage import LocalStorageBackend
-from app.models.configurator import ClipArt, DesignFont, StoleBase
+from app.models.configurator import ClipArt, DesignFont, StoleBase, StolePanel, StoleStyle
 from app.models.order import Order, OrderItem, OrderStatus, PaymentMethod, PaymentStatus
 from app.models.production import ProductionFile, ProductionFileKind
 from app.models.setting import Setting
 from app.services import production as service
+from app.services import stole_layout
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib import parse_path
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+
+from tests.stole_factory import uniform_style
 
 pytestmark = pytest.mark.db
 
@@ -99,18 +102,26 @@ async def _seed_order(
     with_variant_line: bool = False,
     print_area: tuple[int, int] = (WIDTH_MM, HEIGHT_MM),
     panels: tuple[int, int] | None = None,
+    style: StoleStyle | None = None,
 ) -> Order:
     """A placed order carrying one configured-design line, frozen exactly as checkout freezes it."""
+    if style is None:
+        style = uniform_style(
+            f"S{uuid.uuid4().hex[:8]}",
+            panel_count=panels[0] if panels else 1,
+            width=print_area[0],
+            height=print_area[1],
+            gap_mm=panels[1] if panels else 0,
+        )
+    db.add(style)
+    await db.flush()
     stole = StoleBase(
         name_ar="كحلي",
         name_en="Navy",
         hex="#1b2a4a",
         fabric_type="polyester",
         allowed_methods=["sublimation", "vinyl"],
-        print_area_width_mm=print_area[0],
-        print_area_height_mm=print_area[1],
-        panel_count=panels[0] if panels else 1,
-        panel_gap_mm=panels[1] if panels else 0,
+        stole_style_id=style.id,
         base_price=120_000,
         stock_qty=10,
         is_active=True,
@@ -153,11 +164,7 @@ async def _seed_order(
                 "canvas_json": canvas if canvas is not None else _canvas(),
                 "stole_base_id": stole.id,
                 "method": method,
-                "print_area_width_mm": print_area[0],
-                "print_area_height_mm": print_area[1],
-                # Omitted entirely when the stole is single-panel, so the tolerant read that keeps
-                # pre-panel orders renderable is exercised by every other test in this file.
-                **({"panel_count": panels[0], "panel_gap_mm": panels[1]} if panels else {}),
+                **stole_layout.freeze_style(style),
             },
             price_breakdown={},
             quantity=3,
@@ -298,10 +305,10 @@ async def test_the_frozen_print_area_wins_over_a_later_catalogue_edit(
     order = await _seed_order(db_session, method="vinyl")
 
     # The shop re-measures its platen after the order was placed and paid for.
-    stole = await db_session.scalar(select(StoleBase))
-    assert stole is not None
-    stole.print_area_width_mm = 400
-    stole.print_area_height_mm = 900
+    panel = await db_session.scalar(select(StolePanel))
+    assert panel is not None
+    panel.print_area_width_mm = 400
+    panel.print_area_height_mm = 900
     await db_session.flush()
 
     created = await service.generate_for_order(db_session, order.id, storage=storage)
@@ -536,11 +543,12 @@ async def test_each_panel_gets_its_own_artefact_set(
     assert kinds.count(ProductionFileKind.weeding_guide) == 2
     assert kinds.count(ProductionFileKind.proof) == 2
     assert kinds.count(ProductionFileKind.job_sheet) == 2
-    # Every file names the panel it presses, so the operator cannot mix the two up.
+    # Every file names the panel it presses **by role**, so the operator never has to look up
+    # which pressing "panel 2" was.
     names = sorted(row.storage_key.rsplit("/", 1)[-1] for row in created)
-    assert all("_panel1" in name or "_panel2" in name for name in names), names
-    assert sum("_panel1" in name for name in names) == 4
-    assert sum("_panel2" in name for name in names) == 4
+    assert all("_left" in name or "_right" in name for name in names), names
+    assert sum("_left" in name for name in names) == 4
+    assert sum("_right" in name for name in names) == 4
 
 
 async def test_a_panel_cut_file_measures_at_one_panel_not_the_whole_garment(
@@ -574,7 +582,7 @@ async def test_an_empty_panel_is_not_pressed(
     created = await service.generate_for_order(db_session, order.id, storage=storage)
 
     # The design inks only the first panel, so only its set exists.
-    assert all("_panel2" not in row.storage_key for row in created)
+    assert all("_right" not in row.storage_key for row in created)
     assert [row.kind for row in created].count(ProductionFileKind.vinyl_cut) == 1
 
 
@@ -609,4 +617,89 @@ async def test_an_ink_free_design_still_yields_a_proof_and_job_sheet(
     assert kinds.count(ProductionFileKind.job_sheet) == 1
     assert ProductionFileKind.vinyl_cut not in kinds  # no ink, nothing to cut
     # No panel was pressed, so no file claims one.
-    assert all("_panel" not in row.storage_key for row in created)
+    assert all(row.storage_key.rsplit("/", 1)[-1].count("_") <= 1 for row in created)
+
+
+# --- Backwards compatibility: orders frozen before styles existed (2026-08-28) ------------------
+
+
+async def _legacy_order(db: AsyncSession, design_json_extra: dict) -> Order:
+    """An order whose frozen snapshot predates ``stole_panel`` — the shapes still in the wild."""
+    order = await _seed_order(db, method="vinyl", canvas=_canvas())
+    item = next(row for row in order.items if row.design_id is not None)
+    item.design_json = {
+        "canvas_json": item.design_json["canvas_json"],
+        "stole_base_id": item.design_json["stole_base_id"],
+        "method": item.design_json["method"],
+        **design_json_extra,
+    }
+    await db.flush()
+    return order
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        # The oldest shape: bare platen dimensions, before panels existed at all.
+        pytest.param(
+            {"print_area_width_mm": WIDTH_MM, "print_area_height_mm": HEIGHT_MM},
+            id="pre-panels",
+        ),
+        # The 2026-08-28 shape: uniform panels as a count plus a gap.
+        pytest.param(
+            {
+                "print_area_width_mm": WIDTH_MM,
+                "print_area_height_mm": HEIGHT_MM,
+                "panel_count": 2,
+                "panel_gap_mm": 40,
+            },
+            id="uniform-panel-count",
+        ),
+    ],
+)
+async def test_an_order_frozen_before_styles_still_renders(
+    db_session: AsyncSession, storage: LocalStorageBackend, snapshot: dict
+) -> None:
+    """A paid order must not stop rendering because the schema moved on (Rule 3).
+
+    Both older snapshot shapes reconstruct through ``core.panels.uniform_specs``, which is the
+    pre-style geometry exactly — identical side strips at the recorded gap — so the design lays out
+    where it was placed rather than where a new style would put it.
+    """
+    await _seed_fonts(db_session)
+    order = await _legacy_order(db_session, snapshot)
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    cut = next(row for row in created if row.kind == ProductionFileKind.vinyl_cut)
+    svg = ElementTree.fromstring(storage.read(cut.storage_key).decode("utf-8"))
+    # The frozen platen, at the panel size it was placed against.
+    assert svg.get("width") == f"{WIDTH_MM}mm"
+    assert svg.get("viewBox") == f"0 0 {WIDTH_MM} {HEIGHT_MM}"
+
+
+async def test_a_legacy_snapshot_lays_out_identically_to_the_style_it_became(
+    db_session: AsyncSession,
+) -> None:
+    """The migration's promise, as geometry: the old shape and the new one place panels the same.
+
+    This is what makes "existing saved STANDARD designs still open and render identically" true —
+    object coordinates are absolute canvas millimetres, so a panel starting one millimetre further
+    right would silently move every customer's design.
+    """
+    legacy = stole_layout.layout_from_frozen(
+        {
+            "print_area_width_mm": WIDTH_MM,
+            "print_area_height_mm": HEIGHT_MM,
+            "panel_count": 2,
+            "panel_gap_mm": 40,
+        }
+    )
+    modern = stole_layout.layout_from_frozen(
+        stole_layout.freeze_style(uniform_style(panel_count=2, width=WIDTH_MM, height=HEIGHT_MM))
+    )
+
+    assert [(p.left_mm, p.top_mm, p.width_mm, p.height_mm) for p in legacy] == [
+        (p.left_mm, p.top_mm, p.width_mm, p.height_mm) for p in modern
+    ]
+    assert [p.role for p in legacy] == [p.role for p in modern]

@@ -37,6 +37,7 @@ from app.models.configurator import (
     DesignFont,
     PrintMethod,
     StoleBase,
+    StolePanel,
     VinylColor,
     VinylFinish,
 )
@@ -91,6 +92,14 @@ PHASE_3_T1_TABLES = {
     "design_font",
 }
 
+# A stole's geometry became a **style** — a named set of panels, each with its own dimensions and
+# text behaviour (2026-08-28, SPEC §5.4 as amended). The platen columns left `stole_base` for
+# `stole_panel`, because a three-place stole's 450 x 450 back is not its 250 x 1600 side.
+STOLE_STYLE_TABLES = {
+    "stole_style",
+    "stole_panel",
+}
+
 # Phase-3 T2 additive subset (SPEC §3 Design — the customer-facing configurator record).
 PHASE_3_T2_TABLES = {
     "design",
@@ -119,6 +128,7 @@ def test_table_set_exact() -> None:
         | PHASE_3_T2_TABLES
         | PHASE_4_T2_TABLES
         | PHASE_5_T3_TABLES
+        | STOLE_STYLE_TABLES
     )
 
 
@@ -325,12 +335,16 @@ def test_design_font_has_hash_and_arabic_flag() -> None:
 
 
 def test_stole_print_area_columns_are_integer_mm() -> None:
-    # Physical platen limits as integer millimetres (§5.4), plus the rule-engine methods array.
+    # Physical platen limits are integer millimetres (§5.4) and live on the **panel** now: a style
+    # whose panels differ in size (the 450 x 450 back against a 250 x 1600 side) cannot be one
+    # width and one height on the stole row.
     for column in (
-        StoleBase.__table__.c.print_area_width_mm,
-        StoleBase.__table__.c.print_area_height_mm,
+        StolePanel.__table__.c.print_area_width_mm,
+        StolePanel.__table__.c.print_area_height_mm,
     ):
         assert isinstance(column.type, sa.Integer), column
+    # The stole names its cut; the geometry hangs off that.
+    assert "stole_style_id" in StoleBase.__table__.c.keys()
     assert "allowed_methods" in StoleBase.__table__.c.keys()
     assert isinstance(StoleBase.__table__.c.allowed_methods.type, postgresql.JSONB)
 

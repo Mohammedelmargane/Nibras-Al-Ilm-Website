@@ -26,6 +26,8 @@ from app.services.render import fonts as render_fonts
 from app.services.render.scene import SceneError, build_scene
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tests.stole_factory import uniform_style
+
 # The seeded Cairo binary (T4 SEED_FONT_HASHES) — the renderer needs a verified font to outline.
 CAIRO_SHA = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
 
@@ -92,14 +94,16 @@ def fonts() -> dict[str, render_fonts.ResolvedFont]:
 
 
 async def _seed_stole(db: AsyncSession) -> int:
+    style = uniform_style(panel_count=1, width=int(WIDTH_MM), height=int(HEIGHT_MM))
+    db.add(style)
+    await db.flush()
     stole = StoleBase(
         name_ar="اختبار",
         name_en="Parity",
         hex="#111111",
         fabric_type="polyester",
         allowed_methods=["sublimation", "vinyl"],
-        print_area_width_mm=int(WIDTH_MM),
-        print_area_height_mm=int(HEIGHT_MM),
+        stole_style_id=style.id,
         base_price=120_000,
         stock_qty=10,
         is_active=True,
