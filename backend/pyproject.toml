@@ -29,6 +29,10 @@ dependencies = [
     "svgwrite>=1.4",
     "cairosvg>=2.7",
     "reportlab>=4.0",
+    # Raster image handling: intrinsic pixel dimensions for the §5.7 DPI report (T9) and the
+    # white-background threshold removal (T10). Already present transitively via cairosvg —
+    # declared explicitly because application code imports it directly.
+    "pillow>=10.0",
 ]
 
 [project.optional-dependencies]

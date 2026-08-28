@@ -4,18 +4,77 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **672** backend + **143** frontend green, `make build` green.
-Last completed task: **T8 (Phase 5) — curved text in the production render: glyphs along the
-path**. The arc's placement now runs on one shaped run's own per-cluster advances instead of
-character-by-character shaping, so kerning and ligatures reach the print file, with the artefact-level
-checks (no `<text>`/`textPath` on a curved transfer, proof and cut file agreeing) asserted. deps: T7.
-**Next: T9 (Phase 5) — `UploadedAsset` + customer image upload with a DPI report**
-(`docs/phases/phase-5.md`). A new `asset.py` model + migration, `services/assets.py` with a
-magic-byte sniff through the existing `core/imagetype.py`, a `configurator.max_image_bytes` cap and
-the §5.7 DPI report (reject below 150, warn below 300) at placed size. deps: T1; Q7 and Q11 are
-open and answered at the task. Do not begin unprompted.
+Phase-5 planning time. `make lint` green, `make test` **687** backend + **143** frontend green, `make build` green.
+Last completed task: **T9 (Phase 5) — `UploadedAsset` + customer image upload with a DPI report**.
+The platform can now hold a customer's image: `POST /assets` accepts one on its **magic bytes**,
+stores the URL, and records the §5.7 preflight; `GET /assets/{id}/dpi-report?width_mm&height_mm`
+answers the rule as §5.7 actually states it — **at the placed size** — with the floor, the warn
+level and the byte cap all `Setting` rows. deps: T1.
+**Next: T10 (Phase 5) — image objects: validator rules, sublimation scene embedding, threshold
+background removal** (`docs/phases/phase-5.md`). Enable the image type in the T1 registry, and with
+it the validator rules that make an image safe: **sublimation only** (§5.7), an `src` that must
+resolve to an `UploadedAsset` *this server issued* (the SSRF/IDOR case), and the DPI floor
+**re-checked at the placed size** on every quote — T9 built the report, T10 is what enforces it.
+Plus the raster embedded at true mm in the transfer, and the ~20-line Pillow white-background
+threshold removal (Q8). deps: T9, T4. Do not begin unprompted.
 
 ## Completed tasks
+- **T9 (Phase 5) — `UploadedAsset` + customer image upload with a DPI report** (2026-08-29).
+  §5.7 lets a customer put their own image on a stole and states the manufacturing limit —
+  *"minimum 150 DPI at placed size; warn below 300"*. Nothing could hold one until now. T9 is the
+  input half: the table, the upload, and the measurement. **It deliberately stops short of the
+  canvas** — an image cannot yet appear in a design, because T1's capability-parity invariant means
+  the object type must reach the validator and the renderer in the same commit, and that commit
+  is T10.
+  - **The report is a function of the placed size, so it cannot be settled at upload.** The same
+    1200 px image is 305 DPI across 100 mm and 122 DPI across 250 mm; *scaling it up in the editor*
+    is what makes it unprintable. So `preflight_result` records what the **file** is — its pixels,
+    the thresholds that were in force, and the same arithmetic inverted: the widest placement the
+    floor allows (203.2 mm here) and the widest free of the warn (101.6 mm), which is exactly what
+    the T10 editor needs to size and clamp the object on insert. The verdict comes from
+    `GET /assets/{id}/dpi-report?width_mm&height_mm`, and again — this is the enforcing copy — from
+    the T10 validator on every quote. A client that never calls the route cannot thereby submit an
+    under-resolution design (Rule 3).
+  - **Below the floor is a block, not a warning** (phase-5 Q7). §9 says preflight results are
+    warnings, but §9 governs *upload products*; a photograph pressed at 120 DPI onto a stole is a
+    reprint, and §5.4's "it must be impossible to submit" is a manufacturing principle, not a
+    text-height one. `warn` between the two thresholds still prints.
+  - **`effective_dpi` is the worse axis.** A placement stretched more in one direction is only as
+    sharp as that direction, and that is the axis the press shows: 1200x240 px placed at 50x100 mm
+    is 610 DPI across and 61 down, and it fails.
+  - **Rule 4, demonstrated live rather than asserted.** The floor, the warn level and the byte cap
+    are `configurator.min_image_dpi` / `warn_image_dpi` / `max_image_bytes`. On the scratch API, one
+    `UPDATE setting SET value='400'` turned the *same stored asset at the same placed size* from
+    `ok 304.6 DPI (floor 150)` to `fail 304.6 DPI (floor 400)` with no restart. Note the deliberate
+    contrast with the §5.4 minimums, which ship at **0 = check off** because what is too small to
+    press is measured on the shop's own equipment: 150 and 300 ship at the spec's numbers and a
+    *missing row falls back to them* rather than disabling the check, because SPEC §5.7 states
+    them — the same shape as `configurator.max_vinyl_colors`.
+  - **§13.6, both directions.** The type is decided by `core/imagetype.sniff_image` — the seam the
+    product-image, receipt and thumbnail paths already share — so a PNG renamed `photo.pdf` and
+    declared `application/pdf` is accepted as `image/png`, and `not an image at all` renamed
+    `logo.png` is `415`. The sniff only reads the first bytes, so a **truncated PNG gets past it**;
+    Pillow then fails to parse the header and that is a `422 asset.unreadable`, not a 500.
+  - **Nothing is decoded.** `Image.open` reads the header and stops, which is all the pixel
+    dimensions need — so a decompression bomb never allocates. The byte cap bounds the *file* but
+    not the pixel count, and a few megabytes of PNG can declare a gigapixel canvas.
+  - **Guests can upload** (a deviation from §3, recorded below): `UploadedAsset` carries a nullable
+    `session_id` beside `user_id`, mirroring `Design` (Phase-3 Q6). Requiring an account to place an
+    image would put a login wall in the middle of the configurator when §13.8 permits guest
+    checkout. A foreign asset returns the **same** `404 asset.not_found` as a missing one — the
+    anti-enumeration boundary `services/design` already sets, verified live against a second guest
+    session.
+  - **`virus_scan_status` is `pending` and stays there.** ClamAV is Phase 7 (§9); the column exists
+    so the scanner has somewhere to write, not because anything scans. Signed, expiring asset URLs
+    (§13.5) are Phase 7 with it.
+  - **Verified live on the scratch API** (`make scratch-reset` + `make dev-api-scratch`, per
+    CONVENTIONS §3, since the walkthrough writes): a 1200x800 PNG → `201` with `virus_scan_status:
+    "pending"` and a URL (no base64 in the body); the same bytes as `photo.pdf` → `201 image/png`;
+    a text file as `.png` → `415`; 11 MiB against the seeded 10 MiB cap → `413`; the one asset at
+    100/140/250 mm → `ok 304.6` / `warn 217.7` / `fail 121.9` DPI; a second guest session → `404`,
+    byte-identical to the missing-id `404`. Migration `b4d6f8a1c3e5` round-trips
+    `upgrade head → downgrade base → upgrade head` clean on an empty DB.
+  - `make lint` green, `make test` **687** backend (+15) + **143** frontend green.
 - **T8 (Phase 5) — curved text in the production render: glyphs along the path** (2026-08-28).
   T7 put the glyphs on the arc; T8 fixed *which* glyphs and *how far apart*. The line is now shaped
   **once**, as one harfbuzz run, and only then split into placeable pieces — so the kerning between
@@ -4238,6 +4297,17 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **A guest's uploaded assets are never reclaimed** (Phase 5, T9). `uploaded_asset.session_id` gives
+  a guest ownership of their image, but nothing sweeps the rows (or the stored bytes) when the
+  session lapses without a design or an order. Harmless while volume is small and bounded by the
+  `configurator.max_image_bytes` cap and the §13.4 upload rate limit; it belongs with the **Phase 7**
+  asset hardening that adds signed, expiring URLs (§13.5) and ClamAV (§9), where the retention rule
+  is a shop decision rather than a number to invent here.
+- **Nothing scans an upload for viruses** (Phase 5, T9). `virus_scan_status` is recorded `pending`
+  and never advances: ClamAV is **Phase 7** (§9), and the column exists so the scanner has somewhere
+  to write. Uploads are customer-supplied bytes served from the local storage backend, so this is a
+  real gap, not a formality — it is closed before launch, with §13.6's separate-domain /
+  `Content-Disposition: attachment` serving rule.
 - **Curved text is shaped grapheme by grapheme until T8** (Phase 5, T7). `scene._curved_line_paths`
   shapes each grapheme on its own to place it on the arc, which is what Fabric itself measures with
   (`_measureChar` walks the string character by character), so the two tiers place the same way —
@@ -4321,6 +4391,31 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **`UploadedAsset` has a guest owner (`session_id`) and a `storage_key`, beyond §3's column list**
+  (Phase 5, T9 — `models/asset.py`, migration `b4d6f8a1c3e5`; the ownership half decided with the
+  product owner 2026-08-29). §3 lists `UploadedAsset` as *id, user_id, original_filename,
+  stored_url, mime, size_bytes, preflight_result, virus_scan_status*. Two columns are added.
+  **`session_id`:** §3 gives the row a registered owner only, but the configurator is guest-usable
+  — a `Design` is owned by `user_id` **or** a guest `session_id` (Phase-3 Q6) — and §13.8 permits
+  guest checkout, so a user-only asset table would put a login wall in the middle of the editor for
+  the one feature that needs it least. The column mirrors `design.session_id` exactly, including
+  the `_owns` scoping and the same-`404`-for-foreign-as-missing boundary. **Cost:** a guest's assets
+  outlive their session with no owner able to reclaim them; a sweep belongs with the Phase-7 asset
+  hardening (§13.5's signed URLs), noted under "Known gaps". **`storage_key`:** `stored_url` is the
+  public address and cannot be reversed into an object (an S3 URL is not a key), and the T10
+  sublimation render must read the bytes **back** through the `StorageBackend` to embed the raster
+  at true mm. This is the same column, added for the same reason, as
+  `production_file.storage_key` (migration `e2f3a4b5c6d7`); it is never exposed in an API response.
+  Both are storage/ownership plumbing, not new domain concepts — the row means exactly what §3 says
+  it means.
+- **`GET /assets/{id}/dpi-report` exists as a read route** (Phase 5, T9 — `api/assets.py`; decided
+  with the product owner 2026-08-29). SPEC names no such endpoint; §5.7 only states the rule. The
+  route exists because the rule is stated **at placed size**, which upload time does not know, so
+  without it §5.7's actual behaviour would be unobservable until T10's validator and invisible to
+  the editor while a customer drags a scale handle. It is read-only and owner-scoped, and it is
+  **not** the enforcement point: the T10 validator re-checks on every quote, so a client that never
+  calls this route still cannot submit an under-resolution design (Rule 3). An affordance over §5.7,
+  not a change to it.
 - **A stole is a style x colour pair, and a style is a set of per-panel print areas** (2026-08-28;
   decided with the product owner across three rounds — a real second print surface, then per-colour
   panel geometry, then price on the pair). SPEC §3 gives `StoleBase` a single

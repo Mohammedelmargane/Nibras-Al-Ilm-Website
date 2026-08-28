@@ -73,6 +73,10 @@ class Settings(BaseSettings):
     # Fixed-window rate limit for design saves — POST/PUT /designs (per client IP, §13.4).
     design_save_rate_limit_max: int = 30
     design_save_rate_limit_window_seconds: int = 60
+    # Fixed-window rate limit for customer image uploads — POST /assets (per client IP, §13.4).
+    # Tighter than design saves: an upload costs storage, not just a row.
+    asset_upload_rate_limit_max: int = 20
+    asset_upload_rate_limit_window_seconds: int = 60
 
     # The §8 proof endpoints are unauthenticated capability-by-token, so they are the one surface a
     # token could be guessed at; rate-limited per IP like the guest order lookup (§13.8).

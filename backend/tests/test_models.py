@@ -120,9 +120,15 @@ PHASE_5_T3_TABLES = {
     "clip_art",
 }
 
+# Phase-5 T9 additive subset (SPEC §3 UploadedAsset — the §5.7 customer image upload). Phase 7's
+# preflight and ClamAV work builds on this same row rather than a second table (phase-5 Q11).
+PHASE_5_T9_TABLES = {
+    "uploaded_asset",
+}
+
 
 def test_table_set_exact() -> None:
-    # Exactly the Phase-1 subset plus the additive tables through Phase-5 T3 — no placeholders.
+    # Exactly the Phase-1 subset plus the additive tables through Phase-5 T9 — no placeholders.
     assert set(Base.metadata.tables) == (
         PHASE_1_TABLES
         | PHASE_2_T1_TABLES
@@ -133,6 +139,7 @@ def test_table_set_exact() -> None:
         | PHASE_3_T2_TABLES
         | PHASE_4_T2_TABLES
         | PHASE_5_T3_TABLES
+        | PHASE_5_T9_TABLES
         | STOLE_STYLE_TABLES
     )
 

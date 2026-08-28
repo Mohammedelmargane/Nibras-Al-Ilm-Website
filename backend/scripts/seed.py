@@ -238,6 +238,32 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "§5.4 minimum vinyl stroke width in mm. 0 disables the check; set it from what the shop's "
         "cutter and weeding can actually handle — thinner vinyl tears when weeded.",
     ),
+    # --- §5.7 customer image upload (Phase-5 T9; Rule 4) -----------------------------------
+    # Note the contrast with the two rows above, which ship at 0 = check off. These do NOT: SPEC
+    # §5.7 states both numbers ("minimum 150 DPI at placed size; warn below 300"), so they ship at
+    # the spec's values and a missing row falls back to them rather than disabling the check. They
+    # are Setting rows so the shop can recalibrate for a different press or paper, not because the
+    # platform has no opinion. Below the floor is a BLOCK, not a warning (phase-5 Q7) — a stole
+    # printed at 100 DPI is a reprint, and §5.4's "it must be impossible to submit" applies to
+    # resolution as much as to text height. Re-checked at the PLACED size, so scaling an image up
+    # in the editor re-triggers it.
+    (
+        "configurator.min_image_dpi",
+        "150",
+        "§5.7 minimum effective DPI of a customer image at its placed size. Below this the design "
+        "is rejected outright; raise it only with a press test behind the number.",
+    ),
+    (
+        "configurator.warn_image_dpi",
+        "300",
+        "§5.7 DPI below which a customer image prints with a quality warning (but still prints).",
+    ),
+    (
+        "configurator.max_image_bytes",
+        str(10 * 1024 * 1024),
+        "Max accepted size of one customer image upload, in bytes (§13.6 'max size configurable'). "
+        "A resource bound, not a manufacturing limit — raise it when customers bring bigger files.",
+    ),
     # --- Sublimation output calibration (Phase 4 T7; §6, Rule 4 — data, not code) ----------
     # Every value below ships as an IDENTITY default, so the transfer is correct-by-construction
     # before anyone calibrates. §6 requires the correction table to be calibrated against a

@@ -7,6 +7,7 @@ code that needs the model classes.
 
 from __future__ import annotations
 
+from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.cart import Cart, CartItem
 from app.models.catalogue import (
     Category,
@@ -83,8 +84,10 @@ __all__ = [
     "StoleColour",
     "StoleStyle",
     "StolePanel",
+    "UploadedAsset",
     "User",
     "UserRole",
     "VinylColor",
     "VinylFinish",
+    "VirusScanStatus",
 ]

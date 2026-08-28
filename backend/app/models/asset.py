@@ -1,0 +1,93 @@
+"""UploadedAsset — a customer-supplied image (SPEC §3, §5.7, §9, §13).
+
+§5.7 lets a customer place their own image on a stole (sublimation only — vinyl cannot reproduce a
+photograph). This is the row that holds one: the stored file, what it is, and the **preflight
+result** that says whether it is sharp enough to print. The canvas never carries the image bytes; a
+design object references an asset by the URL this server issued, which is what will let the T10
+validator prove an image ``src`` is ours rather than an arbitrary address the renderer would fetch
+(Rule 3).
+
+**Rule 1: an uploaded image is a *source asset*, never an artefact.** Nothing here is a print file.
+The sublimation transfer embeds these bytes at true physical size in the server-side render (§6,
+T10); this row is only the input.
+
+Customer-facing → UUID primary key (CONVENTIONS §3), like ``Design``/``Order``. Ownership mirrors
+``Design`` exactly (Phase-3 Q6): a registered ``user_id`` **or** a guest ``session_id`` — §3 names
+only ``user_id``, but the configurator is usable by guests and §13.8 permits guest checkout, so
+requiring an account to place an image would put a login wall in the middle of the editor.
+
+``preflight_result`` is §9's structured result shape reused for the one check the configurator
+needs today: the intrinsic pixel dimensions and the §5.7 DPI thresholds in force, from which the
+largest printable placement follows. The §5.7 rule is stated **at placed size**, which upload time
+does not know — so this column records what the file *is*, and the report at a given placed size is
+recomputed on demand (``services/assets.report_for``) and again by the T10 validator on every quote.
+
+``virus_scan_status`` is recorded as ``pending`` and stays there: ClamAV is Phase 7 (§9). The column
+exists now so the scanner has somewhere to write when it lands, not because anything scans yet.
+"""
+
+from __future__ import annotations
+
+import enum
+import uuid
+
+from sqlalchemy import Enum, ForeignKey, Integer, String
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base
+from app.models.base import TimestampMixin, UUIDPKMixin
+from app.models.user import User
+
+
+class VirusScanStatus(enum.StrEnum):
+    """Where an asset stands with the §9 virus scan. Phase 5 only ever writes ``pending``."""
+
+    pending = "pending"
+    clean = "clean"
+    infected = "infected"
+
+
+class UploadedAsset(UUIDPKMixin, TimestampMixin, Base):
+    __tablename__ = "uploaded_asset"
+
+    # Registered owner (nullable — guests own via session_id below). SET NULL so a deleted account
+    # doesn't erase the asset, matching Design.user_id / Order.user_id.
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("user.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    # Guest owner: the opaque Redis session id, exactly like Design.session_id (Phase-3 Q6).
+    session_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    # What the customer called the file. Displayed back to them and carried into the §9 preflight
+    # report; it decides NOTHING — the type comes from the magic bytes (§13.6).
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    # A stored URL, never base64 (§13.3), like Design.thumbnail_url / ProductionFile.file_url.
+    stored_url: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # The StorageBackend key the bytes live under. `stored_url` is the public address and cannot be
+    # reversed into an object, so the handle is stored alongside it — the same reason
+    # ProductionFile.storage_key exists. The T10 sublimation render reads the image back through it.
+    storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    # The SNIFFED content type (app/core/imagetype), never the client's declared one (§13.6).
+    mime: Mapped[str] = mapped_column(String(128), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    # The §9-shaped preflight record: intrinsic pixels + the §5.7 thresholds in force + the largest
+    # placement each allows. See the module docstring for why it is not a pass/fail verdict.
+    preflight_result: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # Structural non-native enum (VARCHAR + CHECK), like print_method / production_file_kind —
+    # clean downgrade, no orphan PG type. Nothing writes anything but `pending` until Phase 7 (§9).
+    virus_scan_status: Mapped[VirusScanStatus] = mapped_column(
+        Enum(
+            VirusScanStatus,
+            native_enum=False,
+            create_constraint=True,
+            name="virus_scan_status",
+            length=32,
+        ),
+        default=VirusScanStatus.pending,
+        nullable=False,
+    )
+
+    user: Mapped[User | None] = relationship("User")

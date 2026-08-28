@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
+    assets,
     auth,
     cart,
     catalogue,
@@ -64,6 +65,7 @@ app.include_router(configurator.router)
 app.include_router(pricing.router)
 app.include_router(cart.router)
 app.include_router(designs.router)
+app.include_router(assets.router)
 app.include_router(shipping.router)
 app.include_router(checkout.router)
 app.include_router(orders.router)
