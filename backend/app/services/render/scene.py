@@ -34,10 +34,11 @@ render matches what the customer composed. In an object's top-left local space (
 
 A **curved** text object (§5.7, Phase-5 T7) replaces the second and third lines only: the baseline
 is the arc :mod:`app.services.render.curve` derives from the object's ``curvature`` scalar and box
-width, and each grapheme is anchored at its own centre along it and rotated to the tangent —
-``placement · translate(arc point) · rotate(tangent) · translate(−advance/2, 0)``. Everything else
-(the placement transform, the alignment arithmetic, the stroke silhouette) is shared with the
-straight branch, and a straight object never enters the curved one.
+width, and each shaped cluster is anchored at its own centre along it and rotated to the tangent —
+``placement · translate(arc point) · rotate(tangent) · translate(−advance/2, 0)``, where the advance
+is that cluster's share of the **whole line's** shaped run (Phase-5 T8), so kerning and ligatures
+reach the artefact. Everything else (the placement transform, the alignment arithmetic, the stroke
+silhouette) is shared with the straight branch, and a straight object never enters the curved one.
 
 ``1.13`` is Fabric's ``_fontSizeMult`` and the baseline is where ``fillText`` draws with
 ``textBaseline = 'alphabetic'``. Fabric's synthetic vertical metrics are used **in preference to the
@@ -84,7 +85,7 @@ from app.core.fabric import (
 from app.core.panels import Box, Panel
 from app.services.render.curve import Arc, arc_for
 from app.services.render.fonts import ResolvedFont
-from app.services.render.shaping import Direction, advance_mm, shape_text
+from app.services.render.shaping import Direction, advance_mm, shape_clusters, shape_text
 from app.services.render.stroke import stroke_outline
 
 # --- Fabric layout constants (read from the pinned fabric@6.9.1 build, not guessed) -------------
@@ -499,9 +500,9 @@ def _stroke_path(
 
 
 def _merge_line(parts: Sequence[ScenePath], *, text: str) -> ScenePath | None:
-    """Collapse a curved line's per-grapheme paths into the **one** ``ScenePath`` a line emits.
+    """Collapse a curved line's per-cluster paths into the **one** ``ScenePath`` a line emits.
 
-    Curved text is placed grapheme by grapheme (each one rotated to its own tangent), but a
+    Curved text is placed cluster by cluster (each one rotated to its own tangent), but a
     ``ScenePath`` is *"one laid-out line of a design"* and consumers depend on that granularity:
     :func:`~app.services.render.document.design_text_lines` reads ``text`` to build §6's per-unit
     personalisation list, and emitting a path per character would turn one name into forty entries.
@@ -539,7 +540,7 @@ def _curved_paths(
     """A curved text object's lines, laid along the arc the ``curvature`` scalar describes (§5.7).
 
     **Every line rides the same arc.** Fabric restarts ``positionInPath`` at each line
-    (``_measureLine``) and takes the grapheme's y straight off the path, so a wrapped curved box
+    (``_measureLine``) and takes the cluster's y straight off the path, so a wrapped curved box
     draws its lines on top of one another — this reproduces that rather than inventing a stacking
     the editor does not show. A curved box is a single-line gesture in practice, and the editor's
     auto-fit keeps it one.
@@ -551,8 +552,9 @@ def _curved_paths(
         # Unreachable through the ordinary flow — `design_validation` rejects this as
         # `design.arabic_curved` at quote, save, cart-add and checkout (§5.8 item 4), and the editor
         # straightens a box the moment Arabic is typed into it. Loud rather than best-effort,
-        # because per-grapheme placement shapes Arabic in its *isolated* forms: the artefact would
-        # be disconnected, reversed letterforms — the exact failure ADR-001 exists to prevent.
+        # because placing a shaped run cluster by cluster along an arc rotates each cluster
+        # independently: the joins Arabic depends on cannot survive that, and the artefact would be
+        # broken, misaligned letterforms — the exact failure ADR-001 exists to prevent.
         raise SceneError(
             f"object {index}: curved Arabic text is not reconstructible (SPEC §5.8 item 4, ADR-001)"
         )
@@ -603,27 +605,31 @@ def _curved_line_paths(
     """One line laid along the arc, as ``(stroke, fill)`` — the §5.7 curve, outlined (§6, Rule 1).
 
     A mirror of Fabric's ``_measureLine``/``_setGraphemeOnPath``: the line starts at the arc
-    distance its ``textAlign`` puts it at, each grapheme is anchored at **its own centre** on the
-    arc and rotated to the tangent there, and a distance past the end wraps around exactly as it
-    does on screen. The result is glyph outlines on the arc — never a ``textPath``, which no cutter
-    could follow (§6).
+    distance its ``textAlign`` puts it at, each cluster is anchored at **its own centre** on the arc
+    and rotated to the tangent there, and a distance past the end wraps around exactly as it does on
+    screen. The result is glyph outlines on the arc — never a ``textPath``, which no cutter could
+    follow (§6).
 
-    **Graphemes are shaped one at a time here, which is the Phase-5 T8 upgrade point.** It is what
-    Fabric itself measures with (``_measureChar`` walks the string character by character), so the
-    two tiers place the same way; but it forgoes kerning and any cross-grapheme ligature, so a
-    kerned Latin pair sits a fraction wider than the editor drew it. T8 replaces this with one
-    shaped run whose per-glyph advances drive the same parameterisation. Until then the divergence
-    is the ordinary §5.5 kind the proof gate surfaces, and it is bounded by a few tenths of a
-    millimetre per pair.
+    **The line is shaped once and then split, not shaped character by character** (Phase-5 T8). The
+    parameterisation is the same one T7 wrote — anchors a step apart, each turned to its tangent —
+    but the steps are now harfbuzz's own per-cluster advances, so the kerning between neighbours and
+    every cross-character ligature survive onto the arc. Shaping each character in isolation, as
+    Fabric's ``_measureChar`` does, runs ``AVATAR Wave`` 4.2 mm long at 20 mm and drops the ``ffl``
+    of ``waffle`` altogether — and §6 makes this render, not the preview, what gets cut and pressed.
+    The residual divergence from the editor (Fabric still steps per character) is the ordinary §5.5
+    kind the proof gate surfaces before material is consumed, and here the server is right.
     """
-    clusters = _grapheme_clusters(line)
-    shaped = [
-        shape_text(cluster, font, font_size_mm=font_size_mm, direction=direction)
-        for cluster in clusters
-    ]
-    # Fabric's `kernedWidth` carries the tracking, so the step between anchors does too; the run's
-    # own width excludes the trailing gap, the same convention `shape_text` uses for `advance_mm`.
-    steps = [run.extent.advance_mm + letter_spacing_mm for run in shaped]
+    clusters = shape_clusters(
+        line,
+        font,
+        font_size_mm=font_size_mm,
+        direction=direction,
+        letter_spacing_mm=letter_spacing_mm,
+    )
+    # Each cluster's share of the run's pen advance, tracking included — Fabric's `kernedWidth`
+    # carries the tracking too. The run's own width excludes the trailing gap, the same convention
+    # `shape_text` uses for `advance_mm`, so a curved line measures like a straight one.
+    steps = [cluster.advance_mm for cluster in clusters]
     if not steps:
         return (None, None)
     run_mm = sum(steps) - letter_spacing_mm
@@ -636,10 +642,10 @@ def _curved_line_paths(
     apex_x, apex_y = apex
     strokes: list[ScenePath] = []
     fills: list[ScenePath] = []
-    for run, step in zip(shaped, steps, strict=True):
+    for cluster, step in zip(clusters, steps, strict=True):
         centre = position + step / 2
         position += step
-        if not run.path_d:  # a space or a mark that inks nothing still advances the pen
+        if not cluster.path_d:  # a space or a mark that inks nothing still advances the pen
             continue
         # Fabric wraps a position that runs off either end of the path rather than clamping it.
         wrapped = centre % arc.length_mm if arc.length_mm else 0.0
@@ -647,20 +653,20 @@ def _curved_line_paths(
         local = (
             placement.translate(apex_x + point_x, apex_y + point_y)
             .rotate(angle)
-            # Fabric draws the grapheme with its left edge at −width/2 and its baseline on the
-            # path, which is what makes the *centre* of each grapheme the thing that follows it.
+            # Fabric draws the cluster with its left edge at −width/2 and its baseline on the path,
+            # which is what makes the *centre* of each cluster the thing that follows it.
             .translate(-step / 2, 0.0)
         )
-        stroke = _stroke_path(obj, index, run.path_d, local, scale_factor)
+        stroke = _stroke_path(obj, index, cluster.path_d, local, scale_factor)
         if stroke is not None:
             strokes.append(stroke)
         fills.append(
             ScenePath(
-                path_d=_transform_path(run.path_d, local),
+                path_d=_transform_path(cluster.path_d, local),
                 fill=fill,
                 object_index=index,
-                text="",  # the merged line carries the text; a grapheme is not a line
-                area_mm2=run.extent.area_mm2 * scale_factor,
+                text="",  # the merged line carries the text; a cluster is not a line
+                area_mm2=cluster.area_mm2 * scale_factor,
             )
         )
 

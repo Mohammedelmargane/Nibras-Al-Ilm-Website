@@ -378,3 +378,57 @@ def _unmirrored_text_centre(scene) -> float:
     parse_path(scene.paths[0].path_d, pen)
     min_x, _, max_x, _ = pen.bounds
     return BLEED_MM + (min_x + max_x) / 2
+
+
+# --- Curved text on the transfer (SPEC §5.7, §6, Phase-5 T8) ---------------------------------
+
+ROBOTO_SHA = "e899ddffc224cb5db4f6c31eb9e3f08adf691a02c0284d2ccad853cce619d138"
+
+
+def test_a_curved_design_reaches_the_transfer_as_outlines_only() -> None:
+    """Rule 1 / §6 on the §5.7 arc: the curve is geometry on the sheet, never text on a path.
+
+    The one place the pipeline could have taken the easy road — emitting the arc and letting a
+    consumer ride text along it — and the one a press cannot follow. Asserted on the artefact that
+    actually prints, by reading the content stream back.
+    """
+    font = render_fonts.resolve_font("Roboto", ROBOTO_SHA)
+
+    def transfer(**extra: object) -> bytes:
+        obj = {
+            "type": "Textbox",
+            "text": "Class of 2026",
+            "fontFamily": "Roboto",
+            "fontSize": 24,
+            "fill": GOLD,
+            "left": 20,
+            "top": 100,
+            "width": 200,
+            "direction": "ltr",
+            "textAlign": "center",
+        }
+        obj.update(extra)
+        scene = build_scene(
+            {"objects": [obj]},
+            width_mm=WIDTH_MM,
+            height_mm=HEIGHT_MM,
+            fonts={"Roboto": font},
+        )
+        return render_sublimation_pdf(scene, profile=SublimationProfile(bleed_mm=BLEED_MM))
+
+    pdf = transfer(curvature=65)
+
+    content = _content(pdf)
+    assert " BT" not in content and content.split()[0] != "BT"  # no text object begins
+    assert "Tj" not in content and "TJ" not in content  # nothing is shown as text
+    assert "/Font" not in str(_page(pdf).get("/Resources"))  # no font is embedded
+    points = _path_points_mm(pdf)
+    assert points, "the curved outlines are missing from the transfer"
+
+    # And the arc really is on the sheet, not quietly flattened: the same string rises and falls
+    # with the curve, so its ink is far taller than the flat line's.
+    def ink_height(pdf_bytes: bytes) -> float:
+        ys = [y for _, y in _path_points_mm(pdf_bytes)]
+        return max(ys) - min(ys)
+
+    assert ink_height(pdf) > ink_height(transfer()) * 2

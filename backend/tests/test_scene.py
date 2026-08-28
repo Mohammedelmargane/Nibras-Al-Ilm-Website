@@ -117,6 +117,13 @@ def _points(path_d: str) -> list[tuple[float, float]]:
     return [point for _, args in pen.value for point in args if isinstance(point, tuple)]
 
 
+def _contour_starts(path_d: str) -> list[tuple[float, float]]:
+    """Where each contour of an emitted path begins, in emission order — the glyph sequence."""
+    pen = RecordingPen()
+    parse_path(path_d, pen)
+    return [args[0] for op, args in pen.value if op == "moveTo"]
+
+
 def test_two_objects_render_as_outlined_paths_at_true_mm(fonts: dict) -> None:
     scene = _scene(
         fonts,
@@ -884,6 +891,24 @@ def test_curved_glyph_outlines_lie_on_the_arc(fonts: dict) -> None:
         nearest = min((point[0] - cx) ** 2 + (point[1] - cy) ** 2 for cx, cy in curve_points) ** 0.5
         assert nearest <= font_size * FABRIC_FONT_SIZE_MULT
 
+    # ...and in the right order (Phase-5 T8). Each contour is projected onto the arc and the run is
+    # required to travel forward along it: the whole width of the arc from first contour to last,
+    # never doubling back by more than the ~2 mm a glyph's own contours sit apart (an "i" draws its
+    # dot after its stem). A reversed run, or one wrapped past the path end, fails here.
+    distances = [
+        min(
+            range(len(curve_points)),
+            key=lambda i: (
+                (start[0] - curve_points[i][0]) ** 2 + (start[1] - curve_points[i][1]) ** 2
+            ),
+        )
+        * (200.0 / 400)
+        for start in _contour_starts(scene.paths[0].path_d)
+    ]
+    steps = zip(distances, distances[1:], strict=False)
+    assert all(later >= earlier - 2.0 for earlier, later in steps)
+    assert distances[-1] - distances[0] > 80.0
+
     # And it is genuinely curved: the ink reaches far above the flat baseline the same object would
     # have used, which is exactly what the flat-box bounds check could not see.
     flat_baseline_y = 100 + font_size * FABRIC_FONT_SIZE_MULT
@@ -981,3 +1006,62 @@ def test_curved_arabic_is_refused_rather_than_shaped_grapheme_by_grapheme(fonts:
             fonts,
             _text_object(text="مبروك", fontFamily="Amiri", direction="rtl", curvature=50),
         )
+
+
+# --- Curved text is one shaped run, placed along the arc (SPEC §6, §5.5, Phase-5 T8) ------------
+
+
+def test_a_curved_line_lays_down_the_same_run_as_a_straight_one(fonts: dict) -> None:
+    """T8's claim, measured on the emitted vector: the arc moves the glyphs, it does not re-shape.
+
+    The line is shaped **once** and then split into placeable clusters, so a barely-curved line must
+    put exactly the same contours, in the same order, at the same distances along the line as the
+    straight render of the same string — including Roboto's ``ffl`` ligature and the kerning of
+    ``AVATAR``. Shaping character by character, as the T7 curve did, breaks all three at once: the
+    ligature never forms, and the run drifts nearly 6 mm long over this string.
+
+    Only x is compared: Fabric centres a text path by the object's box (``pathOffset``), so a curved
+    line's baseline deliberately sits higher than the straight one's — that is T7 geometry, not
+    shaping.
+    """
+    text = "waffle AVATAR Wave"  # an ffl ligature, then Roboto's strongest kerning pairs
+    straight = _scene(fonts, _text_object(text=text, left=20, top=100, width=200))
+    # A 2 % arc: enough to take the curved branch, shallow enough that x is still comparable.
+    curved = _scene(fonts, _text_object(text=text, left=20, top=100, width=200, curvature=2))
+
+    straight_starts = _contour_starts(straight.paths[0].path_d)
+    curved_starts = _contour_starts(curved.paths[0].path_d)
+
+    # Same contours, same order — a lost ligature would change the count, a mis-ordered run the
+    # sequence, and a per-character advance the positions.
+    assert len(curved_starts) == len(straight_starts)
+    for (curved_x, _), (straight_x, _) in zip(curved_starts, straight_starts, strict=True):
+        assert curved_x == pytest.approx(straight_x, abs=0.5)
+
+    # The guard that stops this passing by accident: the measurement T8 replaced is an order of
+    # magnitude outside that tolerance, so per-character shaping cannot satisfy the loop above.
+    font = fonts["Roboto"]
+    shaped = text_extent(text, font, font_size_mm=20.0, direction="ltr").advance_mm
+    isolated = sum(
+        text_extent(char, font, font_size_mm=20.0, direction="ltr").advance_mm for char in text
+    )
+    assert isolated - shaped > 5.0
+
+
+def test_a_curved_artefact_carries_no_live_text(fonts: dict) -> None:
+    """Rule 1 / §6 on the curve specifically: outlines only — no `<text>`, and no `textPath`.
+
+    A cutter cannot follow a `textPath`, and a live glyph is one the press can re-shape; the arc is
+    the one feature where emitting a path *for* the text to ride would have been the easy answer.
+    """
+    svg = _scene(
+        fonts, _text_object(text="Nibras Al Ilm", left=20, top=100, width=200, curvature=70)
+    ).to_svg()
+    root = ElementTree.fromstring(svg)
+
+    assert root.findall(f".//{SVG_NS}text") == []
+    assert root.findall(f".//{SVG_NS}tspan") == []
+    assert root.findall(f".//{SVG_NS}textPath") == []
+    assert "<text" not in svg and "textPath" not in svg
+    # And it is not empty: the arc is present as ordinary filled outline geometry.
+    assert len(root.findall(f"{SVG_NS}path")) == 1

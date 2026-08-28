@@ -15,6 +15,7 @@ from app.services.render.shaping import (
     ShapedText,
     TextExtent,
     advance_mm,
+    shape_clusters,
     shape_text,
     text_extent,
 )
@@ -188,3 +189,124 @@ def test_shaping_font_context_is_cached_per_binary() -> None:
     second = shaping._FONT_CACHE[HASHES["Roboto"]]
 
     assert first is second  # the ~430 KB sfnt is parsed once, then reused
+
+
+# --- Cluster-level shaping: one run, placed glyph by glyph (Phase-5 T8) -------------------------
+
+
+def _isolated_advance(text: str, font: render_fonts.ResolvedFont, size: float, direction: str):
+    """What shaping each character on its own reports — the measurement T8 replaced."""
+    return sum(
+        shape_text(char, font, font_size_mm=size, direction=direction).extent.advance_mm
+        for char in text
+    )
+
+
+@pytest.mark.parametrize(
+    "family,text,direction",
+    [
+        ("Roboto", "AVATAR Wave", "ltr"),
+        ("Roboto", "waffle", "ltr"),
+        ("Amiri", "مبروك للخريجين", "rtl"),
+    ],
+)
+def test_clusters_reassemble_into_the_shaped_run(family: str, text: str, direction: str) -> None:
+    """Splitting a run into placeable clusters must not change the run (Phase-5 T8).
+
+    The whole point of shaping once and splitting after is that the pieces still add up to what
+    harfbuzz laid out — so the caller placing them along the §5.7 arc walks the same distance the
+    straight branch would have. Equality is exact, not approximate: both walk the same pen.
+    """
+    font = _font(family)
+    whole = shape_text(text, font, font_size_mm=20.0, direction=direction)
+    clusters = shape_clusters(text, font, font_size_mm=20.0, direction=direction)
+
+    assert sum(cluster.advance_mm for cluster in clusters) == whole.extent.advance_mm
+    assert sum(cluster.area_mm2 for cluster in clusters) == pytest.approx(
+        whole.extent.area_mm2, rel=1e-12
+    )
+    # The same glyph contours, drawn once each — no glyph gained, dropped or duplicated by the
+    # split. `M` starts every contour an outline pen emits.
+    assert sum(cluster.path_d.count("M") for cluster in clusters) == whole.path_d.count("M")
+    # Outlines only, never a live text object (Rule 1 / §6).
+    for cluster in clusters:
+        assert _has_outline_commands(cluster.path_d) or cluster.text.isspace()
+        assert "<text" not in cluster.path_d
+    # The clusters partition the string: every character is covered exactly once.
+    assert sorted("".join(cluster.text for cluster in clusters)) == sorted(text)
+
+
+def test_a_ligature_is_one_cluster_carrying_the_characters_it_swallowed() -> None:
+    """A cluster is harfbuzz's, not the string's — which is what T8 bought for the arc.
+
+    Roboto ligates ``ffl`` into a single glyph. Splitting the *string* first, as the T7 curve did,
+    asks the font for three separate letters and gets a run that is both wider and shaped wrong.
+    """
+    font = _font("Roboto")
+    clusters = shape_clusters("waffle", font, font_size_mm=20.0, direction="ltr")
+
+    assert [cluster.text for cluster in clusters] == ["w", "a", "ffl", "e"]
+    # Four placeable units where the string has six characters: the arc anchors the ``ffl`` once,
+    # at one tangent, instead of pulling three letterforms apart around the curve.
+    assert len(clusters) == 4
+    ligature = clusters[2]
+    assert ligature.advance_mm < _isolated_advance("ffl", font, 20.0, "ltr")
+    assert ligature.path_d != "".join(
+        shape_text(char, font, font_size_mm=20.0, direction="ltr").path_d for char in "ffl"
+    )
+
+    # And the isolated measurement the split replaced is materially wider — the assertion that
+    # makes this test fail if cluster shaping regresses to per-character.
+    run = sum(cluster.advance_mm for cluster in clusters)
+    assert run < _isolated_advance("waffle", font, 20.0, "ltr") - 1.0
+
+
+def test_kerning_survives_the_split_into_clusters() -> None:
+    """Kerned pairs are resolved before the split, so a placed cluster carries its kerning."""
+    font = _font("Roboto")
+    text = "AVATAR Wave"  # A/V and A/T are among Roboto's strongest kerning pairs
+    clusters = shape_clusters(text, font, font_size_mm=20.0, direction="ltr")
+
+    run = sum(cluster.advance_mm for cluster in clusters)
+    isolated = _isolated_advance(text, font, 20.0, "ltr")
+
+    # 4.2 mm of kerning on an 11-character run at 20 mm — a visible error on a printed stole, and
+    # the difference between what the arc used to place and what it places now.
+    assert isolated - run > 4.0
+    assert run == shape_text(text, font, font_size_mm=20.0, direction="ltr").extent.advance_mm
+
+
+def test_clusters_carry_their_share_of_the_tracking() -> None:
+    """``charSpacing`` rides the same pen, so the advances still sum to the run (§5.8 item 2)."""
+    font = _font("Roboto")
+    plain = shape_clusters("Nibras", font, font_size_mm=20.0, direction="ltr")
+    spaced = shape_clusters(
+        "Nibras", font, font_size_mm=20.0, direction="ltr", letter_spacing_mm=4.0
+    )
+
+    assert len(spaced) == len(plain) == 6
+    # Each cluster carries the gap inserted after it; the run drops the trailing one, exactly as
+    # `shape_text` and Fabric's `measureLine` do.
+    assert sum(cluster.advance_mm for cluster in spaced) - 4.0 == pytest.approx(
+        shape_text(
+            "Nibras", font, font_size_mm=20.0, direction="ltr", letter_spacing_mm=4.0
+        ).extent.advance_mm,
+        abs=1e-9,
+    )
+    for wide, narrow in zip(spaced, plain, strict=True):
+        assert wide.advance_mm == pytest.approx(narrow.advance_mm + 4.0, abs=1e-9)
+        # Only the positions moved: the outlines themselves are untouched by tracking.
+        assert wide.path_d == narrow.path_d
+
+
+def test_an_rtl_run_returns_its_clusters_in_visual_order() -> None:
+    """Clusters come back in the order the pen walked, so a caller need not know the direction."""
+    text = "مبروك"
+    clusters = shape_clusters(text, _font("Amiri"), font_size_mm=20.0, direction="rtl")
+
+    # Visual order is the reverse of the character order for RTL — the leftmost glyph first.
+    assert [cluster.text for cluster in clusters] == list(reversed(text))
+
+
+def test_an_empty_run_has_no_clusters() -> None:
+    assert shape_clusters("", _font("Roboto"), font_size_mm=20.0, direction="ltr") == []

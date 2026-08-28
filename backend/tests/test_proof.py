@@ -32,6 +32,7 @@ from app.services.render.proof import (
 )
 from app.services.render.scene import Scene, ScenePath, build_scene
 from app.services.render.shaping import shape_text
+from app.services.render.vinyl import VinylProfile, vinyl_cut_scene
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib import parse_path
 from pypdf import PdfReader
@@ -349,3 +350,79 @@ def test_the_reduction_note_appears_in_both_languages(
     assert label("proof.scaled_note", "ar") in texts
     assert label("proof.scaled_note", "en") in texts
     assert any(text.endswith("×") and text[0].isdigit() for text in texts)  # the factor, alone
+
+
+# --- The curve on the two artefacts a person acts on (SPEC §5.7, §6, Phase-5 T8) ---------------
+
+
+def test_a_curved_design_agrees_between_the_proof_and_the_cut_file(
+    label_font: render_fonts.ResolvedFont,
+) -> None:
+    """The customer approves the arc the operator cuts — one scene, two artefacts (§6, §8).
+
+    The proof is what the §8 gate turns on, so an arc that reached the cut file at a different shape
+    from the one on the proof would be approved sight-unseen and pressed wrong. Both artefacts are
+    built from the *same* `Scene`, and this asserts that end of it by re-parsing both: the proof's
+    mockup is the design reduced uniformly, the cut file is the design mirrored, and neither
+    transformation may change the arc's proportions.
+    """
+    font = render_fonts.resolve_font("Roboto", ROBOTO_SHA)
+
+    def stole(**extra: object) -> Scene:
+        obj = {
+            "type": "Textbox",
+            "text": "Class of 2026",
+            "fontFamily": "Roboto",
+            "fontSize": 24,
+            "fill": GOLD,
+            "left": 20,
+            "top": 100,
+            "width": 200,
+            "direction": "ltr",
+            "textAlign": "center",
+        }
+        obj.update(extra)
+        return build_scene(
+            {"objects": [obj]},
+            width_mm=STOLE_WIDTH_MM,
+            height_mm=STOLE_HEIGHT_MM,
+            fonts={"Roboto": font},
+        )
+
+    curved = stole(curvature=65)
+    proof = build_proof_scene(curved, facts=FACTS, label_font=label_font)
+    cut = vinyl_cut_scene(curved, GOLD, profile=VinylProfile())
+
+    def design_box(scene: Scene) -> tuple[float, float, float, float]:
+        """The customer's own artwork, with the page/sheet chrome filtered out."""
+        artwork = [path for path in scene.paths if path.object_index != PRODUCTION_CHROME]
+        assert artwork, "the design is missing from the artefact"
+        boxes = [_bbox(path.path_d) for path in artwork]
+        return (
+            min(box[0] for box in boxes),
+            min(box[1] for box in boxes),
+            max(box[2] for box in boxes),
+            max(box[3] for box in boxes),
+        )
+
+    def aspect(box: tuple[float, float, float, float]) -> float:
+        return (box[2] - box[0]) / (box[3] - box[1])
+
+    proof_box, cut_box = design_box(proof), design_box(cut)
+    # The proof reduces uniformly and the cut file mirrors on x — neither changes the ratio the arc
+    # inscribes, so the shape the customer approves is the shape the cutter is handed.
+    assert aspect(proof_box) == pytest.approx(aspect(cut_box), rel=1e-3)
+    # The cut file is at true size; the proof says so and shows it reduced.
+    assert (cut_box[2] - cut_box[0]) > (proof_box[2] - proof_box[0])
+
+    # And both carry the *curve*, not a flat line that happens to share a bounding box: the same
+    # string laid straight is a fraction of the height on either artefact.
+    flat = stole()
+    assert (
+        aspect(design_box(build_proof_scene(flat, facts=FACTS, label_font=label_font)))
+        > aspect(proof_box) * 2
+    )
+    assert (
+        aspect(design_box(vinyl_cut_scene(flat, GOLD, profile=VinylProfile())))
+        > aspect(cut_box) * 2
+    )

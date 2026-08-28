@@ -4,19 +4,66 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **660** backend + **143** frontend green, `make build` green.
-Last completed task: **T7 (Phase 5) — curved/arc text, Latin only: editor control, Arabic gating,
-path-aware bounds**. A curve slider on the text tool, an arc both tiers derive from one `curvature`
-scalar, glyphs laid along it in the production renderer — so the platen check follows the arc
-without the validator growing a second way to size an object — and the §5.8-4 Arabic gate enforced
-in the tool, on the canvas and in the validator. deps: T2.
-**Next: T8 (Phase 5) — curved text in the production render: glyphs along the path**
-(`docs/phases/phase-5.md`). T7 placed the arc already; T8 replaces its per-grapheme shaping with a
-single shaped run whose per-glyph advances drive the same parameterisation, so kerning and
-cross-grapheme ligatures survive, and adds the artefact-level checks (proof/cut agreement, the
-no-`<text>`/no-`textPath` assertion on a curved artefact). deps: T7. Do not begin unprompted.
+Phase-5 planning time. `make lint` green, `make test` **672** backend + **143** frontend green, `make build` green.
+Last completed task: **T8 (Phase 5) — curved text in the production render: glyphs along the
+path**. The arc's placement now runs on one shaped run's own per-cluster advances instead of
+character-by-character shaping, so kerning and ligatures reach the print file, with the artefact-level
+checks (no `<text>`/`textPath` on a curved transfer, proof and cut file agreeing) asserted. deps: T7.
+**Next: T9 (Phase 5) — `UploadedAsset` + customer image upload with a DPI report**
+(`docs/phases/phase-5.md`). A new `asset.py` model + migration, `services/assets.py` with a
+magic-byte sniff through the existing `core/imagetype.py`, a `configurator.max_image_bytes` cap and
+the §5.7 DPI report (reject below 150, warn below 300) at placed size. deps: T1; Q7 and Q11 are
+open and answered at the task. Do not begin unprompted.
 
 ## Completed tasks
+- **T8 (Phase 5) — curved text in the production render: glyphs along the path** (2026-08-28).
+  T7 put the glyphs on the arc; T8 fixed *which* glyphs and *how far apart*. The line is now shaped
+  **once**, as one harfbuzz run, and only then split into placeable pieces — so the kerning between
+  neighbours and every cross-character ligature are already resolved before anything is positioned.
+  - **The upgrade point T7 named, taken.** `_curved_line_paths` used to call `shape_text` on each
+    grapheme, which is what Fabric's `_measureChar` measures with — correct as a mirror of the
+    editor, wrong as a print file. Measured on the seeded Roboto at 20 mm: `AVATAR Wave` ran 4.2 mm
+    long, `waffle AVATAR Wave` **5.9 mm** long, and `waffle` lost its `ffl` ligature entirely. §6
+    makes this render, not the preview, what gets cut and pressed, so that error was going onto
+    fabric.
+  - **A new primitive, not a new geometry.** `shaping.shape_clusters` hands the string to harfbuzz
+    whole and groups the shaped glyphs by **harfbuzz's own cluster** — so a ligature is one cluster
+    covering several characters and a combining mark shares its base's — returning each with its own
+    outlines (drawn from its own pen start) and its share of the run's advance. The arc's
+    parameterisation is unchanged: anchors a step apart, each turned to its tangent, wrap-around
+    past the path end, `_merge_line` collapsing the line into the one `ScenePath` §6's
+    personalisation list needs. Only the steps changed, from isolated advances to real ones.
+  - **`shape_text` and `shape_clusters` cannot drift**, because they share the pen: one private
+    `_place_glyphs` walks the buffer and both draw the glyphs it positions, differing only in how
+    many pens receive them. The invariant is asserted as exact equality, not a tolerance —
+    `sum(cluster advances) − tracking == shape_text(...).advance_mm`, and the areas and contour
+    counts sum too.
+  - **Straight text is untouched, byte for byte.** The single-pen loop had to stay single-pen
+    (per-pen output concatenates without a separator, so splitting the pens would change the `d`
+    string). `test_a_straight_object_is_untouched_by_the_curve_branch` still passes unchanged, and
+    the whole Phase-4 baseline with it.
+  - **What the tests pin.** A 2 % arc must emit the *same contours, in the same order, at the same
+    x* as the straight render of the same string (±0.5 mm) — one assertion that catches a lost
+    ligature, a mis-ordered run and a drifted advance at once — with the 5.9 mm per-character drift
+    asserted alongside so the test cannot pass if the measurement regresses. At full curvature the
+    contour starts are projected back onto the arc and required to travel forward along it. The
+    artefact level: a curved transfer PDF carries no `BT`/`Tj` and no embedded font, a curved cut
+    SVG no `<text>` and no `textPath`, and the same curved scene's **proof mockup and cut file agree
+    on the arc's proportions** — the customer approves at the §8 gate what the operator is handed.
+  - **The editor is deliberately not touched.** Fabric still steps per character on screen, so a
+    curved Latin line now sits a few tenths of a millimetre differently in the preview than on the
+    artefact. That is the ordinary §5.5 two-tier divergence — *"where the two disagree, the server
+    render is correct by definition"* — and the proof gate is what surfaces it before material is
+    consumed. Re-parameterising Fabric's text-on-path would mean leaving the ADR-001 `shortCut` fast
+    path the Arabic architecture rests on, for a preview-only gain.
+  - **Verified** by the render pipeline directly (read-only, no HTTP, no data touched):
+    `waffle AVATAR Wave` renders 36 contours curved and straight, max |Δx| 0.294 mm at 2 %,
+    clusters `['w', 'a', 'ffl', 'e']`, one `ScenePath` carrying the whole line, a 21 KB cut SVG with
+    zero `<text>`/`textPath` and a 6 KB `%PDF-1.7` transfer. `make lint` green, `make test` **672**
+    backend + **143** frontend green.
+  - Files: `backend/app/services/render/shaping.py`, `backend/app/services/render/scene.py`,
+    `backend/tests/test_shaping.py`, `backend/tests/test_scene.py`,
+    `backend/tests/test_sublimation.py`, `backend/tests/test_proof.py`.
 - **T7 (Phase 5) — curved/arc text, Latin only: editor control, Arabic gating, path-aware bounds**
   (2026-08-28). §5.7's *"curve/arc along a path (very common on stoles)"*, end to end and
   **Latin only** (§5.8 item 4 — Q1, product owner 2026-08-24: curved Arabic is not demanded, so
