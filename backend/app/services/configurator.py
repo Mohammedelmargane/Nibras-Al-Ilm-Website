@@ -50,6 +50,8 @@ def _stole_out(stole: StoleBase, locale: str) -> StoleOut:
         allowed_methods=list(stole.allowed_methods),
         print_area_width_mm=stole.print_area_width_mm,
         print_area_height_mm=stole.print_area_height_mm,
+        panel_count=stole.panel_count,
+        panel_gap_mm=stole.panel_gap_mm,
         base_price=stole.base_price,
     )
 

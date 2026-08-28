@@ -57,6 +57,7 @@ from math import radians
 import svgwrite
 from fontTools.misc.transform import Transform
 from fontTools.pens.areaPen import AreaPen
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.svgLib import parse_path
@@ -72,6 +73,7 @@ from app.core.fabric import (
     normalise_hex_stroke,
     object_type,
 )
+from app.core.panels import Box, Panel
 from app.services.render.fonts import ResolvedFont
 from app.services.render.shaping import Direction, advance_mm, shape_text
 from app.services.render.stroke import stroke_outline
@@ -145,6 +147,32 @@ class Scene:
             height_mm=self.height_mm,
             paths=tuple(path for path in self.paths if path.fill == wanted),
         )
+
+    def subset_by_panel(self, panel: Panel) -> Scene:
+        """One panel's paths, re-origined to that panel's own top-left — one pressing (§6, §5.4).
+
+        A stole hangs as several panels and each is pressed as its own job, so every production
+        artefact is per panel: a cut file the operator loads is a *panel's* worth of vinyl at true
+        size, not a wide sheet spanning the garment (which may not even fit the roll). This is the
+        split, and it is the same shape as :meth:`subset_by_color` — filter, then re-emit — so the
+        two compose in either order.
+
+        The page shrinks to the panel and the geometry is translated so the panel's top-left
+        becomes the origin. That is what makes the result indistinguishable from a single-panel
+        design's scene, which is why every downstream renderer (sublimation, vinyl, proof, job
+        sheet) needed no panel concept of its own.
+
+        A path is kept when its bounds lie inside the panel — the same containment the validator
+        gates on (``core/panels``), so a design that was sold cannot lose geometry here. A path
+        that inks nothing has no bounds and belongs to no panel; it draws nothing on any artefact,
+        so dropping it changes no output.
+        """
+        kept = tuple(path for path in self.paths if _panel_contains(panel, path.path_d))
+        return Scene(
+            width_mm=panel.width_mm,
+            height_mm=panel.height_mm,
+            paths=kept,
+        ).transformed(Transform().translate(-panel.left_mm, -panel.top_mm))
 
     def transformed(
         self,
@@ -546,6 +574,28 @@ class _ContourAreaPen(AreaPen):
     def _bank(self) -> None:
         self.total += abs(self.value)
         self.value = 0
+
+
+def path_bounds(path_d: str) -> tuple[float, float, float, float] | None:
+    """The tight bounds of an emitted path in mm, via a real SVG path parser; ``None`` if it inks
+    nothing.
+
+    CONVENTIONS §7: glyph outlines contain ``V``/``H`` commands with a single operand, so scraping
+    numbers out of the ``d`` string and assuming they alternate x, y silently mis-measures them.
+    Shared with :mod:`app.services.design_metrics`, so the extent the validator gates on and the
+    extent the panel split reads are the same number.
+    """
+    pen = BoundsPen(glyphSet=None)
+    parse_path(path_d, pen)
+    return pen.bounds
+
+
+def _panel_contains(panel: Panel, path_d: str) -> bool:
+    """Whether an emitted path's ink lies wholly inside ``panel`` (``core/panels``)."""
+    bounds = path_bounds(path_d)
+    if bounds is None:
+        return False
+    return panel.contains(Box(*bounds))
 
 
 def _path_area_mm2(path_d: str) -> float:

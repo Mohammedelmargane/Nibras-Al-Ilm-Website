@@ -98,6 +98,7 @@ async def _seed_order(
     approved: bool = True,
     with_variant_line: bool = False,
     print_area: tuple[int, int] = (WIDTH_MM, HEIGHT_MM),
+    panels: tuple[int, int] | None = None,
 ) -> Order:
     """A placed order carrying one configured-design line, frozen exactly as checkout freezes it."""
     stole = StoleBase(
@@ -108,6 +109,8 @@ async def _seed_order(
         allowed_methods=["sublimation", "vinyl"],
         print_area_width_mm=print_area[0],
         print_area_height_mm=print_area[1],
+        panel_count=panels[0] if panels else 1,
+        panel_gap_mm=panels[1] if panels else 0,
         base_price=120_000,
         stock_qty=10,
         is_active=True,
@@ -152,6 +155,9 @@ async def _seed_order(
                 "method": method,
                 "print_area_width_mm": print_area[0],
                 "print_area_height_mm": print_area[1],
+                # Omitted entirely when the stole is single-panel, so the tolerant read that keeps
+                # pre-panel orders renderable is exercised by every other test in this file.
+                **({"panel_count": panels[0], "panel_gap_mm": panels[1]} if panels else {}),
             },
             price_breakdown={},
             quantity=3,
@@ -474,3 +480,133 @@ async def test_a_deleted_mark_fails_loudly_without_writing_files(
     assert "ClipArt" in failure.value.detail
 
     assert await _files(db_session, order) == []
+
+
+# --- Two-panel stoles: one artefact set per pressing (§6, `core/panels`; 2026-08-28) ----------
+
+
+def _two_panel_canvas(*, gap_mm: int) -> dict:
+    """A design carrying its own text on each panel — the point of a two-panel stole."""
+    second_panel_left = WIDTH_MM + gap_mm
+    return {
+        "objects": [
+            {
+                "type": "Textbox",
+                "text": "مبروك",
+                "fontFamily": "Amiri",
+                "fontSize": 30,
+                "fill": GOLD,
+                "left": 20,
+                "top": 100,
+                "width": 150,
+                "direction": "rtl",
+                "textAlign": "right",
+            },
+            {
+                "type": "Textbox",
+                "text": "خريج",
+                "fontFamily": "Amiri",
+                "fontSize": 30,
+                "fill": GOLD,
+                "left": second_panel_left + 20,
+                "top": 100,
+                "width": 150,
+                "direction": "rtl",
+                "textAlign": "right",
+            },
+        ]
+    }
+
+
+async def test_each_panel_gets_its_own_artefact_set(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Each panel is pressed as its own job, so each gets its own files (owner, 2026-08-28)."""
+    await _seed_fonts(db_session)
+    gap = 40
+    order = await _seed_order(
+        db_session, method="vinyl", canvas=_two_panel_canvas(gap_mm=gap), panels=(2, gap)
+    )
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    kinds = [row.kind for row in created]
+    # One colour on each of two panels: two cut files, and a guide/proof/job sheet per panel.
+    assert kinds.count(ProductionFileKind.vinyl_cut) == 2
+    assert kinds.count(ProductionFileKind.weeding_guide) == 2
+    assert kinds.count(ProductionFileKind.proof) == 2
+    assert kinds.count(ProductionFileKind.job_sheet) == 2
+    # Every file names the panel it presses, so the operator cannot mix the two up.
+    names = sorted(row.storage_key.rsplit("/", 1)[-1] for row in created)
+    assert all("_panel1" in name or "_panel2" in name for name in names), names
+    assert sum("_panel1" in name for name in names) == 4
+    assert sum("_panel2" in name for name in names) == 4
+
+
+async def test_a_panel_cut_file_measures_at_one_panel_not_the_whole_garment(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """The manufacturing reason for splitting: a cut file has to fit on the vinyl roll (§6)."""
+    await _seed_fonts(db_session)
+    gap = 40
+    order = await _seed_order(
+        db_session, method="vinyl", canvas=_two_panel_canvas(gap_mm=gap), panels=(2, gap)
+    )
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    for row in created:
+        if row.kind is not ProductionFileKind.vinyl_cut:
+            continue
+        svg = ElementTree.fromstring(storage.read(row.storage_key).decode("utf-8"))
+        # One panel wide, not 540 mm — the whole point of pressing the panels separately.
+        assert svg.get("width") == f"{WIDTH_MM}mm"
+        assert svg.get("viewBox") == f"0 0 {WIDTH_MM} {HEIGHT_MM}"
+
+
+async def test_an_empty_panel_is_not_pressed(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """A panel the customer left blank produces no files — nothing to weed, nothing to press."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl", canvas=_canvas(), panels=(2, 40))
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    # The design inks only the first panel, so only its set exists.
+    assert all("_panel2" not in row.storage_key for row in created)
+    assert [row.kind for row in created].count(ProductionFileKind.vinyl_cut) == 1
+
+
+async def test_a_single_panel_order_keeps_its_unsuffixed_filenames(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Nothing to distinguish, so nothing is tagged — the shop's folder does not change shape."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl", canvas=_canvas())
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    assert {row.storage_key.rsplit("/", 1)[-1] for row in created} == {
+        "cut_1_c9a227.svg",
+        "weeding_guide.pdf",
+        "proof.pdf",
+        "job_sheet.pdf",
+    }
+
+
+async def test_an_ink_free_design_still_yields_a_proof_and_job_sheet(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """A cleared canvas is a plain-garment order, not a failure — the shop still needs its paper."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl", canvas={"objects": []}, panels=(2, 40))
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    kinds = [row.kind for row in created]
+    assert kinds.count(ProductionFileKind.proof) == 1
+    assert kinds.count(ProductionFileKind.job_sheet) == 1
+    assert ProductionFileKind.vinyl_cut not in kinds  # no ink, nothing to cut
+    # No panel was pressed, so no file claims one.
+    assert all("_panel" not in row.storage_key for row in created)

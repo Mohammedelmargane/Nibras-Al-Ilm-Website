@@ -69,8 +69,18 @@ class StoleBase(IntPKMixin, TimestampMixin, Base):
     # is enforced by the T5 validator (Rule 4), not the DB.
     allowed_methods: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     # Platen limits of the heat press, integer millimetres (§5.4 — the print-area dashed rect).
+    # **Per panel, not per garment**: a stole hangs as two panels and each is pressed on its own.
     print_area_width_mm: Mapped[int] = mapped_column(Integer, nullable=False)
     print_area_height_mm: Mapped[int] = mapped_column(Integer, nullable=False)
+    # How many print areas this stole offers and how far apart they sit in canvas space
+    # (`core/panels`). A graduation stole is two panels, one down each side, designed independently
+    # and pressed as two jobs; the default of one panel with no gap is exactly the pre-panel
+    # geometry, so a single-surface product is unaffected. The gap is canvas layout, not a physical
+    # dimension — nothing is ever printed in it.
+    panel_count: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    panel_gap_mm: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0", nullable=False
+    )
     # Integer minor units (dirham); a pricing input for the T5 configured-stole formula (§4).
     base_price: Mapped[int] = mapped_column(BigInteger, nullable=False)
     stock_qty: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

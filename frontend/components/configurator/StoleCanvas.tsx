@@ -4,7 +4,8 @@ import { useEffect, useRef } from "react";
 import { Canvas, Path, Rect, Textbox, cache, classRegistry, type FabricObject } from "fabric";
 
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
-import { clampDelta, rotatedBounds, type Bounds, type Box } from "../../lib/canvas/bounds";
+import { clampDelta, rotatedBounds, type Box } from "../../lib/canvas/bounds";
+import { canvasSize, nearestPanel, panelBounds, panelLayout } from "../../lib/canvas/panels";
 import { fitBoxWidth, platenRunLength } from "../../lib/canvas/text-fit";
 import { createShapedTextbox, invalidateShapedRuns } from "../../lib/canvas/shaped-textbox";
 import type { CanvasController } from "../../lib/canvas/controller";
@@ -22,11 +23,12 @@ import { useCanvasController } from "./CanvasControllerContext";
 // the render-loop failure mode). A stole change remounts this component (ConfiguratorCanvas keys it
 // on the stole id), so the scene re-inits cleanly.
 //
-// §5.4: **1 canvas unit = 1 mm and the print area sits at the origin `[0,widthMm]×[0,heightMm]`** —
-// the exact space the T5 server validator bounds-checks, so `canvas.toJSON()` coordinates are
-// print-area-relative with no offset. The viewport is scaled for display and given a small screen-px
-// padding (so the dashed border is visible) via `setViewportTransform`, which does not move object
-// coordinates. §5.8: text objects are uniformly styled (we never write `styles`) and, when Arabic,
+// §5.4: **1 canvas unit = 1 mm**, and the stole's print areas are laid out in that space by
+// `lib/canvas/panels` — one per panel, side by side, the first at the origin. That is the exact
+// layout the T5 server validator bounds-checks against, so `canvas.toJSON()` coordinates need no
+// offset and an object's panel is decided by where it sits. The viewport is scaled for display and
+// given a small screen-px padding (so the dashed border is visible) via `setViewportTransform`,
+// which does not move object coordinates. §5.8: text objects are uniformly styled (we never write `styles`) and, when Arabic,
 // forced into Fabric's `fillText` fast path (charSpacing 0, no justify, direction rtl); text uses
 // Fabric's default top-left origin so its serialized `left/top` match the validator's origin.
 
@@ -47,8 +49,11 @@ const ShapedTextbox = createShapedTextbox(Textbox);
 classRegistry.setClass(ShapedTextbox);
 
 type StoleCanvasProps = {
+  // The platen limits of **one** panel (§5.4) — the stole draws `panelCount` of them side by side.
   widthMm: number;
   heightMm: number;
+  panelCount: number;
+  panelGapMm: number;
   backdropHex: string;
   label: string;
 };
@@ -94,13 +99,20 @@ function readObjectId(object: FabricObject | undefined | null): string | null {
   return typeof id === "string" ? id : null;
 }
 
-export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: StoleCanvasProps) {
+export default function StoleCanvas({
+  widthMm,
+  heightMm,
+  panelCount,
+  panelGapMm,
+  backdropHex,
+  label,
+}: StoleCanvasProps) {
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useCanvasController();
   // Handles the backdrop effect below needs. Held in refs, not state: they are Fabric instances, and
   // putting a Fabric object in React state is exactly what Rule 6 forbids.
   const fabricRef = useRef<Canvas | null>(null);
-  const backdropRef = useRef<Rect | null>(null);
+  const backdropsRef = useRef<Rect[]>([]);
 
   useEffect(() => {
     const element = canvasElementRef.current;
@@ -108,56 +120,73 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     const store = useConfiguratorStore;
     let disposed = false;
 
-    // mm → px display scale; the print area is [0,widthMm]×[0,heightMm] in object space.
-    const scale = Math.min(MAX_DISPLAY_WIDTH / widthMm, MAX_DISPLAY_HEIGHT / heightMm);
+    // The stole's print areas in canvas mm — one per panel, laid out side by side (§5.4). The
+    // *canvas* is what they span; a panel is what an object has to fit inside.
+    const panels = panelLayout({
+      panelWidthMm: widthMm,
+      panelHeightMm: heightMm,
+      panelCount,
+      panelGapMm,
+    });
+    const surface = canvasSize(panels);
+
+    // mm → px display scale, over the whole surface so both panels are visible at once.
+    const scale = Math.min(MAX_DISPLAY_WIDTH / surface.width, MAX_DISPLAY_HEIGHT / surface.height);
 
     const canvas = new Canvas(element, {
-      width: widthMm * scale + VIEWPORT_PAD_PX * 2,
-      height: heightMm * scale + VIEWPORT_PAD_PX * 2,
+      width: surface.width * scale + VIEWPORT_PAD_PX * 2,
+      height: surface.height * scale + VIEWPORT_PAD_PX * 2,
       preserveObjectStacking: true,
       selection: true,
     });
     // Scale for display + pad by screen px; object coordinates stay in print-area-relative mm.
     canvas.setViewportTransform([scale, 0, 0, scale, VIEWPORT_PAD_PX, VIEWPORT_PAD_PX]);
 
-    // Scene scaffolding (Rule 1 — not design content): the stole backdrop + the dashed print-area
-    // rect, both at the origin, non-interactive and excludeFromExport so they never enter usedColors
-    // or toJSON(). Stroke widths/dashes are in mm (scaled by the viewport), divided by scale for a
-    // constant on-screen thickness.
-    const backdrop = new Rect({
-      left: 0,
-      top: 0,
-      width: widthMm,
-      height: heightMm,
-      fill: backdropHex,
-      selectable: false,
-      evented: false,
-      excludeFromExport: true,
-      hoverCursor: "default",
-    });
-    const printArea = new Rect({
-      left: 0,
-      top: 0,
-      width: widthMm,
-      height: heightMm,
-      fill: "transparent",
-      stroke: PRINT_GUIDE_STROKE,
-      strokeWidth: 1.5 / scale,
-      strokeDashArray: [8 / scale, 6 / scale],
-      strokeUniform: true,
-      selectable: false,
-      evented: false,
-      excludeFromExport: true,
-    });
+    // Scene scaffolding (Rule 1 — not design content): a stole backdrop + a dashed print-area rect
+    // **per panel**, non-interactive and excludeFromExport so they never enter usedColors or
+    // toJSON(). Two hanging panels is what the customer is looking at, and each dashed rect is a
+    // separate platen limit — not two halves of one. Stroke widths/dashes are in mm (scaled by the
+    // viewport), divided by scale for a constant on-screen thickness.
+    const backdrops = panels.map(
+      (panel) =>
+        new Rect({
+          left: panel.left,
+          top: panel.top,
+          width: panel.width,
+          height: panel.height,
+          fill: backdropHex,
+          selectable: false,
+          evented: false,
+          excludeFromExport: true,
+          hoverCursor: "default",
+        }),
+    );
+    const printAreas = panels.map(
+      (panel) =>
+        new Rect({
+          left: panel.left,
+          top: panel.top,
+          width: panel.width,
+          height: panel.height,
+          fill: "transparent",
+          stroke: PRINT_GUIDE_STROKE,
+          strokeWidth: 1.5 / scale,
+          strokeDashArray: [8 / scale, 6 / scale],
+          strokeUniform: true,
+          selectable: false,
+          evented: false,
+          excludeFromExport: true,
+        }),
+    );
     const addScaffold = () => {
-      canvas.add(backdrop, printArea);
-      canvas.sendObjectToBack(printArea);
-      canvas.sendObjectToBack(backdrop);
+      canvas.add(...backdrops, ...printAreas);
+      for (const rect of printAreas) canvas.sendObjectToBack(rect);
+      for (const rect of backdrops) canvas.sendObjectToBack(rect);
     };
     addScaffold();
     canvas.renderAll();
     fabricRef.current = canvas;
-    backdropRef.current = backdrop;
+    backdropsRef.current = backdrops;
 
     // Pinned design fonts must be registered *and settled in the font set* before Arabic shapes
     // correctly (§5.8-6 / ADR-001) — `designFontsReady` awaits `document.fonts.load()` for every
@@ -184,8 +213,10 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
       canvas.requestRenderAll();
     });
 
-    // The print-area bounds in object (mm) space — the same box the server checks (§5.4).
-    const bounds: Bounds = { left: 0, top: 0, right: widthMm, bottom: heightMm };
+    // The panel an object is on — the one it is already inside, else the nearest (`lib/canvas/
+    // panels`). This is what the object is clamped into and what bounds its run length, because a
+    // panel is one pressing: the server refuses anything not wholly inside a *single* panel.
+    const panelFor = (box: Box) => nearestPanel(box, panels);
 
     // canvas → store, debounced (§5.3). Actions read via getState() so they stay out of the effect
     // deps (they are stable); the effect re-runs only when the stole dimensions/colour change.
@@ -232,6 +263,8 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     // independently of the §5.8-5 measurement bug. `platenRunLength` takes the angle and returns the
     // axis that actually bounds the run; the object's own cross-axis height is fed in so a tall line
     // of type is not promised length it would have to leave the platen to use.
+    // Every panel is the same platen, so this does not depend on *which* panel the text sits on,
+    // only on its angle: panels are what an object is clamped into, not what it is measured against.
     const runLengthFor = (textbox: Textbox) =>
       platenRunLength(widthMm, heightMm, textbox.angle ?? 0, textbox.getScaledHeight()) /
       (textbox.scaleX || 1);
@@ -352,9 +385,16 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
       );
     };
 
-    // Snap an object back inside the print area (§5.4). Returns whether it had to move.
+    // Snap an object back inside its panel's print area (§5.4). Returns whether it had to move.
+    //
+    // The panel is resolved from where the object currently is, so dragging one from the left panel
+    // to the right one works: as soon as its centre crosses, the right panel becomes the box it is
+    // held inside. An object released over the gap is pulled into whichever panel it mostly covers,
+    // which is what keeps "impossible to submit an out-of-bounds design" true now that being
+    // *between* two print areas is a way to be out of bounds.
     const constrain = (object: FabricObject): boolean => {
-      const { dx, dy } = clampDelta(boxOf(object), bounds);
+      const box = boxOf(object);
+      const { dx, dy } = clampDelta(box, panelBounds(panelFor(box)));
       if (dx === 0 && dy === 0) return false;
       object.set({ left: (object.left ?? 0) + dx, top: (object.top ?? 0) + dy });
       object.setCoords();
@@ -363,11 +403,11 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
 
     let flashTimer: ReturnType<typeof setTimeout> | null = null;
     const flashWarning = () => {
-      printArea.set("stroke", WARNING_STROKE);
+      for (const rect of printAreas) rect.set("stroke", WARNING_STROKE);
       canvas.requestRenderAll();
       if (flashTimer) clearTimeout(flashTimer);
       flashTimer = setTimeout(() => {
-        printArea.set("stroke", PRINT_GUIDE_STROKE);
+        for (const rect of printAreas) rect.set("stroke", PRINT_GUIDE_STROKE);
         canvas.requestRenderAll();
       }, WARNING_FLASH_MS);
     };
@@ -416,9 +456,12 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     // The imperative bridge the toolbar drives (Rule 6 — user actions, not reactive sync).
     const controller: CanvasController = {
       addText: ({ fontFamily, fill, text }) => {
+        // New objects land on the **first** panel; the customer drags them to the other one, and
+        // `constrain` re-homes them the moment their centre crosses (`panelFor`).
+        const home = panels[0];
         const textbox = new ShapedTextbox(text, {
-          left: widthMm * 0.1,
-          top: heightMm * 0.4,
+          left: home.left + home.width * 0.1,
+          top: home.top + home.height * 0.4,
           // Provisional only: `autoFitWidth` below sizes the box to the placeholder before the
           // object is ever drawn, so it never reserves a fixed slab of the platen.
           width: MIN_TEXT_BOX_MM,
@@ -447,7 +490,7 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         // empty rectangle, and re-centre on the fitted width rather than the starting guess.
         enforceArabic(textbox);
         autoFitWidth(textbox);
-        textbox.set("left", Math.max(0, (widthMm - textbox.getScaledWidth()) / 2));
+        textbox.set("left", home.left + Math.max(0, (home.width - textbox.getScaledWidth()) / 2));
         textbox.setCoords();
         if (constrain(textbox)) flashWarning();
         canvas.setActiveObject(textbox);
@@ -481,11 +524,13 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         (path as { clipArtId?: number }).clipArtId = clipArtId;
         (path as { id?: string }).id = crypto.randomUUID();
         path.setControlsVisibility(DISTORTING_CONTROLS);
-        // Centre the mark in the print area (clamped ≥ 0 for a mark larger than the platen — constrain
-        // then snaps it fully inside and flashes the warning, exactly like a dragged-out object).
+        // Centre the mark in the first panel's print area (clamped so a mark larger than the platen
+        // starts at the panel's own origin — constrain then snaps it fully inside and flashes the
+        // warning, exactly like a dragged-out object).
+        const home = panels[0];
         path.set({
-          left: Math.max(0, (widthMm - (path.width ?? 0)) / 2),
-          top: Math.max(0, (heightMm - (path.height ?? 0)) / 2),
+          left: home.left + Math.max(0, (home.width - (path.width ?? 0)) / 2),
+          top: home.top + Math.max(0, (home.height - (path.height ?? 0)) / 2),
         });
         path.setCoords();
         canvas.add(path);
@@ -619,7 +664,7 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
         if (design.objects?.length) store.getState().stageDesignForRemount(design);
       }
       fabricRef.current = null;
-      backdropRef.current = null;
+      backdropsRef.current = [];
       // Dispose **synchronously**: `createLowerCanvas` refuses an element that still carries the
       // `data-fabric` attribute, and only `dispose()` removes it. Deferring this until the load
       // settled is what caused "Trying to initialize a canvas that has already been initialized" —
@@ -630,7 +675,7 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
     // maintained by the effect below. Rebuilding the whole canvas for a swatch change is what made a
     // stole-colour click tear down and reload the design (two disposal races, and a serialise/reload
     // round-trip on every click). The platen dimensions genuinely do require a rebuild, so they stay.
-  }, [widthMm, heightMm, controllerRef]);
+  }, [widthMm, heightMm, panelCount, panelGapMm, controllerRef]);
 
   // Recolour the stole backdrop in place (SPEC §5.1 — the swatch is data-driven, from the row's own
   // `hex`). **A considered exception to Hard Rule 6**, taken with the product owner 2026-08-27.
@@ -646,9 +691,9 @@ export default function StoleCanvas({ widthMm, heightMm, backdropHex, label }: S
   // canvas, and the saved thumbnail has to show the stole the design sits on.
   useEffect(() => {
     const canvas = fabricRef.current;
-    const backdrop = backdropRef.current;
-    if (!canvas || !backdrop) return;
-    backdrop.set("fill", backdropHex);
+    const backdrops = backdropsRef.current;
+    if (!canvas || backdrops.length === 0) return;
+    for (const backdrop of backdrops) backdrop.set("fill", backdropHex);
     canvas.requestRenderAll();
   }, [backdropHex]);
 

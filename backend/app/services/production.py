@@ -37,6 +37,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.fabric import clip_art_id, is_clip_art
+from app.core.panels import (
+    DEFAULT_PANEL_COUNT,
+    DEFAULT_PANEL_GAP_MM,
+    Panel,
+    canvas_size,
+    panel_layout,
+)
 from app.core.storage import StorageBackend, get_storage
 from app.models.configurator import ClipArt, DesignFont, PrintMethod
 from app.models.order import Order, OrderItem
@@ -221,25 +228,98 @@ async def _render_item(
     height_mm = float(_frozen(design_json, "print_area_height_mm"))  # type: ignore[arg-type]
     method = str(design_json.get("method") or "")
 
+    # The panel layout is read **tolerantly**, unlike the platen above: an order frozen before the
+    # columns existed carries no layout and was, by definition, a single-panel design (`core/panels`
+    # defaults). A missing key there is history, not corruption, so it must not fail a render of an
+    # order the shop has already been paid for.
+    layout = panel_layout(
+        panel_width_mm=width_mm,
+        panel_height_mm=height_mm,
+        panel_count=int(design_json.get("panel_count") or DEFAULT_PANEL_COUNT),
+        panel_gap_mm=float(design_json.get("panel_gap_mm") or DEFAULT_PANEL_GAP_MM),
+    )
+    canvas_width_mm, canvas_height_mm = canvas_size(layout)
+
     fonts = await _resolve_fonts(db, _families_in(canvas_json), fonts_dir=fonts_dir)
     clip_art = await _resolve_clip_art(db, _clip_art_in(canvas_json))
     label_font = await _document_font(db, fonts_dir=fonts_dir)
-    scene: Scene = build_scene(
+    # Built once over the whole canvas — the space the design's coordinates are absolute in — then
+    # split per panel below, because each panel is pressed as its own job (§6, product owner
+    # 2026-08-28).
+    canvas_scene: Scene = build_scene(
         canvas_json,
-        width_mm=width_mm,
-        height_mm=height_mm,
+        width_mm=canvas_width_mm,
+        height_mm=canvas_height_mm,
         fonts=fonts,
         clip_art=clip_art,
     )
     facts = _order_facts(order, item)
 
     artefacts: list[_Artefact] = []
+    for panel in layout:
+        scene = canvas_scene.subset_by_panel(panel)
+        # A panel the customer left empty is not pressed, so it gets no files. Emitting an empty
+        # cut file would put a blank sheet in the operator's hands with nothing to weed.
+        if not scene.paths:
+            continue
+        artefacts.extend(
+            await _panel_artefacts(
+                db,
+                scene,
+                facts=facts,
+                method=method,
+                label_font=label_font,
+                suffix=_panel_suffix(panel, len(layout)),
+            )
+        )
+    if not artefacts:
+        # A design that inks nothing anywhere is not an error: a customer may have cleared the
+        # canvas and bought the plain garment, and the shop still needs a proof and a job sheet for
+        # it. Emitting one unsuffixed set is exactly what this produced before panels existed —
+        # there is no panel to name when no panel is pressed.
+        artefacts = await _panel_artefacts(
+            db,
+            canvas_scene.subset_by_panel(layout[0]),
+            facts=facts,
+            method=method,
+            label_font=label_font,
+            suffix="",
+        )
+    return artefacts
+
+
+def _panel_suffix(panel: Panel, panel_count: int) -> str:
+    """The filename tag distinguishing one panel's artefacts, empty for a single-panel stole.
+
+    A one-panel design therefore produces byte-identical filenames to before panels existed —
+    there is nothing to distinguish, and a `_1` on every file would be noise in the shop's folder.
+    """
+    return "" if panel_count <= 1 else f"_panel{panel.index + 1}"
+
+
+async def _panel_artefacts(
+    db: AsyncSession,
+    scene: Scene,
+    *,
+    facts: OrderFacts,
+    method: str,
+    label_font: ResolvedFont,
+    suffix: str,
+) -> list[_Artefact]:
+    """One panel's full artefact set (§6) — the scene is already panel-local, at true panel size.
+
+    Every renderer below is panel-agnostic by construction: ``subset_by_panel`` re-origins the
+    geometry and shrinks the page, so what arrives here is indistinguishable from a single-panel
+    design's scene. That is the whole reason the sublimation, vinyl, proof and job-sheet renderers
+    needed no change for two-panel stoles.
+    """
+    artefacts: list[_Artefact] = []
     if method == PrintMethod.sublimation.value:
         profile = await load_sublimation_profile(db)
         artefacts.append(
             _Artefact(
                 kind=ProductionFileKind.sublimation_transfer,
-                filename="sublimation_transfer.pdf",
+                filename=f"sublimation_transfer{suffix}.pdf",
                 data=render_sublimation_pdf(scene, profile=profile),
                 content_type="application/pdf",
             )
@@ -250,7 +330,7 @@ async def _render_item(
             artefacts.append(
                 _Artefact(
                     kind=ProductionFileKind.vinyl_cut,
-                    filename=f"cut_{cut.layer_index}_{cut.color.lstrip('#')}.svg",
+                    filename=f"cut_{cut.layer_index}_{cut.color.lstrip('#')}{suffix}.svg",
                     data=cut.svg.encode("utf-8"),
                     content_type="image/svg+xml",
                     color_hex=cut.color,
@@ -259,7 +339,7 @@ async def _render_item(
         artefacts.append(
             _Artefact(
                 kind=ProductionFileKind.weeding_guide,
-                filename="weeding_guide.pdf",
+                filename=f"weeding_guide{suffix}.pdf",
                 data=render_weeding_guide_pdf(
                     scene,
                     profile=profile,
@@ -276,7 +356,7 @@ async def _render_item(
     artefacts.append(
         _Artefact(
             kind=ProductionFileKind.proof,
-            filename="proof.pdf",
+            filename=f"proof{suffix}.pdf",
             data=render_proof_pdf(scene, facts=facts, label_font=label_font),
             content_type="application/pdf",
         )
@@ -284,7 +364,7 @@ async def _render_item(
     artefacts.append(
         _Artefact(
             kind=ProductionFileKind.job_sheet,
-            filename="job_sheet.pdf",
+            filename=f"job_sheet{suffix}.pdf",
             data=render_job_sheet_pdf(scene, facts=facts, label_font=label_font),
             content_type="application/pdf",
         )

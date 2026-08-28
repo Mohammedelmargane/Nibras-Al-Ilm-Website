@@ -13,6 +13,7 @@ from xml.etree import ElementTree
 
 import pytest
 from app.core.fabric import CLIP_ART_TYPES, SUPPORTED_OBJECT_TYPES
+from app.core.panels import canvas_size, panel_layout
 from app.services.render import fonts as render_fonts
 from app.services.render.scene import (
     FABRIC_FONT_SIZE_MULT,
@@ -223,6 +224,70 @@ def test_arabic_wraps_on_its_shaped_width_not_on_its_isolated_glyphs(fonts: dict
     )
 
     assert [path.text for path in scene.paths] == [text]
+
+
+def test_subset_by_panel_re_origins_one_pressing(fonts: dict) -> None:
+    """Each panel is pressed as its own job, so its artefacts are its own page (§6, §5.4).
+
+    The split has to produce something indistinguishable from a single-panel design's scene — that
+    is what lets the sublimation, vinyl, proof and job-sheet renderers stay panel-agnostic.
+    """
+    layout = panel_layout(
+        panel_width_mm=WIDTH_MM, panel_height_mm=HEIGHT_MM, panel_count=2, panel_gap_mm=40
+    )
+    left_panel, right_panel = layout
+    canvas_width, canvas_height = canvas_size(layout)
+
+    scene = build_scene(
+        {
+            "objects": [
+                _text_object(text="Left", left=20, top=100),
+                _text_object(text="Right", left=right_panel.left_mm + 20, top=100),
+            ]
+        },
+        width_mm=canvas_width,
+        height_mm=canvas_height,
+        fonts=fonts,
+        clip_art={},
+    )
+    assert len(scene.paths) == 2
+
+    left = scene.subset_by_panel(left_panel)
+    right = scene.subset_by_panel(right_panel)
+
+    # One pressing each, and each page is a panel — not the whole garment.
+    assert [path.text for path in left.paths] == ["Left"]
+    assert [path.text for path in right.paths] == ["Right"]
+    assert (left.width_mm, left.height_mm) == (WIDTH_MM, HEIGHT_MM)
+    assert (right.width_mm, right.height_mm) == (WIDTH_MM, HEIGHT_MM)
+
+    # The second panel's ink is re-origined: on its own page it starts 20 mm in, exactly as the
+    # first panel's does, with the panel offset removed rather than baked in.
+    assert _bbox(right.paths[0].path_d)[0] == pytest.approx(
+        _bbox(left.paths[0].path_d)[0], abs=1e-6
+    )
+    for panel_scene in (left, right):
+        min_x, min_y, max_x, max_y = _bbox(panel_scene.paths[0].path_d)
+        assert 0 <= min_x and max_x <= WIDTH_MM
+        assert 0 <= min_y and max_y <= HEIGHT_MM
+
+
+def test_subset_by_panel_drops_ink_belonging_to_another_panel(fonts: dict) -> None:
+    layout = panel_layout(
+        panel_width_mm=WIDTH_MM, panel_height_mm=HEIGHT_MM, panel_count=2, panel_gap_mm=40
+    )
+    canvas_width, canvas_height = canvas_size(layout)
+    scene = build_scene(
+        {"objects": [_text_object(text="Only left", left=20, top=100)]},
+        width_mm=canvas_width,
+        height_mm=canvas_height,
+        fonts=fonts,
+        clip_art={},
+    )
+
+    # An empty panel yields an empty scene — production skips it rather than pressing a blank.
+    assert scene.subset_by_panel(layout[1]).paths == ()
+    assert len(scene.subset_by_panel(layout[0]).paths) == 1
 
 
 def test_rotation_turns_the_geometry_about_the_objects_origin(fonts: dict) -> None:

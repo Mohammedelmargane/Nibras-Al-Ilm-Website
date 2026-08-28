@@ -4,7 +4,7 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **568** backend + **83** frontend green, `make build` green.
+Phase-5 planning time. `make lint` green, `make test` **589** backend + **90** frontend green, `make build` green.
 Last completed task: **T6 (Phase 5) — text stroke: editor, validator, and both output families**.
 The optional §5.7 decorative stroke, end to end: an outline colour + width in the text tool, a
 stroke that is a second vinyl colour in the validator (stock, cap, weeding minimum), and — for the
@@ -16,6 +16,62 @@ bounds** (`docs/phases/phase-5.md`). Curved Arabic stays out of scope (Q1, produ
 deps: T2. Do not begin unprompted.
 
 ## Completed tasks
+- **Feature — a stole has two sides: two print areas, two pressings** (2026-08-28). Product owner:
+  *"the stole typically has two sides so i want you to add another one next to it so one is left
+  side and the other is right side"*, and, asked what the second panel is for, chose **a real second
+  print surface** (its own content, printed) over a mirror or a preview — plus **a press pass per
+  colour per panel** and **one artefact set per panel**.
+  **SPEC is silent on this and the change is a spec amendment**, recorded under *Deviations*: §3's
+  `StoleBase` carries one print area, §5.4 draws one dashed rect, §6 emits one artefact set. The
+  physical fact it was missing is that `print_area_*_mm` is the platen limit of **one pressing**,
+  not of the garment.
+  **`core/panels.py` + `lib/canvas/panels.ts` — one definition of where a panel sits**, mirrored
+  across the tiers under the same rule as the §5.8-7 Arabic block list. Panel *i* occupies
+  `x ∈ [i*(w+gap), i*(w+gap)+w]`, `y ∈ [0,h]` in the canvas mm space `canvas.toJSON()` already uses.
+  **The defaults are the identity**: `panel_count=1, panel_gap_mm=0` reproduces the pre-panel
+  geometry exactly, which is why no design, no frozen order and no artefact filename changed shape.
+  **DB (Rule 4, migration `c5e7a9b1d3f2`).** `stole_base.panel_count` / `panel_gap_mm`, both
+  `NOT NULL` with server defaults, so no backfill. The gap is *canvas layout, not a physical
+  dimension* — the panels are pressed separately and nothing is ever printed in it — but it must
+  still be a row, because both tiers derive panel positions from it and a design's coordinates are
+  meaningless without it. Seeded stoles are now `2 × 40 mm`; admin create/update and both read
+  schemas carry the pair. Round-tripped `upgrade`/`downgrade`/`upgrade` on live `nibras_dev`.
+  **Validator.** `_check_bounds` became `_assign_panels`: every inked object must lie wholly inside
+  **one** panel. Ink past a platen edge and ink stranded in the gap are the same answer to the
+  customer — *this will not print where you put it* — so they share `design.object_out_of_bounds`
+  rather than splitting a distinction nobody can act on differently. The mapping it returns is the
+  input to the press-pass count, so it is built once rather than re-derived.
+  **Pricing.** `press_pass_prices` is now one price per colour **per panel it appears on**: the same
+  white on both panels is two pressings, because the press closes twice. The **colour cap stays a
+  whole-design rule** — it is an inventory and complexity limit, so repeating a colour on the second
+  panel must not consume cap headroom. Verified live: one panel 5 000, both panels 10 000.
+  **Renderer.** `Scene.subset_by_panel` filters to a panel's paths and re-origins them to its
+  top-left, shrinking the page to the panel — the same shape as `subset_by_color`, so the two
+  compose. That is what let sublimation, vinyl, proof and job sheet stay **panel-agnostic**: what
+  reaches them is indistinguishable from a single-panel scene. `path_bounds` moved into `scene.py`
+  and `design_metrics` now imports it, so the extent the validator gates on and the extent the split
+  reads are one function.
+  **Production.** One artefact set per panel, filenames tagged `_panel1`/`_panel2` (and *untagged*
+  when the stole has one panel — nothing to distinguish). An empty panel is skipped: a blank cut
+  file is a blank sheet to weed. A design that inks *nothing anywhere* still yields one unsuffixed
+  proof + job sheet, exactly as before — a cleared canvas is a plain-garment order, not a failure.
+  The frozen `design_json` gains the layout, read **tolerantly** (unlike the platen, which still
+  raises): an order placed before the columns existed carries none and was single-panel by
+  definition, and history must not fail a render the shop was already paid for.
+  **Editor.** A backdrop + a dashed print rect per panel; the display scale now fits the whole
+  surface (250×1600 → 540×1600 for two panels), so each panel keeps its previous on-screen size and
+  the second appears beside it. `constrain` clamps into the panel the object is *on* — resolved by
+  centre distance — so dragging between panels works and an object released over the gap is pulled
+  onto whichever panel it mostly covers. New text and marks land on the first panel.
+  **Tests: 568 → 589 backend, 83 → 90 frontend.** `test_panels.py` + `panels.test.ts` (mirrored
+  layout/containment, including the gap); validator — both panels accepted, gap-stranded and
+  past-the-far-edge rejected, one colour on two panels is two passes, two objects of one colour on
+  one panel is still one, and eight pressings still counts as four colours against the cap; scene —
+  `subset_by_panel` re-origins and drops the other panel's ink; production — a set per panel, a cut
+  file that measures one panel wide (not 540 mm), an empty panel skipped, unsuffixed single-panel
+  filenames, ink-free design still papered; admin — the layout round-trips to the public list.
+  **Verified live** against `nibras_dev`: seed, migration round-trip, `/configurator/stoles` carrying
+  the layout, and quotes accepting both panels while rejecting ink in the gap and past the far edge.
 - **Fix — the renderer wrapped Arabic on its isolated glyphs, so every fitted design was refused as
   out of bounds** (2026-08-28). Product owner: the Arabic text box "is working perfectly good now
   but even tho i can clearly see the text inside the stole perfectly, not a single line is even
@@ -4050,6 +4106,17 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **A stole has `panel_count` print areas, not one** (2026-08-28; decided with the product owner,
+  who chose "a real second print surface" over a mirror or a preview). SPEC §3 gives `StoleBase` a
+  single `print_area_width_mm/height_mm`, §5.4 draws "the print area" as one dashed rectangle, and
+  §6 emits one artefact set per order item. **Reason:** a graduation stole hangs as two panels, one
+  down each side, and the shop presses each on its own — so the spec'd print area is the platen
+  limit of *one pressing*, and the garment has two of them with different content. Modelled as
+  `panel_count` / `panel_gap_mm` rows on `stole_base` (Rule 4) defaulting to the exact pre-panel
+  geometry, one shared layout module per tier (`core/panels`, `lib/canvas/panels`), bounds checked
+  per panel, a press pass charged per colour *per panel*, and one production artefact set per panel.
+  A dimensional refinement of §3/§5.4/§6 — the same rules applied to each pressing — not a new
+  concept: a single-panel stole behaves exactly as the spec describes, byte for byte.
 - **An `order_number_counter` table is added beyond §3's explicit domain-model list** (Phase 2, Q8
   decision, **built in T8** — `models/order.py` `OrderNumberCounter`, migration `a7b8c9d0e1f2`). §3
   names no counter/sequence table. T8 adds a one-row-per-year counter (`year` PK, `next_value`) so

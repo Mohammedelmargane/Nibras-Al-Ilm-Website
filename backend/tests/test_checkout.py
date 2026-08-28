@@ -585,6 +585,10 @@ async def test_checkout_freezes_configured_design_snapshot(checkout_client, seed
         # area cannot change what this order prints (Rule 3, Phase-4 T10).
         "print_area_width_mm": 250,
         "print_area_height_mm": 1600,
+        # The panel layout those coordinates are expressed in (`core/panels`), frozen for the same
+        # reason: it is what resolves an object's `left` to the panel it is pressed on.
+        "panel_count": 1,
+        "panel_gap_mm": 0,
     }
     assert item.product_snapshot["type"] == "configured_stole"
     assert item.product_snapshot["stole_name_en"] == "White"

@@ -571,6 +571,8 @@ async def _upsert_stole(
     allowed_methods: list[str],
     print_area_width_mm: int,
     print_area_height_mm: int,
+    panel_count: int,
+    panel_gap_mm: int,
     base_price_lyd: Decimal | int,
     stock_qty: int,
 ) -> None:
@@ -584,6 +586,8 @@ async def _upsert_stole(
     row.allowed_methods = allowed_methods
     row.print_area_width_mm = print_area_width_mm
     row.print_area_height_mm = print_area_height_mm
+    row.panel_count = panel_count
+    row.panel_gap_mm = panel_gap_mm
     row.base_price = _dirham(base_price_lyd)
     row.stock_qty = stock_qty
     row.is_active = True
@@ -658,6 +662,11 @@ async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
             allowed_methods=methods,
             print_area_width_mm=250,
             print_area_height_mm=1600,
+            # A graduation stole hangs as two panels, designed independently and pressed as two
+            # jobs (`core/panels`). The gap is canvas-space separation so the editor shows two
+            # distinct surfaces and an object's panel is unambiguous — nothing prints in it.
+            panel_count=2,
+            panel_gap_mm=40,
             base_price_lyd=price_lyd,
             stock_qty=stock,
         )

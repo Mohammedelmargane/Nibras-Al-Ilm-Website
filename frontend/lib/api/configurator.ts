@@ -25,8 +25,13 @@ export const stoleSchema = z.object({
   // enum) so an unknown future method from the DB never fails the parse (Rule 4).
   allowed_methods: z.array(z.string()),
   // Platen limits in integer millimetres — the dashed print-area rect the canvas draws (§5.4).
+  // **Per panel**: a stole hangs as `panel_count` panels laid out `panel_gap_mm` apart, each its
+  // own print area and its own pressing (`lib/canvas/panels`). Defaulted so a server that predates
+  // the columns still parses as the single-panel geometry it described.
   print_area_width_mm: z.number().int(),
   print_area_height_mm: z.number().int(),
+  panel_count: z.number().int().default(1),
+  panel_gap_mm: z.number().int().default(0),
   base_price: z.number().int(),
 });
 

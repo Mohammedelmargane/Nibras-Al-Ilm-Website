@@ -31,12 +31,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from fontTools.pens.boundsPen import BoundsPen
-from fontTools.svgLib import parse_path
-
 from app.models.configurator import DesignFont
 from app.services.render.fonts import FontResolutionError, ResolvedFont, resolve_design_font
-from app.services.render.scene import Scene, SceneError, build_scene
+from app.services.render.scene import Scene, SceneError, build_scene, path_bounds
 
 
 class DesignMeasurementError(Exception):
@@ -146,7 +143,7 @@ def _metrics_of(scene: Scene) -> DesignMetrics:
     area = 0.0
     for path in scene.paths:
         area += abs(path.area_mm2)
-        box = _path_bounds(path.path_d)
+        box = path_bounds(path.path_d)
         if box is None:  # a path that draws nothing has no extent to check
             continue
         current = boxes.get(path.object_index)
@@ -165,17 +162,6 @@ def _metrics_of(scene: Scene) -> DesignMetrics:
         ),
         inked_area_mm2=area,
     )
-
-
-def _path_bounds(path_d: str) -> tuple[float, float, float, float] | None:
-    """The tight bounds of an emitted path, via a real SVG path parser.
-
-    CONVENTIONS §7: glyph outlines contain ``V``/``H`` commands with a single operand, so scraping
-    numbers out of the ``d`` string and assuming they alternate x, y silently mis-measures them.
-    """
-    pen = BoundsPen(glyphSet=None)
-    parse_path(path_d, pen)
-    return pen.bounds
 
 
 def _union(

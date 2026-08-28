@@ -66,6 +66,7 @@ async def _vinyl_lengths_mm(
     """Estimated roll length consumed per colour for one line, from the frozen design (Rule 3)."""
     # Imported here: the render stack is heavy, and a standard order's transition must not pay for
     # it.
+    from app.core.panels import DEFAULT_PANEL_COUNT, DEFAULT_PANEL_GAP_MM, canvas_size, panel_layout
     from app.services.production import (
         _clip_art_in,
         _families_in,
@@ -83,10 +84,20 @@ async def _vinyl_lengths_mm(
 
     fonts = await _resolve_fonts(db, _families_in(canvas_json), fonts_dir=fonts_dir)
     clip_art = await _resolve_clip_art(db, _clip_art_in(canvas_json))
+    # The whole canvas, every panel at once: this sums the vinyl a *garment* consumes, and both
+    # panels come off the same roll. Read tolerantly for orders frozen before panels existed.
+    canvas_width_mm, canvas_height_mm = canvas_size(
+        panel_layout(
+            panel_width_mm=float(width_mm),
+            panel_height_mm=float(height_mm),
+            panel_count=int(design_json.get("panel_count") or DEFAULT_PANEL_COUNT),
+            panel_gap_mm=float(design_json.get("panel_gap_mm") or DEFAULT_PANEL_GAP_MM),
+        )
+    )
     scene = build_scene(
         canvas_json,
-        width_mm=float(width_mm),
-        height_mm=float(height_mm),
+        width_mm=canvas_width_mm,
+        height_mm=canvas_height_mm,
         fonts=fonts,
         clip_art=clip_art,
     )

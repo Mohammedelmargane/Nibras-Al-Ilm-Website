@@ -5,7 +5,8 @@
 **every object is a kind the platform can manufacture**, the stole exists and is active, the method
 is in that stole's ``allowed_methods``, every vinyl colour used exists and is in stock, every font
 is a real ``DesignFont``, every clip-art mark is an active ``ClipArt`` row, the distinct-colour
-count is within the configurable cap, every object lies within the print area, and the §5.8 Arabic
+count is within the configurable cap, every object lies wholly within **one** of the stole's print
+areas (``core/panels`` — a stole hangs as two panels, each pressed on its own), and the §5.8 Arabic
 text constraints hold. The first failure raises a
 specific ``DesignValidationError`` code — never a silent correction (§13.1).
 
@@ -36,6 +37,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import panels
 from app.core.arabic import contains_arabic
 from app.core.fabric import (
     SUPPORTED_OBJECT_TYPES,
@@ -103,9 +105,10 @@ class DesignValidationError(Exception):
 class ValidatedDesign:
     """The pricing-relevant snapshot a validated design yields (fed straight to the PricingService).
 
-    ``press_pass_prices`` holds one ``VinylColor.price_per_press`` per **distinct** vinyl colour
-    used (empty for sublimation) — the §4 ``press_pass_cost`` is their sum and the colour count is
-    their length.
+    ``press_pass_prices`` holds one ``VinylColor.price_per_press`` per distinct vinyl colour
+    **per panel** it appears on (empty for sublimation) — the §4 ``press_pass_cost`` is their sum.
+    Each panel is pressed as its own job, so the same colour on both panels of a stole is two
+    passes; the list length is therefore a count of *pressings*, not of distinct colours.
     """
 
     stole_base_id: int
@@ -160,22 +163,42 @@ def _check_object_types(objects: list[dict]) -> None:
             raise DesignValidationError(UNSUPPORTED_OBJECT)
 
 
-def _check_bounds(metrics: design_metrics.DesignMetrics, stole: StoleBase) -> None:
-    """Every object's **measured ink** must lie inside the platen (§5.4, §13.1).
+def _panels_of(stole: StoleBase) -> tuple[panels.Panel, ...]:
+    """The stole's print areas in canvas space (§5.4, ``core/panels``); the row is the authority."""
+    return panels.panel_layout(
+        panel_width_mm=float(stole.print_area_width_mm),
+        panel_height_mm=float(stole.print_area_height_mm),
+        panel_count=stole.panel_count,
+        panel_gap_mm=stole.panel_gap_mm,
+    )
+
+
+def _assign_panels(
+    metrics: design_metrics.DesignMetrics, layout: tuple[panels.Panel, ...]
+) -> dict[int, panels.Panel]:
+    """Map each inked object to the panel it prints on, or reject it (§5.4, §13.1).
 
     The extents come from the production renderer (via :mod:`app.services.design_metrics`), so this
     asks about the geometry that will actually be printed rather than about a box the client
-    declared. A tolerance is deliberately not applied: the print area is the platen limit, and the
-    editor already clamps by the object box, which is the more generous measure — so anything the
-    editor allowed is comfortably inside what this checks.
+    declared. A tolerance is deliberately not applied: a panel is the platen limit, and the editor
+    already clamps by the object box, which is the more generous measure — so anything the editor
+    allowed is comfortably inside what this checks.
+
+    **An object belongs to exactly one panel**, because a panel is one pressing: geometry spanning
+    two of them could not be laid down in a single pass, and ink in the gap is not on the garment at
+    all. Both come back as ``object_out_of_bounds`` — see :func:`panels.panel_of` for why they share
+    one code. The mapping is the input to the per-panel press-pass count, so it is built here rather
+    than being re-derived from the same boxes further down.
     """
-    width_mm = stole.print_area_width_mm
-    height_mm = stole.print_area_height_mm
+    assigned: dict[int, panels.Panel] = {}
     for box in metrics.bounds:
-        if box.min_x_mm < 0 or box.min_y_mm < 0:
+        panel = panels.panel_of(
+            panels.Box(box.min_x_mm, box.min_y_mm, box.max_x_mm, box.max_y_mm), layout
+        )
+        if panel is None:
             raise DesignValidationError(OBJECT_OUT_OF_BOUNDS)
-        if box.max_x_mm > width_mm or box.max_y_mm > height_mm:
-            raise DesignValidationError(OBJECT_OUT_OF_BOUNDS)
+        assigned[box.object_index] = panel
+    return assigned
 
 
 async def _check_minimum_sizes(db: AsyncSession, objects: list[dict], method: str) -> None:
@@ -360,28 +383,53 @@ async def _resolve_clip_art(db: AsyncSession, objects: list[dict]) -> dict[int, 
     return {mark_id: by_id[mark_id].svg_path for mark_id in ids}
 
 
-async def _check_vinyl_colors(db: AsyncSession, objects: list[dict]) -> list[int]:
+async def _check_vinyl_colors(
+    db: AsyncSession, objects: list[dict], assigned: dict[int, panels.Panel]
+) -> list[int]:
     """Validate distinct vinyl colours against stock + the cap; return each colour's press price.
 
     A colour is every distinct object **fill** and every distinct **stroke** (§5.7): a stroked
     is two cut layers in two colours (Phase-5 T6, Q6), so its stroke is stock-checked, counts toward
     the cap and adds a press pass exactly like a fill — which is why a stroke raises the quote
     colour.
+
+    **A press pass is per colour *per panel*** (product owner, 2026-08-28). Each panel of a stole
+    goes on the platen as its own job, so a two-colour design carried on both panels is four
+    passes, not two — the §4 ``press_pass_cost`` tracks work the press actually does. ``assigned``
+    maps an inked object to its panel (:func:`_assign_panels`); an object that inks nothing is
+    absent from it and buys no pass, which is why the list is built from that mapping rather than
+    from the object list.
+
+    **The colour cap stays a whole-design rule** and is still counted over every object. It is
+    about how many distinct vinyl colours a design may use — an inventory and complexity limit —
+    not about how many times the press closes, so repeating one colour on a second panel must not
+    consume cap headroom.
     """
     distinct_hexes: list[str] = []
     seen: set[str] = set()
+    # Colours per panel, insertion-ordered, so the press-pass list reads panel by panel in the
+    # same stacking order the cut files separate in.
+    per_panel: dict[int, list[str]] = {}
 
-    def add(hex_value: str | None) -> None:
+    def add(hex_value: str | None, panel: panels.Panel | None) -> None:
         # Normalised through the shared reader, so `#fff` and `#FFFFFF` are one colour here, one
         # press pass, and one lookup against the stocked hex — exactly as the cut files separate.
-        if hex_value is not None and hex_value not in seen:
+        if hex_value is None:
+            return
+        if hex_value not in seen:
             seen.add(hex_value)
             distinct_hexes.append(hex_value)
+        if panel is not None:
+            colors = per_panel.setdefault(panel.index, [])
+            if hex_value not in colors:
+                colors.append(hex_value)
 
-    for obj in objects:
-        add(normalise_hex_fill(obj))  # None (non-hex) was rejected by _check_unsupported_properties
+    for index, obj in enumerate(objects):
+        panel = assigned.get(index)
+        # None (non-hex) was rejected by _check_unsupported_properties.
+        add(normalise_hex_fill(obj), panel)
         if fnum(obj, "strokeWidth", 0.0) > 0:
-            add(normalise_hex_stroke(obj))
+            add(normalise_hex_stroke(obj), panel)
 
     if not distinct_hexes:
         return []
@@ -389,19 +437,29 @@ async def _check_vinyl_colors(db: AsyncSession, objects: list[dict]) -> list[int
     rows = await db.execute(select(VinylColor).where(VinylColor.is_active.is_(True)))
     by_hex = {color.hex.lower(): color for color in rows.scalars().all()}
 
-    press_pass_prices: list[int] = []
-    for fill in distinct_hexes:
-        color = by_hex.get(fill.lower())
+    def resolve(hex_value: str) -> VinylColor:
+        color = by_hex.get(hex_value.lower())
         if color is None:
             raise DesignValidationError(VINYL_COLOR_NOT_FOUND)
         if color.stock_length_mm <= 0:
             raise DesignValidationError(VINYL_COLOR_OUT_OF_STOCK)
-        press_pass_prices.append(color.price_per_press)
+        return color
+
+    # Stock and existence are checked over every distinct colour, including one used only by an
+    # object that inks nothing: an unstocked colour in the payload is a stale or forged design
+    # either way, and it should not depend on whether that object happened to draw anything.
+    for hex_value in distinct_hexes:
+        resolve(hex_value)
 
     cap = await _max_vinyl_colors(db)
     if len(distinct_hexes) > cap:
         raise DesignValidationError(TOO_MANY_COLORS)
-    return press_pass_prices
+
+    return [
+        resolve(hex_value).price_per_press
+        for _, colors in sorted(per_panel.items())
+        for hex_value in colors
+    ]
 
 
 async def validate_design(
@@ -439,12 +497,13 @@ async def validate_design(
     await _check_minimum_sizes(db, objects, method_value)
     _check_unsupported_properties(objects)
 
+    layout = _panels_of(stole)
     metrics = _measure(canvas_json, stole, fonts, clip_art)
-    _check_bounds(metrics, stole)
+    assigned = _assign_panels(metrics, layout)
 
     press_pass_prices: list[int] = []
     if method_value == PrintMethod.vinyl.value:
-        press_pass_prices = await _check_vinyl_colors(db, objects)
+        press_pass_prices = await _check_vinyl_colors(db, objects, assigned)
 
     return ValidatedDesign(
         stole_base_id=stole.id,
@@ -468,10 +527,13 @@ def _measure(
     specific message, not a looser backstop.
     """
     try:
+        # The **canvas** size, not one panel's: object coordinates are absolute in the space the
+        # panels are laid out in, and the scene's page has to span all of them (`core/panels`).
+        width_mm, height_mm = panels.canvas_size(_panels_of(stole))
         return design_metrics.measure_design(
             canvas_json,
-            width_mm=float(stole.print_area_width_mm),
-            height_mm=float(stole.print_area_height_mm),
+            width_mm=width_mm,
+            height_mm=height_mm,
             fonts=fonts,
             clip_art=clip_art,
         )

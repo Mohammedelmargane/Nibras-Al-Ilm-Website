@@ -194,6 +194,13 @@ async def place_order(
                         # what an already-placed order prints (Rule 3, Phase-4 T10).
                         "print_area_width_mm": stole.print_area_width_mm,
                         "print_area_height_mm": stole.print_area_height_mm,
+                        # The panel layout the coordinates mean something in (`core/panels`), frozen
+                        # for the same reason and doubly so: without it an object's `left` cannot
+                        # be resolved to the panel it prints on, so a later change to the stole's
+                        # panel count would silently re-assign a paid order's geometry to another
+                        # pressing.
+                        "panel_count": stole.panel_count,
+                        "panel_gap_mm": stole.panel_gap_mm,
                     },
                     price_breakdown=line.model_dump(),
                     quantity=item.quantity,

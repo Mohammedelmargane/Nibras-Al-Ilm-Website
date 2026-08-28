@@ -33,8 +33,13 @@ class StoleOut(BaseModel):
     # this list render disabled in the UI (with the Setting-sourced disabled_reason tooltip).
     allowed_methods: list[str]
     # Platen limits of the heat press, integer millimetres (§5.4 — the print-area dashed rect).
+    # **Per panel**: the editor draws `panel_count` of these side by side, `panel_gap_mm` apart
+    # (`core/panels`), because a stole hangs as two panels pressed as two separate jobs. The client
+    # needs both to place its print-area rects in the same canvas space the validator checks.
     print_area_width_mm: int
     print_area_height_mm: int
+    panel_count: int
+    panel_gap_mm: int
     base_price: int
 
 

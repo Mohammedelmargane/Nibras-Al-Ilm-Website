@@ -46,18 +46,22 @@ export function ConfiguratorCanvas() {
     return <CanvasNotice messageKey="selectStolePrompt" />;
   }
 
-  // Keyed on the **platen dimensions**, not the stole id. A canvas rebuild is only warranted when the
-  // drawing surface itself changes size; a colour change is just a different swatch behind the same
-  // print area, and StoleCanvas recolours the backdrop in place. Keying on `stole.id` meant every
+  // Keyed on the **drawing surface**, not the stole id: the platen dimensions *and* the panel
+  // layout, since two panels is a different surface from one. A canvas rebuild is only warranted
+  // when that surface changes; a colour change is just a different swatch behind the same print
+  // areas, and StoleCanvas recolours the backdrops in place. Keying on `stole.id` meant every
   // colour click tore the canvas down and reloaded the design through `loadFromJSON` — a
   // serialise/reload round-trip that produced two separate disposal races (2026-08-27). All four
-  // seeded stoles share 250×1600, so in practice this removes the remount entirely; a future stole
-  // row with a different platen still gets a clean re-init, and the design is staged across it.
+  // seeded stoles share the same surface, so in practice this removes the remount entirely; a
+  // future stole row with a different platen or panel count still gets a clean re-init, and the
+  // design is staged across it.
   return (
     <StoleCanvas
-      key={`${stole.print_area_width_mm}x${stole.print_area_height_mm}`}
+      key={`${stole.print_area_width_mm}x${stole.print_area_height_mm}x${stole.panel_count}x${stole.panel_gap_mm}`}
       widthMm={stole.print_area_width_mm}
       heightMm={stole.print_area_height_mm}
+      panelCount={stole.panel_count}
+      panelGapMm={stole.panel_gap_mm}
       backdropHex={stole.hex}
       label={t("canvasLabel", { stole: stole.name })}
     />

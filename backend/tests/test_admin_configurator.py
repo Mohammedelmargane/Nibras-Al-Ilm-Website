@@ -466,3 +466,41 @@ async def test_clip_art_added_at_runtime_needs_no_code_change(
         f"/admin/configurator/clip-art/{created.json()['id']}", headers=headers
     )
     assert fetched.json()["name_ar"] == "شعار الكلية"
+
+
+async def test_stole_panel_layout_round_trips_to_the_public_list(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """The shop configures how many panels a stole offers (Rule 4 — it is a row, not a constant).
+
+    The editor places its print-area rects from these two numbers and the validator bounds-checks
+    against the same layout, so a stole created without them must keep the pre-panel geometry.
+    """
+    headers = await _login_admin(db_session, auth_client)
+
+    default = await auth_client.post(
+        "/admin/configurator/stoles", json=_stole_payload(name_en="One Panel"), headers=headers
+    )
+    assert default.status_code == 201, default.text
+    assert default.json()["panel_count"] == 1 and default.json()["panel_gap_mm"] == 0
+
+    created = await auth_client.post(
+        "/admin/configurator/stoles",
+        json=_stole_payload(name_en="Two Panel", panel_count=2, panel_gap_mm=40),
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["panel_count"] == 2 and created.json()["panel_gap_mm"] == 40
+
+    public = await auth_client.get("/configurator/stoles?locale=en")
+    by_name = {s["name"]: s for s in public.json()["stoles"]}
+    assert (by_name["Two Panel"]["panel_count"], by_name["Two Panel"]["panel_gap_mm"]) == (2, 40)
+    assert (by_name["One Panel"]["panel_count"], by_name["One Panel"]["panel_gap_mm"]) == (1, 0)
+
+    patched = await auth_client.patch(
+        f"/admin/configurator/stoles/{created.json()['id']}",
+        json={"panel_gap_mm": 60},
+        headers=headers,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["panel_gap_mm"] == 60 and patched.json()["panel_count"] == 2

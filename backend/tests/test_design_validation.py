@@ -38,6 +38,7 @@ class ValidationSeed:
     dark_stole_id: int  # allowed_methods = ["vinyl"] only
     normal_stole_id: int  # ["sublimation", "vinyl"]
     inactive_stole_id: int
+    two_panel_stole_id: int  # panel_count=2 — a real graduation stole
     white_price: int
     black_price: int
     mark_id: int  # an active ClipArt row
@@ -48,6 +49,10 @@ class ValidationSeed:
 # origin, closed contour. A 100 mm square makes every geometric assertion below exact.
 _MARK_PATH = "M0 0H100V100H0Z"
 _MARK_SIDE_MM = 100.0
+
+# The seeded two-panel stole's gap: panel 0 is x ∈ [0, 250], panel 1 is x ∈ [290, 540].
+_PANEL_GAP_MM = 40
+_SECOND_PANEL_LEFT_MM = 250 + _PANEL_GAP_MM
 
 
 # Five in-stock vinyl colours + one out of stock (the §5.1 greyed swatch).
@@ -73,7 +78,12 @@ async def _seed(db: AsyncSession) -> ValidationSeed:
     dark = stole("dark", ["vinyl"])
     normal = stole("normal", ["sublimation", "vinyl"])
     inactive = stole("inactive", ["sublimation", "vinyl"], active=False)
-    db.add_all([dark, normal, inactive])
+    # A graduation stole: two panels, each its own platen and its own pressing (`core/panels`).
+    # Panel 0 is x ∈ [0, 250]; panel 1 is x ∈ [290, 540].
+    two_panel = stole("two panel", ["sublimation", "vinyl"])
+    two_panel.panel_count = 2
+    two_panel.panel_gap_mm = _PANEL_GAP_MM
+    db.add_all([dark, normal, inactive, two_panel])
 
     def vinyl(hex_: str, price: int, stock: int) -> VinylColor:
         return VinylColor(
@@ -128,6 +138,7 @@ async def _seed(db: AsyncSession) -> ValidationSeed:
         dark_stole_id=dark.id,
         normal_stole_id=normal.id,
         inactive_stole_id=inactive.id,
+        two_panel_stole_id=two_panel.id,
         white_price=5_000,
         black_price=5_000,
         mark_id=active_mark.id,
@@ -1000,3 +1011,125 @@ async def test_clip_art_adds_its_measured_ink_to_the_priced_area(
     # A 100 mm square is 10 000 mm² of ink; at half scale it is a quarter of that (§4).
     assert with_mark - text_only == pytest.approx(_MARK_SIDE_MM**2, abs=0.01)
     assert half_size - text_only == pytest.approx(_MARK_SIDE_MM**2 / 4, abs=0.01)
+
+
+# --- Two-panel stoles: a panel is one pressing (§5.4, `core/panels`; 2026-08-28) --------------
+
+
+async def test_design_on_both_panels_is_accepted(db_session: AsyncSession) -> None:
+    """The point of panels: each side of the stole carries its own text and both are printable."""
+    seed = await _seed(db_session)
+
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.two_panel_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(
+            _obj(text="مبروك", left=10, top=100),
+            _obj(text="خريج", left=_SECOND_PANEL_LEFT_MM + 10, top=100),
+        ),
+    )
+
+    assert validated.printed_area_mm2 > 0
+
+
+async def test_object_stranded_between_the_panels_is_rejected(db_session: AsyncSession) -> None:
+    """Ink in the gap is on the garment's seam, on neither platen — nothing presses it."""
+    seed = await _seed(db_session)
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.two_panel_stole_id,
+            method=PrintMethod.sublimation,
+            # Starts 5 mm before the first panel's right edge and runs into the gap.
+            canvas_json=_canvas(_obj(text="مبروك", left=245, top=100, textAlign="left")),
+        )
+    assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
+
+
+async def test_object_past_the_last_panel_edge_is_rejected(db_session: AsyncSession) -> None:
+    """A wider canvas is not a licence to drift right — the far panel still has an outer edge."""
+    seed = await _seed(db_session)
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.two_panel_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(
+                _obj(text="مبروك", left=_SECOND_PANEL_LEFT_MM + 240, top=100, textAlign="left")
+            ),
+        )
+    assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
+
+
+async def test_one_colour_on_both_panels_is_two_press_passes(db_session: AsyncSession) -> None:
+    """Each panel goes on the platen as its own job (product owner, 2026-08-28).
+
+    The same white on both panels is two pressings, so the §4 ``press_pass_cost`` is charged twice
+    — the press does the work twice.
+    """
+    seed = await _seed(db_session)
+
+    one_panel = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.two_panel_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(_obj(text="مبروك", fill=_WHITE, left=10, top=100)),
+    )
+    both_panels = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.two_panel_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(
+            _obj(text="مبروك", fill=_WHITE, left=10, top=100),
+            _obj(text="خريج", fill=_WHITE, left=_SECOND_PANEL_LEFT_MM + 10, top=100),
+        ),
+    )
+
+    assert one_panel.press_pass_prices == [seed.white_price]
+    assert both_panels.press_pass_prices == [seed.white_price, seed.white_price]
+
+
+async def test_two_objects_of_one_colour_on_one_panel_is_still_one_press_pass(
+    db_session: AsyncSession,
+) -> None:
+    """A pass presses a colour onto a panel, not an object — the same colour twice is one pass."""
+    seed = await _seed(db_session)
+
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.two_panel_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(
+            _obj(text="مبروك", fill=_WHITE, left=10, top=100),
+            _obj(text="خريج", fill=_WHITE, left=10, top=400),
+        ),
+    )
+
+    assert validated.press_pass_prices == [seed.white_price]
+
+
+async def test_the_colour_cap_counts_colours_not_pressings(db_session: AsyncSession) -> None:
+    """Repeating a colour on the second panel must not consume cap headroom (cap = 4).
+
+    Four distinct colours carried on both panels is eight pressings but still four colours: the cap
+    is an inventory and complexity limit, not a limit on how often the press closes.
+    """
+    seed = await _seed(db_session)
+    objects = []
+    for index, hex_ in enumerate((_WHITE, _BLACK, _GOLD, _RED)):
+        objects.append(_obj(text="مبروك", fill=hex_, left=10, top=100 + index * 200))
+        objects.append(
+            _obj(text="مبروك", fill=hex_, left=_SECOND_PANEL_LEFT_MM + 10, top=100 + index * 200)
+        )
+
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.two_panel_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(*objects),
+    )
+
+    assert len(validated.press_pass_prices) == 8
