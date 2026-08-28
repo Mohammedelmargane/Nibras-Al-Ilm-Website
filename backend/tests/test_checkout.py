@@ -35,7 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from tests.stole_factory import uniform_style
+from tests.stole_factory import colour, uniform_style
 
 pytestmark = pytest.mark.db
 
@@ -138,14 +138,11 @@ async def _seed(db: AsyncSession) -> CheckoutSeed:
     # Settings for the method surcharge / setup fee → they default to 0 (Rule 4), so a sublimation
     # design with an empty canvas prices at its base_price.
     style = uniform_style()
-    db.add(style)
+    white = colour("White", hex_="#FFFFFF")
+    db.add_all([style, white])
     await db.flush()
     stole_base = StoleBase(
-        name_ar="أبيض",
-        name_en="White",
-        hex="#FFFFFF",
-        fabric_type="polyester",
-        allowed_methods=["sublimation", "vinyl"],
+        stole_colour_id=white.id,
         stole_style_id=style.id,
         base_price=120_000,
         stock_qty=50,

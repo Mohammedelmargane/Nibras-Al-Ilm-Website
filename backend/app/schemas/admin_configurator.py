@@ -35,13 +35,13 @@ _Hex = Field(pattern=r"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
 
 
 class StoleCreate(BaseModel):
-    name_ar: str = _Name
-    name_en: str = _Name
-    hex: str = _Hex
-    fabric_type: str = Field(min_length=1, max_length=64)
-    allowed_methods: list[PrintMethod] = Field(default_factory=list)
-    # The cut this stole is offered in — its print areas come from the style's panels
-    # (`core/panels`), not from this row.
+    """One cell of the style x colour matrix — a purchasable stole at its own price.
+
+    Creating a row is how a shop *offers* a colour in a cut; there is no availability flag, because
+    a pair the shop does not sell simply has no row (product owner, 2026-08-28).
+    """
+
+    stole_colour_id: int = Field(ge=1)
     stole_style_id: int = Field(ge=1)
     base_price: int = Field(ge=0)  # minor units (dirham)
     stock_qty: int = Field(default=0, ge=0)
@@ -51,18 +51,34 @@ class StoleCreate(BaseModel):
 class StoleUpdate(BaseModel):
     """Partial update — every field optional; only supplied fields are applied."""
 
-    name_ar: str | None = Field(default=None, min_length=1, max_length=255)
-    name_en: str | None = Field(default=None, min_length=1, max_length=255)
-    hex: str | None = Field(default=None, pattern=r"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
-    fabric_type: str | None = Field(default=None, min_length=1, max_length=64)
-    allowed_methods: list[PrintMethod] | None = None
+    stole_colour_id: int | None = Field(default=None, ge=1)
     stole_style_id: int | None = Field(default=None, ge=1)
     base_price: int | None = Field(default=None, ge=0)
     stock_qty: int | None = Field(default=None, ge=0)
     is_active: bool | None = None
 
 
-class StoleOut(BaseModel):
+class StoleColourCreate(BaseModel):
+    name_ar: str = _Name
+    name_en: str = _Name
+    hex: str = _Hex
+    fabric_type: str = Field(min_length=1, max_length=64)
+    allowed_methods: list[PrintMethod] = Field(default_factory=list)
+    is_active: bool = True
+
+
+class StoleColourUpdate(BaseModel):
+    """Partial update — every field optional; only supplied fields are applied."""
+
+    name_ar: str | None = Field(default=None, min_length=1, max_length=255)
+    name_en: str | None = Field(default=None, min_length=1, max_length=255)
+    hex: str | None = Field(default=None, pattern=r"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+    fabric_type: str | None = Field(default=None, min_length=1, max_length=64)
+    allowed_methods: list[PrintMethod] | None = None
+    is_active: bool | None = None
+
+
+class StoleColourOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -71,6 +87,14 @@ class StoleOut(BaseModel):
     hex: str
     fabric_type: str
     allowed_methods: list[str]
+    is_active: bool
+
+
+class StoleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    stole_colour_id: int
     stole_style_id: int
     base_price: int
     stock_qty: int

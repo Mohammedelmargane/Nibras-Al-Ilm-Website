@@ -12,7 +12,7 @@ import { ConfiguratorCanvas } from "./ConfiguratorCanvas";
 import { DesignActions } from "./DesignActions";
 import { MethodSelector } from "./MethodSelector";
 import { PricePanel } from "./PricePanel";
-import { StolePicker } from "./StolePicker";
+import { ColourPicker, StylePicker } from "./StylePicker";
 import { SublimationColor } from "./SublimationColor";
 import { TextTool } from "./TextTool";
 import { VinylPalette } from "./VinylPalette";
@@ -47,7 +47,9 @@ export function ConfiguratorView({ resumeDesignId }: { resumeDesignId?: string }
     void getDesign(resumeDesignId)
       .then((design) => {
         const parsedMethod = printMethodSchema.safeParse(design.method);
-        store.selectStole(design.stole_base_id);
+        // A design is saved against the pair's id; the two pickers are restored from it once the
+        // catalogue has loaded (ColourPicker back-fills style and colour from `pairOfStole`).
+        store.resolveStole(design.stole_base_id);
         store.selectMethod(parsedMethod.success ? parsedMethod.data : null);
         store.setDesignId(design.id);
         store.setPendingResume(design.canvas_json);
@@ -60,7 +62,8 @@ export function ConfiguratorView({ resumeDesignId }: { resumeDesignId?: string }
     <CanvasControllerProvider>
       <div className="mx-auto flex max-w-5xl flex-col gap-6 p-4 md:flex-row">
         <div className="flex-1 space-y-6">
-          <StolePicker />
+          <StylePicker />
+          <ColourPicker />
           {selectedStoleId !== null && (
             <>
               <MethodSelector />

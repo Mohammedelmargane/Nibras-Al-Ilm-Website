@@ -37,7 +37,9 @@ from app.models.configurator import (
     DesignFont,
     PrintMethod,
     StoleBase,
+    StoleColour,
     StolePanel,
+    StoleStyle,
     VinylColor,
     VinylFinish,
 )
@@ -98,6 +100,9 @@ PHASE_3_T1_TABLES = {
 STOLE_STYLE_TABLES = {
     "stole_style",
     "stole_panel",
+    # Style and colour became two dimensions of one product (2026-08-28): `stole_base` is now the
+    # style x colour matrix, one row per pair the shop sells, and the fabric facts live here.
+    "stole_colour",
 }
 
 # Phase-3 T2 additive subset (SPEC §3 Design — the customer-facing configurator record).
@@ -319,8 +324,11 @@ def test_vinyl_finish_is_constrained_non_native_enum() -> None:
 
 
 def test_configurator_bilingual_column_pairs_present() -> None:
-    # Stole + vinyl-colour names are user-facing → bilingual at the DB level (§12).
-    assert {"name_ar", "name_en"} <= set(StoleBase.__table__.c.keys())
+    # Fabric-colour, style and vinyl-colour names are user-facing → bilingual at the DB level
+    # (§12). A `stole_base` row carries no name of its own: it is a (colour, style) pair, and both
+    # halves name themselves.
+    assert {"name_ar", "name_en"} <= set(StoleColour.__table__.c.keys())
+    assert {"name_ar", "name_en"} <= set(StoleStyle.__table__.c.keys())
     assert {"name_ar", "name_en"} <= set(VinylColor.__table__.c.keys())
     assert {"name_ar", "name_en"} <= set(ClipArt.__table__.c.keys())
     # A font family name is an identifier, not translated content → no bilingual pair.
@@ -343,10 +351,11 @@ def test_stole_print_area_columns_are_integer_mm() -> None:
         StolePanel.__table__.c.print_area_height_mm,
     ):
         assert isinstance(column.type, sa.Integer), column
-    # The stole names its cut; the geometry hangs off that.
-    assert "stole_style_id" in StoleBase.__table__.c.keys()
-    assert "allowed_methods" in StoleBase.__table__.c.keys()
-    assert isinstance(StoleBase.__table__.c.allowed_methods.type, postgresql.JSONB)
+    # A stole names both dimensions; the geometry hangs off the style and the fabric facts off the
+    # colour, so the row itself is just the pair and its price.
+    assert {"stole_style_id", "stole_colour_id"} <= set(StoleBase.__table__.c.keys())
+    assert "allowed_methods" in StoleColour.__table__.c.keys()
+    assert isinstance(StoleColour.__table__.c.allowed_methods.type, postgresql.JSONB)
 
 
 def test_clip_art_stores_geometry_in_integer_mm() -> None:

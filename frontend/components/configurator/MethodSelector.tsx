@@ -26,7 +26,10 @@ export function MethodSelector() {
   const selectedMethod = useConfiguratorStore((state) => state.selectedMethod);
   const selectMethod = useConfiguratorStore((state) => state.selectMethod);
 
-  const stole = stoles.data?.stoles.find((candidate) => candidate.id === selectedStoleId);
+  // `allowed_methods` is a property of the fabric, not of the cut, so it is read off the colour
+  // the resolved pair names (§5.1).
+  const pair = stoles.data?.stoles.find((candidate) => candidate.id === selectedStoleId);
+  const stole = stoles.data?.colours.find((candidate) => candidate.id === pair?.colour_id);
   const allowed = stole?.allowed_methods ?? [];
   const allowedKey = allowed.join("|");
   const reasons = config.data?.method_disabled_reasons ?? {};

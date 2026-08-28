@@ -27,7 +27,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.stole_factory import three_place_style, uniform_style
+from tests.stole_factory import colour, three_place_style, uniform_style
 
 pytestmark = pytest.mark.db
 
@@ -49,13 +49,21 @@ def _files_under(root: Path, pattern: str = "*") -> list[Path]:
 
 
 async def _seed_style(db: AsyncSession, code: str = "ADMIN_STD") -> int:
-    """A style for the payload to name — a stole cannot exist without one."""
+    """A style for the payload to name — a stole is a pair, so it cannot exist without one."""
     style = await db.scalar(select(StoleStyle).where(StoleStyle.code == code))
     if style is None:
         style = uniform_style(code, panel_count=2)
         db.add(style)
         await db.flush()
     return style.id
+
+
+async def _seed_colour(db: AsyncSession, name_en: str = "Emerald") -> int:
+    """The other half of the pair."""
+    fabric = colour(name_en, hex_="#0B6E4F")
+    db.add(fabric)
+    await db.flush()
+    return fabric.id
 
 
 async def _login_admin(db: AsyncSession, client: AsyncClient) -> dict[str, str]:
@@ -79,14 +87,10 @@ async def _login_admin(db: AsyncSession, client: AsyncClient) -> dict[str, str]:
 
 
 def _stole_payload(**overrides: object) -> dict:
+    """One cell of the style x colour matrix. Both dimension ids are filled in per test."""
     payload = {
-        "name_ar": "زمردي",
-        "name_en": "Emerald",
-        "hex": "#0B6E4F",
-        "fabric_type": "polyester",
-        "allowed_methods": ["sublimation", "vinyl"],
-        # The cut this colour is offered in; its print areas are the style's panels (§5.4).
-        "stole_style_id": 0,  # replaced per test by _with_style
+        "stole_colour_id": 0,
+        "stole_style_id": 0,
         "base_price": 120_000,
         "stock_qty": 30,
     }
@@ -147,21 +151,26 @@ async def test_stole_create_appears_in_public_list(
 ) -> None:
     headers = await _login_admin(db_session, auth_client)
     style_id = await _seed_style(db_session)
+    colour_id = await _seed_colour(db_session)
 
     resp = await auth_client.post(
         "/admin/configurator/stoles",
-        json=_stole_payload(stole_style_id=style_id),
+        json=_stole_payload(stole_style_id=style_id, stole_colour_id=colour_id),
         headers=headers,
     )
     assert resp.status_code == 201, resp.text
     body = resp.json()
-    assert body["name_en"] == "Emerald" and body["allowed_methods"] == ["sublimation", "vinyl"]
+    assert (body["stole_colour_id"], body["stole_style_id"]) == (colour_id, style_id)
     assert body["base_price"] == 120_000 and body["is_active"] is True
 
-    # The core §15 loop: an active stole created by admin shows on the public list — no code change.
+    # The core §15 loop: an active offering created by admin shows on the public list — no code
+    # change. Its colour appears once, however many cuts it is later offered in.
     public = await auth_client.get("/configurator/stoles?locale=en")
     assert public.status_code == 200, public.text
-    assert "Emerald" in [s["name"] for s in public.json()["stoles"]]
+    assert "Emerald" in [c["name"] for c in public.json()["colours"]]
+    assert (colour_id, style_id) in {
+        (p["colour_id"], p["style_id"]) for p in public.json()["stoles"]
+    }
 
 
 async def test_stole_update_and_deactivate_removes_from_public(
@@ -169,23 +178,25 @@ async def test_stole_update_and_deactivate_removes_from_public(
 ) -> None:
     headers = await _login_admin(db_session, auth_client)
     style_id = await _seed_style(db_session)
+    colour_id = await _seed_colour(db_session)
     stole_id = (
         await auth_client.post(
             "/admin/configurator/stoles",
-            json=_stole_payload(stole_style_id=style_id),
+            json=_stole_payload(stole_style_id=style_id, stole_colour_id=colour_id),
             headers=headers,
         )
     ).json()["id"]
 
+    # Re-pricing one cell of the matrix; `allowed_methods` is a fabric fact and lives on the
+    # colour now, so it is not a field of the pair.
     patched = await auth_client.patch(
         f"/admin/configurator/stoles/{stole_id}",
-        json={"base_price": 130_000, "allowed_methods": ["vinyl"]},
+        json={"base_price": 130_000},
         headers=headers,
     )
     assert patched.status_code == 200, patched.text
     assert patched.json()["base_price"] == 130_000
-    assert patched.json()["allowed_methods"] == ["vinyl"]
-    assert patched.json()["name_en"] == "Emerald"  # untouched field preserved
+    assert patched.json()["stole_colour_id"] == colour_id  # untouched field preserved
 
     # Deactivate → drops out of the public (active-only) list but stays in the admin list.
     deleted = await auth_client.delete(f"/admin/configurator/stoles/{stole_id}", headers=headers)
@@ -193,7 +204,7 @@ async def test_stole_update_and_deactivate_removes_from_public(
     assert deleted.json()["is_active"] is False
 
     public = await auth_client.get("/configurator/stoles?locale=en")
-    assert "Emerald" not in [s["name"] for s in public.json()["stoles"]]
+    assert public.json()["stoles"] == []
     admin_list = await auth_client.get("/admin/configurator/stoles", headers=headers)
     assert stole_id in [s["id"] for s in admin_list.json()]
 
@@ -502,30 +513,34 @@ async def test_a_stole_is_offered_in_a_style_and_the_public_list_carries_its_pan
     three = three_place_style()
     db_session.add_all([standard, three])
     await db_session.flush()
+    colour_id = await _seed_colour(db_session)
 
     created = await auth_client.post(
         "/admin/configurator/stoles",
-        json=_stole_payload(name_en="Three Place Emerald", stole_style_id=three.id),
+        json=_stole_payload(stole_style_id=three.id, stole_colour_id=colour_id),
         headers=headers,
     )
     assert created.status_code == 201, created.text
-    assert created.json()["stole_style_id"] == three.id
 
-    public = await auth_client.get("/configurator/stoles?locale=en")
-    row = next(s for s in public.json()["stoles"] if s["name"] == "Three Place Emerald")
-    assert row["style"]["code"] == "THREE_PLACE"
-    assert [p["role"] for p in row["style"]["panels"]] == ["LEFT", "RIGHT", "BACK"]
-    back = row["style"]["panels"][2]
+    public = (await auth_client.get("/configurator/stoles?locale=en")).json()
+    style = next(s for s in public["styles"] if s["code"] == "THREE_PLACE")
+    assert [p["role"] for p in style["panels"]] == ["LEFT", "RIGHT", "BACK"]
+    back = style["panels"][2]
     assert (back["print_area_width_mm"], back["print_area_height_mm"]) == (450, 450)
     assert back["line_policy"] == "MULTI_LINE_WRAP" and back["default_align"] == "center"
 
-    # Re-cutting the same colour in another style is a PATCH, and the geometry follows.
-    patched = await auth_client.patch(
-        f"/admin/configurator/stoles/{created.json()['id']}",
-        json={"stole_style_id": standard.id},
+    # Offering the same colour in a second cut is another row, at its own price — and the colour
+    # is still one swatch.
+    second = await auth_client.post(
+        "/admin/configurator/stoles",
+        json=_stole_payload(
+            stole_style_id=standard.id, stole_colour_id=colour_id, base_price=99_000
+        ),
         headers=headers,
     )
-    assert patched.status_code == 200, patched.text
-    public = await auth_client.get("/configurator/stoles?locale=en")
-    row = next(s for s in public.json()["stoles"] if s["name"] == "Three Place Emerald")
-    assert [p["role"] for p in row["style"]["panels"]] == ["LEFT", "RIGHT"]
+    assert second.status_code == 201, second.text
+
+    public = (await auth_client.get("/configurator/stoles?locale=en")).json()
+    assert len([c for c in public["colours"] if c["id"] == colour_id]) == 1
+    prices = sorted(p["base_price"] for p in public["stoles"] if p["colour_id"] == colour_id)
+    assert prices == [99_000, 120_000]

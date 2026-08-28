@@ -24,30 +24,41 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.stole_factory import uniform_style
+from tests.stole_factory import colour, uniform_style
 
 pytestmark = pytest.mark.db
 
 
-async def _seed_stole(db: AsyncSession, **kwargs) -> StoleBase:
-    if "stole_style_id" not in kwargs:
-        style = await db.scalar(select(StoleStyle).where(StoleStyle.code == "TWO"))
-        if style is None:
-            style = uniform_style("TWO", panel_count=2)
-            db.add(style)
-            await db.flush()
-        kwargs["stole_style_id"] = style.id
-    defaults = {
-        "name_ar": "وشاح",
-        "name_en": "Stole",
-        "hex": "#111111",
-        "fabric_type": "polyester",
-        "allowed_methods": ["sublimation", "vinyl"],
-        "base_price": 120_000,
-        "stock_qty": 10,
-        "is_active": True,
-    }
-    stole = StoleBase(**{**defaults, **kwargs})
+async def _style(db: AsyncSession, code: str = "TWO", **kwargs) -> StoleStyle:
+    """Get-or-create a style by code, so a test can offer one colour in two cuts."""
+    style = await db.scalar(select(StoleStyle).where(StoleStyle.code == code))
+    if style is None:
+        style = uniform_style(code, panel_count=2, **kwargs)
+        db.add(style)
+        await db.flush()
+    return style
+
+
+async def _seed_stole(
+    db: AsyncSession,
+    *,
+    name_en: str = "Stole",
+    hex_: str = "#111111",
+    allowed_methods: list[str] | None = None,
+    style: StoleStyle | None = None,
+    colour_active: bool = True,
+    **kwargs,
+) -> StoleBase:
+    """One cell of the style x colour matrix, creating the colour it needs."""
+    fabric = colour(name_en, hex_=hex_, allowed_methods=allowed_methods, is_active=colour_active)
+    db.add(fabric)
+    await db.flush()
+    defaults = {"base_price": 120_000, "stock_qty": 10, "is_active": True}
+    stole = StoleBase(
+        stole_colour_id=fabric.id,
+        stole_style_id=(style or await _style(db)).id,
+        **{**defaults, **kwargs},
+    )
     db.add(stole)
     await db.flush()
     return stole
@@ -175,13 +186,13 @@ async def test_clip_art_name_falls_back_when_translation_missing(
 async def test_stoles_list_active_with_allowed_methods(
     db_session: AsyncSession, auth_client: AsyncClient
 ) -> None:
-    # A dark stole that excludes sublimation (the §5.1 rule-engine scenario), a light one, and
-    # an inactive one that must not surface.
+    # A dark colour that excludes sublimation (the §5.1 rule-engine scenario), a light one, and an
+    # inactive offering that must not surface.
     await _seed_stole(
-        db_session, name_en="Black", hex="#111111", allowed_methods=["vinyl"], base_price=120_000
+        db_session, name_en="Black", hex_="#111111", allowed_methods=["vinyl"], base_price=120_000
     )
     await _seed_stole(
-        db_session, name_en="White", hex="#FFFFFF", allowed_methods=["sublimation", "vinyl"]
+        db_session, name_en="White", hex_="#FFFFFF", allowed_methods=["sublimation", "vinyl"]
     )
     await _seed_stole(db_session, name_en="Hidden", is_active=False)
 
@@ -189,22 +200,82 @@ async def test_stoles_list_active_with_allowed_methods(
     assert resp.status_code == 200
     body = resp.json()
 
-    names = {s["name"] for s in body["stoles"]}
-    assert names == {"Black", "White"}  # inactive excluded
-    black = next(s for s in body["stoles"] if s["name"] == "Black")
-    # The data-driven rule input: sublimation is absent from a dark stole (§5.1).
-    assert "sublimation" not in black["allowed_methods"]
+    # Two dimensions plus the matrix: the picker renders styles and colours, not twelve swatches.
+    names = {c["name"] for c in body["colours"]}
+    assert names == {"Black", "White"}  # the inactive offering's colour is not listed either
+    black = next(c for c in body["colours"] if c["name"] == "Black")
+    # The data-driven rule input: sublimation is absent from a dark fabric (§5.1).
     assert black["allowed_methods"] == ["vinyl"]
-    # The stole's geometry now travels as its style's panels (§5.4) — dimensions, and how text
-    # behaves on each, so the editor needs no second call to lay the canvas out.
-    assert black["style"]["code"] == "TWO"
-    assert [p["role"] for p in black["style"]["panels"]] == ["LEFT", "RIGHT"]
-    assert black["style"]["panels"][0]["print_area_width_mm"] == 250
-    assert black["style"]["panels"][0]["print_area_height_mm"] == 1600
-    assert black["base_price"] == 120_000  # integer dirham, passed straight through (Rule 2)
+
+    # The geometry travels on the style — dimensions and how text behaves on each panel — so the
+    # editor needs no second call to lay the canvas out.
+    style = next(s for s in body["styles"] if s["code"] == "TWO")
+    assert [p["role"] for p in style["panels"]] == ["LEFT", "RIGHT"]
+    assert style["panels"][0]["print_area_width_mm"] == 250
+
+    # Every listed pair resolves to a real style and colour, and carries the price of that pair.
+    assert len(body["stoles"]) == 2
+    for pair in body["stoles"]:
+        assert pair["style_id"] == style["id"]
+        assert pair["colour_id"] in {c["id"] for c in body["colours"]}
+        assert pair["base_price"] == 120_000
     # Currency is echoed from the currency.* Settings (or the config fallback under test).
     assert set(body["currency"]) == {"code", "minor_unit_scale"}
     assert body["locale"] == "en"
+
+
+async def test_one_colour_offered_in_two_cuts_is_two_pairs_and_one_swatch(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """The point of the split: three cuts in four colours is 3 + 4 choices, not twelve swatches."""
+    standard = await _style(db_session, "STD")
+    band = await _style(db_session, "BAND")
+    fabric = colour("Navy", hex_="#1b2a4a")
+    db_session.add(fabric)
+    await db_session.flush()
+    db_session.add_all(
+        [
+            StoleBase(
+                stole_colour_id=fabric.id,
+                stole_style_id=standard.id,
+                base_price=120_000,
+                stock_qty=5,
+                is_active=True,
+            ),
+            StoleBase(
+                stole_colour_id=fabric.id,
+                stole_style_id=band.id,
+                base_price=100_000,
+                stock_qty=5,
+                is_active=True,
+            ),
+        ]
+    )
+    await db_session.flush()
+
+    body = (await auth_client.get("/configurator/stoles", params={"locale": "en"})).json()
+
+    assert [c["name"] for c in body["colours"]] == ["Navy"]
+    assert {s["code"] for s in body["styles"]} == {"STD", "BAND"}
+    # Price rides the pair, so the same fabric costs differently depending on the cut.
+    assert sorted(pair["base_price"] for pair in body["stoles"]) == [100_000, 120_000]
+
+
+async def test_a_pair_the_shop_does_not_sell_is_simply_absent(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """Availability is the presence of a row — there is no flag to get out of step with (step 4)."""
+    standard = await _style(db_session, "STD")
+    await _style(db_session, "BAND")
+    await _seed_stole(db_session, name_en="Maroon", hex_="#7B1E3B", style=standard)
+
+    body = (await auth_client.get("/configurator/stoles", params={"locale": "en"})).json()
+
+    maroon = next(c for c in body["colours"] if c["name"] == "Maroon")
+    offered = {(p["colour_id"], p["style_id"]) for p in body["stoles"]}
+    assert (maroon["id"], standard.id) in offered
+    # BAND has no offering at all, so it is not even listed as a style that leads nowhere.
+    assert {s["code"] for s in body["styles"]} == {"STD"}
 
 
 async def _seed_setting(db: AsyncSession, key: str, value: str) -> None:
@@ -291,20 +362,46 @@ async def test_stole_name_falls_back_when_translation_missing(
     db_session: AsyncSession, auth_client: AsyncClient
 ) -> None:
     # An empty ``name_ar`` → an ``ar`` request falls back to ``name_en`` rather than blanking (§12).
-    await _seed_stole(db_session, name_ar="", name_en="Only English")
+    fabric = colour("Only English")
+    fabric.name_ar = ""
+    db_session.add(fabric)
+    await db_session.flush()
+    db_session.add(
+        StoleBase(
+            stole_colour_id=fabric.id,
+            stole_style_id=(await _style(db_session)).id,
+            base_price=120_000,
+            stock_qty=1,
+            is_active=True,
+        )
+    )
+    await db_session.flush()
 
     resp = await auth_client.get("/configurator/stoles", params={"locale": "ar"})
     assert resp.status_code == 200
-    assert resp.json()["stoles"][0]["name"] == "Only English"
+    assert resp.json()["colours"][0]["name"] == "Only English"
 
 
 async def test_default_locale_is_arabic(db_session: AsyncSession, auth_client: AsyncClient) -> None:
-    await _seed_stole(db_session, name_ar="أسود", name_en="Black")
+    fabric = colour("Black")
+    fabric.name_ar = "أسود"
+    db_session.add(fabric)
+    await db_session.flush()
+    db_session.add(
+        StoleBase(
+            stole_colour_id=fabric.id,
+            stole_style_id=(await _style(db_session)).id,
+            base_price=120_000,
+            stock_qty=1,
+            is_active=True,
+        )
+    )
+    await db_session.flush()
 
     resp = await auth_client.get("/configurator/stoles")  # no locale param
     assert resp.status_code == 200
     assert resp.json()["locale"] == "ar"
-    assert resp.json()["stoles"][0]["name"] == "أسود"
+    assert resp.json()["colours"][0]["name"] == "أسود"
 
 
 async def test_new_stole_row_appears_without_code_change(
@@ -312,9 +409,9 @@ async def test_new_stole_row_appears_without_code_change(
 ) -> None:
     # The §15 claim: adding a stole colour to the DB changes the API (and so the UI) with no code.
     before = await auth_client.get("/configurator/stoles", params={"locale": "en"})
-    assert before.json()["stoles"] == []
+    assert before.json()["stoles"] == [] and before.json()["colours"] == []
 
-    await _seed_stole(db_session, name_en="Emerald", hex="#0B6E4F")
+    await _seed_stole(db_session, name_en="Emerald", hex_="#0B6E4F")
 
     after = await auth_client.get("/configurator/stoles", params={"locale": "en"})
-    assert [s["name"] for s in after.json()["stoles"]] == ["Emerald"]
+    assert [c["name"] for c in after.json()["colours"]] == ["Emerald"]

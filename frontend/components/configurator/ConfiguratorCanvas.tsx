@@ -48,8 +48,12 @@ export function ConfiguratorCanvas() {
     return <CanvasNotice messageKey="canvasLoading" />;
   }
 
-  const stole = stoles.data?.stoles.find((candidate) => candidate.id === selectedStoleId);
-  if (!stole) {
+  // The canvas needs both halves of the pair: the style for its panel geometry, the colour for the
+  // backdrop swatch (§5.4 / §5.6).
+  const pair = stoles.data?.stoles.find((candidate) => candidate.id === selectedStoleId);
+  const style = stoles.data?.styles.find((candidate) => candidate.id === pair?.style_id);
+  const colour = stoles.data?.colours.find((candidate) => candidate.id === pair?.colour_id);
+  if (!pair || !style || !colour) {
     return <CanvasNotice messageKey="selectStolePrompt" />;
   }
 
@@ -63,9 +67,9 @@ export function ConfiguratorCanvas() {
   // stole offered in another style still gets a clean re-init, and the design is staged across it.
   return (
     <StoleCanvas
-      key={stole.style.id}
+      key={style.id}
       style={{
-        panels: stole.style.panels.map((panel) => ({
+        panels: style.panels.map((panel) => ({
           role: panel.role as PanelRole,
           widthMm: panel.print_area_width_mm,
           heightMm: panel.print_area_height_mm,
@@ -73,11 +77,11 @@ export function ConfiguratorCanvas() {
           linePolicy: panel.line_policy as LinePolicy,
           defaultAlign: panel.default_align as TextAlign,
         })),
-        gapMm: stole.style.panel_gap_mm,
-        crossAlign: stole.style.cross_align as CrossAlign,
+        gapMm: style.panel_gap_mm,
+        crossAlign: style.cross_align as CrossAlign,
       }}
-      backdropHex={stole.hex}
-      label={t("canvasLabel", { stole: stole.name })}
+      backdropHex={colour.hex}
+      label={t("canvasLabel", { stole: colour.name })}
     />
   );
 }

@@ -28,6 +28,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -135,8 +136,17 @@ class StolePanel(IntPKMixin, TimestampMixin, Base):
     style: Mapped[StoleStyle] = relationship("StoleStyle", back_populates="panels")
 
 
-class StoleBase(IntPKMixin, TimestampMixin, Base):
-    __tablename__ = "stole_base"
+class StoleColour(IntPKMixin, TimestampMixin, Base):
+    """A fabric colour a stole can be cut from — independent of *how* it is cut.
+
+    Split out of ``StoleBase`` (2026-08-28) because style and colour are two dimensions of the same
+    product: offering three cuts in four colours as twelve stole rows made the picker twelve
+    swatches and duplicated every colour fact three times. What lives here is everything true of
+    the *fabric* regardless of the cut — including ``allowed_methods``, since "sublimation does not
+    work on dark fabrics" (§5.1) is a property of the cloth, not of where it is printed.
+    """
+
+    __tablename__ = "stole_colour"
 
     name_ar: Mapped[str] = mapped_column(String(255), nullable=False)
     name_en: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -145,18 +155,48 @@ class StoleBase(IntPKMixin, TimestampMixin, Base):
     # Free-form fabric label (e.g. "polyester"); sublimation needs light polyester (§2), but the
     # rule is data-driven via allowed_methods, not this string.
     fabric_type: Mapped[str] = mapped_column(String(64), nullable=False)
-    # The §5.1 rule engine input: availableMethods = stoleBase.allowed_methods. A JSONB array of
+    # The §5.1 rule engine input: availableMethods = colour.allowed_methods. A JSONB array of
     # PrintMethod values (following the ShippingZone.regions list precedent); membership/validity
     # is enforced by the T5 validator (Rule 4), not the DB.
     allowed_methods: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class StoleBase(IntPKMixin, TimestampMixin, Base):
+    """One purchasable stole: a **colour cut in a style**, at its own price.
+
+    This row *is* the style x colour availability matrix (product owner, 2026-08-28). A pair that
+    does not exist is a pair the shop does not sell, so the picker cannot offer it and no design can
+    reference it — availability needs no separate flag or rule, only the presence of a row.
+
+    Price hangs here rather than on the style, because the two dimensions interact: a three-place
+    cut costs more than a single band, and a maroon may not cost what a black does. The §4 formula
+    is untouched by that — it already reads ``base_price`` off the resolved row, which is now the
+    pair rather than the colour.
+
+    It keeps the name and the primary key it always had, so ``Design.stole_base_id``, the quote
+    request, and every frozen order snapshot still name exactly what they always named: the thing
+    the customer bought.
+    """
+
+    __tablename__ = "stole_base"
+    __table_args__ = (
+        # One row per pair: two prices for the same cut in the same colour is not a catalogue, it
+        # is an ambiguity the quote path would have to break arbitrarily.
+        UniqueConstraint("stole_colour_id", "stole_style_id", name="uq_stole_base_colour_style"),
+    )
+
+    # RESTRICT on both edges, like the Design -> StoleBase edge: colours and styles are retired via
+    # `is_active`, never hard-deleted, because a placed design must always resolve both.
+    stole_colour_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("stole_colour.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
     # The style this stole is cut in — which print areas it offers and how they are laid out
-    # (`core/panels`). RESTRICT, like the Design → StoleBase edge: a style is retired via
-    # `is_active`, never hard-deleted, because a stole must always resolve its geometry.
+    # (`core/panels`).
     #
-    # **The platen dimensions moved here from this table** (2026-08-28): they were one width and
-    # one height multiplied across `panel_count` identical panels, which cannot describe a stole
-    # whose back panel is 450 x 450 while its sides are 250 x 1600. Each panel is now a
-    # `StolePanel` row of its own.
+    # **The platen dimensions moved off this table** (2026-08-28): they were one width and one
+    # height multiplied across `panel_count` identical panels, which cannot describe a stole whose
+    # back panel is 450 x 450 while its sides are 250 x 1600. Each panel is now a `StolePanel` row.
     stole_style_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("stole_style.id", ondelete="RESTRICT"), nullable=False, index=True
     )
@@ -165,7 +205,29 @@ class StoleBase(IntPKMixin, TimestampMixin, Base):
     stock_qty: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
+    colour: Mapped[StoleColour] = relationship("StoleColour", lazy="selectin")
     style: Mapped[StoleStyle] = relationship("StoleStyle", lazy="selectin")
+
+    # Colour facts read through the pair, so callers that only have a stole keep working unchanged.
+    @property
+    def name_ar(self) -> str:
+        return self.colour.name_ar
+
+    @property
+    def name_en(self) -> str:
+        return self.colour.name_en
+
+    @property
+    def hex(self) -> str:
+        return self.colour.hex
+
+    @property
+    def fabric_type(self) -> str:
+        return self.colour.fabric_type
+
+    @property
+    def allowed_methods(self) -> list:
+        return self.colour.allowed_methods
 
 
 class VinylColor(IntPKMixin, TimestampMixin, Base):

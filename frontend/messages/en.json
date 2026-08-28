@@ -445,9 +445,16 @@
     "canvasLabel": "Design area for {stole}",
     "selectStolePrompt": "Choose a stole to start designing.",
     "stolePicker": {
-      "title": "Stole",
+      "title": "Colour",
       "loading": "Loading stoles…",
-      "error": "Couldn't load stoles. Please try again."
+      "error": "Couldn't load stoles. Please try again.",
+      "unavailableInStyle": "Not available in this style"
+    },
+    "stylePicker": {
+      "title": "Style",
+      "loading": "Loading styles…",
+      "error": "Couldn't load styles. Please try again.",
+      "panelCount": "{count, plural, one {# print area} other {# print areas}}"
     },
     "methodSelector": {
       "title": "Print method"

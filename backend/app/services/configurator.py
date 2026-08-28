@@ -18,6 +18,7 @@ from app.models.configurator import (
     DesignFont,
     PrintMethod,
     StoleBase,
+    StoleColour,
     StoleStyle,
     VinylColor,
 )
@@ -29,6 +30,7 @@ from app.schemas.configurator import (
     FontOut,
     PanelOut,
     PublicClipArtOut,
+    StoleColourOut,
     StoleListOut,
     StoleOut,
     StoleStyleOut,
@@ -50,15 +52,23 @@ def _pick(ar: str | None, en: str | None, locale: str) -> str | None:
     return primary if primary else secondary
 
 
-def _stole_out(stole: StoleBase, locale: str) -> StoleOut:
+def _stole_out(stole: StoleBase) -> StoleOut:
+    """One cell of the matrix — the pair's id and price; no names, those live on the dimensions."""
     return StoleOut(
         id=stole.id,
-        name=_pick(stole.name_ar, stole.name_en, locale) or "",
-        hex=stole.hex,
-        fabric_type=stole.fabric_type,
-        allowed_methods=list(stole.allowed_methods),
-        style=_style_out(stole.style, locale),
+        style_id=stole.stole_style_id,
+        colour_id=stole.stole_colour_id,
         base_price=stole.base_price,
+    )
+
+
+def _colour_out(colour: StoleColour, locale: str) -> StoleColourOut:
+    return StoleColourOut(
+        id=colour.id,
+        name=_pick(colour.name_ar, colour.name_en, locale) or "",
+        hex=colour.hex,
+        fabric_type=colour.fabric_type,
+        allowed_methods=list(colour.allowed_methods),
     )
 
 
@@ -106,13 +116,36 @@ def _font_out(font: DesignFont) -> FontOut:
 
 
 async def list_stoles(db: AsyncSession, locale: Locale) -> StoleListOut:
-    """Active stole bases with their ``allowed_methods``, style geometry and base price."""
+    """The two product dimensions plus every pair the shop sells (§5.1, §4).
+
+    Only pairs whose colour *and* style are both active are listed: retiring either must remove the
+    combination from the picker without touching the eleven other rows. The dimensions are filtered
+    to those that actually appear in a listed pair, so a style with no offerings does not render as
+    a choice that leads nowhere.
+    """
     result = await db.execute(
-        select(StoleBase).where(StoleBase.is_active.is_(True)).order_by(StoleBase.id)
+        select(StoleBase)
+        .join(StoleBase.colour)
+        .join(StoleBase.style)
+        .where(
+            StoleBase.is_active.is_(True),
+            StoleColour.is_active.is_(True),
+            StoleStyle.is_active.is_(True),
+        )
+        .order_by(StoleBase.id)
     )
     stoles = result.scalars().all()
+
+    styles: dict[int, StoleStyle] = {}
+    colours: dict[int, StoleColour] = {}
+    for stole in stoles:
+        styles.setdefault(stole.stole_style_id, stole.style)
+        colours.setdefault(stole.stole_colour_id, stole.colour)
+
     return StoleListOut(
-        stoles=[_stole_out(s, locale) for s in stoles],
+        styles=[_style_out(style, locale) for _, style in sorted(styles.items())],
+        colours=[_colour_out(colour, locale) for _, colour in sorted(colours.items())],
+        stoles=[_stole_out(stole) for stole in stoles],
         currency=await resolve_currency(db),
         locale=locale,
     )

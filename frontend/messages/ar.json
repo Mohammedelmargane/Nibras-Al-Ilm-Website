@@ -445,9 +445,16 @@
     "canvasLabel": "منطقة تصميم {stole}",
     "selectStolePrompt": "اختر شالاً لبدء التصميم.",
     "stolePicker": {
-      "title": "الوشاح",
+      "title": "اللون",
       "loading": "جارٍ تحميل الأوشحة…",
-      "error": "تعذّر تحميل الأوشحة. حاول مرة أخرى."
+      "error": "تعذّر تحميل الأوشحة. حاول مرة أخرى.",
+      "unavailableInStyle": "غير متوفر بهذا الطراز"
+    },
+    "stylePicker": {
+      "title": "الطراز",
+      "loading": "جارٍ تحميل الطرازات…",
+      "error": "تعذّر تحميل الطرازات. حاول مرة أخرى.",
+      "panelCount": "{count, plural, zero {# مواضع طباعة} one {موضع طباعة واحد} two {موضعا طباعة} few {# مواضع طباعة} many {# موضع طباعة} other {# موضع طباعة}}"
     },
     "methodSelector": {
       "title": "طريقة الطباعة"

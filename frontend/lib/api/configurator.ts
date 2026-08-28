@@ -35,23 +35,33 @@ export const stoleStyleSchema = z.object({
   panels: z.array(panelSchema).min(1),
 });
 
-export const stoleSchema = z.object({
+// One fabric colour, independent of how the stole is cut (§5.1).
+export const stoleColourSchema = z.object({
   id: z.number().int(),
   name: z.string(),
   // "#RRGGBB(AA)" — bound to the preview backdrop fill (§5.6 / Q12).
   hex: z.string(),
   fabric_type: z.string(),
-  // The §5.1 rule input: availableMethods = stole.allowed_methods. Kept as raw strings (not the
+  // The §5.1 rule input: availableMethods = colour.allowed_methods. Kept as raw strings (not the
   // enum) so an unknown future method from the DB never fails the parse (Rule 4).
   allowed_methods: z.array(z.string()),
-  // How this stole is cut: the print areas it offers and how text behaves on each
-  // (`lib/canvas/panels`). Platen dimensions live on the panels, because a three-place stole's
-  // 450 x 450 back is not its 250 x 1600 side.
-  style: stoleStyleSchema,
+});
+
+// One purchasable stole: a colour cut in a style, at that pair's price. `id` is the
+// `stole_base_id` a design and a quote name.
+export const stoleSchema = z.object({
+  id: z.number().int(),
+  style_id: z.number().int(),
+  colour_id: z.number().int(),
   base_price: z.number().int(),
 });
 
+// Two dimensions plus the matrix (§5.1, §4): the pickers render `styles` and `colours`, and
+// `stoles` is every pair the shop actually sells — so a combination with no entry is one the
+// customer cannot choose, without a separate availability flag to fall out of step.
 export const stoleListSchema = z.object({
+  styles: z.array(stoleStyleSchema),
+  colours: z.array(stoleColourSchema),
   stoles: z.array(stoleSchema),
   currency: currencySchema,
   locale: z.enum(["ar", "en"]),

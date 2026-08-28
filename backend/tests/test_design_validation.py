@@ -27,7 +27,7 @@ from app.services.render import fonts as render_fonts
 from app.services.render.shaping import text_extent
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.stole_factory import three_place_style, uniform_style
+from tests.stole_factory import colour, three_place_style, uniform_style
 
 pytestmark = pytest.mark.db
 
@@ -75,12 +75,10 @@ async def _seed(db: AsyncSession) -> ValidationSeed:
     def stole(
         name: str, methods: list[str], active: bool = True, style: StoleStyle | None = None
     ) -> StoleBase:
+        fabric = colour(name, allowed_methods=methods)
+        db.add(fabric)
         return StoleBase(
-            name_ar=name,
-            name_en=name,
-            hex="#111111",
-            fabric_type="polyester",
-            allowed_methods=methods,
+            colour=fabric,
             stole_style_id=(style or two_panel_style).id,
             base_price=120_000,
             stock_qty=10,

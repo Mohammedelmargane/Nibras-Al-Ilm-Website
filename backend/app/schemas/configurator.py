@@ -47,21 +47,30 @@ class StoleStyleOut(BaseModel):
     panels: list[PanelOut]
 
 
-class StoleOut(BaseModel):
-    """A stole base as the configurator consumes it (SPEC §5.1 / §5.4)."""
+class StoleColourOut(BaseModel):
+    """A fabric colour, independent of how the stole is cut (SPEC §5.1)."""
 
     id: int
     name: str
-    # Fabric display colour "#RRGGBB", bound to the preview backdrop fill (§5.6 / Q12).
+    # Fabric display colour "#RRGGBB(AA)" — bound to the preview backdrop fill (§5.6 / Q12).
     hex: str
     fabric_type: str
-    # The §5.1 rule input: availableMethods = stoleBase.allowed_methods. Methods absent from
-    # this list render disabled in the UI (with the Setting-sourced disabled_reason tooltip).
+    # The §5.1 rule input: availableMethods = colour.allowed_methods. Kept as raw strings (not the
+    # enum) so an unknown future method from the DB never fails the parse (Rule 4).
     allowed_methods: list[str]
-    # The stole's cut — which print areas it offers and how text behaves on each (`core/panels`).
-    # The editor lays these out in the same canvas space the validator bounds-checks, so the client
-    # needs the whole descriptor, not a count and a size.
-    style: StoleStyleOut
+
+
+class StoleOut(BaseModel):
+    """One purchasable stole: a colour cut in a style, at that pair's price (SPEC §5.1, §4).
+
+    This is a cell of the style x colour matrix, and ``id`` is the ``stole_base_id`` a design and a
+    quote name. A pair the shop does not sell simply has no entry, which is how the picker knows
+    not to offer it — availability is the presence of a row, not a flag on one.
+    """
+
+    id: int
+    style_id: int
+    colour_id: int
     base_price: int
 
 
@@ -148,8 +157,17 @@ class ClipArtListOut(BaseModel):
 
 
 class StoleListOut(BaseModel):
-    """Active stole bases plus the resolved locale and active currency."""
+    """The configurator's stole catalogue as **two dimensions plus the matrix** (SPEC §5.1, §4).
 
+    ``styles`` and ``colours`` are what the two pickers render; ``stoles`` is every pair the shop
+    actually sells, so the client shows three style options rather than twelve swatches, greys the
+    colours a chosen style is not offered in, and resolves the pair to the ``stole_base_id`` the
+    quote and the design need. Prices ride the pair, because a three-place cut is not a band and a
+    maroon may not cost what a black does.
+    """
+
+    styles: list[StoleStyleOut]
+    colours: list[StoleColourOut]
     stoles: list[StoleOut]
     currency: CurrencyOut
     locale: Locale

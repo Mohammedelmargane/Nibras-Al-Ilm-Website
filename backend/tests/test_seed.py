@@ -29,7 +29,7 @@ from app.models.commerce import (
     ShippingRateType,
     ShippingZone,
 )
-from app.models.configurator import ClipArt, DesignFont, StoleBase, VinylColor
+from app.models.configurator import ClipArt, DesignFont, StoleBase, StoleColour, VinylColor
 from app.models.setting import Setting
 from app.models.user import User, UserRole
 from app.services.catalogue import LOW_STOCK_THRESHOLD_SETTING
@@ -162,11 +162,15 @@ async def test_seed_creates_shipping_and_coupon(db_session: AsyncSession) -> Non
 
 async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> None:
     summary = await seed_all(db_session)
-    assert (summary.stoles, summary.vinyl_colors, summary.fonts) == (4, 5, 4)
+    # 4 colours x 3 cuts, less the one pair the demo shop does not sell — the style x colour matrix
+    # is what `stoles` counts now, not a colour count.
+    assert (summary.stoles, summary.vinyl_colors, summary.fonts) == (11, 5, 4)
     assert summary.clip_art == 5
 
     # The §5.1 / §15 acceptance scenario: a dark stole whose allowed_methods excludes sublimation.
-    dark = await db_session.scalar(select(StoleBase).where(StoleBase.name_en == "Black"))
+    dark = await db_session.scalar(
+        select(StoleBase).join(StoleBase.colour).where(StoleColour.name_en == "Black")
+    )
     assert dark is not None
     assert "sublimation" not in dark.allowed_methods and "vinyl" in dark.allowed_methods
     # Money is integer minor units; print area is integer millimetres (§2 / §5.4).

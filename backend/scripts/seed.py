@@ -63,6 +63,7 @@ from app.models.configurator import (
     ClipArt,
     DesignFont,
     StoleBase,
+    StoleColour,
     StolePanel,
     StoleStyle,
     VinylColor,
@@ -648,7 +649,7 @@ async def _upsert_style(db: AsyncSession, spec: dict) -> StoleStyle:
     return row
 
 
-async def _upsert_stole(
+async def _upsert_colour(
     db: AsyncSession,
     *,
     name_ar: str,
@@ -656,19 +657,38 @@ async def _upsert_stole(
     hex_: str,
     fabric_type: str,
     allowed_methods: list[str],
-    style: StoleStyle,
-    base_price_lyd: Decimal | int,
-    stock_qty: int,
-) -> None:
-    row = await db.scalar(select(StoleBase).where(StoleBase.name_en == name_en))
+) -> StoleColour:
+    """Get-or-create a fabric colour by ``name_en`` — cut-independent (§5.1)."""
+    row = await db.scalar(select(StoleColour).where(StoleColour.name_en == name_en))
     if row is None:
-        row = StoleBase(name_en=name_en)
+        row = StoleColour(name_en=name_en)
         db.add(row)
     row.name_ar = name_ar
     row.hex = hex_
     row.fabric_type = fabric_type
     row.allowed_methods = allowed_methods
-    row.stole_style_id = style.id
+    row.is_active = True
+    await db.flush()
+    return row
+
+
+async def _upsert_stole(
+    db: AsyncSession,
+    *,
+    colour: StoleColour,
+    style: StoleStyle,
+    base_price_lyd: Decimal | int,
+    stock_qty: int,
+) -> None:
+    """Get-or-create one cell of the style x colour matrix — a purchasable stole, at its price."""
+    row = await db.scalar(
+        select(StoleBase).where(
+            StoleBase.stole_colour_id == colour.id, StoleBase.stole_style_id == style.id
+        )
+    )
+    if row is None:
+        row = StoleBase(stole_colour_id=colour.id, stole_style_id=style.id)
+        db.add(row)
     row.base_price = _dirham(base_price_lyd)
     row.stock_qty = stock_qty
     row.is_active = True
@@ -723,31 +743,62 @@ async def _upsert_font(
 
 
 async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
-    """Seed the configurator inventory; return ``(stoles, vinyl_colors, fonts)``. Idempotent."""
-    # ≥3 stoles incl. a dark one whose allowed_methods excludes sublimation (the §15 / §5.1
-    # acceptance scenario — sublimation "does not work on dark fabrics"). ~250×1600 mm platen.
+    """Seed the configurator inventory; return ``(offerings, vinyl_colors, fonts)``. Idempotent.
+
+    An "offering" is one cell of the style x colour matrix — a purchasable stole. Four colours in
+    three cuts, less the one pair the shop does not sell, is 11.
+    """
+    # ≥3 colours incl. a dark one whose allowed_methods excludes sublimation (the §15 / §5.1
+    # acceptance scenario — sublimation "does not work on dark fabrics").
     # (name_ar, name_en, hex, fabric_type, allowed_methods, base_price_lyd, stock_qty)
-    stoles: list[tuple[str, str, str, str, list[str], Decimal | int, int]] = [
-        ("أسود", "Black", "#111111", "polyester", ["vinyl"], 120, 50),
-        ("أبيض", "White", "#FFFFFF", "polyester", ["sublimation", "vinyl"], 120, 60),
-        ("أزرق ملكي", "Royal Blue", "#1D3B8B", "polyester", ["sublimation", "vinyl"], 120, 40),
-        ("عنابي", "Maroon", "#7B1E3B", "polyester", ["sublimation", "vinyl"], 130, 25),
+    # (name_ar, name_en, hex, fabric, allowed_methods, stock) — the fabric facts, cut-independent.
+    colours: list[tuple[str, str, str, str, list[str], int]] = [
+        ("أسود", "Black", "#111111", "polyester", ["vinyl"], 50),
+        ("أبيض", "White", "#FFFFFF", "polyester", ["sublimation", "vinyl"], 60),
+        ("أزرق ملكي", "Royal Blue", "#1D3B8B", "polyester", ["sublimation", "vinyl"], 40),
+        ("عنابي", "Maroon", "#7B1E3B", "polyester", ["sublimation", "vinyl"], 25),
     ]
     styles = {spec["code"]: await _upsert_style(db, spec) for spec in STYLES}
-    # Every seeded colour is offered in the standard cut; which colours a shop offers in which style
-    # is a catalogue decision, not a seed one.
-    for name_ar, name_en, hex_, fabric, methods, price_lyd, stock in stoles:
-        await _upsert_stole(
+
+    # The **style x colour matrix** (product owner, 2026-08-28): one row per pair the shop sells,
+    # each at its own price. A pair absent from this table is a pair that cannot be picked, quoted
+    # or designed on — availability needs no flag, only the presence of a row.
+    #
+    # **These prices are demo data.** A three-place stole is three pressings and a band is one, so
+    # they cannot cost the same; the real numbers are the shop's and are set through the admin API.
+    # Maroon is deliberately not offered as a band, so the matrix has a hole in it and the picker's
+    # availability handling is exercised by the seeded catalogue rather than only by tests.
+    price_by_style_lyd: dict[str, Decimal | int] = {
+        "AMERICAN": 100,
+        "STANDARD": 120,
+        "THREE_PLACE": 150,
+    }
+    unavailable = {("Maroon", "AMERICAN")}
+
+    offerings = 0
+    for name_ar, name_en, hex_, fabric, methods, stock in colours:
+        colour = await _upsert_colour(
             db,
             name_ar=name_ar,
             name_en=name_en,
             hex_=hex_,
             fabric_type=fabric,
             allowed_methods=methods,
-            style=styles["STANDARD"],
-            base_price_lyd=price_lyd,
-            stock_qty=stock,
         )
+        for code, style in styles.items():
+            if (name_en, code) in unavailable:
+                continue
+            # Maroon carries a 10 LYD premium in every cut it is offered in — a colour-and-cut
+            # price, which is the point of hanging price on the pair.
+            premium = 10 if name_en == "Maroon" else 0
+            await _upsert_stole(
+                db,
+                colour=colour,
+                style=style,
+                base_price_lyd=price_by_style_lyd[code] + premium,
+                stock_qty=stock,
+            )
+            offerings += 1
 
     # Several vinyl colours incl. at least one out-of-stock (stock_length_mm=0 → greyed swatch).
     # (name_ar, name_en, hex, finish, price_per_press_lyd, stock_length_mm)
@@ -797,7 +848,7 @@ async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
             file_sha256=file_hashes[family_name],
         )
 
-    return len(stoles), len(vinyls), len(fonts)
+    return offerings, len(vinyls), len(fonts)
 
 
 # --- Clip art (Phase 5, T3) --------------------------------------------------------------

@@ -9,7 +9,7 @@ actual geometry rather than a number someone typed into a fixture.
 from __future__ import annotations
 
 from app.core.panels import LinePolicy, PanelRole, TextAlign, TextOrientation
-from app.models.configurator import StolePanel, StoleStyle
+from app.models.configurator import StoleColour, StolePanel, StoleStyle
 
 # The shop's platens (mirrors scripts/seed.py).
 SIDE_W_MM, SIDE_H_MM = 250, 1600
@@ -93,3 +93,23 @@ def three_place_style(code: str = "THREE_PLACE") -> StoleStyle:
 def american_style(code: str = "AMERICAN") -> StoleStyle:
     """A single band, the same platen as a side panel."""
     return uniform_style(code, panel_count=1)
+
+
+def colour(
+    name_en: str = "Test",
+    *,
+    hex_: str = "#111111",
+    allowed_methods: list[str] | None = None,
+    is_active: bool = True,
+) -> StoleColour:
+    """A fabric colour — the other dimension of the style x colour matrix (§5.1)."""
+    return StoleColour(
+        name_ar=name_en,
+        name_en=name_en,
+        hex=hex_,
+        fabric_type="polyester",
+        allowed_methods=(
+            allowed_methods if allowed_methods is not None else ["sublimation", "vinyl"]
+        ),
+        is_active=is_active,
+    )

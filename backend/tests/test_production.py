@@ -27,7 +27,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from tests.stole_factory import uniform_style
+from tests.stole_factory import colour, uniform_style
 
 pytestmark = pytest.mark.db
 
@@ -115,12 +115,11 @@ async def _seed_order(
         )
     db.add(style)
     await db.flush()
+    navy = colour("Navy", hex_="#1b2a4a")
+    db.add(navy)
+    await db.flush()
     stole = StoleBase(
-        name_ar="كحلي",
-        name_en="Navy",
-        hex="#1b2a4a",
-        fabric_type="polyester",
-        allowed_methods=["sublimation", "vinyl"],
+        stole_colour_id=navy.id,
         stole_style_id=style.id,
         base_price=120_000,
         stock_qty=10,

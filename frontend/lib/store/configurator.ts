@@ -34,6 +34,11 @@ export interface ActiveText {
 // The §5.2 shape (plus the quote-feeding snapshot + the active picker colour).
 export interface ConfiguratorState {
   designId: string | null;
+  // The two product dimensions the customer picks independently (§5.1, 2026-08-28). `selectedStoleId`
+  // is *derived* from the pair via `resolveStoleId` rather than stored: it is the matrix row, and
+  // keeping it as a third piece of state is how it would drift out of step with the two halves.
+  selectedStyleId: number | null;
+  selectedColourId: number | null;
   selectedStoleId: number | null;
   selectedMethod: PrintMethod | null;
   activeObjectId: string | null;
@@ -67,7 +72,12 @@ export interface ConfiguratorState {
 
 // Minimal setters the canvas→store sync and the pickers call. No fetching, no Fabric refs.
 export interface ConfiguratorActions {
-  selectStole: (id: number) => void;
+  // Chosen before the canvas opens: style decides the panel set the design is built on.
+  selectStyle: (id: number) => void;
+  selectColour: (id: number) => void;
+  // Resolves the (style, colour) pair to its matrix row — the `stole_base_id` a quote and a design
+  // name. Called by the picker once the catalogue has loaded; null when the shop sells no such pair.
+  resolveStole: (id: number | null) => void;
   selectMethod: (method: PrintMethod | null) => void;
   setDesignId: (id: string | null) => void;
   setActiveObjectId: (id: string | null) => void;
@@ -93,6 +103,8 @@ export interface ConfiguratorActions {
 
 const initialState: ConfiguratorState = {
   designId: null,
+  selectedStyleId: null,
+  selectedColourId: null,
   selectedStoleId: null,
   selectedMethod: null,
   activeObjectId: null,
@@ -128,7 +140,12 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
   // The method is left to the picker, which auto-selects the first entry in the new stole's
   // `allowed_methods` per §5.1. (Resume sets `pendingResumeJson` *after* calling this, so it is
   // intentionally not cleared here.)
-  selectStole: (id) => set({ selectedStoleId: id, isDirty: true }),
+  // Style and colour are set independently; the resolved pair follows from the catalogue, which
+  // only the picker has. A style change is the one that matters for geometry — the canvas is keyed
+  // on it, so switching remounts onto the new panel set.
+  selectStyle: (id) => set({ selectedStyleId: id, isDirty: true }),
+  selectColour: (id) => set({ selectedColourId: id, isDirty: true }),
+  resolveStole: (id) => set({ selectedStoleId: id }),
 
   selectMethod: (method) => set({ selectedMethod: method, isDirty: true }),
   setDesignId: (id) => set({ designId: id }),
