@@ -4,7 +4,7 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q7, Q8, Q9, Q10 and Q15 resolved by the product owner, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **742** backend + **152** frontend green,
+Phase-5 planning time. `make lint` green, `make test` **742** backend + **159** frontend green,
 `make build` green.
 Last completed task: **T12 (Phase 5) — layered stole preview with the multiply texture overlay**.
 §5.6's "do not render a flat SVG fill — it looks synthetic and undersells the product", finally
@@ -18,6 +18,37 @@ mutation replay; **Q13** is due at the task — recommended answer: canvas state
 method change clears the history). deps: —. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix (against T12) — a template load painted the stole silhouette over the design** (2026-08-29).
+  Reported from the live editor: after loading a template the text object was there and selectable,
+  but its glyphs were invisible, at **every** stole colour, and the colour picker appeared to do
+  nothing.
+  - **What was on top of the text was the stole.** After a template load the scene came out as
+    `… DESIGN DESIGN silhouette silhouette fold fold contact contact guide guide contact contact` —
+    every §5.6 layer present **twice**, with the second, opaque, stole-tinted silhouette above the
+    design. That is why no stole colour helped: changing it recoloured the very thing covering the
+    text.
+  - **Cause: Fabric's stacking calls are unconditional.** `sendObjectToBack` and
+    `bringObjectToFront` are `removeFromArray` + `unshift`/`push`, and `removeFromArray` no-ops on
+    an absent object — so **calling either on an object the canvas does not hold adds it**.
+    `loadFromJSON` clears the canvas and then adds the design objects one at a time, each firing
+    `object:added` → `restack()`, which ran while the scene objects were out of the canvas and put
+    them back; `applyLoadedDesign`'s `addScaffold()` then added them again (`canvas.add` of an
+    object already present pushes a second reference to the same instance, and it is drawn twice).
+  - **This was the same trap twice.** T12 identified it for the placeholder rects and gated them on
+    `placeholderLive` — and left the three preview layers exposed to it. So the ordering policy and
+    its containment checks now live in a module of their own, `lib/canvas/scene-stack.ts`
+    (`restackScene` + `addMissing`), stated in terms of what the canvas *currently holds*.
+  - **Tested off-DOM against a fake with Fabric's real semantics**, traps included — a tidier fake
+    would prove nothing, since the bug *is* those three calls behaving surprisingly. 7 cases,
+    including the full sequence (composite live → template load → scaffold re-seated) and an
+    explicit assertion that no scene layer ever sits above a design object. Writing them caught a
+    second, latent ordering fault: sending a layer's members to the back in order **reverses the
+    layer**, invisible only because a layer's members are disjoint today (one silhouette per panel).
+  - Why T12's own verification missed it: the off-DOM replay done at the time called `restack()`
+    only for an explicit text add, never wiring it to `object:added` — so it never reproduced the
+    one path that matters, a restack firing *during* `loadFromJSON`. The new test wires it.
+  - Files: new `frontend/lib/canvas/scene-stack.ts` + `scene-stack.test.ts`;
+    `frontend/components/configurator/StoleCanvas.tsx` (`restack`/`addScaffold` delegate to it).
 - **Fix (against T11/T5) — side-panel text now runs along the strip, and the seeded templates are
   legible** (2026-08-29). Reported from the live editor: "the template should have text ready on
   them, but nothing appears on the three templates."

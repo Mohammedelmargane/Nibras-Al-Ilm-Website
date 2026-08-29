@@ -35,6 +35,7 @@ import {
   STOLE_SILHOUETTE_SRC,
   fitToPanel,
 } from "../../lib/canvas/stole-preview";
+import { addMissing, restackScene } from "../../lib/canvas/scene-stack";
 import { migrateDesign, type DesignObject } from "../../lib/canvas/style-switch";
 import { fitBoxWidth, platenRunLength } from "../../lib/canvas/text-fit";
 import { createShapedTextbox, invalidateShapedRuns } from "../../lib/canvas/shaped-textbox";
@@ -258,32 +259,33 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     // Z-order, stated rather than inherited from add order — the assets resolve at an arbitrary
     // moment, possibly after a design has already been loaded, so "whatever was added last is on
     // top" is not a usable rule here. Back to front: placeholder, silhouette, folds, print guide,
-    // design, contact pass. `sendObjectToBack` is applied front-to-back, so the last call wins the
-    // backmost slot.
+    // design, contact pass.
     //
-    // **Only objects currently in the canvas may be passed.** `sendObjectToBack` removes and
-    // `unshift`s unconditionally, so calling it on an object the canvas no longer holds silently
-    // puts it back — which is why the retired placeholder rects are gated on `placeholderLive`
-    // rather than left in the loop harmlessly.
+    // The ordering itself, and the containment checks that make it safe against Fabric's
+    // unconditional stacking calls, live in `lib/canvas/scene-stack` — see that module for what
+    // those calls do to an object the canvas no longer holds, and what it cost (2026-08-29).
     //
     // Neither `sendObjectToBack` nor `bringObjectToFront` fires `object:added`, so the `object:added`
     // handler calling this cannot recurse.
     const restack = () => {
-      for (const rect of printAreas) canvas.sendObjectToBack(rect);
-      for (const fold of preview.folds) canvas.sendObjectToBack(fold);
-      for (const silhouette of preview.silhouettes) canvas.sendObjectToBack(silhouette);
-      if (placeholderLive) for (const rect of backdrops) canvas.sendObjectToBack(rect);
-      // Layer 3 (§5.6): the fabric-contact pass stays above every design object, including ones
-      // added after the assets arrived.
-      for (const contact of preview.contacts) canvas.bringObjectToFront(contact);
+      restackScene(
+        canvas,
+        [placeholderLive ? backdrops : [], preview.silhouettes, preview.folds, printAreas],
+        // Layer 3 (§5.6): the fabric-contact pass stays above every design object, including ones
+        // added after the assets arrived.
+        preview.contacts,
+      );
     };
     // Re-seats the whole scene behind a design, and is called again after every `loadFromJSON` —
-    // which `clear()`s the canvas — so it must add exactly what is currently *supposed* to be there.
-    // Once the composite is live the placeholder rects are not: re-adding them would put a hard
-    // rectangle back behind a shaped silhouette on the first template load.
+    // which `clear()`s the canvas — so it must add exactly what is currently *supposed* to be there,
+    // and only what is not there already. Once the composite is live the placeholder rects are not:
+    // re-adding them would put a hard rectangle back behind a shaped silhouette.
     const addScaffold = () => {
-      if (placeholderLive) canvas.add(...backdrops);
-      canvas.add(...previewObjects(), ...printAreas);
+      addMissing(canvas, [
+        ...(placeholderLive ? backdrops : []),
+        ...previewObjects(),
+        ...printAreas,
+      ]);
       restack();
     };
     addScaffold();
