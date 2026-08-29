@@ -3,7 +3,7 @@
 For whoever maintains this next. This documents the parts of the system whose design is not obvious
 from the code alone — chiefly the **stole configurator** (the Fabric/Zustand boundary and the two-tier
 Arabic model) and the **production pipeline** (SPEC §16). It describes **what exists today**
-(through Phase 4). The full requirements are
+(through Phase 5). The full requirements are
 `docs/SPEC.md`; the decision record for Arabic is `docs/decisions/ADR-001-arabic-text.md`; conventions a
 change must follow are `docs/CONVENTIONS.md`; current build state is `docs/BUILD_STATE.md`.
 
@@ -62,9 +62,10 @@ This is the single most common failure mode in a canvas editor, so the boundary 
 ### Pricing (Hard Rule 2)
 The frontend holds **no** pricing formula. `POST /pricing/quote` is the only source; the configurator
 re-fetches it on every design change (keyed on `designRevision`) and displays the itemised breakdown.
-A configured stole prices as `base + method_surcharge + press_pass` (one press pass per distinct vinyl
-colour), every term a `Setting` row (Hard Rule 4). At the cart boundary and at checkout the price is
-recomputed from scratch server-side.
+A configured stole prices as `base + method_surcharge + press_pass + printed_area_cost` (one press
+pass per distinct vinyl colour; the area term added in Phase-5 T2 from the *rendered* ink area, which
+is what makes a photograph cost more than a word), every term a `Setting` row (Hard Rule 4). At the
+cart boundary and at checkout the price is recomputed from scratch server-side.
 
 ### Data flow: design → cart (Hard Rule 3)
 1. The canvas produces `canvas.toJSON()` → the store's snapshot.
@@ -135,7 +136,11 @@ would deadlock the pipeline: no proof → no approval → no proof.
 ### What lives in `Setting` rows, and why (Rule 4)
 Anything a shop would need to change without a deploy: the sublimation **bleed**, the vinyl
 **mirroring** flag and registration-mark size, the **colour-correction table**, the §5.4 minimum text
-height / vinyl stroke thresholds, the vinyl **waste margin**, and the proof-reminder window.
+height / vinyl stroke thresholds (`configurator.min_text_height_mm`,
+`configurator.min_vinyl_stroke_mm`), the Phase-5 image thresholds (`configurator.min_image_dpi`,
+`configurator.warn_image_dpi`, `configurator.max_image_bytes`, the background-removal switch and its
+threshold), the colour cap (`configurator.max_vinyl_colors`), the §4 printed-area rate
+(`pricing.printed_area_rate`), the vinyl **waste margin**, and the proof-reminder window.
 
 > ⚠ The colour-correction table ships as **identity** and is *uncalibrated*. That means "no
 > correction has been measured yet", not "this printer needs none". §6 requires calibrating it
@@ -156,6 +161,71 @@ status change so stock and status can never disagree. The stole count is exact; 
 an **estimate** from the frozen design's bounds plus a `Setting` waste margin — a stock count, not a
 better formula, is the cure for the drift that implies.
 
+## Rich design tools (Phase 5)
+
+Phases 1–4 built a pipeline that could manufacture exactly one thing: a flat text object. Phase 5
+adds four more kinds of design object, and the shape of the phase is the thing to understand — each
+one is a **vertical slice through three tiers**: the editor that creates it, the validator that
+accepts it, and the renderer that turns it into a cut file or a transfer. A task that builds only
+the editor half produces an order the shop cannot fulfil.
+
+### The capability registry is an enforced invariant, not a convention
+`app/core/fabric.py` `SUPPORTED_OBJECT_TYPES` is the single place that answers *"can this platform
+manufacture this kind of object?"*, and **both** tiers read it: `services/design_validation.py`
+rejects anything outside it with `design.unsupported_object`, and `services/render/scene.py` builds
+from the same set. `tests/test_capability_parity.py` asserts the two agree **in both directions** —
+every type the validator accepts, `build_scene` can build, and vice versa.
+
+This exists because the gap was real, not hypothetical. Before Phase-5 T1 the validator had no
+object-type allowlist at all: a design carrying an `image` object was accepted at quote, cart and
+checkout, frozen onto the order — and then refused by the renderer with `unsupported type`. The
+customer had paid, and the order jammed at `proof_sent` with nothing the shop could do but cancel.
+**Adding a type to the registry is therefore the last step of a slice, never the first**: adding it
+early does not enable a feature, it re-opens that gap.
+
+### The four object types, each end to end
+
+| Object | Editor | Validator (Rule 3) | Renderer (Rule 1) |
+|---|---|---|---|
+| **Clip art** | picker inserts a `Path` carrying `clipArtId` + placement + one fill | the id must resolve to an **active `ClipArt` row**; the path data on the payload is ignored | the server **re-resolves the artwork from the row** and places it at true mm |
+| **Customer image** | `ImageTool`, sublimation only | `src` must name an asset **this server issued**; DPI re-checked at *placed* size; rejected on vinyl | embedded at true mm in the sublimation transfer |
+| **Curved text** | a curvature slider writing a Fabric `path`; **disabled on Arabic** | bounds checked against the **arc**, not the box | re-shaped along the server's own arc — never the browser's placement |
+| **Text stroke** | a stroke colour + width in mm | a stocked vinyl colour, inside the colour cap, above `configurator.min_vinyl_stroke_mm` | vinyl: a **second cut layer** in its own colour; sublimation: paint |
+
+Two of these deserve the reasoning spelled out.
+
+**Clip art is a reference, never artwork (Q3).** The canvas object stores an id, and the server reads
+the geometry from the row at validation and again at render. So a customer cannot inject arbitrary
+path data into a design, the artwork cannot drift from the library, and the SVG sanitiser runs once
+at admin-upload time rather than on every quote. The cost is that a design referencing a deleted row
+could not be rendered — which is why clip art is **deactivated, never hard-deleted**, the same rule
+the stole and vinyl CRUD already follow.
+
+**A stroke is a colour, so it costs a press pass (Q6).** A `stroke` attribute means nothing to a
+cutter, so at render the stroke is converted to closed outline geometry and separated into its own
+file. It is stock-checked, counted against the colour cap and priced exactly like a fill — because
+on the shop floor it *is* one.
+
+Curved text stays **Latin only** (§5.8 item 4, ADR-001). The product owner confirmed on 2026-08-24
+that curved Arabic is not demanded, so there is no conditional branch: the control renders disabled,
+with an explanation carrying **both languages in one string**, on any text object containing Arabic.
+
+### Undo/redo and templates are the same mechanism (Rule 6 at its hardest)
+§5.3 asks for "a bounded stack of serialised canvas states, not mutation replay", capped at 30. The
+stack lives in the **canvas layer** and is restored through `loadFromJSON` — the identical path the
+resume-a-saved-design and load-a-template flows take. What reaches Zustand is only
+`history.canUndo/canRedo`, derived facts pushed one way. There is no store→Fabric effect anywhere in
+it; a template load is not "set the store and let React apply it", it is one imperative call.
+
+### The mobile viewport can only move the view
+`lib/canvas/viewport.ts` is pure, off-DOM and unit-tested, and **every function in it returns
+`[z, 0, 0, z, tx, ty]`** — a uniform scale plus a translation. A matrix of that shape has nowhere to
+record a moved object, so `canvas.toJSON()` is byte-identical across a pinch by construction rather
+than by discipline. The toolbar around the canvas is one responsive `ToolPanel` (Q12): a side column
+from `md` up, a fixed bottom sheet below it, rendering `children` exactly once so no control is
+written twice. It mirrors with `dir`; the canvas inside it does not — that asymmetry is §12's known
+bug source, and a phone is where it bites.
+
 ## Backend shape (brief)
 Routers (`api/`) stay thin; business logic lives in `services/`; Pydantic `schemas/` are the wire
 contract; domain errors surface as machine `{"code": …}` keys the client localizes. Rules that gate the
@@ -165,10 +235,11 @@ colour or rewording a disabled-method reason is a row change with no deploy. Con
 interface.
 
 ## Not yet built
-- **Rich design tools (Phase 5):** clip art, image upload + DPI, curved/arc text (Latin only), **text
-  stroke** (the optional §5.7 decorative stroke a customer sets — distinct from the §6 **glyph
-  outlining** above, which every artefact gets regardless), templates, layered multiply preview,
-  undo/redo, mobile bottom-sheet toolbar. Model-based **background removal** is Phase 7.
-- **Bulk personalisation (Phase 6)** and **upload orders + hardening (Phase 7)**.
+- **Bulk personalisation (Phase 6)** and **upload orders + hardening (Phase 7)**. Model-based
+  **background removal** is deferred to Phase 7 (Phase-5 Q8): Phase 5 ships a plain white-background
+  threshold removal instead, because whether customers put photographs on stoles at all is the
+  least-validated assumption in the product, and an ML dependency for unproven demand is the wrong
+  trade. If the threshold starts failing on real uploads, that is the evidence that justifies the
+  model.
 - **Deployment deliverables still outstanding (§16, Phase 7):** the `nibras-api`/`nibras-web` systemd
   units, the `Caddyfile`, and `scripts/backup_db.sh`. The worker + proof-reminder units ship today.

@@ -18,6 +18,22 @@ Install these with your OS package manager:
 Ensure the PostgreSQL client build headers are present so the async driver installs
 (`libpq-dev` on Debian/Ubuntu, bundled with the `postgresql` formula on macOS).
 
+Two more sets of system libraries are needed, both of them by `make install`:
+
+- **Cairo**, for the backend's `cairosvg` — the production renderer writes its true-size vector
+  PDFs through it (SPEC §6).
+- **Cairo + Pango + the image libraries**, for the frontend's `canvas` dev dependency, which is how
+  the layout tests drive the real pinned Fabric in Node (CONVENTIONS §3).
+
+On Debian/Ubuntu that is one line, and it covers both:
+
+```bash
+sudo apt-get install -y build-essential pkg-config \
+  libcairo2-dev libpango1.0-dev libjpeg-dev libgif-dev librsvg2-dev
+```
+
+On macOS: `brew install cairo pango jpeg giflib librsvg pkg-config`.
+
 ## 2. Create the database and role
 
 Postgres role `nibras` and database `nibras_dev` (matches `DATABASE_URL` in `backend/.env.example`):
@@ -110,8 +126,9 @@ make dev-api-scratch   # same host/port as dev-api — stop dev-api first
 ## 7. Quality checks
 
 ```bash
-make lint      # ruff (backend) + eslint (frontend)
-make test      # pytest
+make lint      # ruff (backend) + eslint and tsc --noEmit (frontend)
+make test      # pytest (backend, incl. the DB tests) + vitest (frontend pure modules)
+make build     # next build + the SPEC §14 /configure bundle budget
 ```
 
 ## Make targets
@@ -120,6 +137,9 @@ Run `make help` for the full list: `install`, `dev-api`, `dev-web`, `migrate`, `
 `build`, `test`, `lint`, `format`, `clean` (plus `dev-api-scratch` / `scratch-reset` for
 acceptance walkthroughs).
 
-> **Phase note:** Phase 1 (Foundation and Catalogue) is complete — every target above is
-> functional and the SPEC §15 Phase-1 acceptance walkthrough passes end to end on a clean
-> checkout following this file. See `docs/BUILD_STATE.md` for what is built and what comes next.
+> **Phase note:** Phases 1–5 are complete — every target above is functional, and each phase's
+> SPEC §15 acceptance walkthrough has been run live and passes. Phase 5's was run on a phone-sized
+> touch viewport end to end: a stole designed with clip art and rotated Arabic text, ordered,
+> proof-approved and manufactured into per-colour cut files. See `docs/BUILD_STATE.md` for what is
+> built, what is deferred, and what still needs real hardware (the Safari/iOS shaping gate and the
+> sublimation colour calibration).

@@ -19,18 +19,33 @@ export const currencySchema = z.object({
   minor_unit_scale: z.number().int(),
 });
 
+// A cart line is one of two shapes, and the mirror has to admit both (backend `CartItemOut`): a
+// **variant** line carries the product/variant identity, a **design** line (a configured stole,
+// Phase 3) carries the design identity and leaves every variant field null. `item_type` says which.
+// Requiring the variant fields here — as this schema did until Phase-5 T15 — made every response
+// containing a configured stole fail to parse, so adding one to the cart reported an error to a
+// customer whose item had in fact been added, and the cart page then never loaded at all.
 export const cartItemSchema = z.object({
   id: z.string(),
-  variant_id: z.number().int(),
-  product_id: z.number().int(),
-  product_slug: z.string(),
+  item_type: z.string(),
+  // Locale-resolved by the backend: the product name on a variant line, the stole name on a design
+  // line.
   product_name: z.string().nullable(),
-  variant_sku: z.string(),
-  variant_attributes: z.record(z.string(), z.unknown()),
   quantity: z.number().int(),
   unit_price: z.number().int(),
   line_total: z.number().int(),
   components: z.array(priceComponentSchema),
+  // Variant lines.
+  variant_id: z.number().int().nullable(),
+  product_id: z.number().int().nullable(),
+  product_slug: z.string().nullable(),
+  variant_sku: z.string().nullable(),
+  variant_attributes: z.record(z.string(), z.unknown()).nullable(),
+  // Design lines (configured stoles).
+  design_id: z.string().nullable(),
+  stole_base_id: z.number().int().nullable(),
+  method: z.string().nullable(),
+  thumbnail_url: z.string().nullable(),
 });
 
 export const cartSchema = z.object({

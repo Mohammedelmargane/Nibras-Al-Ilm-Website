@@ -29,6 +29,10 @@ class AdminOrderListItem(BaseModel):
     customer_name: str
     grand_total: int
     created_at: datetime
+    # The §11 **print** methods this order needs manufacturing in, read off the frozen design
+    # snapshot of each configured line (Q16). Empty for a standard catalogue order — there is
+    # nothing to print. Distinct from ``payment_method`` above, which is how the customer paid.
+    print_methods: list[str] = Field(default_factory=list)
 
 
 class AdminOrderQueue(BaseModel):

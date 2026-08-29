@@ -1,25 +1,129 @@
 # BUILD_STATE
 
 ## Current position
-Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
-Q7, Q8, Q9, Q10, Q12, Q14 and Q15 resolved by the product owner, the rest at their task). Phases 1–4
-complete — §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified
-at Phase-5 planning time. `make lint` green, `make test` **742** backend + **190** frontend green,
-`make build` green **and now enforcing the §14 bundle budget**.
-Last completed task: **T14 (Phase 5) — mobile: touch handling, bottom-sheet toolbar, and the §14
-budget**. One responsive `ToolPanel` (a side column at ≥ md, a bottom sheet below it — **Q12**), a
-two-finger pinch/pan written to the **viewport transform only** through the pure
-`lib/canvas/viewport`, a canvas that is now sized from the room the page actually gives it, and a
-`/configure` bundle budget that fails `make build` on a breach plus a documented on-demand
-mobile-throttled Lighthouse target (**Q14**). deps: T5, T6, T7, T10, T12, T13.
-**Next: T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE** (`docs/phases/phase-5.md`; §15
-Phase-5 acceptance, §16). **No feature code** apart from Q16's admin order-queue print-method filter,
-which rides along: extend `docs/ARCHITECTURE.md` (the four new object types end to end, the T1
-capability-registry invariant), add `docs/CONVENTIONS.md` §8 "Rich design tools — realised
-patterns", close ADR-001's curved-Arabic open item as answered (not demanded), and update
-`.env.example` / `SETUP.md` for any new key. deps: all — **all complete**. Do not begin unprompted.
+Phase: **5 — Rich Design Tools, COMPLETE** (planned in `docs/phases/phase-5.md`; 15 tasks, all
+built). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+(2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
+clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
+by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
+colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
+green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
+`make build` green and inside the §14 bundle budget.
+Last completed task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
+acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
+phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
+`docs/CONVENTIONS.md` §8 "Rich design tools — realised patterns" added, ADR-001 updated, `SETUP.md`
+corrected. **Two live defects the verification pass found and fixed** — see the T15 entry. deps: all.
+**Next: Phase 6 — Bulk Personalisation** (SPEC §7, §15). Not yet planned: run `/phase` to verify
+Phase 5 and plan Phase 6. Do not begin unprompted.
 
 ## Completed tasks
+- **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE** (2026-08-29). The phase's closing
+  task: prove §15's acceptance on a running system, write down what Phase 5 established, and record
+  the state. Feature code was limited to **Q16** by the phase plan; two live defects surfaced during
+  the run and were fixed, because the acceptance could not otherwise pass.
+  - **§15 Phase-5 acceptance — run live, end to end, and it passes.** SPEC asks for *"a customer
+    designs a complete stole on a phone, using clip art and rotated Arabic text, without desktop
+    assistance"*; `phase-5.md` adds *ordered, proof-approved and manufactured*, because the artefacts
+    are the only real proof the phase did not outrun its pipeline. Both halves were run on
+    `nibras_scratch` after `make scratch-reset`, through `make dev-api-scratch` +
+    `make dev-worker-scratch` (CONVENTIONS §3/§7).
+    - **The editor half, 20/20, driven entirely by touch** at a Pixel-5 viewport (393 × 727,
+      `dir=rtl`) in headless Chrome for Testing 151. Taps are touch events, the pinch is a two-finger
+      `Input.dispatchTouchEvent` sequence over CDP, and the run asserts **zero mouse presses** —
+      compatibility mouse events after a tap are counted and ignored, because a real phone fires
+      those too; what a phone never produces is a pointer event of type `mouse`. The path: pick a cut
+      and a colour → vinyl auto-selected from the stole's `allowed_methods` → insert the graduation
+      cap → add text, tap it twice to open Fabric's editor, type `خريجو 2026` → rotate → recolour to
+      a second stocked vinyl → save → add to cart → checkout → order.
+    - **Every §15 clause has its own check.** The clip-art object carries `clipArtId=1`, not path
+      data (Q3). The text object is at 90° (the panel's own side default — §15's "rotated"). The
+      curve slider is `disabled` with the explanation carrying **both languages in one string**,
+      Arabic-first on `/ar` and English-first on `/en` — verified by resuming the saved design in the
+      other locale on the same phone. The pinch takes the zoom 0.2576 → 0.9790 while
+      `canvas.toJSON()` stays **byte-identical** (1674 bytes) and the viewport matrix stays
+      `[0.979, 0, 0, 0.979, −182.753, −565.063]` — uniform scale plus translation, Rule 6 by
+      construction.
+    - **Rule 2 observed, not asserted from the client.** Adding the second vinyl colour moved the
+      server-computed price from 132,000 to 137,000 dirham, entirely through the press-pass component
+      (7,000 → 12,000). The cart page shows the itemised server breakdown; nothing client-side
+      computes it.
+    - **The shop half, 16/16, ending in artefacts that were measured.** Bank transfer verified →
+      `payment_confirmed`; production generation **refused with 409 `production.proof_not_approved`**
+      before the gate; proof sent; the customer approved on the **token alone** — no session, no
+      CSRF, no account; generation accepted; the scratch worker rendered. Out of the one-click ZIP
+      (268,195 bytes), re-parsed rather than eyeballed (CONVENTIONS §7): `cut_1_c9a227_left.svg` and
+      `cut_2_c0392b_left.svg`, each **250 mm × 1600 mm**, each carrying **exactly one fill** and
+      **no `<text>` and no `@font-face`** — glyph outlines only, which is what a cutter can consume.
+      Plus the weeding guide at 250 × 1644 mm and the proof and job sheet as A4 PDFs.
+    - **What the run does not prove, stated plainly.** It is Chromium-on-Linux. **Q2 — the Safari
+      desktop + iOS shaping gate — remains open and is now a launch gate rather than a background
+      risk**, because §15's own acceptance is designing on a phone and on iOS every engine is WebKit.
+      No Apple hardware became available during the phase (ADR-001 updated to say so). The §14
+      "interactive in 3 s on a mid-range Android over 4G" device claim and the sublimation
+      colour-table calibration likewise still need hardware.
+  - **Defect found and fixed #1 — a configured stole could not be seen in the cart, and the cart page
+    would not load at all.** `frontend/lib/api/cart.ts` `cartItemSchema` required
+    `variant_id` / `product_id` / `product_slug` / `variant_sku` / `variant_attributes`, but the
+    backend's `CartItemOut` has made all five nullable since Phase 3, because a **design line carries
+    the design identity instead**. So the 201 from `POST /cart/items` failed Zod validation, the
+    promise rejected, and the customer saw "حدث خطأ ما" for an item that *had* in fact been added —
+    and from then on `GET /cart` failed the same way, so the cart page showed a generic error
+    forever. Both were reproduced live before the fix. The mirror now matches the server contract
+    (nullable variant fields, plus `item_type`, `design_id`, `stole_base_id`, `method`,
+    `thumbnail_url`), and `CartLineItem` renders a design line properly: the stole name, and the
+    print method where a variant line shows its SKU, rather than interpolating `null`. This is a
+    **Phase-3-era regression that nothing caught** — it is precisely the gap the missing §14
+    Playwright harness would have closed (recorded under Known gaps).
+  - **Defect found and fixed #2 — `tsc --noEmit` had been failing on `main`.**
+    `lib/canvas/curve.test.ts:257` passed `GraphemeBBox[]` where `readonly PlacedGrapheme[]` was
+    wanted; Fabric types the three placement fields optional because a *flat* textbox never writes
+    them. Nothing caught it: `make lint` ran eslint only, which does not typecheck, and vitest
+    transpiles without checking. The filter is now a type guard (which is the honest expression of
+    what it does), and **`make lint` runs `npm run typecheck`** so a TypeScript-strict project
+    (CLAUDE.md) can no longer carry a type error indefinitely.
+  - **Defect found and fixed #3 — a latent flake in the test suite.** `tests/test_production._seed_order`
+    numbered its orders `NB-2026-{uuid4() % 10000}`, and `order_number` is uniquely indexed. The new
+    Q16 test is the first to seed **two** such orders inside one transaction, which raised the
+    collision odds enough to hit a real `IntegrityError` on a full-suite run (and only sometimes —
+    three subsequent runs were clean, which is what a flake looks like). Now a module-level
+    `itertools.count(5000)`: unique by construction, and starting high so a seeded order can never
+    meet the `NB-2026-0001…` a real checkout allocates from `OrderNumberCounter` in the same test.
+  - **Q16 — §11's print-method filter on the order queue** ("filterable by method, so the vinyl
+    operator sees only vinyl jobs"), the only feature code this task was scoped to carry. Print
+    method is not a column: checkout freezes it per line into `OrderItem.design_json`, which is the
+    **same field `services/production` renders from**, so the operator's filter and the renderer
+    cannot disagree about what a job is. `_has_print_method` is an EXISTS over the relationship (an
+    order with two vinyl lines is still one row), applied to the counts *and* the list exactly as
+    `payment_method` already was. A standard catalogue line has `design_json = NULL` and is therefore
+    excluded by any method filter — right, because it is not a print job. The queue row also carries
+    `print_methods`, so a filtered queue says what it was filtered on; the labels reuse the existing
+    `Configurator.method.*` keys rather than adding a second admin-only translation to drift from
+    them. Verified twice: a new API test (three orders — vinyl, sublimation, catalogue), and live on
+    the scratch queue during the acceptance run.
+  - **Docs.** `docs/ARCHITECTURE.md` now describes **through Phase 5**: a new "Rich design tools"
+    section covering the capability registry as an *enforced* invariant (with the concrete failure it
+    closes — an order quoted, paid and frozen for a design the renderer refuses), a table of the four
+    new object types across all three tiers, why clip art is a reference and why a stroke costs a
+    press pass, undo/redo and templates as one `loadFromJSON` mechanism, and the viewport matrix that
+    cannot record a moved object; plus the extended `Setting` list and the `printed_area_cost` term.
+    `docs/CONVENTIONS.md` gains **§8 "Rich design tools (Phase 5) — realised patterns"** (Working
+    agreement → §9, Commands → §10). `docs/decisions/ADR-001-arabic-text.md`: the curved-Arabic item
+    was already closed on 2026-08-24 and needed nothing; the *Safari/iOS* item gained a dated Phase-5
+    status. `SETUP.md`: the phase note said **Phase 1**, and the prerequisites never mentioned the
+    Cairo/Pango system libraries `make install` has needed since Phase 4 (`cairosvg`) and the `canvas`
+    dev dep — a clean machine following that file would have failed at `make install`. Both fixed.
+  - **`.env.example`: checked key by key against `core/config.py` and complete** — Phase 5 added no
+    configuration key at all, because its tunables are `Setting` rows (Rule 4). Deliberately
+    untouched rather than churned.
+  - **Files:** `backend/app/services/admin_orders.py`, `backend/app/schemas/admin_order.py`,
+    `backend/app/api/admin/orders.py`, `backend/tests/test_admin_orders.py`,
+    `frontend/lib/api/cart.ts`, `frontend/components/cart/CartLineItem.tsx`,
+    `frontend/lib/api/admin-orders.ts`, `frontend/lib/api/queries.ts`,
+    `frontend/components/admin/orders/AdminOrderQueue.tsx`, `frontend/lib/canvas/curve.test.ts`,
+    `frontend/messages/{ar,en}.json`, `backend/tests/test_production.py`, `Makefile`, `SETUP.md`,
+    `docs/ARCHITECTURE.md`,
+    `docs/CONVENTIONS.md`, `docs/decisions/ADR-001-arabic-text.md`, `docs/BUILD_STATE.md`. deps: all.
 - **T14 (Phase 5) — mobile: touch handling, bottom-sheet toolbar, and the §14 budget** (2026-08-29).
   §14's three demands for this surface — "mobile-first", "functional touch handling — pinch-zoom,
   drag, and a bottom sheet toolbar rather than a desktop side panel", and "interactive within 3
@@ -4418,6 +4522,26 @@ patterns", close ADR-001's curved-Arabic open item as answered (not demanded), a
 
 ## Decisions made
 
+### Phase 5 decisions (2026-08-29, during T15)
+- **Q16 resolved — the order queue's print-method filter ships; the production-day view and
+  low-stock alerting do not.** §11 lists all three and §15 assigns none of them to a phase. The
+  filter rode along here because Phase 5 is the phase that makes method mix real: before it, every
+  configured order was effectively one kind of job. The other two go to Phase 7 with the rest of the
+  admin reporting. *Implementation consequence worth recording:* the filter reads the method off
+  `OrderItem.design_json`, the same frozen field the renderer reads, rather than a denormalised
+  column — so there is no second source of truth to drift, and no migration.
+- **The §15 acceptance walkthrough is a throwaway script, not a committed harness.** The Phase-5
+  acceptance genuinely needs a browser (touch, a pinch, the canvas), and one is available here
+  (Chrome for Testing 151 + Playwright from the npx cache). It was driven by a scratchpad script and
+  the *results* recorded, rather than adding a Playwright dev dependency and an `e2e/` tree inside a
+  task whose plan says "no feature code". The missing harness is recorded as a gap instead, so it is
+  visible rather than silently absent — see Known gaps.
+- **`make lint` now typechecks the frontend.** `npm run typecheck` joins eslint in `lint-web`.
+  eslint does not typecheck and vitest transpiles without checking, so a TypeScript-strict project
+  had no gate on `tsc` at all — and was carrying a failing one. A rule nothing enforces is a
+  preference.
+
+
 ### Numeral system (2026-08-29, post-Phase-5 fix)
 - **The Arabic locale displays Western (Latin) digits, not Arabic-Indic ones.** `numeralSystemForLocale`
   (`frontend/lib/format/numerals.ts`) now maps *both* locales to `latn` through an explicit
@@ -4791,6 +4915,22 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **§14's Playwright coverage does not exist** (found at Phase-5 T15, 2026-08-29). §14 lists
+  *"Playwright for the checkout and configurator happy paths"* among the non-negotiable tests, and
+  the repo has **no Playwright harness at all** — not a dev dependency, no `e2e/` directory, nothing
+  in `make test`. This is not academic: the T15 acceptance run found that adding a configured stole
+  to the cart reported an error to the customer and then bricked the cart page, a Phase-3-era client
+  contract break that had survived two whole phases because nothing drives the browser. `make test`
+  covers the pure `lib/` modules in vitest and the backend in pytest; **every claim that depends on a
+  real browser is currently made by a manual walkthrough.** The T15 walkthrough was written as a
+  throwaway script (touch taps, a CDP two-finger pinch, the Fabric canvas read through the React
+  fiber) and deliberately not committed — turning it into a maintained harness is a task, not a line
+  item inside a verification pass. **It should be one of the first things Phase 6 or 7 picks up.**
+- **Nothing verifies the frontend↔backend wire contract** (same root cause as above, worth naming
+  separately). The Zod mirrors in `frontend/lib/api/*.ts` are hand-maintained copies of the Pydantic
+  schemas, and when one side gains a nullable field the other is not told. The cart defect was
+  exactly this. A contract test generated from the exposed OpenAPI schema would catch the whole class
+  at once; today only a browser walkthrough does.
 - **A guest's uploaded assets are never reclaimed** (Phase 5, T9). `uploaded_asset.session_id` gives
   a guest ownership of their image, but nothing sweeps the rows (or the stored bytes) when the
   session lapses without a design or an order. Harmless while volume is small and bounded by the

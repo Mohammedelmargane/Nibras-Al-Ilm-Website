@@ -9,6 +9,7 @@ than trusted — a row pointing at a corrupt file is worse than no row.
 
 from __future__ import annotations
 
+import itertools
 import uuid
 from datetime import UTC, datetime
 from io import BytesIO
@@ -105,6 +106,14 @@ async def _seed_fonts(db: AsyncSession) -> None:
     await db.flush()
 
 
+# Order numbers for seeded orders. A **counter**, not `uuid4() % 10000`: the number is unique per
+# order and this helper is called more than once inside a single transaction, so a random 4-digit
+# suffix collides on the `order_number` unique index often enough to make the suite flaky (observed
+# at Phase-5 T15). Starts high so it can never meet the `NB-2026-0001…` a real checkout allocates
+# from `OrderNumberCounter` in the same test.
+_ORDER_SEQ = itertools.count(5000)
+
+
 async def _seed_order(
     db: AsyncSession,
     *,
@@ -141,7 +150,7 @@ async def _seed_order(
     await db.flush()
 
     order = Order(
-        order_number=f"NB-2026-{uuid.uuid4().int % 10000:04d}",
+        order_number=f"NB-2026-{next(_ORDER_SEQ):04d}",
         customer_name="Ahmed Salem",
         customer_phone="0910000000",
         language="ar",

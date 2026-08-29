@@ -37,6 +37,13 @@ export const PAYMENT_METHOD_FILTERS = [
   "card",
 ] as const;
 
+// The §5.1 print methods, for §11's "filterable by method (so the vinyl operator sees only vinyl
+// jobs)". Structural like the two above: the two spec'd methods behave differently in the renderer
+// and the validator, so they are a domain the API validates (`PrintMethod`), not shop data. Rule 4
+// governs colours/fonts/prices/caps — those come from rows and none of them appear here. Labels are
+// the existing `Configurator.method.*` message keys, not duplicated.
+export const PRINT_METHOD_FILTERS = ["sublimation", "vinyl"] as const;
+
 export type OrderStatusValue = (typeof ORDER_STATUSES)[number];
 
 export const adminOrderListItemSchema = z.object({
@@ -47,6 +54,10 @@ export const adminOrderListItemSchema = z.object({
   customer_name: z.string(),
   grand_total: z.number().int(),
   created_at: z.string(),
+  // The print methods this order must be MANUFACTURED in, read off each configured line's frozen
+  // design snapshot — empty for a standard catalogue order. Not to be confused with
+  // `payment_method` above.
+  print_methods: z.array(z.string()),
 });
 
 export const adminOrderQueueSchema = z.object({
@@ -116,6 +127,7 @@ export type AdminOrderDetail = z.infer<typeof adminOrderDetailSchema>;
 export type AdminOrderFilters = {
   status?: string;
   paymentMethod?: string;
+  printMethod?: string;
 };
 
 // JSON mutation with the CSRF token replayed in the configured header (§13.7), mirroring admin.ts.
@@ -128,7 +140,11 @@ function jsonInit(method: string, csrfToken: string, body: unknown): RequestInit
 }
 
 export function listAdminOrders(filters: AdminOrderFilters = {}): Promise<AdminOrderQueue> {
-  const query = queryString({ status: filters.status, payment_method: filters.paymentMethod });
+  const query = queryString({
+    status: filters.status,
+    payment_method: filters.paymentMethod,
+    print_method: filters.printMethod,
+  });
   return apiFetch(`/admin/orders${query}`, adminOrderQueueSchema);
 }
 

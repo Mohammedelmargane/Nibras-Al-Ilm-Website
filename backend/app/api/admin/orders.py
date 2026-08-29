@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import require_csrf, require_role
 from app.core.session import SessionData
 from app.db.session import get_session
+from app.models.configurator import PrintMethod
 from app.models.order import OrderStatus, PaymentMethod
 from app.models.user import UserRole
 from app.schemas.admin_order import (
@@ -76,10 +77,14 @@ async def _load_or_404(db: AsyncSession, order_number: str) -> object:
 async def list_orders(
     status_filter: OrderStatus | None = Query(default=None, alias="status"),
     payment_method: PaymentMethod | None = Query(default=None),
+    # §11's "filterable by method (so the vinyl operator sees only vinyl jobs)" — the **print**
+    # method frozen on the order's configured lines, not how the customer paid (Q16). Typed as the
+    # enum, so an unknown value is a 422 rather than a silently empty queue.
+    print_method: PrintMethod | None = Query(default=None),
     db: AsyncSession = Depends(get_session),
 ) -> AdminOrderQueue:
     orders, counts = await service.list_orders(
-        db, status=status_filter, payment_method=payment_method
+        db, status=status_filter, payment_method=payment_method, print_method=print_method
     )
     currency = await pricing.resolve_currency(db)
     return AdminOrderQueue(

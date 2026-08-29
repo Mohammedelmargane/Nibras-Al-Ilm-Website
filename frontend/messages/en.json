@@ -335,7 +335,8 @@
     "filters": {
       "status": "Status",
       "paymentMethod": "Payment method",
-      "all": "All"
+      "all": "All",
+      "printMethod": "Print method"
     },
     "columns": {
       "orderNumber": "Order number",
@@ -343,7 +344,8 @@
       "status": "Status",
       "method": "Payment method",
       "total": "Total",
-      "createdAt": "Placed"
+      "createdAt": "Placed",
+      "printMethod": "Print method"
     },
     "detail": {
       "status": "Status",
@@ -422,6 +424,9 @@
       "cash_on_delivery": "Cash on delivery",
       "cash_on_pickup": "Cash on pickup",
       "card": "Card"
+    },
+    "printMethod": {
+      "none": "No printing"
     },
     "errors": {
       "generic": "Something went wrong. Please try again.",

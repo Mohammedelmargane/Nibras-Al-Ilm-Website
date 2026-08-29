@@ -294,7 +294,69 @@ proof surfaces must follow these; the fuller picture is `docs/ARCHITECTURE.md`.
 
 ---
 
-## 8. Working agreement (process)
+## 8. Rich design tools (Phase 5) — realised patterns
+
+The conventions the four new design-object types established. A change to `core/fabric.py`,
+`services/design_validation.py`, `services/render/`, `services/design_metrics.py`, the clip-art /
+asset / template surfaces, or the configurator canvas must follow these; the fuller picture is
+`docs/ARCHITECTURE.md`.
+
+- **A new object type is a three-tier slice, and the registry is the last step.**
+  `core/fabric.SUPPORTED_OBJECT_TYPES` is the one place naming what the platform can manufacture,
+  read by the validator *and* the renderer, with `tests/test_capability_parity.py` asserting set
+  equality both ways. Put a tag in it only once the validator has a rule for the type **and**
+  `build_scene` has a builder. Adding it early does not enable a feature — it re-opens the gap where
+  an order is quoted, paid and frozen for a design the shop cannot make.
+- **The client sends an id; the server reads the artwork.** A clip-art object carries `clipArtId`,
+  never path data — the server re-resolves the geometry from the row at validation and again at
+  render. An image carries a `src` that must name an asset **this server issued**; an arbitrary URL
+  would turn the renderer into an SSRF probe. Anything a customer could otherwise author into the
+  payload is a lookup, not a value.
+- **Library rows are deactivated, never hard-deleted.** A placed design references a `ClipArt` /
+  `DesignTemplate` / `VinylColor` row by id, and a year-old order must still re-render. Same rule the
+  stole and vinyl CRUD already follow.
+- **Every threshold is a `Setting` row (Rule 4).** The §5.4 minimum text height and vinyl stroke
+  width, the image DPI floor and warn level, the max upload bytes, the colour cap, the
+  background-removal switch and threshold, the §4 printed-area rate. A new tunable is a row, not a
+  constant, and a malformed row falls back to the safe default rather than raising. What stays in
+  code is *structural* — the object-type registry, the curve range, Fabric layout constants — because
+  none of it is a thing a shop would change.
+- **A constant shared by both tiers is asserted equal, not copied carefully.** `MAX_CURVATURE` in
+  `core/fabric.py` and in `lib/canvas/curve.ts` are pinned to each other by `tests/test_curve.py`,
+  the discipline `app/core/arabic.py` / `lib/arabic.ts` already set. If a value has to exist twice,
+  a test owns the equality.
+- **Measurement has one home.** `services/design_metrics.py` is the seam through which the validator
+  reaches HarfBuzz-exact extents (Q5). The validator does not import the renderer, and it never
+  trusts a client-supplied width. A server that cannot measure text fails **loudly** rather than
+  accepting a design it could not check.
+- **Curve is bounds-checked against the path, not the box.** Fabric's `width`/`height` are computed
+  from the flat text and do not move with a path, so clamping by them leaves real ink off the
+  platen. The same applies to any future object whose ink and box disagree.
+- **Canvas history is serialised state owned by the canvas layer.** A bounded stack of `toJSON()`
+  snapshots restored through `loadFromJSON` (§5.3, cap 30) — never mutation replay, never a
+  store→Fabric effect. Template loading and design resume take the identical path. What crosses into
+  Zustand is only the derived `canUndo`/`canRedo`, pushed one way like every other sync.
+- **A gesture writes the viewport transform and nothing else.** Pinch and pan go through
+  `lib/canvas/viewport.ts`, whose every function returns `[z, 0, 0, z, tx, ty]` — a shape with
+  nowhere to record a moved object, so `canvas.toJSON()` is unchanged across a zoom by construction.
+  Anything that needs to move an object goes through the `CanvasController`, from an event handler.
+- **Canvas maths lives in `lib/` as pure functions.** `bounds.ts`, `viewport.ts`, `curve.ts`,
+  `used-colors.ts`, `panels.ts` are testable in vitest's node environment, off-DOM; `StoleCanvas`
+  reads Fabric and calls them. This is the §3 frontend-test rule applied to every new geometry
+  helper — a number that only reproduces in a browser is a number nothing guards.
+- **One responsive control set, not a mobile tree (Q12).** `ToolPanel` renders `children` exactly
+  once — a side column at ≥ `md`, a bottom sheet below it. Sheet affordances are `md:hidden` rather
+  than conditionally rendered, so crossing the breakpoint does not remount the tools and lose their
+  state. The toolbar mirrors under RTL through logical properties; the canvas inside it does not
+  mirror, and that is intended (§12).
+- **`/configure` has a bundle budget and `make build` enforces it.** `frontend/bundle-budget.json`
+  carries the numbers and the reasoning; Fabric, the clip-art picker, the template picker and the
+  image tool are each `dynamic()`. A change that pulls one of them into the initial download fails
+  the build rather than quietly costing three seconds on a phone (§14, Q14).
+
+---
+
+## 9. Working agreement (process)
 
 - **One task per session.** Do not start the next task unprompted (`CLAUDE.md`).
 - Never scaffold placeholder files or tables for future phases.
@@ -308,7 +370,7 @@ proof surfaces must follow these; the fuller picture is `docs/ARCHITECTURE.md`.
 
 ---
 
-## 9. Commands
+## 10. Commands
 
 - API dev: `make dev-api` (scratch: `make dev-api-scratch`)
 - Worker: `make dev-worker` (scratch: `make dev-worker-scratch` — pair it with the scratch API)

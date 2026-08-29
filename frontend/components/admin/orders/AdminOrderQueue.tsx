@@ -7,6 +7,7 @@ import { useState } from "react";
 import {
   ORDER_STATUSES,
   PAYMENT_METHOD_FILTERS,
+  PRINT_METHOD_FILTERS,
   type AdminOrderFilters,
 } from "../../../lib/api/admin-orders";
 import { adminOrdersQuery } from "../../../lib/api/queries";
@@ -18,13 +19,17 @@ import {
 import { Link } from "../../../i18n/navigation";
 import type { Locale } from "../../../i18n/routing";
 
-// The admin order queue (SPEC §11): every order, filterable by status **and** payment method, with
-// the per-status counts across the method-filtered set. Money is a frozen server integer only
-// divided for display (Rule 2); status/method labels come from message files (Rule 4). All strings
-// from message files (§12); logical Tailwind only (Rule 5).
+// The admin order queue (SPEC §11): every order, filterable by status, payment method **and print
+// method** (so the vinyl operator sees only vinyl jobs — phase-5 Q16), with the per-status counts
+// across the method-filtered set. Money is a frozen server integer only divided for display
+// (Rule 2); status/method labels come from message files (Rule 4). All strings from message files
+// (§12); logical Tailwind only (Rule 5).
 export function AdminOrderQueue() {
   const t = useTranslations("AdminOrders");
   const tStatus = useTranslations("Orders.status");
+  // The print-method labels the configurator already ships — one name for sublimation and vinyl
+  // across the whole product, rather than a second admin-only translation to drift from it.
+  const tPrintMethod = useTranslations("Configurator.method");
   const locale = useLocale() as Locale;
   const numeralSystem = numeralSystemForLocale(locale);
   const money = (minor: number) => formatMoney(minor, { locale, numeralSystem });
@@ -38,6 +43,12 @@ export function AdminOrderQueue() {
     tStatus.has(value) ? tStatus(value) : value;
   const methodLabel = (value: string): string =>
     t.has(`paymentMethod.${value}`) ? t(`paymentMethod.${value}`) : value;
+  const printMethodLabel = (value: string): string =>
+    tPrintMethod.has(value) ? tPrintMethod(value) : value;
+  // A standard catalogue order has nothing to print, which is a fact worth showing rather than a
+  // blank cell.
+  const printMethodsLabel = (values: string[]): string =>
+    values.length === 0 ? t("printMethod.none") : values.map(printMethodLabel).join(" + ");
 
   return (
     <main className="p-6">
@@ -79,6 +90,27 @@ export function AdminOrderQueue() {
             ))}
           </select>
         </label>
+
+        {/* §11: "filterable by method (so the vinyl operator sees only vinyl jobs)". This is the
+            **print** method frozen on the order's configured lines — what the shop must make it
+            with — not how the customer paid. */}
+        <label className="space-y-1">
+          <span className="block text-sm font-medium">{t("filters.printMethod")}</span>
+          <select
+            value={filters.printMethod ?? ""}
+            onChange={(event) =>
+              setFilters((prev) => ({ ...prev, printMethod: event.target.value || undefined }))
+            }
+            className="rounded border px-3 py-2"
+          >
+            <option value="">{t("filters.all")}</option>
+            {PRINT_METHOD_FILTERS.map((value) => (
+              <option key={value} value={value}>
+                {printMethodLabel(value)}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {isPending ? (
@@ -107,6 +139,7 @@ export function AdminOrderQueue() {
                   <th className="py-2 text-start">{t("columns.customer")}</th>
                   <th className="py-2 text-start">{t("columns.status")}</th>
                   <th className="py-2 text-start">{t("columns.method")}</th>
+                  <th className="py-2 text-start">{t("columns.printMethod")}</th>
                   <th className="py-2 text-start">{t("columns.total")}</th>
                   <th className="py-2 text-start">{t("columns.createdAt")}</th>
                 </tr>
@@ -125,6 +158,7 @@ export function AdminOrderQueue() {
                     <td className="py-2">{order.customer_name}</td>
                     <td className="py-2">{statusLabel(order.status)}</td>
                     <td className="py-2">{methodLabel(order.payment_method)}</td>
+                    <td className="py-2">{printMethodsLabel(order.print_methods)}</td>
                     <td className="py-2">{money(order.grand_total)}</td>
                     <td className="py-2">{dateTime(order.created_at)}</td>
                   </tr>

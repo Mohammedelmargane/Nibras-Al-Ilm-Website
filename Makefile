@@ -152,8 +152,11 @@ lint: lint-api lint-web ## Lint backend + frontend
 lint-api: ## Lint Python (ruff check + format check)
 	cd $(BACKEND_DIR) && .venv/bin/ruff check . && .venv/bin/ruff format --check .
 
-lint-web: ## Lint the frontend (eslint)
-	cd $(FRONTEND_DIR) && npm run lint
+# `tsc --noEmit` rides along with eslint because eslint does not typecheck: a TypeScript-strict
+# project (CLAUDE.md) whose only gate is eslint can — and did, until Phase-5 T15 — carry a type
+# error on `main` indefinitely. Tests do not catch it either; vitest transpiles without checking.
+lint-web: ## Lint the frontend (eslint + tsc --noEmit)
+	cd $(FRONTEND_DIR) && npm run lint && npm run typecheck
 
 # Best-effort lint of changed files; used by the editor PostToolUse hook.
 # Never hard-fails so it cannot block an edit.

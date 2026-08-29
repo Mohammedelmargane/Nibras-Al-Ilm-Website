@@ -22,11 +22,19 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.order import Order, OrderEvent, OrderStatus, PaymentMethod, PaymentStatus
+from app.models.configurator import PrintMethod
+from app.models.order import (
+    Order,
+    OrderEvent,
+    OrderItem,
+    OrderStatus,
+    PaymentMethod,
+    PaymentStatus,
+)
 from app.schemas.admin_order import (
     AdminOrderDetailOut,
     AdminOrderListItem,
@@ -130,33 +138,68 @@ async def load_order(db: AsyncSession, order_number: str) -> Order | None:
     )
 
 
+def _has_print_method(method: PrintMethod) -> ColumnElement[bool]:
+    """Orders carrying at least one configured line frozen for ``method`` (§11 Q16).
+
+    Print method is not a column: checkout freezes it per line into ``OrderItem.design_json``, which
+    is the *same* field ``services/production._render_item`` renders from — so the operator's filter
+    and the renderer can never disagree about what a job is. A standard catalogue line has
+    ``design_json = NULL``, so the JSON path yields NULL and the row is excluded, which is right: it
+    is not a print job at all. An EXISTS over the relationship, not a join, so an order with two
+    vinyl lines is still one queue row.
+    """
+    return Order.items.any(OrderItem.design_json["method"].astext == method.value)
+
+
 async def list_orders(
     db: AsyncSession,
     *,
     status: OrderStatus | None = None,
     payment_method: PaymentMethod | None = None,
+    print_method: PrintMethod | None = None,
 ) -> tuple[Sequence[Order], dict[str, int]]:
     """Return the filtered queue plus per-status counts for the grouped view (§11).
 
-    ``payment_method`` (if given) narrows both the list and the counts; ``status`` narrows only the
-    list, so the counts show the full status breakdown within the chosen method.
+    ``payment_method`` and ``print_method`` (if given) narrow both the list and the counts;
+    ``status`` narrows only the list, so the counts show the full status breakdown within the chosen
+    payment/print methods. ``print_method`` is §11's "filterable by method (so the vinyl operator
+    sees only vinyl jobs)".
     """
-    counts_stmt = select(Order.status, func.count()).group_by(Order.status)
+    filters = []
     if payment_method is not None:
-        counts_stmt = counts_stmt.where(Order.payment_method == payment_method)
+        filters.append(Order.payment_method == payment_method)
+    if print_method is not None:
+        filters.append(_has_print_method(print_method))
+
+    counts_stmt = select(Order.status, func.count()).where(*filters).group_by(Order.status)
     counts_by_status = {s.value: n for s, n in (await db.execute(counts_stmt)).all()}
 
     list_stmt = (
         select(Order)
+        .where(*filters)
         .options(selectinload(Order.items), selectinload(Order.events))
         .order_by(Order.created_at.desc())
     )
-    if payment_method is not None:
-        list_stmt = list_stmt.where(Order.payment_method == payment_method)
     if status is not None:
         list_stmt = list_stmt.where(Order.status == status)
     orders = (await db.scalars(list_stmt)).all()
     return orders, counts_by_status
+
+
+def _print_methods(order: Order) -> list[str]:
+    """The distinct print methods this order needs, read off the frozen per-line snapshots (Q16).
+
+    Sorted so the queue row is stable between reads, and empty for a standard order. Read, never
+    recomputed and never looked up from the live stole (Rule 3) — the snapshot is what the shop
+    will manufacture.
+    """
+    return sorted(
+        {
+            str(method)
+            for item in order.items
+            if (method := (item.design_json or {}).get("method")) is not None
+        }
+    )
 
 
 def _list_item(order: Order) -> AdminOrderListItem:
@@ -168,6 +211,7 @@ def _list_item(order: Order) -> AdminOrderListItem:
         customer_name=order.customer_name,
         grand_total=order.grand_total,
         created_at=order.created_at,
+        print_methods=_print_methods(order),
     )
 
 

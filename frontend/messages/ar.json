@@ -335,7 +335,8 @@
     "filters": {
       "status": "الحالة",
       "paymentMethod": "طريقة الدفع",
-      "all": "الكل"
+      "all": "الكل",
+      "printMethod": "طريقة الطباعة"
     },
     "columns": {
       "orderNumber": "رقم الطلب",
@@ -343,7 +344,8 @@
       "status": "الحالة",
       "method": "طريقة الدفع",
       "total": "الإجمالي",
-      "createdAt": "تاريخ الطلب"
+      "createdAt": "تاريخ الطلب",
+      "printMethod": "طريقة الطباعة"
     },
     "detail": {
       "status": "الحالة",
@@ -422,6 +424,9 @@
       "cash_on_delivery": "الدفع عند الاستلام",
       "cash_on_pickup": "الدفع عند الاستلام من المتجر",
       "card": "بطاقة"
+    },
+    "printMethod": {
+      "none": "بدون طباعة"
     },
     "errors": {
       "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",

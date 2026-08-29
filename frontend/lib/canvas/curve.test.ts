@@ -8,7 +8,16 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { MAX_CURVATURE, arcPathD, arcPointAt, curvedInkBox, isCurved } from "./curve";
+import type { GraphemeBBox } from "fabric";
+
+import {
+  MAX_CURVATURE,
+  arcPathD,
+  arcPointAt,
+  curvedInkBox,
+  isCurved,
+  type PlacedGrapheme,
+} from "./curve";
 
 const WIDTH = 200;
 
@@ -229,8 +238,16 @@ describe("against fabric's own text-on-path placement", () => {
     (box.__charBounds ?? [])
       .flat()
       // Fabric appends a zero-width synthetic bound per line for cursor handling; it carries no
-      // placement and must not drag the box back toward the object's centre.
-      .filter((grapheme) => typeof grapheme.angle === "number");
+      // placement and must not drag the box back toward the object's centre. Written as a type
+      // guard rather than a plain predicate because Fabric types all three placement fields
+      // optional — a *flat* textbox never writes them — so this is also what turns a
+      // `GraphemeBBox` into the `PlacedGrapheme` the §5.4 clamp consumes.
+      .filter(
+        (grapheme): grapheme is GraphemeBBox & PlacedGrapheme =>
+          typeof grapheme.angle === "number" &&
+          typeof grapheme.renderLeft === "number" &&
+          typeof grapheme.renderTop === "number",
+      );
 
   it("anchors each grapheme on the arc, relative to the object's centre", () => {
     const box = curvedBox(100);

@@ -3,9 +3,10 @@
 Exercises ``/admin/orders`` against the throwaway ``nibras_test`` database (rolled back per test).
 Orders are placed through the real T8 checkout so the queue/detail read genuinely frozen data, then
 driven by an admin. Coverage: the RBAC + CSRF guard; the queue filters by status **and** payment
-method with per-status counts; detail exposes the customer contact + itemised breakdown + payment
-sidecar; verifying a bank-transfer receipt moves ``payment_status`` and writes an event; an illegal
-transition and a note-less cancellation are rejected; and each transition fires a notification.
+method **and print method** with per-status counts; detail exposes the customer contact + itemised
+breakdown + payment sidecar; verifying a bank-transfer receipt moves ``payment_status`` and writes
+an event; an illegal transition and a note-less cancellation are rejected; and each transition fires
+a notification.
 
 An admin session is established by inserting a ``role=admin`` user and logging in over HTTP (as in
 ``test_admin_products``); the guest checkout runs first on the same client, then the admin login
@@ -31,6 +32,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.test_checkout import CheckoutSeed, _add_navy, _checkout_body, _seed
+from tests.test_production import _seed_order as _seed_configured_order
 
 pytestmark = pytest.mark.db
 
@@ -179,6 +181,58 @@ async def test_queue_lists_and_filters(admin_client, seed, db_session):
     assert {bank_number, cod_number} <= {o["order_number"] for o in resp.json()["orders"]}
     resp = await admin_client.get("/admin/orders", params={"status": "completed"}, headers=admin)
     assert resp.json()["orders"] == []
+
+
+async def test_queue_filters_by_print_method_so_the_vinyl_operator_sees_only_vinyl(
+    admin_client, seed, db_session
+):
+    """§11: "filterable by method (so the vinyl operator sees only vinyl jobs)" (phase-5 Q16).
+
+    Print method is frozen per line on ``OrderItem.design_json``, so the orders here are seeded
+    through the production helper — the same frozen shape checkout writes — rather than through the
+    catalogue checkout, which produces no configured line at all.
+    """
+    vinyl = (await _seed_configured_order(db_session, method="vinyl")).order_number
+    sublimation = (await _seed_configured_order(db_session, method="sublimation")).order_number
+    headers = await _guest(admin_client)
+    standard = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    # Unfiltered, all three are in the queue, and each row reports the method it must be made in.
+    resp = await admin_client.get("/admin/orders", headers=admin)
+    assert resp.status_code == 200, resp.text
+    rows = {o["order_number"]: o for o in resp.json()["orders"]}
+    assert {vinyl, sublimation, standard} <= set(rows)
+    assert rows[vinyl]["print_methods"] == ["vinyl"]
+    assert rows[sublimation]["print_methods"] == ["sublimation"]
+    # A catalogue order is not a print job — it has no method, not a defaulted one.
+    assert rows[standard]["print_methods"] == []
+
+    # The operator's filter: only vinyl jobs, and the counts narrow with the list so the status
+    # breakdown describes the filtered set rather than the whole shop.
+    resp = await admin_client.get("/admin/orders", params={"print_method": "vinyl"}, headers=admin)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [o["order_number"] for o in body["orders"]] == [vinyl]
+    assert body["counts_by_status"] == {"proof_approved": 1}
+
+    # …and the sublimation operator sees the other one, never the vinyl job or the catalogue order.
+    resp = await admin_client.get(
+        "/admin/orders", params={"print_method": "sublimation"}, headers=admin
+    )
+    assert [o["order_number"] for o in resp.json()["orders"]] == [sublimation]
+
+    # Print method composes with the other two filters rather than replacing them.
+    resp = await admin_client.get(
+        "/admin/orders",
+        params={"print_method": "vinyl", "status": "awaiting_payment"},
+        headers=admin,
+    )
+    assert resp.json()["orders"] == []
+
+    # An unknown method is rejected by the enum, not served as an empty queue.
+    resp = await admin_client.get("/admin/orders", params={"print_method": "screen"}, headers=admin)
+    assert resp.status_code == 422, resp.text
 
 
 # --- Detail (§11) -----------------------------------------------------------------------------

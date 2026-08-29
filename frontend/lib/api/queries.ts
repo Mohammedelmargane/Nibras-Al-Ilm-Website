@@ -222,7 +222,12 @@ export function adminProductQuery(id: number) {
 // distinct cache entry. Not locale-scoped — the queue rows carry no locale-resolved content.
 export function adminOrdersQuery(filters: AdminOrderFilters) {
   return queryOptions({
-    queryKey: ["admin-orders", filters.status ?? null, filters.paymentMethod ?? null] as const,
+    queryKey: [
+      "admin-orders",
+      filters.status ?? null,
+      filters.paymentMethod ?? null,
+      filters.printMethod ?? null,
+    ] as const,
     queryFn: () => listAdminOrders(filters),
   });
 }

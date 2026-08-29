@@ -5,10 +5,12 @@ import { useState } from "react";
 
 import type { CartItem } from "../../lib/api/cart";
 
-// One priced cart line. The quantity input is local UI state; committing it calls back to the
-// parent's update mutation. Unit/line totals and the per-unit components come straight from the
-// server (Rule 2) — nothing is computed here. Component labels resolve from message files keyed by
-// the code suffix (Rule 4/5); an unmapped code degrades to the raw code rather than throwing.
+// One priced cart line, of either shape: a catalogue variant or a configured stole (a design line,
+// which carries no variant identity at all). The quantity input is local UI state; committing it
+// calls back to the parent's update mutation. Unit/line totals and the per-unit components come
+// straight from the server (Rule 2) — nothing is computed here. Component labels resolve from
+// message files keyed by the code suffix (Rule 4/5); an unmapped code degrades to the raw code
+// rather than throwing.
 export function CartLineItem({
   item,
   money,
@@ -24,7 +26,15 @@ export function CartLineItem({
 }) {
   const t = useTranslations("Cart");
   const tComponents = useTranslations("Cart.components");
+  // A configured stole has no SKU; what identifies it to the customer is how it will be printed.
+  const tMethod = useTranslations("Configurator.method");
   const [quantity, setQuantity] = useState(String(item.quantity));
+
+  // The line's secondary identity: a variant's SKU, or a design line's print method. Never the raw
+  // `null` a design line carries in every variant field.
+  const subtitle =
+    item.variant_sku ?? (item.method && tMethod.has(item.method) ? tMethod(item.method) : null);
+  const name = item.product_name ?? item.product_slug ?? "";
 
   const componentLabel = (code: string): string => {
     const key = code.replace("pricing.component.", "");
@@ -39,8 +49,8 @@ export function CartLineItem({
     <li className="space-y-3 border-b py-4">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <p className="font-semibold">{item.product_name ?? item.product_slug}</p>
-          <p className="text-sm text-gray-600">{item.variant_sku}</p>
+          <p className="font-semibold">{name}</p>
+          {subtitle && <p className="text-sm text-gray-600">{subtitle}</p>}
         </div>
         <p className="font-semibold">{money(item.line_total)}</p>
       </div>
@@ -69,7 +79,7 @@ export function CartLineItem({
             disabled={disabled}
             onChange={(event) => setQuantity(event.target.value)}
             className="w-20 rounded border px-2 py-1"
-            aria-label={`${t("quantity")} — ${item.variant_sku}`}
+            aria-label={`${t("quantity")} — ${subtitle ?? name}`}
           />
         </label>
         <button
