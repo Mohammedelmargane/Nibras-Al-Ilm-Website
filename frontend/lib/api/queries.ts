@@ -9,7 +9,14 @@ import { getProof } from "./proof";
 import { ensureSession, getMe } from "./auth";
 import { getCart } from "./cart";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
-import { getClipArt, getConfig, getFonts, getStoles, getVinylColors } from "./configurator";
+import {
+  getClipArt,
+  getConfig,
+  getFonts,
+  getStoles,
+  getTemplates,
+  getVinylColors,
+} from "./configurator";
 import type { PrintMethod } from "./configurator";
 import { quoteConfiguredDesign } from "./pricing";
 import { useConfiguratorStore } from "../store/configurator";
@@ -107,6 +114,17 @@ export function clipArtQuery(params: {
       offset,
     ] as const,
     queryFn: () => getClipArt({ locale, q, category, limit, offset }),
+  });
+}
+
+// The pre-built template library (§5.7). Keyed on the category so each chip is a distinct cache
+// entry; locale-scoped (names are resolved server-side). The response carries no canvas, so this
+// stays a cheap query even on a phone — the design is fetched only when a template is chosen.
+export function templatesQuery(params: { locale: Locale; category?: string }) {
+  const { locale, category } = params;
+  return queryOptions({
+    queryKey: ["configurator-templates", locale, category ?? null] as const,
+    queryFn: () => getTemplates({ locale, category }),
   });
 }
 

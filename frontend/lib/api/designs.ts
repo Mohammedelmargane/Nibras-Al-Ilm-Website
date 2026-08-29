@@ -59,6 +59,18 @@ export function updateDesign(
   return apiFetch(`/designs/${encodeURIComponent(id)}`, designSchema, jsonInit("PUT", csrfToken, body));
 }
 
+// Start a design from a shop template (§5.7). The **only** thing sent is the template id: the
+// server reads that row's stole, method and canvas, copies them into a new design this session
+// owns, and re-validates the copy exactly like any other save (Rule 3) — so a 422 here carries a
+// specific `design.*` code, and a retired template answers 404 `design.template_not_found`.
+export function createDesignFromTemplate(templateId: number, csrfToken: string): Promise<Design> {
+  return apiFetch(
+    "/designs/from-template",
+    designSchema,
+    jsonInit("POST", csrfToken, { template_id: templateId }),
+  );
+}
+
 // Resume a design by id (owner-scoped — a design this session does not own returns 404, like a
 // missing one). Session-scoped read, no CSRF.
 export function getDesign(id: string): Promise<Design> {

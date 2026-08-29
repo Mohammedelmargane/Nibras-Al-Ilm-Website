@@ -1,7 +1,7 @@
 """Admin configurator-inventory CRUD routes (SPEC §11, §13.3, §13.6).
 
 The admin-only write surface for the configurator inventory: stole bases, vinyl colours,
-design fonts and clip art — the data-driven §5.1 rule-engine rows (Rule 4), so an admin
+design fonts, clip art and templates — the data-driven §5.1 rule-engine rows (Rule 4), so an admin
 adding a stole colour changes the storefront with no code deploy (the §15 acceptance claim).
 Every route is guarded at the router level by ``require_role(admin)`` + ``require_csrf`` (the
 latter a no-op on the read GETs). Business logic lives in ``services/admin_configurator``;
@@ -13,7 +13,10 @@ Font binaries are validated by magic bytes, not filename/extension (§13.6), sto
 Clip-art uploads are judged by content too, but go further: an SVG is an executable document
 format, so ``core/svgclipart`` reduces it to closed-contour geometry in millimetres and the
 uploaded document is **discarded** — nothing unsanitised is ever stored or servable. Stole and
-vinyl payloads are JSON. No pricing math (Rule 2); money is carried as integer minor units.
+vinyl payloads are JSON. A **template** carries no upload at all: it names an existing
+``Design`` id and the server copies that row's stole, method, canvas and thumbnail, so shop
+catalogue content never carries client-supplied geometry (Rule 3). No pricing math (Rule 2); money
+is carried as integer minor units.
 """
 
 from __future__ import annotations
@@ -45,6 +48,9 @@ from app.schemas.admin_configurator import (
     StoleCreate,
     StoleOut,
     StoleUpdate,
+    TemplateCreate,
+    TemplateOut,
+    TemplateUpdate,
     VinylColorCreate,
     VinylColorOut,
     VinylColorUpdate,
@@ -71,6 +77,15 @@ _ERROR_STATUS: dict[type[service.AdminConfiguratorError], tuple[int, str]] = {
     service.FontNotFound: (status.HTTP_404_NOT_FOUND, "admin.font_not_found"),
     service.FontFamilyTaken: (status.HTTP_409_CONFLICT, "admin.font_family_taken"),
     service.ClipArtNotFound: (status.HTTP_404_NOT_FOUND, "admin.clip_art_not_found"),
+    service.TemplateNotFound: (status.HTTP_404_NOT_FOUND, "admin.template_not_found"),
+    service.TemplateSourceDesignNotFound: (
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "admin.template_source_design_not_found",
+    ),
+    service.TemplateImageNotSupported: (
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "admin.template_image_not_supported",
+    ),
 }
 
 
@@ -371,3 +386,81 @@ async def deactivate_clip_art(
     except service.AdminConfiguratorError as exc:
         raise _http_error(exc) from exc
     return ClipArtOut.model_validate(mark)
+
+
+# --- Templates --------------------------------------------------------------
+
+
+@router.get("/templates")
+async def list_templates(db: AsyncSession = Depends(get_session)) -> list[TemplateOut]:
+    templates = await service.list_templates(db)
+    return [TemplateOut.model_validate(t) for t in templates]
+
+
+@router.post("/templates", status_code=status.HTTP_201_CREATED)
+async def create_template(
+    payload: TemplateCreate,
+    db: AsyncSession = Depends(get_session),
+) -> TemplateOut:
+    """Promote a saved design to a template (§5.7, §11) — the canvas is copied server-side.
+
+    The payload names a **design id**, never a canvas, so no client-supplied geometry can enter
+    shop catalogue content (Rule 3). The source design is re-validated before the row is written;
+    a failure answers with the underlying ``design.*`` code, so the admin is told what to fix in
+    the editor rather than "invalid" (§13.1).
+    """
+    try:
+        template = await service.create_template_from_design(
+            db,
+            design_id=payload.design_id,
+            name_ar=payload.name_ar,
+            name_en=payload.name_en,
+            category=payload.category,
+            sort_order=payload.sort_order,
+        )
+    except service.TemplateInvalid as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return TemplateOut.model_validate(template)
+
+
+@router.get("/templates/{template_id}")
+async def get_template(
+    template_id: int,
+    db: AsyncSession = Depends(get_session),
+) -> TemplateOut:
+    try:
+        template = await service.get_template(db, template_id)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return TemplateOut.model_validate(template)
+
+
+@router.patch("/templates/{template_id}")
+async def update_template(
+    template_id: int,
+    payload: TemplateUpdate,
+    db: AsyncSession = Depends(get_session),
+) -> TemplateOut:
+    try:
+        template = await service.update_template(db, template_id, payload)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return TemplateOut.model_validate(template)
+
+
+@router.delete("/templates/{template_id}")
+async def deactivate_template(
+    template_id: int,
+    db: AsyncSession = Depends(get_session),
+) -> TemplateOut:
+    """Deactivate (soft-delete). Returns the updated row; never hard-deletes."""
+    try:
+        template = await service.deactivate_template(db, template_id)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return TemplateOut.model_validate(template)

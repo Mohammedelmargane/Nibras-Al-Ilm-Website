@@ -502,6 +502,18 @@
       "recolourHint": "Select a mark on the canvas, then apply a colour.",
       "noColour": "Choose a colour first."
     },
+    "templates": {
+      "title": "Ready-made designs",
+      "allCategories": "All",
+      "loading": "Loading designs…",
+      "error": "Could not load the ready-made designs. Try again.",
+      "empty": "No ready-made designs are available right now.",
+      "loadLabel": "Start from {name}",
+      "loadingTemplate": "Loading…",
+      "replaceWarning": "“{name}” will replace your current design, and switch the stole and print method to the ones it was made for.",
+      "replaceConfirm": "Use this design",
+      "replaceCancel": "Cancel"
+    },
     "imageTool": {
       "title": "Your image",
       "sublimationOnly": "Images can be printed with sublimation only.",
@@ -574,7 +586,8 @@
       "design_image_not_allowed_for_vinyl": "Images can only be printed with sublimation. Switch method or remove the image.",
       "design_image_asset_not_found": "That image isn't available in this session. Please upload it again.",
       "design_image_resolution_too_low": "Your image is too low-resolution at that size. Make it smaller, or upload a larger file.",
-      "cart_design_unavailable": "This design isn't available. Please save it again."
+      "cart_design_unavailable": "This design isn't available. Please save it again.",
+      "design_template_not_found": "That ready-made design is no longer available. Pick another."
     }
   }
 }

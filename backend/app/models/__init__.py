@@ -48,6 +48,7 @@ from app.models.order import (
 from app.models.payment import Payment
 from app.models.production import ProductionFile, ProductionFileKind
 from app.models.setting import Setting
+from app.models.template import DesignTemplate
 from app.models.user import Address, User, UserRole
 
 __all__ = [
@@ -59,6 +60,7 @@ __all__ = [
     "Coupon",
     "Design",
     "DesignFont",
+    "DesignTemplate",
     "DiscountType",
     "Order",
     "OrderEvent",

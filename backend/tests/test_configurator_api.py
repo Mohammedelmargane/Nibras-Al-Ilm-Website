@@ -6,6 +6,10 @@ per test). They cover the §5.1 rule-engine read surface: active stoles carry th
 out-of-stock colour is distinguishable, fonts filter by ``supports_arabic`` (§5.7), bilingual
 names fall back rather than 500-ing (§12), money rides an echoed ``currency`` — and a stole row
 inserted directly appears in the API with no code change (the §15 data-driven claim).
+
+The **template** list (§5.7, T11) is held to a stricter rule than the others: every card must be a
+template a customer can actually load, so a template whose stole was retired — or whose method the
+fabric no longer allows — is not listed at all.
 """
 
 from __future__ import annotations
@@ -14,12 +18,14 @@ import pytest
 from app.models.configurator import (
     ClipArt,
     DesignFont,
+    PrintMethod,
     StoleBase,
     StoleStyle,
     VinylColor,
     VinylFinish,
 )
 from app.models.setting import Setting
+from app.models.template import DesignTemplate
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -415,3 +421,114 @@ async def test_new_stole_row_appears_without_code_change(
 
     after = await auth_client.get("/configurator/stoles", params={"locale": "en"})
     assert [c["name"] for c in after.json()["colours"]] == ["Emerald"]
+
+
+# --- Templates (§5.7) -------------------------------------------------------
+
+
+async def _seed_template(
+    db: AsyncSession,
+    stole: StoleBase,
+    *,
+    name_en: str = "Classic",
+    name_ar: str = "كلاسيكي",
+    method: PrintMethod = PrintMethod.sublimation,
+    category: str = "graduation",
+    sort_order: int = 0,
+    is_active: bool = True,
+) -> DesignTemplate:
+    """A template row inserted directly — the read layer's job is to decide whether to offer it."""
+    template = DesignTemplate(
+        name_ar=name_ar,
+        name_en=name_en,
+        stole_base_id=stole.id,
+        method=method,
+        canvas_json={"objects": []},
+        thumbnail_url=None,
+        category=category,
+        sort_order=sort_order,
+        is_active=is_active,
+    )
+    db.add(template)
+    await db.flush()
+    return template
+
+
+async def test_templates_are_locale_resolved_and_sorted(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    stole = await _seed_stole(db_session, name_en="White", allowed_methods=["sublimation"])
+    await _seed_template(db_session, stole, name_en="Second", name_ar="الثاني", sort_order=1)
+    await _seed_template(db_session, stole, name_en="First", name_ar="الأول", sort_order=0)
+
+    arabic = await auth_client.get("/configurator/templates?locale=ar")
+    assert arabic.status_code == 200, arabic.text
+    body = arabic.json()
+    # The shop's own order, not insertion order.
+    assert [item["name"] for item in body["items"]] == ["الأول", "الثاني"]
+    assert body["locale"] == "ar"
+    assert body["items"][0]["stole_base_id"] == stole.id
+    assert body["items"][0]["method"] == "sublimation"
+
+    english = await auth_client.get("/configurator/templates?locale=en")
+    assert [item["name"] for item in english.json()["items"]] == ["First", "Second"]
+
+
+async def test_template_is_not_offered_when_its_stole_is_deactivated(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """The §11 acceptance case: retiring the stole retires every template built on it.
+
+    Nothing edits the template — the offer disappears because the thing it is built on is gone,
+    which is the only honest answer while the row still has to exist for the admin.
+    """
+    stole = await _seed_stole(db_session, name_en="Retiring", allowed_methods=["sublimation"])
+    await _seed_template(db_session, stole)
+    assert len((await auth_client.get("/configurator/templates?locale=en")).json()["items"]) == 1
+
+    stole.is_active = False
+    await db_session.flush()
+
+    body = (await auth_client.get("/configurator/templates?locale=en")).json()
+    assert body["items"] == [] and body["categories"] == []
+
+
+async def test_template_is_not_offered_when_its_method_is_no_longer_allowed(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """Rule 4: the §5.1 gate is a row, so a fabric that stops taking sublimation retires the
+    sublimation templates on it — with nobody editing a template."""
+    stole = await _seed_stole(
+        db_session, name_en="Turning Dark", allowed_methods=["sublimation", "vinyl"]
+    )
+    await _seed_template(db_session, stole, method=PrintMethod.sublimation)
+    await _seed_template(db_session, stole, name_en="Cut", name_ar="قص", method=PrintMethod.vinyl)
+    assert len((await auth_client.get("/configurator/templates?locale=en")).json()["items"]) == 2
+
+    stole.colour.allowed_methods = ["vinyl"]
+    await db_session.flush()
+
+    items = (await auth_client.get("/configurator/templates?locale=en")).json()["items"]
+    assert [item["name"] for item in items] == ["Cut"]
+
+
+async def test_templates_filter_by_category_but_chips_stay_stable(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """``categories`` covers the whole offerable set, so no chip ever leads to an empty grid."""
+    stole = await _seed_stole(db_session, name_en="Ivory", allowed_methods=["sublimation"])
+    await _seed_template(db_session, stole, name_en="Grad", category="graduation")
+    await _seed_template(db_session, stole, name_en="Plain", name_ar="بسيط", category="simple")
+
+    filtered = await auth_client.get("/configurator/templates?locale=en&category=simple")
+    body = filtered.json()
+    assert [item["name"] for item in body["items"]] == ["Plain"]
+    assert body["categories"] == ["graduation", "simple"]
+
+
+async def test_inactive_template_is_not_offered(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    stole = await _seed_stole(db_session, name_en="Cream", allowed_methods=["sublimation"])
+    await _seed_template(db_session, stole, is_active=False)
+    assert (await auth_client.get("/configurator/templates?locale=en")).json()["items"] == []

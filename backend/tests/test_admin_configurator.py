@@ -5,8 +5,10 @@ These exercise the admin write surface over the T1 configurator inventory agains
 wrong-role / missing-token); create→public-list loops for stoles and vinyl colours; update +
 soft-delete (deactivate) removing a row from the T3 public read API (the §11/§15 proof); and font
 upload validated by magic bytes with only a URL + hash persisted (never base64, §13.3/§13.6),
-including the duplicate-family conflict; and clip-art upload, where the SVG is sanitised to
-geometry and the document itself is discarded (§13.6, Rule 1).
+including the duplicate-family conflict; clip-art upload, where the SVG is sanitised to
+geometry and the document itself is discarded (§13.6, Rule 1); and **templates** (§5.7, T11), which
+are promoted from a saved ``Design`` id rather than from a posted canvas and are re-validated before
+the row exists.
 
 An admin session is established by inserting a ``role=admin`` user directly and logging in over
 HTTP, exactly as ``test_admin_products`` does.
@@ -19,7 +21,10 @@ from pathlib import Path
 import pytest
 from app.core.config import settings
 from app.core.security import hash_password
-from app.models.configurator import StoleStyle, VinylFinish
+from app.models.configurator import DesignFont, PrintMethod, StoleBase, StoleStyle, VinylFinish
+from app.models.design import Design
+from app.models.setting import Setting
+from app.models.template import DesignTemplate
 from app.models.user import User, UserRole
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib.path import parse_path
@@ -544,3 +549,208 @@ async def test_a_stole_is_offered_in_a_style_and_the_public_list_carries_its_pan
     assert len([c for c in public["colours"] if c["id"] == colour_id]) == 1
     prices = sorted(p["base_price"] for p in public["stoles"] if p["colour_id"] == colour_id)
     assert prices == [99_000, 120_000]
+
+
+# --- Templates (§5.7, §11) --------------------------------------------------
+
+# The seeded Cairo binary's sha256 (assets/fonts/cairo.woff2) — the validator resolves and
+# hash-verifies the real font to measure the design it is asked to promote.
+_CAIRO_SHA256 = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
+
+
+def _template_canvas(*, left: float = 20.0, extra: list[dict] | None = None) -> dict:
+    """A small in-bounds text object, the shape the editor serialises (mm, §5.4)."""
+    return {
+        "objects": [
+            {
+                "type": "textbox",
+                "text": "Grad",
+                "fontFamily": "Cairo",
+                "fontSize": 40,
+                "fill": "#ffffff",
+                "left": left,
+                "top": 20,
+            },
+            *(extra or []),
+        ]
+    }
+
+
+async def _seed_design(
+    db: AsyncSession,
+    *,
+    canvas: dict | None = None,
+    method: PrintMethod = PrintMethod.sublimation,
+) -> Design:
+    """A saved design on an active stole, plus everything the validator needs to measure it."""
+    style = uniform_style("TPL_STD", panel_count=2)
+    db.add(style)
+    fabric = colour("Ivory", hex_="#FFFFF0")
+    db.add(fabric)
+    await db.flush()
+
+    stole = StoleBase(
+        stole_colour_id=fabric.id,
+        stole_style_id=style.id,
+        base_price=120_000,
+        stock_qty=10,
+        is_active=True,
+    )
+    db.add(stole)
+    db.add(
+        DesignFont(
+            family_name="Cairo",
+            supports_arabic=True,
+            file_path="fonts/cairo.woff2",
+            file_sha256=_CAIRO_SHA256,
+        )
+    )
+    db.add(Setting(key="configurator.max_vinyl_colors", value="4"))
+    await db.flush()
+
+    design = Design(
+        session_id="tpl-session",
+        stole_base_id=stole.id,
+        method=method,
+        canvas_json=canvas if canvas is not None else _template_canvas(),
+        thumbnail_url="https://example.test/media/designs/source.png",
+        share_token="tpl-share-token",
+    )
+    db.add(design)
+    await db.flush()
+    return design
+
+
+def _template_payload(design_id: object, **overrides: object) -> dict:
+    payload = {
+        "design_id": str(design_id),
+        "name_ar": "تصميم كلاسيكي",
+        "name_en": "Classic",
+        "category": "graduation",
+        "sort_order": 0,
+    }
+    payload.update(overrides)
+    return payload
+
+
+async def test_template_created_from_design_copies_it_and_is_offered(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """The §11 loop for templates: promote a saved design, and a customer is offered it.
+
+    The admin sends an **id**, never a canvas — everything that defines the template is read off
+    the source row (Rule 3).
+    """
+    headers = await _login_admin(db_session, auth_client)
+    design = await _seed_design(db_session)
+
+    resp = await auth_client.post(
+        "/admin/configurator/templates", json=_template_payload(design.id), headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["stole_base_id"] == design.stole_base_id
+    assert body["method"] == design.method.value
+    assert body["canvas_json"] == design.canvas_json
+    assert body["thumbnail_url"] == design.thumbnail_url
+    assert body["is_active"] is True
+
+    public = await auth_client.get("/configurator/templates?locale=ar")
+    assert public.status_code == 200, public.text
+    listed = public.json()
+    assert [item["name"] for item in listed["items"]] == ["تصميم كلاسيكي"]
+    assert listed["categories"] == ["graduation"]
+    # The card carries no design data — the canvas arrives only via POST /designs/from-template.
+    assert "canvas_json" not in listed["items"][0]
+
+
+async def test_template_metadata_update_and_deactivate_removes_from_public(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    headers = await _login_admin(db_session, auth_client)
+    design = await _seed_design(db_session)
+    created = await auth_client.post(
+        "/admin/configurator/templates", json=_template_payload(design.id), headers=headers
+    )
+    template_id = created.json()["id"]
+
+    renamed = await auth_client.patch(
+        f"/admin/configurator/templates/{template_id}",
+        json={"name_en": "Classic Graduation", "sort_order": 5},
+        headers=headers,
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name_en"] == "Classic Graduation"
+    assert renamed.json()["sort_order"] == 5
+    # Metadata only: the promoted canvas is untouched by a PATCH.
+    assert renamed.json()["canvas_json"] == design.canvas_json
+
+    removed = await auth_client.delete(
+        f"/admin/configurator/templates/{template_id}", headers=headers
+    )
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["is_active"] is False
+
+    public = await auth_client.get("/configurator/templates?locale=en")
+    assert public.json()["items"] == []
+    # Soft-deleted, never hard-deleted: the admin can still see (and re-activate) the row.
+    assert await db_session.get(DesignTemplate, template_id) is not None
+
+
+async def test_template_rejects_out_of_bounds_source_with_its_own_code(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """A design that would not validate cannot become a template — and the admin is told why.
+
+    The 422 carries the underlying ``design.*`` code rather than a generic "invalid", so the fix
+    (move the text back onto the platen) is obvious (§13.1).
+    """
+    headers = await _login_admin(db_session, auth_client)
+    # Far past the 250 mm platen and the 40 mm inter-panel gap — ink no press can lay down.
+    design = await _seed_design(db_session, canvas=_template_canvas(left=5_000.0))
+
+    resp = await auth_client.post(
+        "/admin/configurator/templates", json=_template_payload(design.id), headers=headers
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "design.object_out_of_bounds"
+    assert await db_session.scalar(select(DesignTemplate.id)) is None
+
+
+async def test_template_rejects_source_carrying_a_customer_image(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """An uploaded asset belongs to the session that uploaded it, so a template cannot carry one.
+
+    Refused at authoring time with its own code, rather than shipping a row that fails for every
+    customer who clicks it.
+    """
+    headers = await _login_admin(db_session, auth_client)
+    image = {
+        "type": "image",
+        "assetId": "00000000-0000-4000-8000-000000000001",
+        "left": 10,
+        "top": 10,
+        "width": 100,
+        "height": 100,
+    }
+    design = await _seed_design(db_session, canvas=_template_canvas(extra=[image]))
+
+    resp = await auth_client.post(
+        "/admin/configurator/templates", json=_template_payload(design.id), headers=headers
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "admin.template_image_not_supported"
+
+
+async def test_template_rejects_unknown_source_design(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    headers = await _login_admin(db_session, auth_client)
+    resp = await auth_client.post(
+        "/admin/configurator/templates",
+        json=_template_payload("00000000-0000-4000-8000-0000000000ff"),
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "admin.template_source_design_not_found"

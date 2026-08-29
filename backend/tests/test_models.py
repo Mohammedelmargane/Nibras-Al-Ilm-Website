@@ -126,9 +126,17 @@ PHASE_5_T9_TABLES = {
     "uploaded_asset",
 }
 
+# Phase-5 T11 additive subset. **Not in SPEC §3** — a deliberate deviation (phase-5 Q9), recorded in
+# BUILD_STATE alongside `payment` and `order_number_counter`: §5.7 requires templates and §11 lists
+# them in the configurator inventory, but §3 names no table for them, and flagging `Design` rows
+# would put shop content in the customer-designs table.
+PHASE_5_T11_TABLES = {
+    "design_template",
+}
+
 
 def test_table_set_exact() -> None:
-    # Exactly the Phase-1 subset plus the additive tables through Phase-5 T9 — no placeholders.
+    # Exactly the Phase-1 subset plus the additive tables through Phase-5 T11 — no placeholders.
     assert set(Base.metadata.tables) == (
         PHASE_1_TABLES
         | PHASE_2_T1_TABLES
@@ -140,6 +148,7 @@ def test_table_set_exact() -> None:
         | PHASE_4_T2_TABLES
         | PHASE_5_T3_TABLES
         | PHASE_5_T9_TABLES
+        | PHASE_5_T11_TABLES
         | STOLE_STYLE_TABLES
     )
 

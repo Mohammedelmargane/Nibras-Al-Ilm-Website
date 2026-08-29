@@ -2,22 +2,90 @@
 
 ## Current position
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
-Q7, Q8 and Q15 resolved by the product owner, the rest at their task). Phases 1–4 complete —
+Q7, Q8, Q9 and Q15 resolved by the product owner, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **726** backend + **143** frontend green,
+Phase-5 planning time. `make lint` green, `make test` **742** backend + **143** frontend green,
 `make build` green.
-Last completed task: **T10 (Phase 5) — image objects: validator rules, sublimation scene embedding,
-threshold background removal**. A customer's photograph now goes end to end: the editor places it,
-the validator holds §5.7 against it on every quote (**sublimation only**, an asset **this session
-owns**, and the DPI floor re-checked **at the placed size**), and the production render embeds the
-raster in the transfer at true mm, mirrored and colour-corrected. `image` entered
-`SUPPORTED_OBJECT_TYPES` in this commit and no earlier — T1's capability-parity invariant means the
-validator rule and the renderer builder land together. deps: T9, T4.
-**Next: T11 (Phase 5) — templates: model, admin CRUD, and customer load**
-(`docs/phases/phase-5.md`; **Q9** — a new `DesignTemplate` table, recorded as a §3 deviation like
-`Payment` and `OrderNumberCounter` before it). deps: T5. Do not begin unprompted.
+Last completed task: **T11 (Phase 5) — templates: model, admin CRUD, and customer load**. §5.7's
+last unbuilt design asset: the shop promotes a saved `Design` to a `DesignTemplate` (§11 CRUD), and
+a customer starts from one in a click. The template **wins** — loading it switches the stole, the
+colour and the method to the ones it was drawn for — and the canvas is copied **server-side** and
+re-validated exactly like any other save, so a template that has gone stale is rejected with the
+same specific `design.*` code a hand-made design would get. deps: T5; Q9.
+**Next: T12 (Phase 5) — layered stole preview with the multiply texture overlay**
+(`docs/phases/phase-5.md`; **Q10** — placeholder silhouette + procedural fold overlay, structured so
+replacing the two files is the whole change; real artwork is a shop deliverable). deps: —. Do not
+begin unprompted.
 
 ## Completed tasks
+- **T11 (Phase 5) — templates: model, admin CRUD, and customer load** (2026-08-29). §5.7's last
+  unbuilt design asset, and the one that is pure catalogue content rather than a drawing tool: a
+  `DesignTemplate` is a stole design the shop authored, and loading one is the fastest path from
+  "I want a stole" to a priced cart line.
+  - **A new table, and a §3 deviation** (Q9, recorded below). §3 names no template table. Flagging
+    `Design` rows was the alternative and was rejected: it would put shop content in the
+    customer-designs table and make `user_id` nullability and `share_token` mean two different
+    things depending on the row.
+  - **Promoted from a saved design, never from a posted canvas** (decided with the product owner,
+    2026-08-29). `POST /admin/configurator/templates` takes a **`design_id`**; the server reads that
+    row's stole, method, canvas and thumbnail. So shop catalogue content cannot carry client-supplied
+    geometry (Rule 3), and the admin workflow is the obvious one — design it in `/configure`, then
+    promote it. Two gates before the row exists: no customer **image** objects (an `UploadedAsset` is
+    scoped to the session that uploaded it, so a template referencing one is one nobody could load —
+    refused at authoring time with `admin.template_image_not_supported` rather than shipping a row
+    that fails for every customer who clicks it), and the source must pass the **real validator**,
+    whose `design.*` code is returned verbatim so the admin is told what to fix.
+  - **The template wins** (product owner, 2026-08-29). Loading one switches style, colour **and**
+    method to the ones it was drawn for, so the whole library is browsable at any time rather than
+    filtered down to whatever the customer clicked first. The alternative — offering only templates
+    matching the current selection — hides most of the library behind a choice the customer has not
+    made yet. Work already on the canvas is named and confirmed away first, on the same terms as a
+    style switch.
+  - **The copy is server-side, and validated like any other save.** `POST /designs/from-template`
+    takes only an id. It is deliberately `services/design.create_design` underneath, so the
+    stole-active check, the method-allowed check and the full §13.1 re-validation are *the same
+    code*, not a second implementation: a template whose stole was retired, or whose vinyl colour
+    ran out, is rejected with the specific `design.*` code a hand-made design would get. The result
+    is a **new row the customer owns**; there is no FK back to the template, because the design is a
+    copy — which is what lets the shop edit or retire a template without reaching into work already
+    saved.
+  - **Only offerable templates are listed.** `GET /configurator/templates` requires the template,
+    its stole, and both halves of that stole (colour and style) to be active, *and* the template's
+    method to still be in the fabric's `allowed_methods`. Both filters answer one question — can a
+    customer load this? — so a card that would answer 422 on click is never drawn. Cards carry no
+    `canvas_json`: the design arrives only when a template is chosen (§14).
+  - **`CanvasController.loadDesign` — the piece that is easy to get wrong.** `ConfiguratorCanvas`
+    keys the canvas on **`style.id`**, so a template drawn for the cut the customer is already using
+    causes **no remount**, and the existing `pendingResumeJson` path would silently never run. The
+    controller gained an imperative `loadDesign` (Rule 6 — a click handler, not an effect), and the
+    mount path's post-load block was extracted into one `applyLoadedDesign` both callers share, so
+    "a design has just been loaded" has exactly one definition. The picker branches on three real
+    states: a different cut (stage + switch, the canvas remounts and consumes it), the same cut with
+    a live canvas (load in place), and the same cut with no canvas yet — the customer's *first*
+    action being a template — which stages it for the mount like a resume.
+  - **Seeded templates are placed from the platen, not from constants.** `_seed_templates` positions
+    text against each stole's own `StolePanel` rows via `stole_layout.layout_of_stole`, so a shop
+    that re-measures its platens gets templates that still sit inside them. `test_seed` runs the
+    **real validator** over all three, which is what turns that from a claim into a check —
+    hardcoded coordinates would drift off the print area the first time a panel changed size.
+    `thumbnail_url` is left null and the picker renders a named tile: template artwork is a shop
+    deliverable, and a fabricated preview would misrepresent the product.
+  - Files: new `app/models/template.py`, migration `c1e4a7b9d2f5`, new
+    `frontend/components/configurator/TemplatePicker.tsx`; `app/core/fabric.py` (`_objects` promoted
+    to the shared `canvas_objects`), `app/services/admin_configurator.py`,
+    `app/api/admin/configurator.py`, `app/services/configurator.py`, `app/api/configurator.py`,
+    `app/services/design.py`, `app/api/designs.py`, `app/schemas/{admin_configurator,configurator,
+    design}.py`, `scripts/seed.py`, `frontend/lib/api/{configurator,designs,queries}.ts`,
+    `frontend/lib/canvas/controller.ts`, `frontend/components/configurator/{StoleCanvas,
+    ConfiguratorView}.tsx`, `frontend/messages/{ar,en}.json`, and tests in
+    `test_{admin_configurator,configurator_api,designs,seed,models}.py`.
+  - Verified live on `nibras_scratch`: a guest loaded a seeded template, edited it, saved, and the
+    line priced at 130 000 dirham in the cart while the template row stayed byte-identical; an admin
+    promoted that edited design to a new template and it appeared in the public list with its own
+    category chip; deactivating the stole removed both templates built on it from the list and made
+    loading one answer `design.stole_inactive`; promoting an off-platen design answered
+    `design.object_out_of_bounds` and one carrying an image `admin.template_image_not_supported`.
+    Migrations round-trip `upgrade head` / `downgrade base` cleanly on an empty database.
 - **T10 (Phase 5) — image objects: validator rules, sublimation scene embedding, threshold
   background removal** (2026-08-29). T9 built the input half and deliberately stopped at the canvas.
   This is the commit that lets an image *be* a design object, and it is one commit because it has to
@@ -4476,6 +4544,21 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **A `DesignTemplate` table is added beyond §3's explicit domain-model list** (Phase 5, T11 —
+  `models/template.py`, migration `c1e4a7b9d2f5`; phase-5 **Q9**). §3 names no template table, while
+  §5.7 requires templates ("pre-built stole designs a customer can load and edit") and §11 lists
+  them in the configurator inventory CRUD — so the concept is specified and only the row is missing.
+  **Reason:** the alternative is flagging `Design` rows as shop content, which would put catalogue
+  content in the customer-designs table and force `user_id` nullability and `share_token` semantics
+  to mean two different things depending on which kind of row you are holding. A template is
+  bilingual, categorised, sortable content the shop owns; a design is a customer's work. **Shape:**
+  the same columns §3 would have given it — `name_ar`/`name_en`, `stole_base_id` (RESTRICT, like
+  `Design`), `method`, `canvas_json`, `thumbnail_url`, `category`, `sort_order`, `is_active` — and
+  the same rules as every other configurator-inventory row (soft-delete, admin CRUD, public
+  active-only read). **There is deliberately no edge from `design` to it:** a customer's design is a
+  server-side *copy*, re-validated on creation like any other save, so editing or retiring a
+  template cannot reach into work already saved. Structural catalogue content, not a new domain
+  concept — the same relationship `ClipArt` has to a design, minus the reference.
 - **A shared design carrying a customer image cannot be quoted by the recipient** (Phase 5, T10 —
   `services/design_validation._resolve_images`; the ownership half decided with the product owner
   2026-08-29). §3 makes a `Design` resumable from anywhere by its opaque `share_token`, and until

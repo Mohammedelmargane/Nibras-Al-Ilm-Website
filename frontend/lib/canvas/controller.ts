@@ -62,6 +62,13 @@ export interface CanvasController {
   rotateActive(angle: number): void;
   // Remove the active object from the canvas.
   deleteActive(): void;
+  // Replace everything on the canvas with a whole serialized design (§5.7 templates). The same
+  // `loadFromJSON` the resume path uses, driven from a click handler rather than an effect
+  // (Rule 6). It exists as a controller method because the canvas is only rebuilt when the platen
+  // changes: a template drawn for the cut the customer is already on causes no remount, so the
+  // staged-resume path would never run for it. The caller sets the store's stole/method/design id;
+  // this only draws, and the canvas re-syncs itself afterwards as it does after any edit.
+  loadDesign(canvasJson: unknown): void;
   // A small PNG preview of the current design for the saved thumbnail (Rule 1 — a preview, not a
   // print file). Null on the server / before the canvas exists.
   toThumbnailDataUrl(): string | null;

@@ -126,6 +126,27 @@ export const clipArtListSchema = z.object({
   locale: z.enum(["ar", "en"]),
 });
 
+// A pre-built design as the picker consumes it (§5.7). Deliberately **without** `canvas_json`: the
+// card is all the picker needs, and the design itself arrives from POST /designs/from-template,
+// which copies it server-side and re-validates it (Rule 3). `stole_base_id` and `method` are here
+// because loading a template *switches the customer to them* — the pickers are restored from the
+// pair exactly as they are when resuming a saved design.
+export const templateSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  category: z.string(),
+  thumbnail_url: z.string().nullable(),
+  stole_base_id: z.number().int(),
+  method: z.string(),
+});
+
+export const templateListSchema = z.object({
+  items: z.array(templateSchema),
+  // Distinct categories over the offerable set (unfiltered) for the picker's chips.
+  categories: z.array(z.string()),
+  locale: z.enum(["ar", "en"]),
+});
+
 export type Stole = z.infer<typeof stoleSchema>;
 export type StoleList = z.infer<typeof stoleListSchema>;
 export type VinylColor = z.infer<typeof vinylColorSchema>;
@@ -134,6 +155,8 @@ export type DesignFont = z.infer<typeof fontSchema>;
 export type ConfiguratorConfig = z.infer<typeof configSchema>;
 export type ClipArt = z.infer<typeof clipArtSchema>;
 export type ClipArtList = z.infer<typeof clipArtListSchema>;
+export type DesignTemplate = z.infer<typeof templateSchema>;
+export type DesignTemplateList = z.infer<typeof templateListSchema>;
 
 // Typed fetchers for the T3 public read endpoints (unauthenticated, active-only, locale-resolved).
 export function getStoles(locale: Locale): Promise<StoleList> {
@@ -165,6 +188,20 @@ export function getClipArt(params: {
     offset: params.offset === undefined ? undefined : String(params.offset),
   });
   return apiFetch(`/configurator/clip-art${query}`, clipArtListSchema);
+}
+
+// `GET /configurator/templates` — the pre-built designs a customer can start from (§5.7). Only
+// templates that can actually be loaded are returned (the server drops any whose stole was retired
+// or whose method the fabric no longer allows), so every card in the picker is a live offer.
+export function getTemplates(params: {
+  locale: Locale;
+  category?: string;
+}): Promise<DesignTemplateList> {
+  const query = queryString({
+    locale: params.locale,
+    category: params.category || undefined,
+  });
+  return apiFetch(`/configurator/templates${query}`, templateListSchema);
 }
 
 // `GET /configurator/fonts` returns a bare array (no list wrapper — fonts carry no locale/currency).

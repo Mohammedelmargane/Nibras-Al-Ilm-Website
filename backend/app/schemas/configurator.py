@@ -184,3 +184,43 @@ class VinylColorListOut(BaseModel):
     colors: list[VinylColorOut]
     currency: CurrencyOut
     locale: Locale
+
+
+class PublicTemplateOut(BaseModel):
+    """A pre-built design as the customer picker consumes it (SPEC §5.7, §12).
+
+    Deliberately *not* the admin contract (``schemas/admin_configurator.TemplateOut``): the
+    bilingual pair is resolved to one ``name`` for the requested locale (§12), the soft-delete flag
+    is omitted, and **``canvas_json`` is absent**. The picker only ever shows a card; the design
+    itself arrives when the customer commits to it, through ``POST /designs/from-template``, which
+    copies it server-side and re-validates it (Rule 3). Not putting it on this response also keeps
+    the picker's payload small on a phone (§14).
+
+    ``stole_base_id`` and ``method`` are carried because loading a template *switches the customer
+    to them* — the client restores both pickers from the pair, exactly as it does when resuming a
+    saved design.
+    """
+
+    id: int
+    name: str
+    category: str
+    # A stored URL, never base64 (§13.3); null until the shop supplies template artwork, in which
+    # case the picker renders a named tile rather than a fake preview.
+    thumbnail_url: str | None
+    stole_base_id: int
+    method: str
+
+
+class TemplateListOut(BaseModel):
+    """The offerable templates plus the picker's category chips (SPEC §5.7, §14).
+
+    Every item is one a customer can actually load: a template whose stole (or its colour, or its
+    style) has been deactivated, or whose method the fabric no longer allows, is not listed at all
+    — an offer that would answer 422 the moment it was clicked is not an offer. ``categories`` is
+    computed over that same offerable set before any category filter, so a chip never leads to an
+    empty grid (the clip-art picker's rule).
+    """
+
+    items: list[PublicTemplateOut]
+    categories: list[str]
+    locale: Locale

@@ -31,7 +31,9 @@ from app.models.commerce import (
 )
 from app.models.configurator import ClipArt, DesignFont, StoleBase, StoleColour, VinylColor
 from app.models.setting import Setting
+from app.models.template import DesignTemplate
 from app.models.user import User, UserRole
+from app.services import design_validation
 from app.services.catalogue import LOW_STOCK_THRESHOLD_SETTING
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.recordingPen import RecordingPen
@@ -313,3 +315,34 @@ async def test_seed_clip_art_is_normalised_manufacturable_geometry(
         assert y_max <= mark.view_height_mm + 1e-3, mark.name_en
         assert max(mark.view_width_mm, mark.view_height_mm) == NORMALISED_LONGEST_SIDE_MM
         assert len(mark.content_sha256) == 64
+
+
+async def test_seeded_templates_are_loadable_designs(db_session: AsyncSession) -> None:
+    """Every seeded template validates — a demo row a customer cannot load is a broken demo.
+
+    This is the check that matters for the seed's templates, because their geometry is *derived*
+    from the stole's panel rows rather than typed in: it runs the real §13.1 validator, which
+    measures the shaped text through the production renderer and asks whether the ink fits the
+    platen (CONVENTIONS §6). A platen the shop re-measures, or a font size nudged here, fails
+    loudly instead of shipping a template that answers 422 the moment it is clicked.
+    """
+    summary = await seed_all(db_session)
+    assert summary.templates == 3
+
+    templates = (await db_session.scalars(select(DesignTemplate))).all()
+    assert len(templates) == 3
+    assert {t.method.value for t in templates} == {"sublimation", "vinyl"}
+    # Bilingual, categorised, sorted catalogue content (§12, §11) — and no thumbnail invented for
+    # artwork the shop has not supplied.
+    assert all(t.name_ar and t.name_en and t.category for t in templates)
+    assert sorted(t.sort_order for t in templates) == [0, 1, 2]
+    assert all(t.thumbnail_url is None for t in templates)
+
+    for template in templates:
+        # Raises DesignValidationError with a specific code if the template could not be loaded.
+        await design_validation.validate_design(
+            db_session,
+            stole_base_id=template.stole_base_id,
+            method=template.method,
+            canvas_json=template.canvas_json,
+        )

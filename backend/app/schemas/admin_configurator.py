@@ -21,6 +21,8 @@ set at create time (a replacement binary is effectively a new font — family + 
 
 from __future__ import annotations
 
+import uuid
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.configurator import PrintMethod, VinylFinish
@@ -189,4 +191,60 @@ class ClipArtOut(BaseModel):
     view_width_mm: int
     view_height_mm: int
     content_sha256: str
+    is_active: bool
+
+
+# --- Templates (§5.7, §11) --------------------------------------------------
+# Create names a **source design id**, not a canvas: shop catalogue content must never carry
+# client-supplied geometry (Rule 3, decided with the product owner 2026-08-29), and copying a real
+# saved design means the artwork was already validated once in the editor it came from. The
+# workflow is "design it in /configure, then promote it".
+#
+# Only metadata is editable afterwards, the same split as clip art and fonts: the stole, the method
+# and the canvas are fixed at create because they are *derived* from the source design. Re-arting a
+# template is a new template, not a PATCH — a customer who loaded the old one holds a copy either
+# way, so there is nothing to keep in step.
+
+
+class TemplateCreate(BaseModel):
+    """Promote an existing ``Design`` to a template (SPEC §5.7, §11)."""
+
+    # The source design. UUID, because a Design is customer-facing (CONVENTIONS §3).
+    design_id: uuid.UUID
+    name_ar: str = _Name
+    name_en: str = _Name
+    category: str = Field(min_length=1, max_length=64)
+    sort_order: int = Field(default=0, ge=0)
+
+
+class TemplateUpdate(BaseModel):
+    """Partial metadata update — every field optional; only supplied fields are applied."""
+
+    name_ar: str | None = Field(default=None, min_length=1, max_length=255)
+    name_en: str | None = Field(default=None, min_length=1, max_length=255)
+    category: str | None = Field(default=None, min_length=1, max_length=64)
+    sort_order: int | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+
+
+class TemplateOut(BaseModel):
+    """A template as the admin sees it: bilingual passthrough, inactive rows included.
+
+    Carries ``canvas_json`` — the admin surface is the one place the stored design is inspectable
+    (it is a re-editing record, never a print file, Rule 1). The public picker contract
+    (``schemas/configurator.PublicTemplateOut``) deliberately omits it.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name_ar: str
+    name_en: str
+    stole_base_id: int
+    method: PrintMethod
+    canvas_json: dict
+    # A stored URL, never base64 (§13.3); null until the shop supplies template artwork.
+    thumbnail_url: str | None = None
+    category: str
+    sort_order: int
     is_active: bool

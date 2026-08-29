@@ -637,6 +637,79 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
     canvas.on("selection:updated", pushActiveText);
     canvas.on("selection:cleared", pushActiveText);
 
+    // --- Loading a whole design into this canvas -----------------------------------------
+    // Three callers, one mechanism: resuming a saved design on mount, carrying the live design
+    // across a stole-style remount, and loading a shop template from the toolbar (§5.7, T11). All
+    // three are `loadFromJSON`; none of them is a store→Fabric effect (Rule 6).
+
+    // Everything that must happen the moment a design's objects are in the canvas. Kept as one
+    // function because the mount path and the template path must not drift: `loadFromJSON` clears
+    // the canvas, so the scaffold is re-seated behind the design; control visibility, the panel
+    // defaults and the soft-wrap bypass are *runtime* state that cannot be serialized and would
+    // otherwise come back missing; and the platen may be smaller than the one the design was drawn
+    // on, so everything is re-clamped — which is what keeps "impossible to submit out of bounds"
+    // true across a template load and a style switch alike (§5.4).
+    const applyLoadedDesign = () => {
+      addScaffold();
+      let moved = false;
+      for (const object of canvas.getObjects()) {
+        if ((object as { excludeFromExport?: boolean }).excludeFromExport) continue;
+        object.setControlsVisibility(DISTORTING_CONTROLS);
+        // A carried-across or template run belongs to a panel that may lay text out differently —
+        // the yoke is horizontal, centred and wrapping where a side strip is none of those — so
+        // the panel's defaults are stamped before it is fitted.
+        if (object instanceof Textbox) {
+          applyPanelDefaults(object, panelFor(boxOf(object)));
+          enforceArabic(object);
+          autoFitWidth(object);
+        }
+        if (constrain(object)) moved = true;
+      }
+      if (moved) flashWarning();
+      canvas.requestRenderAll();
+      // The load replaced everything, so whatever was selected is gone; say so, or the toolbar
+      // keeps offering controls for an object that no longer exists (canvas → store, as always).
+      pushActiveText();
+      scheduleSync();
+    };
+
+    // Fabric's own cancellation path. `enlivenObjects` subscribes to this signal and *rejects* on
+    // abort, so the internal `.then` — the one that calls `clear()` → `clearContext` — never runs.
+    // That is what makes it safe to dispose immediately in the cleanup below, which in turn is what
+    // the *next* mount needs: `createLowerCanvas` refuses an element that still carries the
+    // `data-fabric` attribute, and only `dispose()` removes it. Deferring dispose until the load
+    // settled fixed the first crash and caused the second ("already been initialized"), because
+    // React's dev double-invoke re-runs the effect on the same element straight after the cleanup.
+    const loadAbort = new AbortController();
+    // The payload the most recent load was given. Held so the cleanup can hand back a design whose
+    // enliven never finished, rather than staging an empty canvas over it.
+    let loadPayload: unknown = null;
+    // Held so the cleanup can tell a load that never finished from one that did.
+    let loadInFlight: Promise<unknown> | null = null;
+    // Distinct from `loadInFlight !== null`: the promise handle stays around after it settles, but
+    // once the objects are in the canvas the canvas — not the payload — is the source of truth again.
+    let loaded = false;
+
+    const loadCanvasJson = (payload: unknown) => {
+      loadPayload = payload;
+      loaded = false;
+      loadInFlight = canvas
+        // Fabric takes the serialized canvas as a record (or a JSON string). The payload arrives
+        // as `unknown` — from the store, or straight off the server — and `enlivenObjects` is what
+        // decides whether it is a canvas, so there is nothing useful to assert here first.
+        .loadFromJSON(payload as Record<string, unknown>, undefined, { signal: loadAbort.signal })
+        .then(() => {
+          // Set before the disposed check: `loadFromJSON` resolves *after* clear() + add(), so by here
+          // the objects really are in the canvas even if this component is on its way out.
+          loaded = true;
+          if (disposed) return;
+          applyLoadedDesign();
+        });
+      // A failed *or aborted* load must not take the editor down with it: an abort rejects this
+      // promise by design, so swallowing it here is the normal path, not just the error path.
+      void loadInFlight.catch(() => undefined);
+    };
+
     // The imperative bridge the toolbar drives (Rule 6 — user actions, not reactive sync).
     const controller: CanvasController = {
       addText: ({ fontFamily, fill, text }) => {
@@ -806,6 +879,13 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
         pushActiveText();
         scheduleSync();
       },
+      loadDesign: (canvasJson) => {
+        // §5.7 templates: the shop's design replaces whatever is on the canvas, through the same
+        // `loadFromJSON` a resume uses. Called from a click handler, never an effect (Rule 6), and
+        // deliberately imperative: the canvas is only rebuilt when the *platen* changes, so a
+        // template drawn for the cut the customer is already on would otherwise never be loaded.
+        loadCanvasJson(canvasJson);
+      },
       toThumbnailDataUrl: () => {
         try {
           return canvas.toDataURL({ format: "png", multiplier: 0.5 });
@@ -835,57 +915,7 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
           return { ...design, objects: kept };
         })()
       : null;
-    // Held so the cleanup can tell a load that never finished from one that did, and hand the
-    // payload back untouched in the first case.
-    let loadInFlight: Promise<unknown> | null = null;
-    // Distinct from `loadInFlight !== null`: the promise handle stays around after it settles, but
-    // once the objects are in the canvas the canvas — not the payload — is the source of truth again.
-    let loaded = false;
-    // Fabric's own cancellation path. `enlivenObjects` subscribes to this signal and *rejects* on
-    // abort, so the internal `.then` — the one that calls `clear()` → `clearContext` — never runs.
-    // That is what makes it safe to dispose immediately in the cleanup below, which in turn is what
-    // the *next* mount needs: `createLowerCanvas` refuses an element that still carries the
-    // `data-fabric` attribute, and only `dispose()` removes it. Deferring dispose until the load
-    // settled fixed the first crash and caused the second ("already been initialized"), because
-    // React's dev double-invoke re-runs the effect on the same element straight after the cleanup.
-    const loadAbort = new AbortController();
-    if (pending) {
-      loadInFlight = canvas
-        .loadFromJSON(pending, undefined, { signal: loadAbort.signal })
-        .then(() => {
-          // Set before the disposed check: `loadFromJSON` resolves *after* clear() + add(), so by here
-          // the objects really are in the canvas even if this component is on its way out.
-          loaded = true;
-          if (disposed) return;
-          addScaffold();
-          // Controls are runtime state, not serialized data, so re-apply the distortion lock; and
-          // re-clamp, because a different stole's platen may be smaller than the one the design was
-          // built on. Snapping here keeps "impossible to submit out of bounds" true across the switch.
-          let moved = false;
-          for (const object of canvas.getObjects()) {
-            if ((object as { excludeFromExport?: boolean }).excludeFromExport) continue;
-            object.setControlsVisibility(DISTORTING_CONTROLS);
-            // The soft-wrap bypass is a function on the instance, so it cannot be serialized — a
-            // resumed box would re-wrap on its stored (shaped) width until it was next edited.
-            // Re-fitting reinstalls it and restores the box the design was saved with.
-            // A carried-across run belongs to a panel that may lay text out differently — the yoke
-            // is horizontal, centred and wrapping where a side strip is none of those — so the
-            // panel's defaults are stamped before it is fitted.
-            if (object instanceof Textbox) {
-              applyPanelDefaults(object, panelFor(boxOf(object)));
-              enforceArabic(object);
-              autoFitWidth(object);
-            }
-            if (constrain(object)) moved = true;
-          }
-          if (moved) flashWarning();
-          canvas.requestRenderAll();
-          scheduleSync();
-        });
-      // A failed *or aborted* resume must not take the editor down with it: an abort rejects this
-      // promise by design, so swallowing it here is the normal path, not just the error path.
-      void loadInFlight.catch(() => undefined);
-    }
+    if (pending) loadCanvasJson(pending);
 
     return () => {
       disposed = true;
@@ -910,9 +940,9 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
       // The layout is staged with it, so a remount onto a *different* style can carry the design
       // over by role rather than loading coordinates that now mean somewhere else (step 6).
       if (loadInFlight && !loaded) {
-        // `pending` has already been carried across into *this* layout, so that is what it is
+        // The payload has already been carried across into *this* layout, so that is what it is
         // staged against — the next mount must not migrate the same design twice.
-        store.getState().stageDesignForRemount(pending, panels);
+        store.getState().stageDesignForRemount(loadPayload, panels);
       } else {
         const design = canvas.toObject(CUSTOM_PROPS) as { objects?: unknown[] };
         if (design.objects?.length) store.getState().stageDesignForRemount(design, panels);

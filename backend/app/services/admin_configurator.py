@@ -1,7 +1,7 @@
 """Admin configurator-inventory write service (SPEC §11) — web-agnostic; the router stays thin.
 
-Runs the ORM writes for the configurator inventory (``StoleBase`` / ``VinylColor`` /
-``DesignFont`` / ``ClipArt``) and raises domain errors that the router maps to machine
+Runs the ORM writes for the configurator inventory (``StoleBase`` / ``VinylColor`` / ``DesignFont``
+/ ``ClipArt`` / ``DesignTemplate``) and raises domain errors that the router maps to machine
 ``{"code": …}`` responses (same shape as ``services/admin_catalogue``). These rows *are* the §5.1
 rule-engine data (Rule 4): no hardcoded colours/methods/prices — every value comes from the
 validated request. No pricing math (Rule 2); money stays integer minor units.
@@ -16,22 +16,29 @@ fails safely rather than 500-ing (mirrors the catalogue ``SlugTaken``/``SkuTaken
 
 from __future__ import annotations
 
+import copy
+import uuid
 from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.fabric import canvas_objects, is_image
 from app.core.svgclipart import NormalisedClipArt
 from app.models.configurator import ClipArt, DesignFont, StoleBase, VinylColor
+from app.models.design import Design
+from app.models.template import DesignTemplate
 from app.schemas.admin_configurator import (
     ClipArtUpdate,
     FontUpdate,
     StoleCreate,
     StoleUpdate,
+    TemplateUpdate,
     VinylColorCreate,
     VinylColorUpdate,
 )
+from app.services import design_validation
 
 
 class AdminConfiguratorError(Exception):
@@ -56,6 +63,37 @@ class FontFamilyTaken(AdminConfiguratorError):
 
 class ClipArtNotFound(AdminConfiguratorError):
     """No clip-art mark with the given id."""
+
+
+class TemplateNotFound(AdminConfiguratorError):
+    """No design template with the given id."""
+
+
+class TemplateSourceDesignNotFound(AdminConfiguratorError):
+    """The design a template was to be promoted from does not exist."""
+
+
+class TemplateImageNotSupported(AdminConfiguratorError):
+    """The source design places a customer image, which a template cannot carry.
+
+    An ``UploadedAsset`` belongs to the session that uploaded it (Phase-5 T10), so a template
+    referencing one is a template no other customer could ever load. Refused here, at authoring
+    time, with a message the admin can act on — rather than shipping a row that fails for every
+    customer who clicks it with a confusing "that image is not available in this session".
+    """
+
+
+class TemplateInvalid(AdminConfiguratorError):
+    """The source design does not pass server-side validation, so it must not become a template.
+
+    Carries the underlying ``design.*`` code from :mod:`app.services.design_validation`, so the
+    admin is told exactly what is wrong (text off the platen, a retired vinyl colour, …) rather
+    than "invalid" (§13.1 — a specific error, never a silent correction).
+    """
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 # --- Stoles -----------------------------------------------------------------
@@ -295,3 +333,106 @@ async def deactivate_clip_art(db: AsyncSession, clip_art_id: int) -> ClipArt:
     await db.commit()
     await db.refresh(clip_art)
     return clip_art
+
+
+# --- Templates --------------------------------------------------------------
+
+
+async def list_templates(db: AsyncSession) -> Sequence[DesignTemplate]:
+    """All templates, active and inactive, in the shop's display order (admin view)."""
+    result = await db.execute(
+        select(DesignTemplate).order_by(DesignTemplate.sort_order, DesignTemplate.name_en)
+    )
+    return result.scalars().all()
+
+
+async def get_template(db: AsyncSession, template_id: int) -> DesignTemplate:
+    template = await db.get(DesignTemplate, template_id)
+    if template is None:
+        raise TemplateNotFound
+    return template
+
+
+async def create_template_from_design(
+    db: AsyncSession,
+    *,
+    design_id: uuid.UUID,
+    name_ar: str,
+    name_en: str,
+    category: str,
+    sort_order: int,
+) -> DesignTemplate:
+    """Promote a saved ``Design`` to a shop template (§5.7, §11) — the canvas is copied here.
+
+    **The admin names a design, never a canvas** (Rule 3, decided with the product owner
+    2026-08-29). Everything that defines the template — the stole, the method, the geometry, the
+    thumbnail — is read off the source row, so no client-supplied geometry can enter shop catalogue
+    content by this path.
+
+    Two gates before the row exists, in the order the admin can act on them:
+
+    1. **No customer images.** See :class:`TemplateImageNotSupported`.
+    2. **It must validate.** The same :func:`~app.services.design_validation.validate_design` a
+       customer's save runs, so a template that could not be loaded never reaches the library. No
+       ``asset_owner`` is passed and none is needed — step 1 has already established there is no
+       image to attribute.
+
+    The canvas is deep-copied: the template and the design it came from must not share a mutable
+    JSONB value, or editing either would silently rewrite the other.
+    """
+    design = await db.get(Design, design_id)
+    if design is None:
+        raise TemplateSourceDesignNotFound
+
+    if any(is_image(obj) for obj in canvas_objects(design.canvas_json)):
+        raise TemplateImageNotSupported
+
+    try:
+        await design_validation.validate_design(
+            db,
+            stole_base_id=design.stole_base_id,
+            method=design.method,
+            canvas_json=design.canvas_json,
+        )
+    except design_validation.DesignValidationError as exc:
+        raise TemplateInvalid(exc.code) from exc
+
+    template = DesignTemplate(
+        name_ar=name_ar,
+        name_en=name_en,
+        stole_base_id=design.stole_base_id,
+        method=design.method,
+        canvas_json=copy.deepcopy(design.canvas_json),
+        thumbnail_url=design.thumbnail_url,
+        category=category,
+        sort_order=sort_order,
+        is_active=True,
+    )
+    db.add(template)
+    await db.commit()
+    await db.refresh(template)
+    return template
+
+
+async def update_template(
+    db: AsyncSession, template_id: int, data: TemplateUpdate
+) -> DesignTemplate:
+    """Metadata only — the stole, method and canvas are derived from the source design at create,
+    exactly as clip-art geometry is derived from its upload. Re-arting a template is a new one."""
+    template = await get_template(db, template_id)
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(template, key, value)
+    await db.commit()
+    await db.refresh(template)
+    return template
+
+
+async def deactivate_template(db: AsyncSession, template_id: int) -> DesignTemplate:
+    """Soft-delete, like every other row here. A customer's design is a *copy*, so nothing points
+    back at this row — but a retired template that reappeared on the next seed run, or that an
+    admin could not un-retire, would be a worse surprise than a flag."""
+    template = await get_template(db, template_id)
+    template.is_active = False
+    await db.commit()
+    await db.refresh(template)
+    return template

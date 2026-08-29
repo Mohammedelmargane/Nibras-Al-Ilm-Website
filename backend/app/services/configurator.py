@@ -1,9 +1,10 @@
 """Configurator inventory read service (SPEC §5.1, §5.7, §12) — web-agnostic; routers stay thin.
 
-Runs the async ORM queries over the T1 configurator inventory (``StoleBase`` / ``VinylColor`` /
-``DesignFont``), resolves bilingual fields for the requested locale with graceful fallback
-(SPEC §12), and returns the public Pydantic schemas. This is a **pure read** over DB rows — the
-data-driven §5.1 rule engine's inputs — so adding a stole colour changes the API response with
+Runs the async ORM queries over the configurator inventory (``StoleBase`` / ``VinylColor`` /
+``DesignFont`` / ``ClipArt`` / ``DesignTemplate``), resolves bilingual fields for the requested
+locale with graceful fallback (SPEC §12), and returns the public Pydantic schemas. This is a
+**pure read** over DB rows — the data-driven §5.1 rule engine's inputs — so adding a stole colour
+changes the API response with
 no code change (Rule 4 / §15). No pricing math (Rule 2); money is passed through as integer
 dirham. Only active rows are exposed (``is_active`` is the soft-delete flag, like the catalogue).
 """
@@ -23,6 +24,7 @@ from app.models.configurator import (
     VinylColor,
 )
 from app.models.setting import Setting
+from app.models.template import DesignTemplate
 from app.schemas.catalogue import Locale
 from app.schemas.configurator import (
     ClipArtListOut,
@@ -30,10 +32,12 @@ from app.schemas.configurator import (
     FontOut,
     PanelOut,
     PublicClipArtOut,
+    PublicTemplateOut,
     StoleColourOut,
     StoleListOut,
     StoleOut,
     StoleStyleOut,
+    TemplateListOut,
     VinylColorListOut,
     VinylColorOut,
 )
@@ -277,3 +281,65 @@ async def list_fonts(db: AsyncSession, *, supports_arabic: bool | None = None) -
         stmt = stmt.where(DesignFont.supports_arabic.is_(supports_arabic))
     result = await db.execute(stmt.order_by(DesignFont.family_name))
     return [_font_out(f) for f in result.scalars().all()]
+
+
+def _template_out(row: DesignTemplate, locale: str) -> PublicTemplateOut:
+    return PublicTemplateOut(
+        id=row.id,
+        name=_pick(row.name_ar, row.name_en, locale) or "",
+        category=row.category,
+        thumbnail_url=row.thumbnail_url,
+        stole_base_id=row.stole_base_id,
+        method=row.method.value,
+    )
+
+
+async def list_templates(
+    db: AsyncSession,
+    locale: Locale,
+    *,
+    category: str | None = None,
+) -> TemplateListOut:
+    """The pre-built designs a customer can start from (SPEC §5.7, §12).
+
+    Only **offerable** templates are listed, and the two filters answer one question — *can a
+    customer actually load this?*
+
+    * The row itself, its stole, and both halves of that stole (colour and style) must all be
+      active. Any of them retired and the template's platen no longer exists.
+    * Its ``method`` must still be in the fabric's ``allowed_methods`` (Rule 4 — the §5.1 gate
+      lives on the row, not in code). A colour that stops taking sublimation retires every
+      sublimation template on it, without anyone editing a template.
+
+    The method check is applied in Python rather than SQL because ``allowed_methods`` is a JSONB
+    array and the offerable set is small catalogue content; the alternative is a containment
+    operator that reads worse than the rule it encodes.
+
+    ``categories`` is computed over the offerable set **before** ``category`` narrows it, so the
+    picker's chips stay stable and none of them leads to an empty grid — the same rule
+    :func:`list_clip_art` follows.
+    """
+    result = await db.execute(
+        select(DesignTemplate)
+        .join(DesignTemplate.stole_base)
+        .join(StoleBase.colour)
+        .join(StoleBase.style)
+        .where(
+            DesignTemplate.is_active.is_(True),
+            StoleBase.is_active.is_(True),
+            StoleColour.is_active.is_(True),
+            StoleStyle.is_active.is_(True),
+        )
+        .order_by(DesignTemplate.sort_order, DesignTemplate.name_en)
+    )
+    offerable = [
+        row for row in result.scalars().all() if row.method.value in row.stole_base.allowed_methods
+    ]
+
+    categories = sorted({row.category for row in offerable})
+    items = [row for row in offerable if category is None or row.category == category]
+    return TemplateListOut(
+        items=[_template_out(row, locale) for row in items],
+        categories=categories,
+        locale=locale,
+    )

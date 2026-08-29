@@ -62,6 +62,7 @@ from app.models.commerce import (
 from app.models.configurator import (
     ClipArt,
     DesignFont,
+    PrintMethod,
     StoleBase,
     StoleColour,
     StolePanel,
@@ -70,7 +71,9 @@ from app.models.configurator import (
     VinylFinish,
 )
 from app.models.setting import Setting
+from app.models.template import DesignTemplate
 from app.models.user import User, UserRole
+from app.services.stole_layout import layout_of_stole
 from sqlalchemy import delete, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -109,6 +112,7 @@ class SeedSummary:
     vinyl_colors: int
     fonts: int
     clip_art: int
+    templates: int
     admin_email: str
 
 
@@ -973,6 +977,156 @@ async def _seed_clip_art(db: AsyncSession) -> int:
     return len(_CLIP_ART)
 
 
+# --- Design templates (Phase 5, T11) -----------------------------------------------------
+# Pre-built stole designs a customer can load and edit (§5.7 — "the fastest path to conversion").
+#
+# **Placed from the platen, not from constants.** Each template names a stole by its (colour, cut)
+# pair and the text is positioned against that stole's own `StolePanel` rows via
+# `stole_layout.layout_of_stole`, so a shop that re-measures its platens gets templates that still
+# sit inside them. A template with coordinates baked in here would silently drift off the print
+# area the first time a panel changed size.
+#
+# **These are demo rows, and they look like it.** Real template artwork — and the thumbnails the
+# picker would rather show than a named tile — is a shop deliverable; `thumbnail_url` stays null
+# until then, and the picker falls back to the name rather than to a fake preview.
+
+# The seeded font every template draws with (a `DesignFont` row — the family is looked up by name
+# on both tiers, §5.8 item 6). Arabic-capable, because the Arabic line is the point.
+_TEMPLATE_FONT = "Cairo"
+# Fraction of a panel's width kept clear on every side. A margin, not a rule: the enforced limit is
+# the panel itself (§5.4), and the validator measures the real ink against it.
+_TEMPLATE_INSET = 0.08
+
+# (name_ar, name_en, colour_en, style_code, method, category, sort_order, fill_hex, lines-by-role)
+# `fill` on a vinyl template must be a stocked `VinylColor` hex, or the design it produces cannot be
+# cut — White is seeded above, in stock.
+_TEMPLATES: list[dict] = [
+    {
+        "name_ar": "تخرج كلاسيكي",
+        "name_en": "Classic Graduation",
+        "colour_en": "White",
+        "style_code": "STANDARD",
+        "method": PrintMethod.sublimation,
+        "category": "graduation",
+        "sort_order": 0,
+        "fill": "#111111",
+        "lines": {
+            PanelRole.left.value: "خريج ٢٠٢٦",
+            PanelRole.right.value: "Class of 2026",
+        },
+    },
+    {
+        "name_ar": "خط عربي",
+        "name_en": "Arabic Script",
+        "colour_en": "Black",
+        "style_code": "STANDARD",
+        "method": PrintMethod.vinyl,
+        "category": "graduation",
+        "sort_order": 1,
+        "fill": "#FFFFFF",
+        "lines": {
+            PanelRole.left.value: "كلية الهندسة",
+            PanelRole.right.value: "دفعة ٢٠٢٦",
+        },
+    },
+    {
+        "name_ar": "ثلاث جهات",
+        "name_en": "Three Place",
+        "colour_en": "White",
+        "style_code": "THREE_PLACE",
+        "method": PrintMethod.sublimation,
+        "category": "graduation",
+        "sort_order": 2,
+        "fill": "#1D3B8B",
+        "lines": {
+            PanelRole.left.value: "خريج ٢٠٢٦",
+            PanelRole.right.value: "Class of 2026",
+            PanelRole.back.value: "جامعة طرابلس",
+        },
+    },
+]
+
+
+def _template_object(panel, text: str, *, fill: str, font_size_mm: int) -> dict:
+    """One text object placed inside ``panel``, in the canvas mm space the editor uses (§5.4).
+
+    The box is the panel less its inset and the text is laid out with the panel's own default
+    alignment, so a side strip reads from its start edge and the back yoke is centred — the same
+    behaviour the editor applies when the customer types there, because both read the row.
+    """
+    inset = round(panel.width_mm * _TEMPLATE_INSET)
+    # Fabric's own alignment vocabulary; `TextAlign.start` on a panel means the left edge of the
+    # box in this top-left local space (the renderer mirrors Fabric here — render/scene).
+    align = "center" if panel.default_align is TextAlign.center else "left"
+    return {
+        "type": "textbox",
+        "text": text,
+        "fontFamily": _TEMPLATE_FONT,
+        "fontSize": font_size_mm,
+        "fill": fill,
+        "textAlign": align,
+        "left": panel.left_mm + inset,
+        "top": panel.top_mm + inset,
+        "width": panel.width_mm - 2 * inset,
+    }
+
+
+async def _upsert_template(db: AsyncSession, spec: dict) -> bool:
+    """Get-or-create one template by ``name_en``; return whether the stole it needs exists.
+
+    A pair the shop does not sell (the seeded matrix has a hole in it) simply produces no template
+    rather than a row pointing at nothing — the same "availability is the presence of a cell" rule
+    the picker follows.
+    """
+    stole = await db.scalar(
+        select(StoleBase)
+        .join(StoleBase.colour)
+        .join(StoleBase.style)
+        .where(
+            StoleColour.name_en == spec["colour_en"],
+            StoleStyle.code == spec["style_code"],
+        )
+    )
+    if stole is None:
+        return False
+
+    objects = []
+    for panel in layout_of_stole(stole):
+        text = spec["lines"].get(panel.role.value)
+        if text is None:
+            continue
+        objects.append(
+            _template_object(
+                panel,
+                text,
+                fill=spec["fill"],
+                # The back yoke is a short wide panel and carries the larger line; a side strip is
+                # narrow, so its text is sized to sit inside 250 mm without wrapping mid-phrase.
+                font_size_mm=32 if panel.default_align is TextAlign.center else 26,
+            )
+        )
+
+    row = await db.scalar(select(DesignTemplate).where(DesignTemplate.name_en == spec["name_en"]))
+    if row is None:
+        row = DesignTemplate(name_en=spec["name_en"])
+        db.add(row)
+    row.name_ar = spec["name_ar"]
+    row.stole_base_id = stole.id
+    row.method = spec["method"]
+    row.canvas_json = {"version": "6.0.0", "objects": objects}
+    row.thumbnail_url = None
+    row.category = spec["category"]
+    row.sort_order = spec["sort_order"]
+    row.is_active = True
+    await db.flush()
+    return True
+
+
+async def _seed_templates(db: AsyncSession) -> int:
+    """Seed the starter template library; return the row count. Idempotent."""
+    return sum([await _upsert_template(db, spec) for spec in _TEMPLATES])
+
+
 async def seed_all(db: AsyncSession) -> SeedSummary:
     """Populate the demo catalogue. Idempotent; runs in the caller's transaction."""
     # --- Settings ------------------------------------------------------------------------
@@ -1138,6 +1292,7 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
     # --- Configurator inventory (T3) -----------------------------------------------------
     n_stoles, n_vinyl, n_fonts = await _seed_configurator(db)
     n_clip_art = await _seed_clip_art(db)
+    n_templates = await _seed_templates(db)
 
     await db.flush()
 
@@ -1155,6 +1310,7 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
         vinyl_colors=n_vinyl,
         fonts=n_fonts,
         clip_art=n_clip_art,
+        templates=n_templates,
         admin_email=ADMIN_EMAIL,
     )
 
@@ -1254,6 +1410,7 @@ async def _seed(url: str) -> None:
         vinyl_colors=summary.vinyl_colors,
         fonts=summary.fonts,
         clip_art=summary.clip_art,
+        templates=summary.templates,
     )
     # Printed (not logged) so the reminder text never routes through the redacting logger.
     print(

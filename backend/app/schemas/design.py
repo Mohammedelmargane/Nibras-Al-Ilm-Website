@@ -44,6 +44,18 @@ class DesignCreateRequest(BaseModel):
     thumbnail_data_url: str | None = Field(default=None, max_length=_MAX_THUMBNAIL_DATA_URL)
 
 
+class DesignFromTemplateRequest(BaseModel):
+    """Start a design from a shop template (§5.7).
+
+    The id is the **entire** payload: the stole, the method and the canvas are read off the
+    ``DesignTemplate`` row and copied server-side, so a customer cannot load a template "with
+    modifications" that were never in it (Rule 3). The copy is then re-validated exactly like any
+    other save — a stale template is rejected with a specific ``design.*`` code (§13.1).
+    """
+
+    template_id: int = Field(..., ge=1)
+
+
 class DesignUpdateRequest(BaseModel):
     """Autosave a design's canvas (§5.3, Q7) — a bare ``canvas_json`` update, optionally a new
     thumbnail. A draft may be mid-edit, so this is **not** re-validated; the Rule-3 gate is

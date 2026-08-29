@@ -57,6 +57,7 @@ from app.core.arabic import contains_arabic
 from app.core.fabric import (
     SUPPORTED_OBJECT_TYPES,
     asset_id,
+    canvas_objects,
     clip_art_id,
     curvature,
     fnum,
@@ -163,13 +164,6 @@ async def _threshold_mm(db: AsyncSession, key: str) -> float:
         return max(0.0, float(raw))
     except ValueError:
         return 0.0
-
-
-def _objects(canvas_json: dict) -> list[dict]:
-    raw = canvas_json.get("objects") if isinstance(canvas_json, dict) else None
-    if not isinstance(raw, list):
-        return []
-    return [obj for obj in raw if isinstance(obj, dict)]
 
 
 def _check_object_types(objects: list[dict]) -> None:
@@ -637,7 +631,7 @@ async def validate_design(
     if method_value not in stole.allowed_methods:
         raise DesignValidationError(METHOD_NOT_ALLOWED)
 
-    objects = _objects(canvas_json)
+    objects = canvas_objects(canvas_json)
     _check_object_types(objects)
     fonts = await _resolve_fonts(db, objects)
     clip_art = await _resolve_clip_art(db, objects)

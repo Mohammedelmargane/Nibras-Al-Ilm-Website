@@ -4,8 +4,10 @@ Exercises the T6 surface against the throwaway ``nibras_test`` database (rolled 
 create → resume by id (owner-scoped) and by ``share_token`` (cross-session); autosave via ``PUT``;
 the Rule-3 gate rejecting an invalid design at **create** and again at **cart-add** (a design that
 bypassed create); a valid design becoming a cart line whose ``unit_price`` came from the
-PricingService (Rule 2); the §13.4 save rate limit (429); and thumbnail storage as a **URL, never
-base64** (§13.3), with a bad-magic thumbnail rejected by content (§13.6).
+PricingService (Rule 2); the §13.4 save rate limit (429); thumbnail storage as a **URL, never
+base64** (§13.3), with a bad-magic thumbnail rejected by content (§13.6); and **starting from a
+template** (§5.7, T11) — a server-side copy into a new row the session owns, re-validated exactly
+like any other save, leaving the template itself untouched.
 
 A guest session is established over HTTP so the cookie + CSRF token round-trip like a browser's;
 ``get_redis_client`` and ``get_session_store`` share one ``fakeredis``.
@@ -26,6 +28,7 @@ from app.main import app
 from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor, VinylFinish
 from app.models.design import Design
 from app.models.setting import Setting
+from app.models.template import DesignTemplate
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -388,3 +391,139 @@ async def test_thumbnail_bad_magic_rejected(design_client, seed):
     )
     assert resp.status_code == 415, resp.text
     assert resp.json()["detail"]["code"] == "design.thumbnail_unsupported_type"
+
+
+# --- Starting from a template (§5.7) ----------------------------------------------------------
+
+
+async def _seed_template(
+    db: AsyncSession,
+    seed: DesignSeed,
+    *,
+    canvas: dict | None = None,
+    method: PrintMethod = PrintMethod.sublimation,
+    is_active: bool = True,
+    stole_base_id: int | None = None,
+) -> DesignTemplate:
+    template = DesignTemplate(
+        name_ar="تصميم كلاسيكي",
+        name_en="Classic",
+        stole_base_id=stole_base_id if stole_base_id is not None else seed.normal_stole_id,
+        method=method,
+        canvas_json=canvas if canvas is not None else _canvas(),
+        thumbnail_url="https://example.test/media/templates/classic.png",
+        category="graduation",
+        sort_order=0,
+        is_active=is_active,
+    )
+    db.add(template)
+    await db.flush()
+    return template
+
+
+async def test_from_template_creates_a_new_design_and_leaves_the_template_alone(
+    design_client, db_session, seed
+):
+    """The §5.7 loop: load a template, edit it, save — the shop's row is never touched.
+
+    The customer's design is a **copy**, not a reference, which is what lets the shop edit or retire
+    a template without reaching into work someone has already saved.
+    """
+    headers = await _guest(design_client)
+    template = await _seed_template(db_session, seed)
+    original = dict(template.canvas_json)
+
+    resp = await design_client.post(
+        "/designs/from-template", json={"template_id": template.id}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["stole_base_id"] == seed.normal_stole_id
+    assert body["method"] == "sublimation"
+    assert body["canvas_json"] == original
+    assert body["thumbnail_url"] == template.thumbnail_url
+    assert body["share_token"]  # a real design row, with its own resume/share credential
+
+    # It is this session's design: resumable by id, like any other.
+    got = await design_client.get(f"/designs/{body['id']}")
+    assert got.status_code == 200, got.text
+
+    # Editing the copy does not write through to the template.
+    edited = {"objects": [{**original["objects"][0], "text": "Mine"}]}
+    put = await design_client.put(
+        f"/designs/{body['id']}", json={"canvas_json": edited}, headers=headers
+    )
+    assert put.status_code == 200, put.text
+    await db_session.refresh(template)
+    assert template.canvas_json == original
+
+
+async def test_from_template_rejects_an_out_of_bounds_template_on_save(
+    design_client, db_session, seed
+):
+    """Loading a template does not bypass validation (§13.1).
+
+    The template is inserted directly, the way one that went stale after its platen changed would
+    look. The copy is rejected with the same specific code the customer's own design would get —
+    never silently corrected onto the platen.
+    """
+    headers = await _guest(design_client)
+    off_platen = {"objects": [{**_canvas()["objects"][0], "left": 5_000}]}
+    template = await _seed_template(db_session, seed, canvas=off_platen)
+
+    resp = await design_client.post(
+        "/designs/from-template", json={"template_id": template.id}, headers=headers
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "design.object_out_of_bounds"
+
+
+async def test_from_template_rejects_a_template_whose_method_the_stole_forbids(
+    design_client, db_session, seed
+):
+    """A template that has gone stale fails on the same rule a hand-made design would."""
+    headers = await _guest(design_client)
+    template = await _seed_template(
+        db_session, seed, method=PrintMethod.sublimation, stole_base_id=seed.dark_stole_id
+    )
+
+    resp = await design_client.post(
+        "/designs/from-template", json={"template_id": template.id}, headers=headers
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "design.method_not_allowed"
+
+
+async def test_from_template_404s_for_a_retired_template(design_client, db_session, seed):
+    """A retired template answers exactly as an unknown one does — it is simply not offered."""
+    headers = await _guest(design_client)
+    template = await _seed_template(db_session, seed, is_active=False)
+
+    retired = await design_client.post(
+        "/designs/from-template", json={"template_id": template.id}, headers=headers
+    )
+    assert retired.status_code == 404, retired.text
+    assert retired.json()["detail"]["code"] == "design.template_not_found"
+
+    unknown = await design_client.post(
+        "/designs/from-template", json={"template_id": template.id + 1_000}, headers=headers
+    )
+    assert unknown.status_code == 404
+    assert unknown.json()["detail"] == retired.json()["detail"]
+
+
+async def test_another_session_cannot_resume_a_template_derived_design(
+    design_client, db_session, seed
+):
+    """The copy is owned by the session that made it — ordinary design scoping, no exception."""
+    headers = await _guest(design_client)
+    template = await _seed_template(db_session, seed)
+    created = await design_client.post(
+        "/designs/from-template", json={"template_id": template.id}, headers=headers
+    )
+    design_id = created.json()["id"]
+
+    async with _make_client(db_session) as other:
+        await _guest(other)
+        resp = await other.get(f"/designs/{design_id}")
+    assert resp.status_code == 404, resp.text

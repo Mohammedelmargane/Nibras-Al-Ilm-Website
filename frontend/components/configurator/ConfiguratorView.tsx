@@ -28,6 +28,17 @@ const ClipArtPicker = dynamic(() => import("./ClipArtPicker").then((mod) => mod.
   loading: () => <ClipArtPickerLoading />,
 });
 
+// The template library is lazy-loaded for the same reason (§14) and, unlike the tools below, it
+// mounts before a stole is chosen — a template *is* how a customer chooses one.
+function TemplatePickerLoading() {
+  const t = useTranslations("Configurator.templates");
+  return <p className="text-sm text-neutral-500">{t("loading")}</p>;
+}
+const TemplatePicker = dynamic(
+  () => import("./TemplatePicker").then((mod) => mod.TemplatePicker),
+  { ssr: false, loading: () => <TemplatePickerLoading /> },
+);
+
 // The image tool is lazy-loaded for the same reason (§14) and mounts only on sublimation, so a
 // vinyl design never pays for its chunk at all.
 function ImageToolLoading() {
@@ -73,6 +84,10 @@ export function ConfiguratorView({ resumeDesignId }: { resumeDesignId?: string }
     <CanvasControllerProvider>
       <div className="mx-auto flex max-w-5xl flex-col gap-6 p-4 md:flex-row">
         <div className="flex-1 space-y-6">
+          {/* §5.7: the fastest path to conversion, so it comes first. Loading a template sets the
+              stole and the method too, which is why it sits above the pickers rather than among
+              the editing tools. */}
+          <TemplatePicker />
           <StylePicker />
           <ColourPicker />
           {selectedStoleId !== null && (

@@ -24,6 +24,7 @@ from app.schemas.configurator import (
     ConfiguratorConfigOut,
     FontOut,
     StoleListOut,
+    TemplateListOut,
     VinylColorListOut,
 )
 from app.services import configurator as configurator_service
@@ -67,6 +68,20 @@ async def list_clip_art(
     return await configurator_service.list_clip_art(
         db, locale, q=q, category=category, limit=limit, offset=offset
     )
+
+
+@router.get("/templates")
+async def list_templates(
+    locale: Locale = Query(default="ar"),
+    category: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_session),
+) -> TemplateListOut:
+    """The pre-built designs a customer can start from (§5.7).
+
+    Cards only — no ``canvas_json``. The design arrives through ``POST /designs/from-template``,
+    which copies it server-side and re-validates it (Rule 3).
+    """
+    return await configurator_service.list_templates(db, locale, category=category)
 
 
 @router.get("/fonts")

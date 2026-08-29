@@ -10,6 +10,10 @@ base64, §13.3), rate-limits, and maps domain errors to machine ``{"code": …}`
 Ownership scoping is the anti-enumeration boundary: ``GET /designs/{id}`` on a design this session
 does not own returns the same generic ``404`` as a missing one. Resume-by-``share_token`` is the
 one path that crosses sessions — that token is the credential (§3).
+
+``POST /from-template`` (§5.7) is the one create that supplies no canvas: it names a shop template
+and the server copies that row's stole, method and canvas into a **new** design this session owns,
+re-validated like any other save (Rule 3).
 """
 
 from __future__ import annotations
@@ -30,7 +34,12 @@ from app.core.session import SessionData
 from app.core.storage import get_storage
 from app.db.session import get_session
 from app.models.design import Design
-from app.schemas.design import DesignCreateRequest, DesignOut, DesignUpdateRequest
+from app.schemas.design import (
+    DesignCreateRequest,
+    DesignFromTemplateRequest,
+    DesignOut,
+    DesignUpdateRequest,
+)
 from app.services import design as design_service
 from app.services import design_validation
 from app.services.design import DesignOwner
@@ -137,6 +146,41 @@ async def create_design(
             thumbnail_url=thumbnail_url,
         )
     except design_validation.DesignValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
+    await db.commit()
+    return _to_out(design)
+
+
+@router.post("/from-template", status_code=status.HTTP_201_CREATED)
+async def create_design_from_template(
+    payload: DesignFromTemplateRequest,
+    request: Request,
+    owner: DesignOwner = Depends(get_design_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> DesignOut:
+    """Start a design from a shop template (§5.7) — the copy is made server-side.
+
+    Declared **before** ``GET /designs/{design_id}`` for readability only; the two cannot collide
+    (different methods). Rate-limited on the same budget as any other design save, because it
+    writes a row (§13.4). A retired or unknown template answers one uniform 404 — shop content that
+    is no longer offered, with nothing to learn from the difference.
+    """
+    await _enforce_save_rate_limit(request, redis)
+    try:
+        design = await design_service.create_design_from_template(
+            db, owner, template_id=payload.template_id
+        )
+    except design_service.TemplateNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "design.template_not_found"},
+        ) from exc
+    except design_validation.DesignValidationError as exc:
+        # A stale template fails exactly as the customer's own design would, with its own code.
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": exc.code},

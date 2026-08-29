@@ -69,6 +69,20 @@ _HEX_FILL = re.compile(r"^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$")
 SUPPORTED_OBJECT_TYPES = TEXT_TYPES | CLIP_ART_TYPES | IMAGE_TYPES
 
 
+def canvas_objects(canvas_json: dict) -> list[dict[str, Any]]:
+    """The design objects in a serialized canvas — the one way to read that list.
+
+    Tolerant by design: a canvas with no ``objects`` key, a non-list value, or non-dict entries
+    yields what it can rather than raising, because *"this payload is malformed"* is not a useful
+    thing to tell a customer. Whether the objects it does yield are acceptable is the validator's
+    question (§13.1), and an object this drops was never a design object to begin with.
+    """
+    raw = canvas_json.get("objects") if isinstance(canvas_json, dict) else None
+    if not isinstance(raw, list):
+        return []
+    return [obj for obj in raw if isinstance(obj, dict)]
+
+
 def object_type(obj: dict[str, Any]) -> str:
     """Return an object's Fabric ``type`` tag, lowercased (``""`` when absent)."""
     return str(obj.get("type", "")).lower()

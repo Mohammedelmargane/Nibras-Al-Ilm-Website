@@ -15,6 +15,7 @@ storage and rate-limiting; this layer never touches ``Request``/``HTTPException`
 
 from __future__ import annotations
 
+import copy
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.configurator import PrintMethod
 from app.models.design import Design
+from app.models.template import DesignTemplate
 from app.services import assets as asset_service
 from app.services import design_validation
 
@@ -46,6 +48,14 @@ class DesignError(Exception):
 
 class DesignNotFound(DesignError):
     """No design with the given id/token that this owner may access."""
+
+
+class TemplateNotFound(DesignError):
+    """No template with the given id that a customer may load.
+
+    A retired template answers exactly as a missing one does: it is shop content that is no longer
+    offered, and there is nothing useful — or safe — in confirming that it once existed.
+    """
 
 
 def _owns(owner: DesignOwner, design: Design) -> bool:
@@ -132,3 +142,45 @@ async def update_design(
         design.thumbnail_url = thumbnail_url
     await db.flush()
     return design
+
+
+async def create_design_from_template(
+    db: AsyncSession,
+    owner: DesignOwner,
+    *,
+    template_id: int,
+) -> Design:
+    """Start a design **from** a shop template (§5.7) — a server-side copy, validated like any save.
+
+    §5.7 calls templates the fastest path to conversion, and this is the whole of that path: the
+    customer names a template id, and everything else is read off the row. The canvas never
+    round-trips through the client, so a template cannot be loaded "with modifications" that were
+    never in it (Rule 3).
+
+    It is deliberately :func:`create_design` underneath rather than a second insert. That is what
+    makes the guarantees identical to an ordinary save: the stole must still be active, the method
+    must still be in its ``allowed_methods``, and the full §13.1 re-validation runs — so a template
+    that has gone stale (its stole retired, a vinyl colour it uses out of stock, a platen that
+    shrank) is **rejected with the same specific ``design.*`` code a customer's own design would
+    get**, never silently corrected. The copy is what is new here; nothing about validation is.
+
+    The result is a **new row the customer owns**. The template is not referenced, only read, so
+    editing or retiring it afterwards cannot reach into work already saved — which is also why
+    there is no foreign key between the two tables.
+    """
+    template = await db.get(DesignTemplate, template_id)
+    if template is None or not template.is_active:
+        raise TemplateNotFound(str(template_id))
+
+    return await create_design(
+        db,
+        owner,
+        stole_base_id=template.stole_base_id,
+        method=template.method,
+        # Deep-copied: the new design and the template must not share a mutable JSONB value, or the
+        # customer's first edit would rewrite the shop's template.
+        canvas_json=copy.deepcopy(template.canvas_json),
+        # The shop's preview, so a template-derived design has a picture before its first autosave
+        # replaces it with the customer's own canvas. A URL, never bytes (§13.3).
+        thumbnail_url=template.thumbnail_url,
+    )
