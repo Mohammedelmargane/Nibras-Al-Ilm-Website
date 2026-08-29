@@ -565,6 +565,12 @@
       "curveDisabledArabic": "Curved text is not available for Arabic text. — النص المنحني غير متاح للنص العربي.",
       "delete": "Delete"
     },
+    "history": {
+      "title": "History",
+      "undo": "Undo",
+      "redo": "Redo",
+      "shortcutHint": "Ctrl+Z to undo, Ctrl+Shift+Z to redo."
+    },
     "actions": {
       "title": "Design",
       "save": "Save",

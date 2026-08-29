@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { printMethodSchema, type PrintMethod } from "../../lib/api/configurator";
 import { configQuery, stolesQuery } from "../../lib/api/queries";
 import { useConfiguratorStore } from "../../lib/store/configurator";
+import { useCanvasController } from "./CanvasControllerContext";
 import type { Locale } from "../../i18n/routing";
 
 // The two print methods are a structural enum (Q10 — the *data-driven* gate is a stole's
@@ -25,6 +26,24 @@ export function MethodSelector() {
   const selectedStoleId = useConfiguratorStore((state) => state.selectedStoleId);
   const selectedMethod = useConfiguratorStore((state) => state.selectedMethod);
   const selectMethod = useConfiguratorStore((state) => state.selectMethod);
+  const controllerRef = useCanvasController();
+
+  // Changing the method invalidates the §5.3 undo stack (phase-5 Q13): the recorded states were
+  // drawn under the old method's rules, so restoring one after a switch to vinyl would resurrect
+  // objects in colours the method forbids — and the canvas is not remounted by a method change, so
+  // nothing else would clear it. Both places the method can change go through here.
+  //
+  // A *style* change needs no equivalent: it remounts the canvas, and the stack lives with the
+  // canvas instance. A *colour* change deliberately clears nothing — it changes no platen and
+  // invalidates no snapshot, and the design itself survives it by design.
+  const changeMethod = (method: PrintMethod) => {
+    selectMethod(method);
+    controllerRef.current?.clearHistory();
+  };
+  // Held in a ref so the auto-switch effect below can call it without taking a function that is
+  // re-created every render as a dependency.
+  const changeMethodRef = useRef(changeMethod);
+  changeMethodRef.current = changeMethod;
 
   // `allowed_methods` is a property of the fabric, not of the cut, so it is read off the colour
   // the resolved pair names (§5.1).
@@ -44,13 +63,13 @@ export function MethodSelector() {
     const first = METHODS.find((method) => methods.includes(method));
     if (!first || first === selectedMethod) return;
     const droppedValid = selectedMethod !== null;
-    selectMethod(first);
+    changeMethodRef.current(first);
     if (droppedValid) {
       setSwitchedTo(first);
       if (toastTimer.current) clearTimeout(toastTimer.current);
       toastTimer.current = setTimeout(() => setSwitchedTo(null), 6000);
     }
-  }, [selectedStoleId, allowedKey, selectedMethod, selectMethod]);
+  }, [selectedStoleId, allowedKey, selectedMethod]);
 
   useEffect(
     () => () => {
@@ -78,7 +97,7 @@ export function MethodSelector() {
               aria-disabled={!enabled}
               aria-pressed={selected}
               title={!enabled ? reasons[method] : undefined}
-              onClick={() => enabled && selectMethod(method)}
+              onClick={() => enabled && changeMethod(method)}
               className={`rounded-md border px-3 py-2 text-sm ${
                 selected ? "border-neutral-900 ring-2 ring-neutral-900" : "border-neutral-300"
               } ${enabled ? "" : "cursor-not-allowed opacity-50"}`}

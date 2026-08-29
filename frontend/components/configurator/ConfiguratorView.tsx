@@ -10,6 +10,7 @@ import { useConfiguratorStore } from "../../lib/store/configurator";
 import { CanvasControllerProvider } from "./CanvasControllerContext";
 import { ConfiguratorCanvas } from "./ConfiguratorCanvas";
 import { DesignActions } from "./DesignActions";
+import { HistoryControls } from "./HistoryControls";
 import { MethodSelector } from "./MethodSelector";
 import { PricePanel } from "./PricePanel";
 import { ColourPicker, StylePicker } from "./StylePicker";
@@ -95,6 +96,9 @@ export function ConfiguratorView({ resumeDesignId }: { resumeDesignId?: string }
               <MethodSelector />
               {method === "sublimation" && <SublimationColor />}
               {method === "vinyl" && <VinylPalette />}
+              {/* §5.3 undo/redo. Above the editing tools because it acts on the canvas as a
+                  whole, not on the selected object the tools below it edit. */}
+              <HistoryControls />
               <TextTool />
               <ClipArtPicker />
               {/* §5.7: a customer image is permitted for sublimation only — vinyl cannot

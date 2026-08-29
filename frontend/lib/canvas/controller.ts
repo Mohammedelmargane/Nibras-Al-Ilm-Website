@@ -69,6 +69,19 @@ export interface CanvasController {
   // staged-resume path would never run for it. The caller sets the store's stole/method/design id;
   // this only draws, and the canvas re-syncs itself afterwards as it does after any edit.
   loadDesign(canvasJson: unknown): void;
+  // Step the canvas back / forward through the §5.3 bounded stack of serialised states
+  // (`lib/canvas/history`, cap 30). A no-op at either end of the stack; the toolbar's buttons and
+  // its keyboard shortcuts both land here, and the canvas restores through the same `loadFromJSON`
+  // a resume uses. Imperative for the same reason `loadDesign` is: it is a user action, and a
+  // reactive store→Fabric effect is exactly what Rule 6 forbids.
+  undo(): void;
+  redo(): void;
+  // Discard the stack and restart it at the current canvas, because the *configuration* under the
+  // design changed and the recorded states are no longer safe to walk back into. Phase-5 Q13's
+  // case is the print method: an older snapshot restored after a switch to vinyl would resurrect
+  // objects in colours the method forbids. A style change needs no call — it remounts the canvas,
+  // and the stack lives with the canvas instance.
+  clearHistory(): void;
   // A small PNG preview of the current design for the saved thumbnail (Rule 1 — a preview, not a
   // print file). Null on the server / before the canvas exists.
   toThumbnailDataUrl(): string | null;

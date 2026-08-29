@@ -4,20 +4,105 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q7, Q8, Q9, Q10 and Q15 resolved by the product owner, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **742** backend + **159** frontend green,
+Phase-5 planning time. `make lint` green, `make test` **742** backend + **175** frontend green,
 `make build` green.
-Last completed task: **T12 (Phase 5) — layered stole preview with the multiply texture overlay**.
-§5.6's "do not render a flat SVG fill — it looks synthetic and undersells the product", finally
-obeyed: a tinted silhouette, the fold overlay multiplied over it, and a second weaker pass of the
-same overlay **above** the design so the print reads as printed onto cloth rather than floating over
-it. Every layer is `excludeFromExport`, so none of it can reach `canvas.toJSON()` (Rule 1). The
-artwork is generated placeholders; real artwork is a shop deliverable. deps: —; Q10.
-**Next: T13 (Phase 5) — undo / redo: a bounded serialised stack**
-(`docs/phases/phase-5.md`; §5.3 — a bounded stack of **serialised canvas states**, cap 30, not
-mutation replay; **Q13** is due at the task — recommended answer: canvas state only, and a stole or
-method change clears the history). deps: —. Do not begin unprompted.
+Last completed task: **T13 (Phase 5) — undo / redo: a bounded serialised stack**.
+§5.3's "a bounded stack of serialised canvas states (cap at 30 entries), not via mutation replay",
+hung off the debounced sync that already exists: one `canvas.toObject()` per 300 ms window feeds the
+quote and the stack alike, and a restore replays through the same `loadFromJSON` a resume uses.
+**Q13 resolved** (canvas state only; a style change clears it by remounting, a method change clears
+it explicitly, a colour change does not). deps: —.
+**Next: T14 (Phase 5) — mobile: touch handling, bottom-sheet toolbar, and the §14 budget**
+(`docs/phases/phase-5.md`; §14 mobile-first + the lazy-load/bundle budget, §12's "the toolbar
+mirrors under RTL, the canvas does not", §5.3). deps: T5, T6, T7, T10, T12, T13 — **all complete**;
+**Q12** and **Q14** are due at the task (recommended answers: one responsive `ToolPanel` control set
+rather than a second mobile tree, and a documented bundle budget + a mobile-throttled Lighthouse run
+as the machine-checkable proxy for the 3 s device claim). Do not begin unprompted.
 
 ## Completed tasks
+- **T13 (Phase 5) — undo / redo: a bounded serialised stack** (2026-08-29). §5.3, verbatim: *"a
+  bounded stack of serialised canvas states (cap at 30 entries), not via mutation replay"*. The
+  `history: { canUndo, canRedo }` stub that had sat in the store since Phase 3 is now a real derived
+  fact.
+  - **Why serialised states and not replay, stated once in the module.** This editor's gestures are
+    not individually invertible: a drop re-stamps the panel's defaults, a rotation re-fits the box
+    against a different run length, a text edit re-wraps and re-clamps, and the §5.4 snap-back can
+    move an object the customer never touched. Each of those is a *consequence* the canvas applies
+    after the fact, so the only honest thing to step back to is the whole state. §5.3 had already
+    decided this; `lib/canvas/history.ts` records why.
+  - **It hangs off the sync that already existed.** The 300 ms debounced `canvas.toObject(CUSTOM_PROPS)`
+    is serialised **once** per window and handed to both consumers — the store's quote-feeding
+    snapshot and the stack. That is §5.3's "capture on the same events that drive the sync", and the
+    coalescing comes free: a burst of typing is one entry, not one per keystroke. Because the
+    snapshot is `toObject`, every `excludeFromExport` scene layer is already absent, so no §5.6
+    preview object can reach the stack (Rule 1).
+  - **A restore is the resume path, not a second mechanism.** `loadCanvasJson` gained a mode:
+    `"replace"` (resume / carry-across / template) re-seeds the stack at the loaded design;
+    `"restore"` (undo/redo) does not. Both run `applyLoadedDesign`, so a restored canvas gets the
+    §5.6 scene re-seated behind it, the runtime state a snapshot cannot carry (control visibility,
+    the soft-wrap bypass, the panel defaults) put back, and a re-clamp to the platen — and its
+    trailing sync is what re-syncs `usedColors` and re-quotes.
+  - **Two independent guards on capture, both load-bearing, both mutation-tested.**
+    - *Suppression while restoring* (§5.3's own wording). A restore's `loadFromJSON` fires
+      `object:added`/`object:removed`, which schedules the ordinary sync; recording it would push
+      the **pre-undo** state back onto `past` and empty `future`. The customer would see redo grey
+      out one tick after every undo, with nothing on screen to explain it. Only an *effective*
+      undo/redo arms the flag, so a no-op undo at the bottom of the stack cannot lie in wait and
+      swallow the next real edit.
+    - *An unchanged design is not an edit.* The canvas syncs on every add, and the §5.6 preview
+      assets add themselves whenever they finish decoding — so without this the editor came up with
+      a no-op undo step already on the stack.
+    Each was deleted in turn and the suite re-run: mutant 1 (drop the suppression) fails 5 tests,
+    mutant 2 (drop the unchanged check) fails 2, and no test fails for both. Writing that check is
+    what caught the first draft of the *pure* suppression tests being useless — they captured a
+    byte-identical snapshot, so the unchanged-design check swallowed it and the suppression went
+    untested. They now capture a re-stamped snapshot, which is what `applyLoadedDesign` actually
+    leaves on the canvas.
+  - **Tested at both levels, per the T12 lesson.** `history.test.ts` (12 cases) drives the pure
+    stack as *sequences* of the calls the canvas makes — the 35-edits-then-30-undos cap from the
+    phase-5 verify, redo invalidation, the restore tail, the oldest-end eviction. `history-restore.test.ts`
+    (4 cases) drives the **real pinned Fabric** in Node with the events wired, because "what
+    `loadFromJSON` does to the canvas's own event stream" is exactly the class of question T12's
+    verification got wrong by not wiring them. It pins that `loadFromJSON` fires the events that
+    drive the sync, that a `toObject` snapshot round-trips stably (an entry that drifted would make
+    every undo land somewhere slightly different), and that a delete and a move walk back to where
+    the customer left them.
+  - **Q13 — resolved: canvas state only, cap 30; a style or method change clears the history, a
+    colour change does not.** The first two halves are the recommended answer. The third is a
+    deliberate refinement of it: Q13 was written before the stole was split into style + colour
+    (2026-08-28), and only the **style** half remounts the canvas. So a style change clears the
+    stack for free (it lives with the canvas instance); a **method** change clears it explicitly
+    from `MethodSelector` — Q13's own rationale, that an older snapshot restored after a switch to
+    vinyl would resurrect objects in colours the method forbids — at *both* sites the method can
+    change, the button and the auto-switch effect. A **colour** change clears nothing: it remounts
+    nothing, changes no platen and invalidates no snapshot, and the design itself deliberately
+    survives it (the 2026-08-27 fix). Clearing there would destroy the customer's undo history for
+    a swatch click that costs them nothing else.
+  - **Template loads reset the stack** (Q13 is silent on them). A template also switches the stole
+    and the method under the design, so undoing across one would restore coordinates drawn for a
+    different platen while the configuration stayed switched.
+  - **Rule 6 holds by construction.** The stack lives inside the canvas mount effect, not in the
+    store; only two booleans travel, canvas → store, pushed after every capture and restore and
+    guarded on a real change (zustand hands out a fresh object on every `set`, and an unguarded push
+    would re-render the toolbar three times a second while the customer types). The buttons and the
+    keyboard shortcuts call the imperative `CanvasController`. No new `useEffect` writes Fabric from
+    store state.
+  - **Shortcuts stand down inside a field.** Ctrl/⌘+Z, Ctrl/⌘+Shift+Z and Ctrl+Y are ignored when the
+    event target is an `input`/`textarea`/`contenteditable` — which is what leaves the browser's own
+    character-level undo in charge while a Fabric textbox is being edited (Fabric edits through a
+    hidden `<textarea>`). Reverting the whole canvas because someone wanted the last three letters
+    back would be the more surprising behaviour by far.
+  - Files: new `frontend/lib/canvas/history.ts` + `history.test.ts` + `history-restore.test.ts`;
+    new `frontend/components/configurator/HistoryControls.tsx`;
+    `frontend/components/configurator/StoleCanvas.tsx` (capture in the sync, the `"restore"` load
+    mode, `undo`/`redo`/`clearHistory`), `frontend/lib/canvas/controller.ts`,
+    `frontend/lib/store/configurator.ts` (`setHistory`, `HistoryFlags`),
+    `frontend/components/configurator/MethodSelector.tsx`, `ConfiguratorView.tsx`,
+    `frontend/messages/{ar,en}.json` (`Configurator.history`).
+  - `make lint` green; `make test` 742 backend + **175** frontend (159 + 16) green; `make build`
+    green, `/configure` at 14.5 kB. (A pre-existing `tsc --noEmit` error in
+    `lib/canvas/curve.test.ts` — Fabric's `GraphemeBBox.renderLeft` being optional — is untouched by
+    this task and predates it; confirmed by re-running against a stashed tree.)
 - **Fix (against T12) — a template load painted the stole silhouette over the design** (2026-08-29).
   Reported from the live editor: after loading a template the text object was there and selectable,
   but its glyphs were invisible, at **every** stole colour, and the colour picker appeared to do

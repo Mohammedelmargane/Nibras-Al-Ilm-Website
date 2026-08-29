@@ -35,6 +35,7 @@ import {
   STOLE_SILHOUETTE_SRC,
   fitToPanel,
 } from "../../lib/canvas/stole-preview";
+import { createDesignHistory } from "../../lib/canvas/history";
 import { addMissing, restackScene } from "../../lib/canvas/scene-stack";
 import { migrateDesign, type DesignObject } from "../../lib/canvas/style-switch";
 import { fitBoxWidth, platenRunLength } from "../../lib/canvas/text-fit";
@@ -293,6 +294,31 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     fabricRef.current = canvas;
     backdropsRef.current = backdrops;
 
+    // --- Undo / redo (§5.3) -----------------------------------------------------------------
+    // A bounded stack of **serialised canvas states**, cap 30 — not mutation replay (§5.3, and see
+    // `lib/canvas/history` for why replay is not available to this editor). It lives here, per
+    // canvas instance, which is what makes a **style** change clear the history for free: that is
+    // the change that remounts this component, and the stack goes with it (phase-5 Q13).
+    //
+    // Nothing about it is a store→Fabric path: the canvas captures its own snapshots and pushes
+    // two booleans out (Rule 6, canvas → store, like `usedColors`).
+    const history = createDesignHistory<unknown>();
+    // Publish `canUndo`/`canRedo` so the toolbar can enable its buttons. Guarded on a real change
+    // because zustand hands out a fresh object on every `set`, and this runs on every sync tick —
+    // an unguarded push would re-render the toolbar 3× a second while the customer types.
+    const pushHistoryFlags = () => {
+      const next = history.flags();
+      const current = store.getState().history;
+      if (current.canUndo !== next.canUndo || current.canRedo !== next.canRedo) {
+        store.getState().setHistory(next);
+      }
+    };
+    // Seed the stack at the canvas as it opens, so the customer's *first* edit is undoable back to
+    // an empty stole rather than being the floor. A resume/carry-across load re-seeds it below,
+    // once the design is actually in.
+    history.reset(canvas.toObject(CUSTOM_PROPS));
+    pushHistoryFlags();
+
     // Tell the toolbar what angle a new object will actually get, so its rotation control is not
     // showing 0 while `addText` creates text at 90. `addText` always lands on the first panel, so
     // that panel's own default is the honest answer. Only while the customer has made no choice —
@@ -483,7 +509,16 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
       if (syncTimer) clearTimeout(syncTimer);
       syncTimer = setTimeout(() => {
         // toObject (not toJSON) so the custom `clipArtId` reference is serialized for the server.
-        store.getState().syncDesign(deriveUsedColors(canvas), canvas.toObject(CUSTOM_PROPS));
+        // Serialized **once** and handed to both consumers: the store's quote-feeding snapshot and
+        // the §5.3 history. They want the same bytes on the same cadence, and this is the debounce
+        // §5.3 asks undo to coalesce — a burst of typing is one entry, not one per keystroke.
+        const snapshot = canvas.toObject(CUSTOM_PROPS);
+        store.getState().syncDesign(deriveUsedColors(canvas), snapshot);
+        // Swallowed when this sync is the tail of a restore, and when the design has not actually
+        // changed (the §5.6 preview assets add themselves on their own schedule, and every add
+        // syncs) — both live in `lib/canvas/history`.
+        history.capture(snapshot);
+        pushHistoryFlags();
       }, SYNC_DEBOUNCE_MS);
     };
 
@@ -912,7 +947,16 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     // once the objects are in the canvas the canvas — not the payload — is the source of truth again.
     let loaded = false;
 
-    const loadCanvasJson = (payload: unknown) => {
+    // What the load means for the §5.3 history:
+    //   "replace" — a *different* design arrives (resume, a carry-across remount, a §5.7 template).
+    //               The stack restarts there. Stepping back across one of these is not meaningful:
+    //               a template also switches the print method under the design, and a carry-across
+    //               brings coordinates that were re-homed for a different panel set (phase-5 Q13).
+    //   "restore" — undo/redo replaying a state this stack already holds. The stack is already at
+    //               the right place; re-seeding it here would destroy the redo branch.
+    type LoadMode = "replace" | "restore";
+
+    const loadCanvasJson = (payload: unknown, mode: LoadMode = "replace") => {
       loadPayload = payload;
       loaded = false;
       loadInFlight = canvas
@@ -926,10 +970,33 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
           loaded = true;
           if (disposed) return;
           applyLoadedDesign();
+          // After `applyLoadedDesign`, not before: it re-clamps to this platen and re-stamps the
+          // panel defaults, so the state worth recording is the one the customer can actually see.
+          if (mode === "replace") {
+            history.reset(canvas.toObject(CUSTOM_PROPS));
+            pushHistoryFlags();
+          }
         });
       // A failed *or aborted* load must not take the editor down with it: an abort rejects this
       // promise by design, so swallowing it here is the normal path, not just the error path.
       void loadInFlight.catch(() => undefined);
+    };
+
+    // Replay one step of the §5.3 stack. The restore goes through the **same** `loadFromJSON` +
+    // `applyLoadedDesign` a resume does, which is what re-seats the §5.6 scene behind the design,
+    // restores the runtime state a snapshot cannot carry (control visibility, the soft-wrap bypass)
+    // and re-clamps to the platen. Its trailing `scheduleSync` is also what re-syncs `usedColors`
+    // and re-quotes — and the capture `history` swallows as the tail of a restore.
+    //
+    // Refused while an enliven is still in flight — checked **before the stack is touched**, since
+    // popping it and then dropping the load would leave the history describing a canvas state that
+    // never arrived, and two overlapping `loadFromJSON` calls would race on the same canvas anyway.
+    const stepHistory = (step: () => unknown) => {
+      if (loadInFlight && !loaded) return;
+      const snapshot = step();
+      if (snapshot === null) return;
+      pushHistoryFlags();
+      loadCanvasJson(snapshot, "restore");
     };
 
     // The imperative bridge the toolbar drives (Rule 6 — user actions, not reactive sync).
@@ -1107,6 +1174,16 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         // deliberately imperative: the canvas is only rebuilt when the *platen* changes, so a
         // template drawn for the cut the customer is already on would otherwise never be loaded.
         loadCanvasJson(canvasJson);
+      },
+      undo: () => {
+        stepHistory(() => history.undo());
+      },
+      redo: () => {
+        stepHistory(() => history.redo());
+      },
+      clearHistory: () => {
+        history.clear(canvas.toObject(CUSTOM_PROPS));
+        pushHistoryFlags();
       },
       toThumbnailDataUrl: () => {
         try {

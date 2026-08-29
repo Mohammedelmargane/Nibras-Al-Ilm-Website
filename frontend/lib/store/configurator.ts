@@ -1,6 +1,7 @@
 import { create } from "zustand";
 
 import type { PrintMethod } from "../api/configurator";
+import type { HistoryFlags } from "../canvas/history";
 import type { Panel } from "../canvas/panels";
 import type { DesignQuote } from "../api/pricing";
 
@@ -93,9 +94,12 @@ export interface ConfiguratorState {
   isDirty: boolean;
   // The latest server quote (POST /pricing/quote) — a display hint only (Rule 2).
   lastQuote: DesignQuote | null;
-  // Undo/redo availability flags. The bounded serialized stack itself is deferred to Phase 5 (Q13);
-  // these stay false until then.
-  history: { canUndo: boolean; canRedo: boolean };
+  // Undo/redo availability, derived from the §5.3 bounded stack of serialized canvas states that
+  // `StoleCanvas` owns (`lib/canvas/history`). The stack itself deliberately lives with the canvas,
+  // not here: its entries *are* canvas geometry, which is Fabric's to own (Rule 6), and it is
+  // per-canvas-instance, so a style remount clears it without anything having to say so. Only these
+  // two booleans travel, one-way, so the toolbar can enable its buttons.
+  history: HistoryFlags;
 }
 
 // Minimal setters the canvas→store sync and the pickers call. No fetching, no Fabric refs.
@@ -129,6 +133,10 @@ export interface ConfiguratorActions {
   syncDesign: (usedColors: string[], canvasJson: unknown) => void;
   setDirty: (dirty: boolean) => void;
   setQuote: (quote: DesignQuote | null) => void;
+  // Undo/redo availability, pushed by the canvas after every capture/restore (§5.3, canvas → store
+  // like every other derived fact). Nothing reads it back to drive Fabric — the toolbar calls the
+  // imperative controller (Rule 6).
+  setHistory: (history: HistoryFlags) => void;
   reset: () => void;
 }
 
@@ -209,5 +217,6 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
     })),
   setDirty: (dirty) => set({ isDirty: dirty }),
   setQuote: (quote) => set({ lastQuote: quote }),
+  setHistory: (history) => set({ history }),
   reset: () => set(initialState),
 }));

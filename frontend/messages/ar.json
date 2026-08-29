@@ -565,6 +565,12 @@
       "curveDisabledArabic": "النص المنحني غير متاح للنص العربي. — Curved text is not available for Arabic text.",
       "delete": "حذف"
     },
+    "history": {
+      "title": "التراجع",
+      "undo": "تراجع",
+      "redo": "إعادة",
+      "shortcutHint": "Ctrl+Z للتراجع، وCtrl+Shift+Z للإعادة."
+    },
     "actions": {
       "title": "التصميم",
       "save": "حفظ",
