@@ -4237,6 +4237,17 @@ method change clears the history). deps: —. Do not begin unprompted.
 
 ## Decisions made
 
+### Numeral system (2026-08-29, post-Phase-5 fix)
+- **The Arabic locale displays Western (Latin) digits, not Arabic-Indic ones.** `numeralSystemForLocale`
+  (`frontend/lib/format/numerals.ts`) now maps *both* locales to `latn` through an explicit
+  `Record<Locale, NumeralSystem>` table. *Rationale:* reported by the shop — Libya writes numbers
+  with Western digits in Arabic text; ٠١٢٣ is Egyptian/Levantine/Gulf usage and reads as foreign
+  here. The previous `ar → arab` mapping was an assumption, not a §12 requirement (SPEC §12 only
+  lists the numeral system as a future *user preference*). The `"arab"` member of `NumeralSystem`
+  and the explicit `numeralSystem` argument on every formatter are untouched, so that preference
+  toggle still plugs in as an addition — only the locale default changed. Prices, dates and counts
+  all route through the three formatters, so this is the single point of change.
+
 ### Phase 5 decisions (2026-08-28, during T7)
 - **A curved text object carries a `curvature` scalar; the arc is re-derived, never trusted.**
   Fabric serializes the `Path` it draws the letters along, and both tiers ignore it — the server

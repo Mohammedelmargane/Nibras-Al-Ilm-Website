@@ -9,10 +9,14 @@ import type { Locale } from "../../i18n/routing";
 
 export type NumeralSystem = "latn" | "arab";
 
-// Locale-derived numeral system: Arabic → Arabic-Indic digits, English → Western. This is the
-// single mapping a preference toggle would later override.
+// Locale-derived numeral system. Libya writes numbers with Western (Latin) digits in both
+// languages — Arabic-Indic digits (٠١٢٣) are Egyptian/Levantine/Gulf usage and read as foreign
+// here — so Arabic maps to `latn` too. The `arab` branch stays reachable through the explicit
+// `numeralSystem` argument for the §12 preference toggle; it is just not the locale default.
+const localeNumeralSystem: Record<Locale, NumeralSystem> = { ar: "latn", en: "latn" };
+
 export function numeralSystemForLocale(locale: Locale): NumeralSystem {
-  return locale === "ar" ? "arab" : "latn";
+  return localeNumeralSystem[locale];
 }
 
 type FormatOptions = {
