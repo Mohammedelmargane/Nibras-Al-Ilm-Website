@@ -1,7 +1,16 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Canvas, Path, Rect, Textbox, cache, classRegistry, type FabricObject } from "fabric";
+import {
+  Canvas,
+  FabricImage,
+  Path,
+  Rect,
+  Textbox,
+  cache,
+  classRegistry,
+  type FabricObject,
+} from "fabric";
 
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
 import { clampDelta, rotatedBounds, rotatedBoundsAbout, type Box } from "../../lib/canvas/bounds";
@@ -98,8 +107,14 @@ const PANEL_ROLE_KEY = "panelRole";
 // (`lib/canvas/curve`, `app/services/render/curve`). Same shape as `clipArtId`: the canvas carries
 // a parameter, never geometry, so a customer cannot inject path data into a print file (Rule 3).
 const CURVATURE_KEY = "curvature";
+// Custom Fabric prop: the `UploadedAsset` an image object draws (§5.7, phase-5 T10). **This, and
+// not `src`, is the design datum** — Fabric also serializes the URL it fetched the bitmap from, and
+// both server tiers ignore it, resolving the row by this id and reading the pixels back through the
+// row's storage key. Same shape as `clipArtId`: the canvas carries a reference, never content, so a
+// customer cannot point a print file at an address of their choosing (Rule 3).
+const ASSET_ID_KEY = "assetId";
 // The custom props `toObject()` must carry — Fabric drops anything it does not know about.
-const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY, PANEL_ROLE_KEY, CURVATURE_KEY];
+const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY, PANEL_ROLE_KEY, CURVATURE_KEY, ASSET_ID_KEY];
 // The middle top/bottom handles are the only controls that distort: fabric@6.9.1 gives them
 // `scalingYOrSkewingX` (vertical-only scale), while corners are `scalingEqually` (and
 // `Canvas.uniformScaling` defaults to true) and a Textbox's ml/mr are overridden to `changeWidth`,
@@ -376,8 +391,23 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
       return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null;
     };
 
+    // The selected image's asset reference and the size it is actually placed at, in mm. Read off
+    // the live object (Rule 6 — the canvas owns geometry), so the DPI badge tracks a drag handle
+    // rather than whatever the tool inserted with.
+    const readActiveImage = (object: FabricObject | null) => {
+      if (!(object instanceof FabricImage)) return null;
+      const assetId = (object as { assetId?: unknown }).assetId;
+      if (typeof assetId !== "string" || assetId === "") return null;
+      return {
+        assetId,
+        placedWidthMm: object.getScaledWidth(),
+        placedHeightMm: object.getScaledHeight(),
+      };
+    };
+
     const pushActiveText = () => {
       const active = canvas.getActiveObject();
+      store.getState().setActiveImage(readActiveImage(active ?? null));
       if (active instanceof Textbox) {
         store.getState().setActiveText({
           id: readObjectId(active),
@@ -689,6 +719,39 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
         canvas.add(path);
         canvas.setActiveObject(path);
         if (constrain(path)) flashWarning();
+        canvas.requestRenderAll();
+        pushActiveText();
+        scheduleSync();
+      },
+      addImage: async ({ assetId, src, placedWidthMm, placedHeightMm }) => {
+        // `crossOrigin: "anonymous"` because the asset is served from the storage origin, not the
+        // app's: without it the canvas is tainted and `toDataURL` throws, which would silently cost
+        // the design its saved thumbnail.
+        const image = await FabricImage.fromURL(src, { crossOrigin: "anonymous" });
+        const intrinsicWidth = image.width || 1;
+        const intrinsicHeight = image.height || 1;
+        (image as { assetId?: string }).assetId = assetId;
+        (image as { id?: string }).id = crypto.randomUUID();
+        image.setControlsVisibility(DISTORTING_CONTROLS);
+
+        const home = panels[0];
+        (image as { panelRole?: string }).panelRole = home.role;
+        // Fabric holds a raster's intrinsic pixel count in width/height, so the scale factors are
+        // what set the physical size (§5.4 — 1 unit = 1 mm). The requested size comes from the
+        // asset's preflight (the widest placement free of the §5.7 warning), capped to the platen
+        // so a large image starts fully visible rather than being snapped back on insert.
+        const width = Math.min(placedWidthMm, home.width);
+        const height = Math.min(placedHeightMm, home.height);
+        image.set({
+          scaleX: width / intrinsicWidth,
+          scaleY: height / intrinsicHeight,
+          left: home.left + Math.max(0, (home.width - width) / 2),
+          top: home.top + Math.max(0, (home.height - height) / 2),
+        });
+        image.setCoords();
+        canvas.add(image);
+        canvas.setActiveObject(image);
+        if (constrain(image)) flashWarning();
         canvas.requestRenderAll();
         pushActiveText();
         scheduleSync();

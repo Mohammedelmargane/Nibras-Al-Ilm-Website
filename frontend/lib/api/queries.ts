@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { getAdminProduct, listAdminProducts } from "./admin";
+import { getDpiReport } from "./assets";
 import { getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
 import { isJobPending, listProductionFiles } from "./production";
@@ -106,6 +107,26 @@ export function clipArtQuery(params: {
       offset,
     ] as const,
     queryFn: () => getClipArt({ locale, q, category, limit, offset }),
+  });
+}
+
+// The §5.7 DPI verdict for one asset at one placed size (Phase-5 T10). Keyed on the placement, so
+// dragging a scale handle produces a new entry and the badge tracks the drag; the sizes are rounded
+// to a tenth of a millimetre so a sub-pixel jitter does not fire a request per animation frame.
+// `retry: false` — a 404 (not this session's asset) is not transient.
+export function dpiReportQuery(params: {
+  assetId: string | null;
+  widthMm: number;
+  heightMm: number;
+}) {
+  const { assetId, widthMm, heightMm } = params;
+  const width = Math.round(widthMm * 10) / 10;
+  const height = Math.round(heightMm * 10) / 10;
+  return queryOptions({
+    queryKey: ["asset-dpi-report", assetId, width, height] as const,
+    queryFn: () => getDpiReport(assetId as string, width, height),
+    enabled: assetId !== null && width > 0 && height > 0,
+    retry: false,
   });
 }
 

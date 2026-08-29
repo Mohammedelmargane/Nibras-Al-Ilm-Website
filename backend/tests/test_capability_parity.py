@@ -9,6 +9,8 @@ the danger is accepting an order the shop cannot manufacture, which is exactly w
 this task: ``validate_design`` had no object-type rule at all, so a design carrying an ``image``
 object was quoted, added to a cart, checked out and frozen, and failed only when ``build_scene``
 refused it at proof-render time. By then the customer has paid and the order can only be cancelled.
+(``image`` is a *supported* type as of Phase-5 T10, which is the invariant working: it entered the
+registry in the same commit that gave it a validator rule and a renderer builder.)
 
 **This file is a forcing function, not a description.** :data:`_SAMPLES` must cover
 ``SUPPORTED_OBJECT_TYPES`` exactly, and every sample must survive *both* tiers. A later task that
@@ -18,12 +20,18 @@ the point: the registry is a promise that both halves exist.
 
 from __future__ import annotations
 
+import uuid
+from io import BytesIO
+
 import pytest
 from app.core.fabric import SUPPORTED_OBJECT_TYPES
+from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase
+from app.services import assets as asset_service
 from app.services import design_validation as dv
 from app.services.render import fonts as render_fonts
-from app.services.render.scene import SceneError, build_scene
+from app.services.render.scene import ImageSource, SceneError, build_scene
+from PIL import Image
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.stole_factory import colour, uniform_style
@@ -39,6 +47,24 @@ WHITE = "#ffffff"
 # square, normalised exactly as `core.svgclipart` emits (mm, bbox top-left at the origin, closed).
 MARK_ID = 4242
 MARK_PATH = "M0 0H40V40H0Z"
+
+# A seeded customer image with a fixed id, for the same reason as the mark above. 1200 x 800 px
+# placed at 40 x 26.7 mm resolves far above the §5.7 floor, so the sample is about *capability*
+# rather than about resolution — the DPI rule has its own tests.
+ASSET_ID = uuid.UUID("a55e7000-0000-4000-8000-000000000001")
+ASSET_PX = (1200, 800)
+ASSET_PLACED_MM = (40.0, 26.666)
+GUEST_SESSION = "parity-session"
+
+
+def _png(width: int, height: int) -> bytes:
+    buffer = BytesIO()
+    Image.new("RGB", (width, height), (30, 60, 90)).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+ASSET_SOURCE = ImageSource(mime="image/png", data=_png(*ASSET_PX))
+ASSET_OWNER = asset_service.AssetOwner(user_id=None, session_id=GUEST_SESSION)
 
 
 def _text_sample(tag: str) -> dict:
@@ -70,20 +96,44 @@ def _clip_art_sample() -> dict:
     }
 
 
+def _image_sample() -> dict:
+    """A minimal placed customer image (Phase-5 T10) — a reference plus placement.
+
+    ``src`` names a link-local metadata address on purpose. The sample passes both tiers *with it
+    there*, which is the demonstration: neither the validator nor the renderer reads it, so the SSRF
+    case is closed by nothing ever fetching a client URL rather than by a blocklist.
+    """
+    return {
+        "type": "Image",
+        "assetId": str(ASSET_ID),
+        "src": "http://169.254.169.254/latest/meta-data/",
+        "left": 10,
+        "top": 10,
+        "width": ASSET_PX[0],
+        "height": ASSET_PX[1],
+        # Scaled down to the placed size above — a 1200 px-wide object at scale 1 would be 1200 mm
+        # across and off this 250 mm platen.
+        "scaleX": ASSET_PLACED_MM[0] / ASSET_PX[0],
+        "scaleY": ASSET_PLACED_MM[1] / ASSET_PX[1],
+    }
+
+
 # One buildable sample per supported type. **Add an entry here when you add a type to the
 # registry** — the coverage assertion below fails until you do, and the round-trip test then
 # requires the type to actually work in both tiers.
-_SAMPLES: dict[str, dict] = {
-    tag: _text_sample(tag) for tag in ("textbox", "text", "i-text", "itext")
-} | {"path": _clip_art_sample()}
+_SAMPLES: dict[str, dict] = (
+    {tag: _text_sample(tag) for tag in ("textbox", "text", "i-text", "itext")}
+    | {"path": _clip_art_sample()}
+    | {"image": _image_sample()}
+)
 
-# Types the platform cannot manufacture today. Clip art left this list at T4 (it is a `_SAMPLES`
-# entry now); images (T10) and their kin follow as each task builds both halves.
+# Types the platform cannot manufacture today. Clip art left this list at T4 and the customer image
+# at T10 (both are `_SAMPLES` entries now); the rest follow as each task builds both halves.
 _UNSUPPORTED: tuple[dict, ...] = (
-    {"type": "image", "src": "http://169.254.169.254/latest/meta-data/", "width": 50, "height": 50},
     {"type": "group", "objects": []},
     {"type": "rect", "width": 10, "height": 10},
     {"type": "circle", "radius": 5},
+    {"type": "polygon", "points": []},
     {"left": 0, "top": 0},  # no `type` at all
 )
 
@@ -127,6 +177,24 @@ async def _seed_stole(db: AsyncSession) -> int:
             is_active=True,
         )
     )
+    db.add(
+        UploadedAsset(
+            id=ASSET_ID,
+            user_id=None,
+            session_id=GUEST_SESSION,
+            original_filename="mark.png",
+            stored_url="http://storage.test/media/assets/parity.png",
+            storage_key="assets/parity.png",
+            mime="image/png",
+            size_bytes=len(ASSET_SOURCE.data or b""),
+            preflight_result={
+                "kind": "image_dpi",
+                "width_px": ASSET_PX[0],
+                "height_px": ASSET_PX[1],
+            },
+            virus_scan_status=VirusScanStatus.pending,
+        )
+    )
     await db.flush()
     return stole.id
 
@@ -164,6 +232,7 @@ async def test_a_supported_type_survives_both_tiers(
         stole_base_id=stole_id,
         method=PrintMethod.sublimation,
         canvas_json=canvas,
+        asset_owner=ASSET_OWNER,
     )
     assert validated.stole_base_id == stole_id
 
@@ -173,8 +242,12 @@ async def test_a_supported_type_survives_both_tiers(
         height_mm=HEIGHT_MM,
         fonts=fonts,
         clip_art={MARK_ID: MARK_PATH},
+        images={ASSET_ID: ASSET_SOURCE},
     )
-    assert scene.paths, (
+    # "Produced geometry" is asked of paths **or** images: a raster is content that draws, and it
+    # emits no path at all (Phase-5 T10). Narrowing this to `scene.paths` would silently exempt
+    # every future non-vector capability from the invariant this file exists to hold.
+    assert scene.paths or scene.images, (
         f"{tag!r} is in SUPPORTED_OBJECT_TYPES and passed validation but produced no geometry — "
         "an accepted design that would render as a blank artefact."
     )
@@ -195,6 +268,7 @@ async def test_an_unsupported_type_is_refused_by_both_tiers(
             stole_base_id=stole_id,
             method=PrintMethod.sublimation,
             canvas_json=canvas,
+            asset_owner=ASSET_OWNER,
         )
     assert rejected.value.code == dv.UNSUPPORTED_OBJECT
 
@@ -205,4 +279,5 @@ async def test_an_unsupported_type_is_refused_by_both_tiers(
             height_mm=HEIGHT_MM,
             fonts=fonts,
             clip_art={MARK_ID: MARK_PATH},
+            images={ASSET_ID: ASSET_SOURCE},
         )

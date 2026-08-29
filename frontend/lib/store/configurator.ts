@@ -25,6 +25,16 @@ export interface ActiveText {
   curvature: number;
 }
 
+// The selected customer image, pushed one-way by the canvas alongside `activeText`. The ImageTool
+// reads it to ask the server for a live §5.7 DPI verdict as the customer drags a scale handle —
+// which is why the **placed size in mm** is what travels, not the object's pixel dimensions: §5.7's
+// rule is stated at placed size, and that is the number that changes when a handle moves.
+export interface ActiveImage {
+  assetId: string;
+  placedWidthMm: number;
+  placedHeightMm: number;
+}
+
 // The configurator's **client session state** (SPEC §5.2). Server data — the stole/vinyl/font
 // inventory — is fetched with TanStack Query and never duplicated here (§5.2). This store is the
 // "configuration" half of Rule 6: the canvas pushes derived facts into it (one-way, debounced), and
@@ -51,6 +61,8 @@ export interface ConfiguratorState {
   // The `ClipArt` row id of the selected clip-art object, or null when the selection isn't a mark.
   // Pushed one-way by the canvas alongside `activeText`; the picker reads it to enable recolour.
   activeClipArtId: number | null;
+  // The selected customer image and its placed size in mm, or null when the selection isn't one.
+  activeImage: ActiveImage | null;
   // A saved design's `canvas_json` staged for the canvas to load on mount (resume, §5.3). StoleCanvas
   // consumes and clears it; kept out of `canvasJson` so a resume can't be mistaken for a live edit.
   pendingResumeJson: unknown | null;
@@ -92,6 +104,7 @@ export interface ConfiguratorActions {
   setActiveObjectId: (id: string | null) => void;
   setActiveText: (activeText: ActiveText | null) => void;
   setActiveClipArt: (id: number | null) => void;
+  setActiveImage: (image: ActiveImage | null) => void;
   setActiveColor: (color: string | null) => void;
   setTextAngle: (angle: number) => void;
   setPendingResume: (canvasJson: unknown) => void;
@@ -121,6 +134,7 @@ const initialState: ConfiguratorState = {
   activeObjectId: null,
   activeText: null,
   activeClipArtId: null,
+  activeImage: null,
   pendingResumeJson: null,
   pendingResumeLayout: null,
   usedColors: [],
@@ -164,6 +178,7 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
   setActiveObjectId: (id) => set({ activeObjectId: id }),
   setActiveText: (activeText) => set({ activeText }),
   setActiveClipArt: (id) => set({ activeClipArtId: id }),
+  setActiveImage: (image) => set({ activeImage: image }),
   setActiveColor: (color) => set({ activeColor: color }),
   setTextAngle: (angle) => set({ textAngle: angle }),
   setPendingResume: (canvasJson) => set({ pendingResumeJson: canvasJson }),

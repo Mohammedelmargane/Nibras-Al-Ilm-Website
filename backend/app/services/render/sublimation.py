@@ -31,13 +31,15 @@ job.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from io import BytesIO
 from typing import TYPE_CHECKING
 
 import cairosvg
 from fontTools.misc.transform import Transform
+from PIL import Image, UnidentifiedImageError
 
-from app.services.render.scene import Scene
+from app.services.render.scene import ImageSource, Scene, SceneError
 from app.services.render.settings import load_setting_values, to_float
 
 if TYPE_CHECKING:
@@ -89,6 +91,48 @@ class ColorCorrection:
             for channel, gain, offset in zip(channels, self.gains, self.offsets, strict=True)
         ]
         return "#" + "".join(f"{channel:02x}" for channel in corrected)
+
+    def apply_raster(self, source: ImageSource) -> ImageSource:
+        """Correct one embedded raster for print (§5.7 images through the §6 correction table).
+
+        **The per-channel curve only.** The measured ``swatches`` map names *design colours* — the
+        hexes a customer picked and the shop measured on a test print — and a photograph has none;
+        applying a swatch substitution to every pixel that happened to match would repaint parts of
+        an image the shop never measured. The curve is the layer that covers the rest of the colour
+        space, and that is exactly what a raster is.
+
+        **An identity table returns the source untouched, without decoding it.** That is the shipped
+        state, so the ordinary render never pays a decode and a decompression bomb never gets to
+        allocate; a shop only reaches the decoding branch once it has actually calibrated.
+
+        The alternative — leaving rasters alone — would mean a calibrated shop pressing corrected
+        text beside an uncorrected photograph on the same sheet, which is precisely the on-screen /
+        on-fabric divergence the table exists to remove.
+        """
+        if self.is_identity or source.data is None:
+            return source
+        try:
+            with Image.open(BytesIO(source.data)) as opened:
+                image = opened.convert("RGBA")
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
+            # Loud: a transfer with an uncorrected (or missing) image is a wasted stole and a wasted
+            # sheet, and the operator would have no way to tell by looking (§13.1).
+            raise SceneError(f"embedded image could not be colour-corrected: {exc}") from exc
+
+        red, green, blue, alpha = image.split()
+        corrected = [
+            band.point(
+                lambda value, gain=gain, offset=offset: max(
+                    0, min(255, round(value * gain + offset))
+                )
+            )
+            for band, gain, offset in zip((red, green, blue), self.gains, self.offsets, strict=True)
+        ]
+        out = BytesIO()
+        Image.merge("RGBA", (*corrected, alpha)).save(out, format="PNG")
+        # Always PNG out: the correction is applied in RGBA to preserve any transparency the
+        # background-removal step produced, and a JPEG cannot carry it.
+        return replace(source, mime="image/png", data=out.getvalue())
 
     @property
     def is_identity(self) -> bool:
@@ -160,14 +204,25 @@ def sublimation_scene(scene: Scene, *, profile: SublimationProfile) -> Scene:
     (``x → bleed + width - x``, ``y → bleed + y``), so the page carries no group transform.
     Mirroring reverses every contour together, so nonzero-winding fills — the counters inside
     glyphs — survive.
+
+    A raster cannot have coordinates rewritten, so the same transform is composed onto its placement
+    matrix instead (§5.7 customer images, Phase-5 T10) — the pixels flip with it, which is what a
+    face-down press needs.
     """
     bleed = profile.bleed_mm
     mirror = Transform().translate(bleed + scene.width_mm, bleed).scale(-1.0, 1.0)
-    return scene.transformed(
-        mirror,
-        width_mm=scene.width_mm + 2 * bleed,
-        height_mm=scene.height_mm + 2 * bleed,
-    ).recolored(profile.correction.apply)
+    return (
+        scene.transformed(
+            mirror,
+            width_mm=scene.width_mm + 2 * bleed,
+            height_mm=scene.height_mm + 2 * bleed,
+        )
+        .recolored(profile.correction.apply)
+        # A customer image gets the same correction as everything else on the sheet — see
+        # `ColorCorrection.apply_raster`. The mirror needed no special case: `transformed` composes
+        # it onto each raster's placement, and a negative-determinant matrix flips the pixels.
+        .map_images(profile.correction.apply_raster)
+    )
 
 
 def render_sublimation_pdf(scene: Scene, *, profile: SublimationProfile) -> bytes:

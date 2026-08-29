@@ -9,15 +9,18 @@ client-supplied width (Rule 3 / §5.8 item 5); both are asserted directly.
 
 from __future__ import annotations
 
+import uuid
+from io import BytesIO
 from xml.etree import ElementTree
 
 import pytest
-from app.core.fabric import CLIP_ART_TYPES, SUPPORTED_OBJECT_TYPES
+from app.core.fabric import CLIP_ART_TYPES, IMAGE_TYPES, SUPPORTED_OBJECT_TYPES
 from app.core.panels import PanelRole, canvas_size, panel_layout, side_panel_spec
 from app.services.render import fonts as render_fonts
 from app.services.render.curve import arc_for
 from app.services.render.scene import (
     FABRIC_FONT_SIZE_MULT,
+    ImageSource,
     Scene,
     SceneError,
     build_scene,
@@ -28,6 +31,7 @@ from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.recordingPen import RecordingPen
 from fontTools.svgLib import parse_path
+from PIL import Image
 
 # The seeded family hashes (T4 SEED_FONT_HASHES) — resolve the verified server binaries.
 HASHES = {
@@ -50,6 +54,24 @@ WHITE = "#ffffff"
 MARK_ID = 7
 MARK_SIDE_MM = 40.0
 MARK_PATH = "M0 0H40V40H0Z"
+
+# A customer image (§5.7, Phase-5 T10). The canvas carries the **reference**; the pixels are
+# injected by the caller from the `UploadedAsset` row, so the fixture supplies both halves.
+IMAGE_ASSET_ID = uuid.UUID("11111111-2222-3333-4444-555555555555")
+# Fabric holds a raster's intrinsic pixel count in width/height, so an object at scale 1 is that
+# many millimetres across in this canvas (§5.4) — which keeps every placement assertion exact.
+IMAGE_WIDTH_PX = 120
+IMAGE_HEIGHT_PX = 60
+
+
+def png_bytes(width: int, height: int, color: tuple[int, int, int] = (200, 30, 30)) -> bytes:
+    """A real, decodable PNG — the artefact assertions rasterise these, so they must be genuine."""
+    buffer = BytesIO()
+    Image.new("RGB", (width, height), color).save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+IMAGE_SOURCE = ImageSource(mime="image/png", data=png_bytes(IMAGE_WIDTH_PX, IMAGE_HEIGHT_PX))
 
 
 @pytest.fixture(scope="module")
@@ -76,14 +98,37 @@ def _text_object(**overrides: object) -> dict:
     return obj
 
 
-def _scene(fonts: dict, *objects: dict) -> Scene:
+def _scene(fonts: dict, *objects: dict, images: dict | None = None) -> Scene:
     return build_scene(
         {"objects": list(objects)},
         width_mm=WIDTH_MM,
         height_mm=HEIGHT_MM,
         fonts=fonts,
         clip_art={MARK_ID: MARK_PATH},
+        images=images,
     )
+
+
+def _image_object(**overrides: object) -> dict:
+    """A placed customer image: an `assetId` reference plus placement (Phase-5 T10).
+
+    ``src`` is deliberately present *and* deliberately nonsense — every assertion that follows holds
+    despite it, because neither tier ever reads it.
+    """
+    obj: dict = {
+        "type": "Image",
+        "assetId": str(IMAGE_ASSET_ID),
+        "src": "http://169.254.169.254/latest/meta-data/",
+        "left": 0,
+        "top": 0,
+        "width": IMAGE_WIDTH_PX,
+        "height": IMAGE_HEIGHT_PX,
+        "scaleX": 1,
+        "scaleY": 1,
+        "angle": 0,
+    }
+    obj.update(overrides)
+    return obj
 
 
 def _mark_object(**overrides: object) -> dict:
@@ -404,10 +449,15 @@ def test_the_type_gate_reads_the_shared_capability_registry(fonts: dict) -> None
     a supported tag reaches the builder and an unsupported one is refused by the registry, with the
     error naming the registry so the next person knows where to add a type.
     """
-    for tag in SUPPORTED_OBJECT_TYPES - CLIP_ART_TYPES:
+    for tag in SUPPORTED_OBJECT_TYPES - CLIP_ART_TYPES - IMAGE_TYPES:
         assert _scene(fonts, _text_object(type=tag)).paths, f"{tag} should have reached the builder"
     for tag in CLIP_ART_TYPES:
         assert _scene(fonts, _mark_object(type=tag)).paths, f"{tag} should have reached the builder"
+    # A raster reaches a different builder and produces no path at all, so "did it build" is asked
+    # of the scene's images (Phase-5 T10).
+    for tag in IMAGE_TYPES:
+        built = _scene(fonts, _image_object(type=tag), images={IMAGE_ASSET_ID: IMAGE_SOURCE})
+        assert built.images, f"{tag} should have reached the builder"
 
     with pytest.raises(SceneError, match="capability registry"):
         _scene(fonts, _text_object(type="polygon"))
@@ -417,7 +467,7 @@ def test_unreconstructable_designs_raise_loudly(fonts: dict) -> None:
     with pytest.raises(SceneError, match="no verified server font"):
         _scene(fonts, _text_object(fontFamily="Comic Sans"))
     with pytest.raises(SceneError, match="unsupported type"):
-        _scene(fonts, {"type": "Image", "left": 0, "top": 0, "src": "x.png"})
+        _scene(fonts, {"type": "Polygon", "left": 0, "top": 0, "points": []})
     with pytest.raises(SceneError, match="unsupported type"):
         _scene(fonts, {"left": 0, "top": 0})  # no `type` at all
     with pytest.raises(SceneError, match="not a hex colour"):
@@ -1065,3 +1115,179 @@ def test_a_curved_artefact_carries_no_live_text(fonts: dict) -> None:
     assert "<text" not in svg and "textPath" not in svg
     # And it is not empty: the arc is present as ordinary filled outline geometry.
     assert len(root.findall(f"{SVG_NS}path")) == 1
+
+
+# --- §5.7 customer images (Phase-5 T10) ----------------------------------------------------
+#
+# A raster is the one kind of content that is *not* outlined vector geometry, so these assert the
+# two things that follow from that: the placement is exact at true mm (re-read off the emitted
+# `<image>`, never by eye), and nothing about it weakens Rule 1 for the text beside it.
+
+
+def _image_scene(fonts: dict, *objects: dict) -> Scene:
+    return _scene(fonts, *objects, images={IMAGE_ASSET_ID: IMAGE_SOURCE})
+
+
+def _emitted_image(scene: Scene) -> ElementTree.Element:
+    root = ElementTree.fromstring(scene.to_svg())
+    nodes = root.findall(f"{SVG_NS}image")
+    assert len(nodes) == 1, f"expected exactly one <image>, got {len(nodes)}"
+    return nodes[0]
+
+
+def _matrix(node: ElementTree.Element) -> Transform:
+    raw = node.get("transform", "")
+    assert raw.startswith("matrix(") and raw.endswith(")"), raw
+    return Transform(*(float(part) for part in raw[len("matrix(") : -1].split(",")))
+
+
+def test_an_image_is_placed_at_true_millimetres(fonts: dict) -> None:
+    """The emitted raster occupies exactly the box the design placed it in (§5.4, §6).
+
+    Asserted by re-parsing the ``<image>`` element and pushing its own local box through its own
+    matrix — the same discipline every path assertion in this file follows. A transfer that is
+    "about the right size" wastes a stole.
+    """
+    placed = _image_scene(fonts, _image_object(left=30, top=200, scaleX=0.5, scaleY=0.5))
+    node = _emitted_image(placed)
+
+    assert float(node.get("width")) == IMAGE_WIDTH_PX
+    assert float(node.get("height")) == IMAGE_HEIGHT_PX
+    # `preserveAspectRatio="none"` makes the box authoritative: the placement is what the customer
+    # set and what the §5.7 DPI rule was checked against, so it must not be letterboxed.
+    assert node.get("preserveAspectRatio") == "none"
+
+    matrix = _matrix(node)
+    top_left = matrix.transformPoint((0.0, 0.0))
+    bottom_right = matrix.transformPoint((float(IMAGE_WIDTH_PX), float(IMAGE_HEIGHT_PX)))
+    assert top_left == pytest.approx((30.0, 200.0))
+    assert bottom_right == pytest.approx((30.0 + 60.0, 200.0 + 30.0))
+
+
+def test_an_images_placed_size_survives_rotation(fonts: dict) -> None:
+    """The printed size is the transformed basis vectors, not the bounding box.
+
+    This is what the §5.7 DPI check divides by, so it has to be the size the press lays down. A
+    45°-turned 60 x 30 mm image occupies a ~64 mm-wide box and still prints 60 mm across; measuring
+    the box would under-report the resolution and refuse a placement that prints fine.
+    """
+    turned = _image_scene(fonts, _image_object(scaleX=0.5, scaleY=0.5, angle=45)).images[0]
+    assert turned.placed_width_mm == pytest.approx(60.0)
+    assert turned.placed_height_mm == pytest.approx(30.0)
+    # Area is rotation-invariant too — the §4 coverage price must not change with an angle.
+    assert turned.area_mm2 == pytest.approx(60.0 * 30.0)
+
+    minimum_x, minimum_y, maximum_x, maximum_y = turned.bounds()
+    assert maximum_x - minimum_x > 60.0, "a turned box really is wider than the print"
+    assert maximum_y - minimum_y > 30.0
+
+
+def test_an_image_carries_no_client_url_into_the_artefact(fonts: dict) -> None:
+    """Rule 3: the object's ``src`` is never read, so it never reaches a print file.
+
+    ``_image_object`` sets ``src`` to a link-local metadata address. The scene builds, and the
+    emitted SVG references the **injected bytes** as a ``data:`` URI — no ``http`` anywhere. The
+    SSRF case is closed by nothing fetching a client URL, not by recognising a bad one.
+    """
+    svg = _image_scene(fonts, _image_object()).to_svg()
+    assert "169.254.169.254" not in svg
+    assert "http://" not in svg.replace('xmlns="http://www.w3.org/2000/svg"', "").replace(
+        'xmlns:xlink="http://www.w3.org/1999/xlink"', ""
+    ).replace('xmlns:ev="http://www.w3.org/2001/xml-events"', "")
+
+    href = _emitted_image(_image_scene(fonts, _image_object())).get(
+        "{http://www.w3.org/1999/xlink}href"
+    )
+    assert href.startswith("data:image/png;base64,")
+
+
+def test_an_image_needs_its_reference_and_its_bytes(fonts: dict) -> None:
+    """Both halves fail loudly — never an artefact quietly missing the customer's photograph."""
+    with pytest.raises(SceneError, match="no usable assetId"):
+        _image_scene(fonts, _image_object(assetId=None))
+    with pytest.raises(SceneError, match="no image source injected"):
+        _scene(fonts, _image_object())  # nothing injected at all
+    with pytest.raises(SceneError, match="flipX"):
+        _image_scene(fonts, _image_object(flipX=True))
+
+
+def test_a_measurement_scene_cannot_be_emitted(fonts: dict) -> None:
+    """A data-less source measures but must never become an artefact (Phase-5 T10).
+
+    The validator builds scenes with metadata-only sources so a quote does not pull megabytes out of
+    storage. Turning one of those into output would produce a transfer with a hole in it, so the
+    emission refuses — the geometry is still fully measurable.
+    """
+    metadata_only = _scene(
+        fonts, _image_object(), images={IMAGE_ASSET_ID: ImageSource(mime="image/png")}
+    )
+    assert metadata_only.images[0].placed_width_mm == pytest.approx(IMAGE_WIDTH_PX)
+    with pytest.raises(SceneError, match="built for measurement"):
+        metadata_only.to_svg()
+
+
+def test_a_collapsed_or_hidden_image_inks_nothing(fonts: dict) -> None:
+    """Zero scale and `visible: false` draw nothing, exactly as they do for a mark."""
+    assert _image_scene(fonts, _image_object(scaleX=0)).images == ()
+    assert _image_scene(fonts, _image_object(visible=False)).images == ()
+    assert _image_scene(fonts, _image_object(width=0)).images == ()
+
+
+def test_an_image_never_reaches_a_cut_file(fonts: dict) -> None:
+    """A colour subset is structurally incapable of carrying a raster (§5.7, §6).
+
+    Vinyl separates by fill and a raster has none; a cutter has nothing to do with pixels. The
+    validator refuses the combination at quote, so this is belt and braces — but a cut file that
+    *could* hold a bitmap is a cut file that could silently hold one.
+    """
+    mixed = _image_scene(fonts, _image_object(), _mark_object(top=400))
+    assert mixed.images, "the fixture must actually carry a raster"
+    assert mixed.subset_by_color(GOLD).images == ()
+
+
+def test_an_image_stacks_where_the_design_put_it(fonts: dict) -> None:
+    """Emission order follows ``object_index``, so text over a photograph stays over it.
+
+    SVG paints in document order, so a raster appended last would cover the text a customer placed
+    on top of it. Both orders are asserted, because getting one right by luck is the failure mode.
+    """
+    over = _image_scene(fonts, _text_object(text="Under"), _image_object(top=0))
+    tags = [
+        node.tag for node in ElementTree.fromstring(over.to_svg()) if node.tag != f"{SVG_NS}defs"
+    ]
+    assert tags == [f"{SVG_NS}path", f"{SVG_NS}image"]
+
+    under = _image_scene(fonts, _image_object(top=0), _text_object(text="Over"))
+    tags = [
+        node.tag for node in ElementTree.fromstring(under.to_svg()) if node.tag != f"{SVG_NS}defs"
+    ]
+    assert tags == [f"{SVG_NS}image", f"{SVG_NS}path"]
+
+
+def test_an_image_is_kept_or_dropped_by_the_panel_it_sits_on(fonts: dict) -> None:
+    """A raster is ordinary ink for the per-panel split — one panel is one pressing (§6, §5.4)."""
+    layout = panel_layout(
+        (
+            side_panel_spec(PanelRole.left, WIDTH_MM, HEIGHT_MM),
+            side_panel_spec(PanelRole.right, WIDTH_MM, HEIGHT_MM),
+        ),
+        gap_mm=40,
+    )
+    left_panel, right_panel = layout
+    canvas_width, canvas_height = canvas_size(layout)
+    scene = build_scene(
+        {"objects": [_image_object(left=10, top=10, scaleX=0.5, scaleY=0.5)]},
+        width_mm=canvas_width,
+        height_mm=canvas_height,
+        fonts=fonts,
+        images={IMAGE_ASSET_ID: IMAGE_SOURCE},
+    )
+    kept = scene.subset_by_panel(left_panel)
+    assert len(kept.images) == 1
+    # Re-origined to the panel's own top-left, like every path in the same subset.
+    assert kept.images[0].bounds()[:2] == pytest.approx((10.0, 10.0))
+    assert not kept.is_empty
+
+    dropped = scene.subset_by_panel(right_panel)
+    assert dropped.images == ()
+    assert dropped.is_empty, "a panel with no ink of any kind is empty"

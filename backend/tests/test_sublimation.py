@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import io
 import json
+import uuid
 
+import cairosvg
 import pytest
 from app.models.setting import Setting
 from app.services.render import fonts as render_fonts
-from app.services.render.scene import Scene, ScenePath, build_scene
+from app.services.render.scene import ImageSource, Scene, ScenePath, build_scene
 from app.services.render.sublimation import (
     BLEED_MM_SETTING,
     CORRECTION_PREFIX,
@@ -27,6 +29,7 @@ from app.services.render.sublimation import (
 )
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib import parse_path
+from PIL import Image
 from pypdf import PdfReader
 from scripts.seed import seed_all
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -432,3 +435,158 @@ def test_a_curved_design_reaches_the_transfer_as_outlines_only() -> None:
         return max(ys) - min(ys)
 
     assert ink_height(pdf) > ink_height(transfer()) * 2
+
+
+# --- §5.7 customer images on the transfer (Phase-5 T10) ------------------------------------
+#
+# A raster cannot have its coordinates rewritten the way a path can, so the two §6 properties that
+# matter most for it — true size and the mirror — are asserted by rasterising the transfer and
+# reading pixels back, not by inspecting the transform we ourselves wrote.
+
+_IMG_ASSET = uuid.UUID("b0000000-0000-4000-8000-00000000000a")
+_IMG_PX = (120, 60)
+_IMG_MM = (60.0, 30.0)
+_IMG_LEFT_MM, _IMG_TOP_MM = 20.0, 40.0
+_LEFT_HALF, _RIGHT_HALF = (220, 40, 40), (40, 60, 220)
+
+
+def _two_tone_png() -> bytes:
+    """A PNG whose left half and right half differ — so a mirror is visible in the pixels."""
+    image = Image.new("RGB", _IMG_PX, _LEFT_HALF)
+    for x in range(_IMG_PX[0] // 2, _IMG_PX[0]):
+        for y in range(_IMG_PX[1]):
+            image.putpixel((x, y), _RIGHT_HALF)
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+def _image_scene(data: bytes | None = None) -> Scene:
+    """A one-image design at a known place on a small page, so pixel maths stays readable."""
+    return build_scene(
+        {
+            "objects": [
+                {
+                    "type": "Image",
+                    "assetId": str(_IMG_ASSET),
+                    "left": _IMG_LEFT_MM,
+                    "top": _IMG_TOP_MM,
+                    "width": _IMG_PX[0],
+                    "height": _IMG_PX[1],
+                    "scaleX": _IMG_MM[0] / _IMG_PX[0],
+                    "scaleY": _IMG_MM[1] / _IMG_PX[1],
+                }
+            ]
+        },
+        width_mm=200.0,
+        height_mm=100.0,
+        fonts={},
+        images={_IMG_ASSET: ImageSource(mime="image/png", data=data or _two_tone_png())},
+    )
+
+
+def _raster(scene: Scene) -> tuple[Image.Image, float]:
+    """Rasterise the scene's SVG and return it with its pixels-per-mm.
+
+    The factor is derived from the produced bitmap rather than assumed: cairosvg sizes a
+    millimetre-dimensioned SVG through its own DPI, and hard-coding that would make the pixel
+    assertions below depend on a library default rather than on the geometry under test.
+    """
+    png = cairosvg.svg2png(bytestring=scene.to_svg().encode("utf-8"))
+    image = Image.open(io.BytesIO(png)).convert("RGB")
+    return image, image.width / scene.width_mm
+
+
+def test_the_transfer_carries_the_raster_mirrored_at_true_size() -> None:
+    """§6's two non-negotiables for a customer image: true physical size, and mirrored on X.
+
+    A transfer is pressed face-down, so the sheet must be the reverse of the finished stole. This is
+    read back out of the rendered pixels rather than off the matrix, because the matrix is the thing
+    under test: composing the mirror onto a raster's placement is the step that could silently do
+    nothing (or flip it twice) and still look plausible in the code.
+    """
+    profile = SublimationProfile(bleed_mm=BLEED_MM)
+    mirrored = sublimation_scene(_image_scene(), profile=profile)
+
+    # True size, on the bleed-expanded page: the mirror maps x → bleed + width − x, so the image's
+    # left edge lands the same distance in from the *right* edge that it started from the left.
+    placed = mirrored.images[0]
+    assert placed.placed_width_mm == pytest.approx(_IMG_MM[0])
+    assert placed.placed_height_mm == pytest.approx(_IMG_MM[1])
+    minimum_x, minimum_y, maximum_x, maximum_y = placed.bounds()
+    assert minimum_x == pytest.approx(BLEED_MM + 200.0 - _IMG_LEFT_MM - _IMG_MM[0])
+    assert maximum_x == pytest.approx(BLEED_MM + 200.0 - _IMG_LEFT_MM)
+    assert minimum_y == pytest.approx(BLEED_MM + _IMG_TOP_MM)
+    assert maximum_y == pytest.approx(BLEED_MM + _IMG_TOP_MM + _IMG_MM[1])
+
+    # And the pixels really are reversed: the source's left half is its right half on the sheet.
+    sheet, per_mm = _raster(mirrored)
+    row = int((BLEED_MM + _IMG_TOP_MM + _IMG_MM[1] / 2) * per_mm)
+    assert sheet.getpixel((int((minimum_x + _IMG_MM[0] * 0.25) * per_mm), row)) == _RIGHT_HALF
+    assert sheet.getpixel((int((minimum_x + _IMG_MM[0] * 0.75) * per_mm), row)) == _LEFT_HALF
+
+    # Unmirrored, the same two samples read the other way round — so the assertion above is the
+    # mirror doing work and not an accident of how the fixture was built.
+    original, per_mm = _raster(_image_scene())
+    row = int((_IMG_TOP_MM + _IMG_MM[1] / 2) * per_mm)
+    assert original.getpixel((int((_IMG_LEFT_MM + _IMG_MM[0] * 0.25) * per_mm), row)) == _LEFT_HALF
+    assert original.getpixel((int((_IMG_LEFT_MM + _IMG_MM[0] * 0.75) * per_mm), row)) == _RIGHT_HALF
+
+
+def test_the_transfer_pdf_embeds_the_raster() -> None:
+    """The whole pipeline end to end: a design with an image renders to a PDF at the right size."""
+    profile = SublimationProfile(bleed_mm=BLEED_MM)
+    pdf = render_sublimation_pdf(_image_scene(), profile=profile)
+    page = PdfReader(io.BytesIO(pdf)).pages[0]
+
+    assert float(page.mediabox.width) == pytest.approx((200.0 + 2 * BLEED_MM) * PT_PER_MM, abs=1.0)
+    assert float(page.mediabox.height) == pytest.approx((100.0 + 2 * BLEED_MM) * PT_PER_MM, abs=1.0)
+    # cairosvg writes an embedded raster as an XObject image resource; a PDF with the image dropped
+    # would carry none, which is the silent failure worth catching.
+    resources = page["/Resources"].get_object()
+    xobjects = resources.get("/XObject", {}).get_object()
+    kinds = {obj.get_object()["/Subtype"] for obj in xobjects.values()}
+    assert "/Image" in kinds
+
+
+def test_an_identity_table_never_decodes_the_raster() -> None:
+    """The shipped state costs nothing: identity returns the very same object, bytes untouched.
+
+    Worth asserting rather than assuming — this is what keeps a decompression bomb out of the
+    ordinary render path entirely. Only a shop that has actually calibrated reaches the decoder.
+    """
+    source = ImageSource(mime="image/png", data=_two_tone_png())
+    assert ColorCorrection().apply_raster(source) is source
+
+
+def test_a_calibrated_curve_corrects_the_raster_too() -> None:
+    """§6: printed output must track the preview — for a photograph as much as for a fill.
+
+    Without this a calibrated shop would press corrected text beside an uncorrected photograph on
+    the same sheet, and nothing in the artefact would say so.
+    """
+    halved = ColorCorrection(gains=(0.5, 0.5, 0.5))
+    corrected = halved.apply_raster(ImageSource(mime="image/png", data=_two_tone_png()))
+
+    assert corrected.data != _two_tone_png()
+    pixels = Image.open(io.BytesIO(corrected.data)).convert("RGB")
+    assert pixels.getpixel((0, 0)) == tuple(round(c * 0.5) for c in _LEFT_HALF)
+    # The same curve the fills get — asserted against the fill path, so the two cannot drift.
+    assert halved.apply("#dc2828") == "#6e1414"
+
+
+def test_the_measured_swatch_map_does_not_repaint_a_photograph() -> None:
+    """Swatches map *design colours* a shop measured; a raster has none (documented limit).
+
+    A swatch substitution applied per pixel would repaint parts of an image the shop never measured.
+    The curve is the layer that covers the rest of the colour space, and a raster is exactly that —
+    so a swatches-only table leaves the pixels alone while still recolouring the fills.
+    """
+    swatch_only = ColorCorrection(swatches={"#dc2828": "#000000"})
+    source = ImageSource(mime="image/png", data=_two_tone_png())
+    # Compared as pixels, not bytes: a swatches-only table is not the identity table, so it still
+    # runs the (unit) curve and re-encodes. What must not change is the image itself.
+    corrected = Image.open(io.BytesIO(swatch_only.apply_raster(source).data)).convert("RGB")
+    original = Image.open(io.BytesIO(source.data)).convert("RGB")
+    assert corrected.tobytes() == original.tobytes()
+    assert swatch_only.apply("#dc2828") == "#000000"

@@ -264,6 +264,23 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "Max accepted size of one customer image upload, in bytes (§13.6 'max size configurable'). "
         "A resource bound, not a manufacturing limit — raise it when customers bring bigger files.",
     ),
+    # §5.7 "offer background removal", as phase-5 Q8 settled it: a plain white-background threshold,
+    # NOT a model (model-based removal is Phase 7, once photo uploads are shown to be real demand).
+    # Ships OFF: the method is lossy and its limits are real — it eats white *inside* a mark as
+    # happily as white around it — so a shop turns it on once it has seen what its own customers
+    # upload. That is a capability decision, which is why it is a row and not a constant.
+    (
+        "configurator.background_removal",
+        "false",
+        "§5.7 background removal: offer the white-background threshold tool in the configurator. "
+        "Off by default; the removal is lossy and works only on marks on a plain white field.",
+    ),
+    (
+        "configurator.background_removal_threshold",
+        "240",
+        "Channel level (0-255) at or above which a pixel counts as background. 240 leaves room for "
+        "JPEG ringing and scanner haze around a logo without eating light-grey artwork.",
+    ),
     # --- Sublimation output calibration (Phase 4 T7; §6, Rule 4 — data, not code) ----------
     # Every value below ships as an IDENTITY default, so the transfer is correct-by-construction
     # before anyone calibrates. §6 requires the correction table to be calibrated against a

@@ -130,7 +130,11 @@ async def place_order(
     # Re-price from scratch (Rule 2, §4). Shipping is costed against the recomputed subtotal.
     coupon_code = cart.coupon.code if cart.coupon is not None else None
     breakdown = await pricing.quote(
-        db, redis, cart_service._quote_request(cart, coupon_code=coupon_code), use_cache=False
+        db,
+        redis,
+        cart_service._quote_request(cart, coupon_code=coupon_code),
+        use_cache=False,
+        asset_owner=cart_service.asset_owner_of(cart),
     )
     shipping_cost = shipping._rate_cost(rate, breakdown.subtotal)
     grand_total = breakdown.grand_total + shipping_cost

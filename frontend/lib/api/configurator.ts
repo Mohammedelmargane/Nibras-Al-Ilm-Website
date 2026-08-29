@@ -85,10 +85,13 @@ export const vinylColorListSchema = z.object({
 });
 
 // The §5.1 rule-engine config the UI can't derive from a stole row (Rule 4): the vinyl-colour cap
-// (Q8) and the locale-resolved per-method disabled-reason tooltips (Q9), keyed by method value.
+// (Q8), the locale-resolved per-method disabled-reason tooltips (Q9) keyed by method value, and the
+// §5.7 background-removal capability flag (phase-5 Q8) — the image tool shows that button only when
+// the shop has switched the tool on, rather than offering one the server would answer 409 to.
 export const configSchema = z.object({
   max_vinyl_colors: z.number().int(),
   method_disabled_reasons: z.record(z.string(), z.string()),
+  background_removal: z.boolean(),
   locale: z.enum(["ar", "en"]),
 });
 

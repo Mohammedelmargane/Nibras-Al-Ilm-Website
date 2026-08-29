@@ -28,6 +28,17 @@ const ClipArtPicker = dynamic(() => import("./ClipArtPicker").then((mod) => mod.
   loading: () => <ClipArtPickerLoading />,
 });
 
+// The image tool is lazy-loaded for the same reason (§14) and mounts only on sublimation, so a
+// vinyl design never pays for its chunk at all.
+function ImageToolLoading() {
+  const t = useTranslations("Configurator.imageTool");
+  return <p className="text-sm text-neutral-500">{t("loading")}</p>;
+}
+const ImageTool = dynamic(() => import("./ImageTool").then((mod) => mod.ImageTool), {
+  ssr: false,
+  loading: () => <ImageToolLoading />,
+});
+
 // The configurator shell (SPEC §5). Composes the rule-engine controls (T9) + the text tool +
 // save/add-to-cart (T10) + the T8 canvas. Layout is logical (a flex row), so under RTL the toolbar
 // and canvas columns swap sides while canvas geometry never flips (§12). CanvasControllerProvider
@@ -71,6 +82,9 @@ export function ConfiguratorView({ resumeDesignId }: { resumeDesignId?: string }
               {method === "vinyl" && <VinylPalette />}
               <TextTool />
               <ClipArtPicker />
+              {/* §5.7: a customer image is permitted for sublimation only — vinyl cannot
+                  reproduce a photograph — so the tool is absent rather than disabled on vinyl. */}
+              {method === "sublimation" && <ImageTool />}
               <PricePanel />
               <DesignActions />
             </>

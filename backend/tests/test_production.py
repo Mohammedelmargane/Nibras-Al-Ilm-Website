@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from io import BytesIO
 from xml.etree import ElementTree
 
 import pytest
 from app.core.storage import LocalStorageBackend
+from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.configurator import ClipArt, DesignFont, StoleBase, StolePanel, StoleStyle
 from app.models.order import Order, OrderItem, OrderStatus, PaymentMethod, PaymentStatus
 from app.models.production import ProductionFile, ProductionFileKind
@@ -23,6 +25,8 @@ from app.services import production as service
 from app.services import stole_layout
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib import parse_path
+from PIL import Image
+from pypdf import PdfReader
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -855,3 +859,125 @@ async def test_the_yoke_wraps_in_the_print_file_where_the_editor_wrapped_it(
     for min_x, min_y, max_x, max_y in boxes:
         assert 0 <= min_x and max_x <= 450
         assert 0 <= min_y and max_y <= 450
+
+
+# --- §5.7 customer images through the whole pipeline (Phase-5 T10) -------------------------
+
+
+_IMAGE_PX = (400, 200)
+_IMAGE_MM = (100.0, 50.0)
+
+
+async def _seed_asset(db: AsyncSession, storage: LocalStorageBackend) -> uuid.UUID:
+    """Store a real PNG through the backend and record the row the frozen canvas will reference."""
+    buffer = BytesIO()
+    Image.new("RGB", _IMAGE_PX, (200, 40, 40)).save(buffer, format="PNG")
+    data = buffer.getvalue()
+    key = f"assets/{uuid.uuid4().hex}.png"
+    url = storage.save(key, data, content_type="image/png")
+    asset = UploadedAsset(
+        user_id=None,
+        session_id="a-session-that-checked-out-long-ago",
+        original_filename="crest.png",
+        stored_url=url,
+        storage_key=key,
+        mime="image/png",
+        size_bytes=len(data),
+        preflight_result={
+            "kind": "image_dpi",
+            "width_px": _IMAGE_PX[0],
+            "height_px": _IMAGE_PX[1],
+        },
+        virus_scan_status=VirusScanStatus.pending,
+    )
+    db.add(asset)
+    await db.flush()
+    return asset.id
+
+
+def _image_canvas(asset_id: uuid.UUID) -> dict:
+    return {
+        "version": "6.9.1",
+        "objects": [
+            {
+                "type": "Image",
+                "assetId": str(asset_id),
+                "src": "http://169.254.169.254/latest/meta-data/",
+                "left": 40,
+                "top": 100,
+                "width": _IMAGE_PX[0],
+                "height": _IMAGE_PX[1],
+                "scaleX": _IMAGE_MM[0] / _IMAGE_PX[0],
+                "scaleY": _IMAGE_MM[1] / _IMAGE_PX[1],
+            }
+        ],
+    }
+
+
+async def test_a_design_that_is_only_an_image_still_produces_its_artefacts(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """The panel-emptiness fix: a photograph inks a great deal while emitting no path.
+
+    Before Phase-5 T10 this loop asked ``not scene.paths``, so a panel carrying only a customer
+    image would have been treated as one the customer left blank and pressed nothing — an order
+    paid for and shipped as a plain garment.
+    """
+    await _seed_fonts(db_session)
+    asset_id = await _seed_asset(db_session, storage)
+    order = await _seed_order(db_session, method="sublimation", canvas=_image_canvas(asset_id))
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    kinds = {row.kind for row in created}
+    assert ProductionFileKind.sublimation_transfer in kinds
+    assert ProductionFileKind.proof in kinds
+    assert ProductionFileKind.job_sheet in kinds
+
+
+async def test_the_frozen_order_reads_the_asset_row_not_the_canvas_src(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Rule 3 at render time: the bytes come from ``storage_key``, never the object's ``src``.
+
+    The frozen canvas names a link-local metadata address and the render succeeds anyway, because
+    nothing in this pipeline fetches a URL. The produced transfer carries an embedded raster, which
+    is the positive half — a render that had silently dropped the image would also "succeed".
+    """
+    await _seed_fonts(db_session)
+    asset_id = await _seed_asset(db_session, storage)
+    order = await _seed_order(db_session, method="sublimation", canvas=_image_canvas(asset_id))
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    transfer = next(row for row in created if row.kind is ProductionFileKind.sublimation_transfer)
+    page = PdfReader(BytesIO(storage.read(transfer.storage_key))).pages[0]
+    xobjects = page["/Resources"].get_object().get("/XObject", {}).get_object()
+    assert "/Image" in {obj.get_object()["/Subtype"] for obj in xobjects.values()}
+
+
+async def test_a_frozen_order_renders_even_though_its_uploader_is_long_gone(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """ "May this be sold" and "was this already sold" are different questions (Rule 3).
+
+    The validator scopes an image asset to the session placing it. The renderer deliberately does
+    **not**: it runs in a worker with no session at all, months later, against an order that was
+    already paid for. Scoping here would jam a paid order at proof time with cancellation as the
+    shop's only move — the same asymmetry clip art already has.
+    """
+    await _seed_fonts(db_session)
+    asset_id = await _seed_asset(db_session, storage)
+    order = await _seed_order(db_session, method="sublimation", canvas=_image_canvas(asset_id))
+    assert await service.generate_for_order(db_session, order.id, storage=storage)
+
+
+async def test_a_missing_asset_row_fails_the_render_loudly(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Never a transfer quietly missing the photograph the customer paid for (§13.1)."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="sublimation", canvas=_image_canvas(uuid.uuid4()))
+    with pytest.raises(service.RenderFailed) as failed:
+        await service.generate_for_order(db_session, order.id, storage=storage)
+    # `detail` is the operator-facing "why", the code is what the API returns — both matter here,
+    # because a render that fails without naming the missing asset is a support ticket.
+    assert "no UploadedAsset row" in failed.value.detail

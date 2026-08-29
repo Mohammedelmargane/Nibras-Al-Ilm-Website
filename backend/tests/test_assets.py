@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import base64
 import struct
+import uuid
 import zlib
 from collections.abc import AsyncIterator
+from io import BytesIO
 
 import pytest
 from app.api.deps import get_redis_client, get_session_store
@@ -26,10 +28,12 @@ from app.core.config import settings
 from app.core.session import SessionStore
 from app.db.session import get_session
 from app.main import app
+from app.models.asset import UploadedAsset
 from app.models.setting import Setting
 from app.services import assets as asset_service
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
+from PIL import Image as PILImage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 pytestmark = pytest.mark.db
@@ -375,3 +379,196 @@ async def test_uploads_are_rate_limited(
     limited = await _upload(asset_client, headers, filename="a.png", data=data)
     assert limited.status_code == 429
     assert limited.json()["detail"]["code"] == "asset.rate_limited"
+
+
+# --- §5.7 background removal (phase-5 Q8, Phase-5 T10) -----------------------------------------
+#
+# The cheap method, and its limits asserted as *behaviour* rather than apologised for in a comment:
+# a mark on a white field comes back with alpha, a busy photograph comes back visibly unimproved.
+# The second is the evidence Q8 named as the trigger for revisiting model-based removal in Phase 7.
+
+
+def _rgb_png(pixels: list[list[tuple[int, int, int]]]) -> bytes:
+    """A PNG built row by row, so each test states exactly what it is handing the threshold."""
+    height, width = len(pixels), len(pixels[0])
+    image = PILImage.new("RGB", (width, height))
+    for y, row in enumerate(pixels):
+        for x, colour in enumerate(row):
+            image.putpixel((x, y), colour)
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
+_WHITE_PX = (255, 255, 255)
+_NEAR_WHITE_PX = (248, 250, 249)  # scanner haze / JPEG ringing around a logo
+_INK_PX = (20, 40, 80)
+
+
+def _logo_on_white() -> bytes:
+    """A dark mark in the middle of a white field — what customers actually put on a stole."""
+    return _rgb_png(
+        [
+            [_WHITE_PX, _NEAR_WHITE_PX, _WHITE_PX, _WHITE_PX],
+            [_WHITE_PX, _INK_PX, _INK_PX, _WHITE_PX],
+            [_WHITE_PX, _INK_PX, _INK_PX, _WHITE_PX],
+            [_WHITE_PX, _WHITE_PX, _NEAR_WHITE_PX, _WHITE_PX],
+        ]
+    )
+
+
+def _busy_photograph() -> bytes:
+    """A photograph: no white field anywhere, so there is nothing for a threshold to find."""
+    return _rgb_png(
+        [
+            [(90, 120, 60), (110, 90, 70), (70, 100, 130), (130, 110, 80)],
+            [(60, 95, 55), (120, 100, 65), (80, 110, 140), (140, 120, 90)],
+            [(85, 115, 65), (105, 85, 75), (75, 105, 135), (125, 105, 85)],
+            [(95, 125, 70), (115, 95, 80), (85, 115, 145), (135, 115, 95)],
+        ]
+    )
+
+
+async def _enable_background_removal(db: AsyncSession, threshold: str = "240") -> None:
+    db.add(Setting(key=asset_service.BACKGROUND_REMOVAL_SETTING, value="true"))
+    db.add(Setting(key=asset_service.BACKGROUND_REMOVAL_THRESHOLD_SETTING, value=threshold))
+    await db.flush()
+
+
+async def test_the_removal_route_is_off_until_the_shop_switches_it_on(
+    asset_client: AsyncClient,
+) -> None:
+    """Rule 4: the capability is a row, and the editor is told rather than guessing.
+
+    ``409`` rather than ``404`` or ``422``: the asset and the request are both fine — the shop has
+    simply not enabled the tool (phase-5 Q8 ships it off, because the method is lossy).
+    """
+    headers = await _guest(asset_client)
+    created = await _upload(asset_client, headers, filename="logo.png", data=_logo_on_white())
+    assert created.status_code == 201, created.text
+
+    refused = await asset_client.post(
+        f"/assets/{created.json()['id']}/remove-background", headers=headers
+    )
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == asset_service.ASSET_BACKGROUND_REMOVAL_DISABLED
+
+
+async def test_a_logo_on_white_comes_back_with_alpha_and_the_original_survives(
+    asset_client: AsyncClient, db_session: AsyncSession, tmp_path
+) -> None:
+    """The §5.7 offer, and the guarantee around it: a **new** asset, the original retained.
+
+    Removal is lossy and its limits are real, so a customer who does not like the result must still
+    have the file they uploaded — and any design already referencing it must keep rendering.
+    """
+    await _enable_background_removal(db_session)
+    headers = await _guest(asset_client)
+    created = await _upload(asset_client, headers, filename="logo.png", data=_logo_on_white())
+    original_id = created.json()["id"]
+
+    resp = await asset_client.post(f"/assets/{original_id}/remove-background", headers=headers)
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["id"] != original_id, "the original must not be overwritten"
+    assert body["mime"] == "image/png", "alpha needs PNG whatever went in"
+
+    # The original is still readable, unchanged.
+    still_there = await asset_client.get(f"/assets/{original_id}", headers=headers)
+    assert still_there.status_code == 200
+    assert still_there.json()["stored_url"] == created.json()["stored_url"]
+
+    # And the produced bytes really carry alpha where the white field was.
+    derived = await db_session.get(UploadedAsset, uuid.UUID(body["id"]))
+    knocked_out = PILImage.open(BytesIO((tmp_path / derived.storage_key).read_bytes())).convert(
+        "RGBA"
+    )
+    assert knocked_out.getpixel((0, 0))[3] == 0, "the white field is transparent"
+    assert knocked_out.getpixel((1, 0))[3] == 0, "near-white haze goes too, under the threshold"
+    assert knocked_out.getpixel((1, 1))[3] == 255, "the mark itself is untouched"
+    assert knocked_out.getpixel((1, 1))[:3] == _INK_PX
+
+
+async def test_a_busy_photograph_is_left_visibly_unimproved(
+    asset_client: AsyncClient, db_session: AsyncSession, tmp_path
+) -> None:
+    """The honest limit of the cheap method — asserted, not apologised for.
+
+    Q8 deferred model-based removal to Phase 7 on the grounds that photo uploads are the least
+    certain assumption in the product. This is the recorded shape of what was shipped instead: a
+    photograph with no white field comes back **fully opaque**, because a threshold has nothing to
+    find. If customers start bringing images like this, that is the evidence for the model — and
+    this test is what will have to change when Phase 7 adds it.
+    """
+    await _enable_background_removal(db_session)
+    headers = await _guest(asset_client)
+    created = await _upload(asset_client, headers, filename="photo.png", data=_busy_photograph())
+
+    resp = await asset_client.post(
+        f"/assets/{created.json()['id']}/remove-background", headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+
+    derived = await db_session.get(UploadedAsset, uuid.UUID(resp.json()["id"]))
+    result = PILImage.open(BytesIO((tmp_path / derived.storage_key).read_bytes())).convert("RGBA")
+    alphas = {result.getpixel((x, y))[3] for x in range(4) for y in range(4)}
+    assert alphas == {255}, "nothing was removed, which is exactly the limit being recorded"
+
+
+async def test_the_removal_threshold_is_a_setting_row(
+    asset_client: AsyncClient, db_session: AsyncSession, tmp_path
+) -> None:
+    """Rule 4 again: the same near-white pixel is background at 240 and content at 252.
+
+    Raising the threshold makes the test *stricter* — fewer pixels count as background — so a shop
+    that finds the tool eating light-grey artwork raises it, and a shop with a hazier scanner lowers
+    it. Neither needs a deploy.
+    """
+    await _enable_background_removal(db_session, threshold="252")
+    headers = await _guest(asset_client)
+    created = await _upload(asset_client, headers, filename="logo.png", data=_logo_on_white())
+
+    resp = await asset_client.post(
+        f"/assets/{created.json()['id']}/remove-background", headers=headers
+    )
+    derived = await db_session.get(UploadedAsset, uuid.UUID(resp.json()["id"]))
+    result = PILImage.open(BytesIO((tmp_path / derived.storage_key).read_bytes())).convert("RGBA")
+
+    # Pure white is still at/above 252 and still goes.
+    assert result.getpixel((0, 0))[3] == 0
+    # The 248/250/249 haze is now *below* the threshold, so it counts as content and stays —
+    # the same pixel that the default 240 (asserted above) knocks out.
+    assert result.getpixel((1, 0))[3] == 255
+
+
+async def test_a_removed_asset_is_re_measured_not_inherited(
+    asset_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """The derived row states what *it* is, not what its ancestor was (§5.7 preflight).
+
+    Knocking out a background changes nothing about resolution, so the numbers match — but they are
+    read back off the produced bytes, which is what keeps the record a fact about this file.
+    """
+    await _enable_background_removal(db_session)
+    headers = await _guest(asset_client)
+    created = await _upload(asset_client, headers, filename="logo.png", data=png_bytes(600, 300))
+
+    resp = await asset_client.post(
+        f"/assets/{created.json()['id']}/remove-background", headers=headers
+    )
+    preflight = resp.json()["preflight_result"]
+    assert (preflight["width_px"], preflight["height_px"]) == (600, 300)
+    assert resp.json()["virus_scan_status"] == "pending", "ClamAV is still Phase 7 (§9)"
+
+
+async def test_another_sessions_asset_cannot_be_processed(asset_client: AsyncClient) -> None:
+    """The removal route is owner-scoped like every other asset route (anti-enumeration)."""
+    owner_headers = await _guest(asset_client)
+    created = await _upload(asset_client, owner_headers, filename="logo.png", data=_logo_on_white())
+
+    intruder_headers = await _guest(asset_client)  # a fresh guest session
+    resp = await asset_client.post(
+        f"/assets/{created.json()['id']}/remove-background", headers=intruder_headers
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == asset_service.ASSET_NOT_FOUND

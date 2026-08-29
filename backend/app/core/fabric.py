@@ -20,10 +20,16 @@ place that answers *"can this platform manufacture this kind of object?"*, and b
 from __future__ import annotations
 
 import re
+import uuid
 from typing import Any
 
 # Fabric text-object type tags, lowercased.
 TEXT_TYPES = frozenset({"textbox", "text", "i-text", "itext"})
+
+# Fabric type tags a **customer image placement** arrives as (Phase-5 T10). Fabric v6 serializes
+# a raster as "Image"; within this platform an image object *is* a customer upload, because the
+# editor offers no other way to make one — clip art is a `Path` and text is a `Textbox`.
+IMAGE_TYPES = frozenset({"image"})
 
 # Fabric type tags a **clip-art placement** arrives as (Phase-5 T4). Fabric v6 serializes a `Path`
 # as "Path"; within this platform a path object *is* a placed clip-art mark, because nothing else
@@ -60,7 +66,7 @@ _HEX_FILL = re.compile(r"^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$")
 #
 # This is structural capability, not a business rule, so it lives in code beside the model it
 # mirrors (Rule 4 governs colours, methods and prices — all of which remain DB rows).
-SUPPORTED_OBJECT_TYPES = TEXT_TYPES | CLIP_ART_TYPES
+SUPPORTED_OBJECT_TYPES = TEXT_TYPES | CLIP_ART_TYPES | IMAGE_TYPES
 
 
 def object_type(obj: dict[str, Any]) -> str:
@@ -76,6 +82,38 @@ def is_text(obj: dict[str, Any]) -> bool:
 def is_clip_art(obj: dict[str, Any]) -> bool:
     """Return whether a serialized Fabric object is a placed clip-art mark."""
     return object_type(obj) in CLIP_ART_TYPES
+
+
+def is_image(obj: dict[str, Any]) -> bool:
+    """Return whether a serialized Fabric object is a placed customer image (§5.7, Phase-5 T10)."""
+    return object_type(obj) in IMAGE_TYPES
+
+
+def asset_id(obj: dict[str, Any]) -> uuid.UUID | None:
+    """The ``UploadedAsset`` an image object references, or ``None`` if it names none usably.
+
+    **The reference is the entire payload the server reads from an image object**, exactly as for
+    :func:`clip_art_id`. Fabric also serializes the object's ``src`` — the URL the *browser* fetches
+    to draw the bitmap — and **both tiers ignore it completely**: the validator resolves this id
+    against ``UploadedAsset`` and the renderer reads the bytes back through that row's
+    ``storage_key``. Nothing anywhere dereferences a client-supplied address, so the SSRF case
+    (``src`` pointing at a link-local metadata address) is closed structurally rather than by a
+    blocklist, and a design survives the shop moving its storage base URL.
+
+    A forged ``src`` therefore changes only what the customer's own screen draws; the
+    server-rendered proof they approve at the §8 gate is built from the referenced asset
+    (Rule 1/3).
+
+    ``True``/``False`` and non-strings are rejected before parsing — a canvas sending
+    ``"assetId": true`` is malformed, not a reference.
+    """
+    value = obj.get("assetId")
+    if not isinstance(value, str):
+        return None
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return None
 
 
 def clip_art_id(obj: dict[str, Any]) -> int | None:

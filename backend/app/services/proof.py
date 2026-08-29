@@ -111,7 +111,9 @@ async def _render_and_store_proof(
 
     backend = storage if storage is not None else get_storage()
     try:
-        artefacts = await production._render_item(db, order, item, fonts_dir=fonts_dir)
+        artefacts = await production._render_item(
+            db, order, item, storage=backend, fonts_dir=fonts_dir
+        )
     except production.ProductionError as exc:
         raise ProofRenderFailed() from exc
 

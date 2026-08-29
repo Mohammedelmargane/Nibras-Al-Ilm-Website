@@ -1,6 +1,6 @@
 """Uploaded-asset service — customer image upload and the §5.7 DPI report (SPEC §5.7, §13).
 
-Three jobs, all web-agnostic (the router does HTTP; this does the work):
+Four jobs, all web-agnostic (the router does HTTP; this does the work):
 
 1. **Accept an image safely.** The bytes are capped by a ``Setting`` row, identified by their
    **magic bytes** through the shared :mod:`app.core.imagetype` seam — never by the filename or the
@@ -12,6 +12,10 @@ Three jobs, all web-agnostic (the router does HTTP; this does the work):
    below 150 DPI on a stole is a reprint, so **below the floor is a block, not a warning** (phase-5
    Q7) — the §5.4 principle that it must be impossible to submit an unmakeable design, applied to
    resolution. Between the floor and the warn level it prints, with a warning.
+4. **Offer background removal** (§5.7, phase-5 Q8): a plain white-background threshold to alpha,
+   behind a ``Setting`` flag, producing a **new** asset while the original is retained. Model-based
+   removal is Phase 7; :func:`remove_white_background` records why this is the whole algorithm and
+   where its honest limits are.
 
 **The report is a function of the placed size, so it cannot be settled at upload.** A 1200 px image
 is 305 DPI across 100 mm and 122 DPI across 250 mm; scaling it up in the editor is what makes it
@@ -33,7 +37,7 @@ import uuid
 from dataclasses import dataclass
 from io import BytesIO
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageChops, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,6 +45,7 @@ from app.core.imagetype import sniff_image
 from app.core.storage import StorageBackend
 from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.setting import Setting
+from app.services.render.settings import to_bool
 
 # --- Error codes (machine keys the client localizes; no user-facing literals) ------------------
 
@@ -49,6 +54,7 @@ ASSET_UNSUPPORTED_TYPE = "asset.unsupported_type"
 ASSET_UNREADABLE = "asset.unreadable"
 ASSET_NOT_FOUND = "asset.not_found"
 ASSET_RATE_LIMITED = "asset.rate_limited"
+ASSET_BACKGROUND_REMOVAL_DISABLED = "asset.background_removal_disabled"
 
 # --- Rule-4 Setting keys ----------------------------------------------------------------------
 
@@ -63,6 +69,15 @@ _DEFAULT_WARN_IMAGE_DPI = 300.0
 # resource bound, and the shop raises it when customers bring bigger files.
 MAX_IMAGE_BYTES_SETTING = "configurator.max_image_bytes"
 _DEFAULT_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+# §5.7 "offer background removal", as phase-5 Q8 resolved it: a plain white-background threshold,
+# **off by default** because whether it helps depends on what a shop's customers actually upload,
+# and a destructive-looking transform should be something the shop turns on deliberately. The
+# threshold is the channel level at or above which a pixel counts as background; 240 leaves room
+# for JPEG ringing and scanner haze around a logo without eating light grey artwork.
+BACKGROUND_REMOVAL_SETTING = "configurator.background_removal"
+BACKGROUND_REMOVAL_THRESHOLD_SETTING = "configurator.background_removal_threshold"
+_DEFAULT_BACKGROUND_REMOVAL_THRESHOLD = 240.0
 
 # Millimetres per inch — the DPI conversion, not a tunable.
 _MM_PER_INCH = 25.4
@@ -109,6 +124,12 @@ class AssetNotFound(AssetError):
     code = ASSET_NOT_FOUND
 
 
+class BackgroundRemovalDisabled(AssetError):
+    """The shop has not switched on ``configurator.background_removal`` (Rule 4)."""
+
+    code = ASSET_BACKGROUND_REMOVAL_DISABLED
+
+
 # --- Ownership ---------------------------------------------------------------------------------
 
 
@@ -124,8 +145,28 @@ class AssetOwner:
     session_id: str | None
 
 
-def _owns(owner: AssetOwner, asset: UploadedAsset) -> bool:
-    """Whether ``owner`` may read ``asset`` (its user, or a matching guest session)."""
+def owner_from_session(
+    *, user_id: str | None, is_guest: bool, session_cookie: str | None
+) -> AssetOwner:
+    """Resolve the asset owner from a session: a registered ``user_id``, else the guest cookie.
+
+    The one place this mapping lives, because three routers now need it: ``/assets`` (upload and
+    read), ``/pricing/quote`` and, through the cart, checkout. A copy per router is how the guest
+    branch would come to mean something slightly different in one of them, and an asset that
+    validates on the quote but not at checkout is the worst possible time to find that out.
+    """
+    if user_id is not None and not is_guest:
+        return AssetOwner(user_id=uuid.UUID(user_id), session_id=None)
+    return AssetOwner(user_id=None, session_id=session_cookie)
+
+
+def owns(owner: AssetOwner, asset: UploadedAsset) -> bool:
+    """Whether ``owner`` may use ``asset`` (its user, or a matching guest session).
+
+    Public because the **design validator** asks the same question on every quote (Phase-5 T10): an
+    image object may only reference an asset this session owns, or one customer could print
+    another's photograph. One predicate, so "may read it" and "may print it" cannot drift apart.
+    """
     if owner.user_id is not None:
         return asset.user_id == owner.user_id
     return asset.user_id is None and asset.session_id == owner.session_id
@@ -149,6 +190,20 @@ async def _setting_float(db: AsyncSession, key: str, default: float) -> float:
 async def max_image_bytes(db: AsyncSession) -> int:
     """The upload cap in bytes from its ``Setting`` row (Rule 4)."""
     return int(await _setting_float(db, MAX_IMAGE_BYTES_SETTING, _DEFAULT_MAX_IMAGE_BYTES))
+
+
+async def background_removal_enabled(db: AsyncSession) -> bool:
+    """Whether the shop offers §5.7 background removal (Rule 4). Off unless a row says otherwise."""
+    raw = await db.scalar(select(Setting.value).where(Setting.key == BACKGROUND_REMOVAL_SETTING))
+    return to_bool(raw, False)
+
+
+async def background_removal_threshold(db: AsyncSession) -> int:
+    """The channel level at/above which a pixel counts as background, clamped to 0–255 (Rule 4)."""
+    value = await _setting_float(
+        db, BACKGROUND_REMOVAL_THRESHOLD_SETTING, _DEFAULT_BACKGROUND_REMOVAL_THRESHOLD
+    )
+    return int(max(0.0, min(255.0, value)))
 
 
 @dataclass(frozen=True)
@@ -276,6 +331,50 @@ def dpi_report(
     )
 
 
+# --- §5.7 background removal (phase-5 Q8) ------------------------------------------------------
+
+
+def remove_white_background(data: bytes, *, threshold: int) -> bytes:
+    """Knock a white background out to alpha and return PNG bytes (§5.7, phase-5 Q8).
+
+    A pixel becomes transparent when **every** RGB channel is at or above ``threshold`` — a plain
+    per-pixel test, no segmentation, no model. That is deliberately the whole algorithm: the product
+    owner deferred model-based removal to Phase 7 (2026-08-24) on the grounds that photo uploads are
+    the least certain assumption in the product, and this covers what customers actually put on a
+    stole — logos and clip-art-like marks on a white field.
+
+    **Its limits are the feature, not a defect to paper over.** A photograph with a busy background
+    comes back visibly unimproved, and a mark with white *inside* it (the middle of an O, a white
+    highlight) goes transparent along with the background, because nothing here knows the difference
+    between "outside the artwork" and "white". If customers start bringing images the threshold
+    cannot handle, that is the evidence that justifies the model — which is exactly the trigger Q8
+    named for revisiting this in Phase 7.
+
+    Unlike everything else in this module, this **decodes** the image. Pillow's own
+    ``MAX_IMAGE_PIXELS`` guard bounds that, and the caller maps a refusal to ``asset.unreadable``.
+    """
+    try:
+        with Image.open(BytesIO(data)) as opened:
+            image = opened.convert("RGBA")
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
+        raise UnreadableAsset(str(exc)) from exc
+
+    # Split/merge rather than a per-pixel Python loop: a 12-megapixel upload would otherwise be tens
+    # of millions of interpreter round-trips inside a request.
+    red, green, blue, alpha = image.split()
+    level = max(0, min(255, threshold))
+    # 255 where the channel is *below* the threshold (i.e. this pixel is content, keep it opaque).
+    masks = [band.point(lambda value: 255 if value < level else 0) for band in (red, green, blue)]
+    # A pixel is background only when all three channels are pale, so keep it if ANY channel is not.
+    keep = ImageChops.lighter(ImageChops.lighter(masks[0], masks[1]), masks[2])
+    # Multiplying preserves an alpha the source already had: a transparent pixel stays transparent.
+    image.putalpha(ImageChops.multiply(alpha, keep))
+
+    out = BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
 def build_preflight(
     width_px: int,
     height_px: int,
@@ -380,6 +479,59 @@ async def create_asset(
     return asset
 
 
+async def create_background_removed_asset(
+    db: AsyncSession,
+    owner: AssetOwner,
+    asset: UploadedAsset,
+    *,
+    storage: StorageBackend,
+) -> UploadedAsset:
+    """Store a background-removed copy of ``asset`` as a **new** row (§5.7, phase-5 Q8).
+
+    The original is retained, always. Removal is lossy and its limits are real (see
+    :func:`remove_white_background`), so a customer who does not like the result needs the file they
+    uploaded still to be there — and a design already referencing the original must keep rendering.
+    The copy is an ordinary ``UploadedAsset`` owned by the same owner, so every rule that governs an
+    upload governs it too: the DPI report, the ownership check, the §5.7 validator rules.
+
+    Its ``preflight_result`` is rebuilt from the *result's* pixels against the *current* thresholds,
+    rather than copied: knocking out a background changes nothing about resolution, but reading it
+    back is what keeps the record a statement about this file rather than about its ancestor.
+
+    Raises :class:`BackgroundRemovalDisabled` when the shop has not switched the feature on.
+    """
+    if not await background_removal_enabled(db):
+        raise BackgroundRemovalDisabled(BACKGROUND_REMOVAL_SETTING)
+
+    source = storage.read(asset.storage_key)
+    data = remove_white_background(source, threshold=await background_removal_threshold(db))
+    # Re-measured from the produced bytes rather than trusting the input's record — the same
+    # "identify what you actually hold" discipline the upload path follows (§13.6).
+    content_type, extension, (width_px, height_px) = intrinsic_size(data)
+    thresholds = await dpi_thresholds(db)
+
+    key = f"assets/{uuid.uuid4().hex}.{extension}"
+    url = storage.save(key, data, content_type=content_type)
+    derived = UploadedAsset(
+        user_id=asset.user_id,
+        session_id=asset.session_id,
+        original_filename=asset.original_filename,
+        stored_url=url,
+        storage_key=key,
+        mime=content_type,
+        size_bytes=len(data),
+        preflight_result=build_preflight(width_px, height_px, thresholds=thresholds),
+        virus_scan_status=VirusScanStatus.pending,
+    )
+    db.add(derived)
+    try:
+        await db.flush()
+    except Exception:
+        storage.delete(key)
+        raise
+    return derived
+
+
 async def get_asset(db: AsyncSession, owner: AssetOwner, asset_id: uuid.UUID) -> UploadedAsset:
     """Load an asset this owner may read, or raise :class:`AssetNotFound`.
 
@@ -387,6 +539,6 @@ async def get_asset(db: AsyncSession, owner: AssetOwner, asset_id: uuid.UUID) ->
     another owner's asset exists (the anti-enumeration boundary ``services/design`` already sets).
     """
     asset = await db.get(UploadedAsset, asset_id)
-    if asset is None or not _owns(owner, asset):
+    if asset is None or not owns(owner, asset):
         raise AssetNotFound(str(asset_id))
     return asset

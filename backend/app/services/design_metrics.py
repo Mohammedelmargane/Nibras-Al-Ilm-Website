@@ -28,12 +28,13 @@ estimating; the numbers are recorded here so a future profiling decision starts 
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
 from app.models.configurator import DesignFont
 from app.services.render.fonts import FontResolutionError, ResolvedFont, resolve_design_font
-from app.services.render.scene import Scene, SceneError, build_scene, path_bounds
+from app.services.render.scene import ImageSource, Scene, SceneError, build_scene, path_bounds
 
 
 class DesignMeasurementError(Exception):
@@ -71,17 +72,38 @@ class ObjectBounds:
 
 
 @dataclass(frozen=True)
+class ImagePlacement:
+    """One placed customer image's **printed** size in mm (§5.7, Phase-5 T10).
+
+    Reported separately from :class:`ObjectBounds` because §5.7's DPI rule is stated against the
+    placed size, and under rotation that is not the bounding box: a 100 × 50 mm image turned 45°
+    has a 106 mm-wide box and still prints 100 mm wide. The validator divides the asset's pixel
+    count by *these* numbers.
+    """
+
+    object_index: int
+    asset_id: uuid.UUID
+    placed_width_mm: float
+    placed_height_mm: float
+
+
+@dataclass(frozen=True)
 class DesignMetrics:
     """What the validator and the pricing engine need from a measured design.
 
     ``bounds`` holds one entry per **inked** object — an object that draws nothing (an empty or
     whitespace-only text run) contributes no geometry and so cannot be out of bounds.
     ``inked_area_mm2`` is the §4 ``printed_area_cost`` input: the filled outline area, with glyph
-    counters and path holes subtracted by winding, not the area of the bounding boxes.
+    counters and path holes subtracted by winding, not the area of the bounding boxes. A raster
+    contributes its **whole** placement, which is what makes coverage pricing worth having — a
+    photograph inks its entire box where a line of text inks a few percent of one.
+
+    ``images`` is the §5.7 DPI check's input; it is empty for the great majority of designs.
     """
 
     bounds: tuple[ObjectBounds, ...]
     inked_area_mm2: float
+    images: tuple[ImagePlacement, ...] = ()
 
 
 def resolve_fonts(
@@ -111,12 +133,18 @@ def measure_design(
     height_mm: float,
     fonts: dict[str, ResolvedFont],
     clip_art: dict[int, str] | None = None,
+    images: dict[uuid.UUID, ImageSource] | None = None,
 ) -> DesignMetrics:
     """Measure a design exactly, by reconstructing the geometry that would be printed.
 
-    ``clip_art`` maps a ``ClipArt`` row id to its normalised path ``d`` (Phase-5 T4) — resolved by
-    the caller and passed straight through, so a mark is measured from *the library's* geometry
-    rather than from whatever the client's object claimed (Rule 3).
+    ``clip_art`` maps a ``ClipArt`` row id to its normalised path ``d`` (Phase-5 T4) and ``images``
+    an ``UploadedAsset`` id to the raster it stands for (Phase-5 T10) — both resolved by the caller
+    and passed straight through, so a mark is measured from *the library's* geometry and an image
+    from *the row's* identity, never from whatever the client's object claimed (Rule 3).
+
+    The image sources carry no bytes: measuring a placement needs its geometry, not its pixels, and
+    a quote must not pull megabytes out of storage to learn where a rectangle sits (see
+    :class:`~app.services.render.scene.ImageSource`).
 
     Raises :class:`DesignUnmeasurable` if the renderer cannot build the design.
     """
@@ -127,6 +155,7 @@ def measure_design(
             height_mm=height_mm,
             fonts=fonts,
             clip_art=clip_art,
+            images=images,
         )
     except SceneError as exc:
         raise DesignUnmeasurable(str(exc)) from exc
@@ -149,6 +178,24 @@ def _metrics_of(scene: Scene) -> DesignMetrics:
         current = boxes.get(path.object_index)
         boxes[path.object_index] = box if current is None else _union(current, box)
 
+    # A raster is ordinary ink for both questions the caller asks: it must fit a panel like anything
+    # else, and it covers its whole placement. Folding it into the same two accumulators is what
+    # lets the bounds check and the area price stay unaware that images exist at all.
+    placements: list[ImagePlacement] = []
+    for image in scene.images:
+        area += abs(image.area_mm2)
+        box = image.bounds()
+        current = boxes.get(image.object_index)
+        boxes[image.object_index] = box if current is None else _union(current, box)
+        placements.append(
+            ImagePlacement(
+                object_index=image.object_index,
+                asset_id=image.asset_id,
+                placed_width_mm=image.placed_width_mm,
+                placed_height_mm=image.placed_height_mm,
+            )
+        )
+
     return DesignMetrics(
         bounds=tuple(
             ObjectBounds(
@@ -161,6 +208,7 @@ def _metrics_of(scene: Scene) -> DesignMetrics:
             for index, box in sorted(boxes.items())
         ),
         inked_area_mm2=area,
+        images=tuple(placements),
     )
 
 

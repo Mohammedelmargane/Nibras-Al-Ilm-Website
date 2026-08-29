@@ -44,6 +44,9 @@ _ERROR_STATUS = {
     asset_service.ASSET_UNSUPPORTED_TYPE: status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
     asset_service.ASSET_UNREADABLE: status.HTTP_422_UNPROCESSABLE_CONTENT,
     asset_service.ASSET_NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    # A shop that has not switched the feature on is a *state* conflict, not a bad request: the
+    # asset and the request are both fine, the capability is off (Rule 4).
+    asset_service.ASSET_BACKGROUND_REMOVAL_DISABLED: status.HTTP_409_CONFLICT,
 }
 
 
@@ -52,10 +55,11 @@ async def get_asset_owner(
     session: SessionData = Depends(get_current_session_required),
 ) -> AssetOwner:
     """Resolve the asset owner: a registered ``user_id`` or the guest ``session_id`` (Q6)."""
-    if session.user_id is not None and not session.is_guest:
-        return AssetOwner(user_id=uuid.UUID(session.user_id), session_id=None)
-    session_id = request.cookies.get(settings.session_cookie_name)
-    return AssetOwner(user_id=None, session_id=session_id)
+    return asset_service.owner_from_session(
+        user_id=session.user_id,
+        is_guest=session.is_guest,
+        session_cookie=request.cookies.get(settings.session_cookie_name),
+    )
 
 
 def _http_error(exc: asset_service.AssetError) -> HTTPException:
@@ -133,6 +137,36 @@ async def get_asset(
     except asset_service.AssetError as exc:
         raise _http_error(exc) from exc
     return _to_out(asset)
+
+
+@router.post("/{asset_id}/remove-background", status_code=status.HTTP_201_CREATED)
+async def remove_background(
+    asset_id: uuid.UUID,
+    request: Request,
+    owner: AssetOwner = Depends(get_asset_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> UploadedAssetOut:
+    """§5.7 background removal: return a **new** asset with the white field knocked out to alpha.
+
+    The original is never touched — the customer keeps what they uploaded, and any design already
+    referencing it keeps rendering. The result is an ordinary asset, so it is owned, preflighted and
+    validated exactly like an upload.
+
+    Rate-limited on the upload bucket (§13.4): this decodes and re-encodes an image, so it is the
+    most expensive thing a session can ask this router to do. ``409`` when the shop has not enabled
+    ``configurator.background_removal`` (Rule 4 — the capability is a row).
+    """
+    await _enforce_upload_rate_limit(request, redis)
+    try:
+        asset = await asset_service.get_asset(db, owner, asset_id)
+        derived = await asset_service.create_background_removed_asset(
+            db, owner, asset, storage=get_storage()
+        )
+    except asset_service.AssetError as exc:
+        raise _http_error(exc) from exc
+    await db.commit()
+    return _to_out(derived)
 
 
 @router.get("/{asset_id}/dpi-report")

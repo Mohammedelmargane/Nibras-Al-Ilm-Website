@@ -37,6 +37,7 @@ from app.schemas.configurator import (
     VinylColorListOut,
     VinylColorOut,
 )
+from app.services import assets as asset_service
 from app.services.design_validation import MAX_VINYL_COLORS_SETTING
 from app.services.pricing import resolve_currency
 
@@ -173,7 +174,9 @@ async def get_config(db: AsyncSession, locale: Locale) -> ConfiguratorConfigOut:
 
     Both come from ``Setting`` rows (Rule 4). The cap falls back to the seed default when unset or
     unparseable; each reason resolves bilingually with the same ``_pick`` fallback as the names
-    (SPEC §12), and a method with no reason set is simply omitted from the map.
+    (SPEC §12), and a method with no reason set is simply omitted from the map. The §5.7
+    background-removal flag rides along for the same reason: it is a capability the shop switches
+    on, and the editor must not offer a control the server would refuse.
     """
     raw_max = await _setting(db, MAX_VINYL_COLORS_SETTING)
     try:
@@ -192,6 +195,7 @@ async def get_config(db: AsyncSession, locale: Locale) -> ConfiguratorConfigOut:
     return ConfiguratorConfigOut(
         max_vinyl_colors=max_vinyl_colors,
         method_disabled_reasons=reasons,
+        background_removal=await asset_service.background_removal_enabled(db),
         locale=locale,
     )
 

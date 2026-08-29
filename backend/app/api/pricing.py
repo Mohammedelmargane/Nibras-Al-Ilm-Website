@@ -13,11 +13,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_redis_client
+from app.api.deps import get_current_session, get_redis_client
 from app.core.config import settings
 from app.core.ratelimit import RateLimiter
+from app.core.session import SessionData
 from app.db.session import get_session
 from app.schemas.pricing import PriceBreakdown, QuoteRequest
+from app.services import assets as asset_service
 from app.services import design_validation
 from app.services import pricing as pricing_service
 
@@ -40,16 +42,37 @@ async def _enforce_quote_rate_limit(request: Request, redis: Redis) -> None:
         )
 
 
+def _asset_owner(request: Request, session: SessionData | None) -> asset_service.AssetOwner | None:
+    """Who is asking, for the §5.7 image-asset check only (Phase-5 T10).
+
+    The session is **optional** here and stays so: this route is deliberately unauthenticated, and
+    pricing a stole with text on it is not something a customer should need an account or even a
+    cookie for. It is resolved only because a design carrying a customer image must be checked
+    against whoever uploaded it, and ``None`` simply means such a design cannot be quoted — which
+    is the safe direction, and unreachable from the editor, which always has a session.
+    """
+    if session is None:
+        return None
+    return asset_service.owner_from_session(
+        user_id=session.user_id,
+        is_guest=session.is_guest,
+        session_cookie=request.cookies.get(settings.session_cookie_name),
+    )
+
+
 @router.post("/quote")
 async def create_quote(
     payload: QuoteRequest,
     request: Request,
     db: AsyncSession = Depends(get_session),
     redis: Redis = Depends(get_redis_client),
+    session: SessionData | None = Depends(get_current_session),
 ) -> PriceBreakdown:
     await _enforce_quote_rate_limit(request, redis)
     try:
-        return await pricing_service.quote(db, redis, payload)
+        return await pricing_service.quote(
+            db, redis, payload, asset_owner=_asset_owner(request, session)
+        )
     except design_validation.DesignValidationError as exc:
         # An invalid configured design (§13.1 / §5.8) — the client localizes the specific code.
         raise HTTPException(

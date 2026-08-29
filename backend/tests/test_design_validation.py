@@ -9,9 +9,11 @@ pricing snapshot the PricingService consumes.
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 
 import pytest
+from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.configurator import (
     ClipArt,
     DesignFont,
@@ -22,6 +24,7 @@ from app.models.configurator import (
     VinylFinish,
 )
 from app.models.setting import Setting
+from app.services import assets as asset_service
 from app.services import design_validation as dv
 from app.services.render import fonts as render_fonts
 from app.services.render.shaping import text_extent
@@ -53,6 +56,18 @@ class ValidationSeed:
 # origin, closed contour. A 100 mm square makes every geometric assertion below exact.
 _MARK_PATH = "M0 0H100V100H0Z"
 _MARK_SIDE_MM = 100.0
+
+# §5.7 customer image fixtures (Phase-5 T10). 1200 px across 100 mm is 304.8 DPI — comfortably
+# above the 300 warn level; the *same file* across 235 mm is 129.7, below the 150 floor. That one
+# pair is the whole rule: the file never changes, the placement does. 235 rather than a rounder
+# number so the blown-up placement still fits the 250 mm platen and the DPI rule is what fails.
+_ASSET_ID = uuid.UUID("a0000000-0000-4000-8000-000000000001")
+_OTHER_ASSET_ID = uuid.UUID("a0000000-0000-4000-8000-000000000002")
+_SESSION_ID = "guest-session-under-test"
+_OTHER_SESSION_ID = "some-other-customers-session"
+_IMAGE_PX = (1200, 800)
+_SHARP_MM = 100.0
+_BLURRY_MM = 235.0
 
 # The seeded two-panel stole's gap: panel 0 is x ∈ [0, 250], panel 1 is x ∈ [290, 540].
 _PANEL_GAP_MM = 40
@@ -142,6 +157,28 @@ async def _seed(db: AsyncSession) -> ValidationSeed:
     retired_mark = mark("retired", False)
     db.add_all([active_mark, retired_mark])
     db.add(Setting(key=dv.MAX_VINYL_COLORS_SETTING, value="4"))
+
+    # §5.7 customer images (Phase-5 T10): one asset for the owner under test and one belonging to a
+    # *different* guest session, so the IDOR case can be exercised against a real foreign row.
+    def asset(asset_id: uuid.UUID, session_id: str) -> UploadedAsset:
+        return UploadedAsset(
+            id=asset_id,
+            user_id=None,
+            session_id=session_id,
+            original_filename="photo.png",
+            stored_url=f"http://storage.test/media/assets/{asset_id.hex}.png",
+            storage_key=f"assets/{asset_id.hex}.png",
+            mime="image/png",
+            size_bytes=1024,
+            preflight_result={
+                "kind": "image_dpi",
+                "width_px": _IMAGE_PX[0],
+                "height_px": _IMAGE_PX[1],
+            },
+            virus_scan_status=VirusScanStatus.pending,
+        )
+
+    db.add_all([asset(_ASSET_ID, _SESSION_ID), asset(_OTHER_ASSET_ID, _OTHER_SESSION_ID)])
     await db.flush()
 
     return ValidationSeed(
@@ -195,6 +232,36 @@ def _mark(mark_id: int, **over: object) -> dict:
     return base
 
 
+def _image(**over: object) -> dict:
+    """A placed customer image: an ``assetId`` reference plus placement (§5.7, Phase-5 T10).
+
+    ``src`` is present and points at the AWS/GCP link-local metadata address on purpose — every
+    assertion below holds with it there, because neither tier ever reads it.
+
+    Fabric holds a raster's intrinsic pixel count in ``width``/``height``, so the scale factors are
+    what set the **placed** size in mm (1 unit = 1 mm, §5.4) — and the placed size is what §5.7's
+    DPI rule is stated against.
+    """
+    base = {
+        "type": "Image",
+        "assetId": str(_ASSET_ID),
+        "src": "http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+        "left": 10,
+        "top": 10,
+        "width": _IMAGE_PX[0],
+        "height": _IMAGE_PX[1],
+        "scaleX": _SHARP_MM / _IMAGE_PX[0],
+        "scaleY": (_SHARP_MM * _IMAGE_PX[1] / _IMAGE_PX[0]) / _IMAGE_PX[1],
+        "angle": 0,
+    }
+    base.update(over)
+    return base
+
+
+def _owner(session_id: str = _SESSION_ID) -> asset_service.AssetOwner:
+    return asset_service.AssetOwner(user_id=None, session_id=session_id)
+
+
 def _canvas(*objects: dict) -> dict:
     return {"version": "6.9.1", "objects": list(objects)}
 
@@ -241,8 +308,8 @@ async def test_unknown_stole_rejected(db_session: AsyncSession) -> None:
 @pytest.mark.parametrize(
     "obj",
     [
-        pytest.param({"type": "image", "src": "x.png", "left": 10, "top": 10}, id="image"),
         pytest.param({"type": "group", "objects": [], "left": 0, "top": 0}, id="group"),
+        pytest.param({"type": "circle", "radius": 5, "left": 0, "top": 0}, id="circle"),
         pytest.param({"type": "rect", "width": 10, "height": 10}, id="rect"),
         pytest.param({"text": "no type at all", "left": 0, "top": 0}, id="untyped"),
     ],
@@ -271,7 +338,9 @@ async def test_object_type_is_checked_before_the_other_object_rules(
     """An unbuildable object reports *that*, not a downstream complaint about its properties."""
     seed = await _seed(db_session)
     unbuildable = {
-        "type": "image",
+        # `image` moved into the registry at Phase-5 T10, so the sample here is a type the platform
+        # still cannot manufacture. The property bait is the point, not the tag.
+        "type": "rect",
         "fontFamily": "Nonexistent",  # would be FONT_NOT_FOUND on a text object
         "left": -500,  # …and OBJECT_OUT_OF_BOUNDS
         "top": 0,
@@ -1217,3 +1286,240 @@ async def test_curving_does_not_change_how_much_ink_is_laid_down(db_session: Asy
         canvas_json=_canvas(_obj(**common, curvature=70)),
     )
     assert curved.printed_area_mm2 == pytest.approx(flat.printed_area_mm2, rel=0.01)
+
+
+# --- §5.7 customer images (Phase-5 T10) ----------------------------------------------------
+#
+# Three rules, each with its own code: sublimation only, a reference that resolves to an asset this
+# session owns, and the DPI floor re-checked **at the placed size**. The last is the one that
+# cannot be settled at upload — the same file passes at 100 mm and fails at 250 mm.
+
+
+async def test_an_image_is_rejected_on_a_vinyl_design(db_session: AsyncSession) -> None:
+    """§5.7: *"permitted for sublimation only (vinyl cannot reproduce photographs)"*.
+
+    Its own code, not a generic refusal: "you cannot put a photograph on a vinyl stole" is
+    something the customer can act on — switch method, or use clip art.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_image()),
+            asset_owner=_owner(),
+        )
+    assert exc.value.code == dv.IMAGE_NOT_ALLOWED_FOR_VINYL
+
+
+async def test_a_sharp_image_on_a_sublimation_design_is_accepted(
+    db_session: AsyncSession,
+) -> None:
+    """The happy path — and the SSRF demonstration.
+
+    The object's ``src`` names ``169.254.169.254`` throughout this file and the design validates
+    anyway, because nothing reads it: the row is resolved from ``assetId`` and the renderer reads
+    bytes through ``storage_key``. The address is not blocked, it is never fetched.
+
+    The area term also proves a raster is priced as ink: 100 x 66.7 mm of full coverage is an order
+    of magnitude more than the same design's text, which is exactly why §4's ``printed_area_cost``
+    matters once images exist (phase-5 §1 finding 3).
+    """
+    seed = await _seed(db_session)
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_image()),
+        asset_owner=_owner(),
+    )
+    expected_mm2 = _SHARP_MM * (_SHARP_MM * _IMAGE_PX[1] / _IMAGE_PX[0])
+    assert validated.printed_area_mm2 == pytest.approx(expected_mm2, rel=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("override", "case"),
+    [
+        pytest.param({"assetId": None}, "no reference at all", id="missing"),
+        pytest.param({"assetId": "not-a-uuid"}, "a malformed reference", id="malformed"),
+        pytest.param(
+            {"assetId": "a0000000-0000-4000-8000-00000000dead"},
+            "a reference to no row",
+            id="unknown",
+        ),
+        pytest.param(
+            {"assetId": str(_OTHER_ASSET_ID)},
+            "another customer's asset (the IDOR case)",
+            id="foreign",
+        ),
+    ],
+)
+async def test_an_unresolvable_or_foreign_asset_is_one_indistinguishable_code(
+    override: dict, case: str, db_session: AsyncSession
+) -> None:
+    """All four failures answer the same code, deliberately (§13.1 + anti-enumeration).
+
+    A distinguishable "that asset exists but is not yours" would turn the public quote endpoint
+    into an oracle for other customers' uploads — the same boundary ``services/design`` and
+    ``services/assets`` already hold, where a foreign id 404s exactly like a missing one.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_image(**override)),
+            asset_owner=_owner(),
+        )
+    assert exc.value.code == dv.IMAGE_ASSET_NOT_FOUND, case
+
+
+async def test_an_image_cannot_be_validated_without_an_owner(db_session: AsyncSession) -> None:
+    """No session, no image. The safe direction, and unreachable from the editor.
+
+    ``POST /pricing/quote`` is deliberately unauthenticated, so the owner is optional there. An
+    unattributable request must not be able to print a stranger's photograph — and the same asset
+    validates fine one line later once an owner is supplied, so this is the owner check firing and
+    not something else.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_image()),
+            asset_owner=None,
+        )
+    assert exc.value.code == dv.IMAGE_ASSET_NOT_FOUND
+
+    await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(_image()),
+        asset_owner=_owner(),
+    )
+
+
+async def test_scaling_the_same_image_up_pushes_it_below_the_dpi_floor(
+    db_session: AsyncSession,
+) -> None:
+    """§5.7's rule is stated at *placed* size, and this is why that matters (phase-5 Q7).
+
+    The same 1200 px file, the same row, the same thresholds — only the scale changes. At 100 mm it
+    is 304.8 DPI and prints; at 235 mm it is 129.7 DPI and is **blocked**, not warned: §9 makes
+    preflight advisory, but §9 governs upload products, and a photograph pressed at 130 DPI onto a
+    stole is a reprint. The blown-up placement still fits the platen, so this is the resolution
+    rule failing and not the §5.4 bounds check.
+    """
+    seed = await _seed(db_session)
+    blown_up = _image(
+        scaleX=_BLURRY_MM / _IMAGE_PX[0],
+        scaleY=(_BLURRY_MM * _IMAGE_PX[1] / _IMAGE_PX[0]) / _IMAGE_PX[1],
+    )
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(blown_up),
+            asset_owner=_owner(),
+        )
+    assert exc.value.code == dv.IMAGE_RESOLUTION_TOO_LOW
+
+
+async def test_a_warn_level_image_still_prints(db_session: AsyncSession) -> None:
+    """Between the floor and the warn level a design is accepted — the warning is the editor's job.
+
+    150 mm puts this file at 203 DPI: under the 300 warn level, over the 150 floor. §5.7 says
+    *warn* below 300, and a validator that blocked here would be enforcing a rule the spec does not
+    state.
+    """
+    seed = await _seed(db_session)
+    warn_sized = _image(
+        scaleX=150.0 / _IMAGE_PX[0],
+        scaleY=(150.0 * _IMAGE_PX[1] / _IMAGE_PX[0]) / _IMAGE_PX[1],
+    )
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(warn_sized),
+        asset_owner=_owner(),
+    )
+    assert validated.method == PrintMethod.sublimation.value
+
+
+async def test_the_dpi_floor_is_a_setting_row(db_session: AsyncSession) -> None:
+    """Rule 4, demonstrated rather than asserted: change the row, flip the verdict.
+
+    The design is byte-identical across both calls and the asset is untouched. Only
+    ``configurator.min_image_dpi`` moves — from the spec's 150 to 400 — and the placement that
+    printed at 304.8 DPI is now refused. No restart, no deploy, no code change.
+    """
+    seed = await _seed(db_session)
+    canvas = _canvas(_image())
+
+    await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=canvas,
+        asset_owner=_owner(),
+    )
+
+    db_session.add(Setting(key=asset_service.MIN_IMAGE_DPI_SETTING, value="400"))
+    await db_session.flush()
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=canvas,
+            asset_owner=_owner(),
+        )
+    assert exc.value.code == dv.IMAGE_RESOLUTION_TOO_LOW
+
+
+async def test_the_dpi_check_reads_the_placed_size_not_the_bounding_box(
+    db_session: AsyncSession,
+) -> None:
+    """A rotated placement is judged on what it prints, not on the box it occupies.
+
+    Turned 45°, a 100 x 66.7 mm image has a ~118 mm-wide bounding box — so a check that divided
+    pixels by *bounds* would report a lower DPI and could refuse a placement that prints perfectly
+    well. The measurement seam reports the transformed basis vectors instead, which are
+    rotation-invariant, so the verdict is unchanged by the turn.
+    """
+    seed = await _seed(db_session)
+    turned = _image(angle=45, left=120, top=200)
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.sublimation,
+        canvas_json=_canvas(turned),
+        asset_owner=_owner(),
+    )
+    # Area is invariant under rotation too, so the pricing input does not move either.
+    expected_mm2 = _SHARP_MM * (_SHARP_MM * _IMAGE_PX[1] / _IMAGE_PX[0])
+    assert validated.printed_area_mm2 == pytest.approx(expected_mm2, rel=1e-6)
+
+
+async def test_an_image_out_of_the_print_area_is_rejected_like_any_object(
+    db_session: AsyncSession,
+) -> None:
+    """A raster is ordinary ink for §5.4: it must fit a panel like every other object."""
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_image(left=-50)),
+            asset_owner=_owner(),
+        )
+    assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS

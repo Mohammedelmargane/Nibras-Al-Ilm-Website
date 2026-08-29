@@ -39,7 +39,7 @@ from app.schemas.pricing import (
     QuoteLineOut,
     QuoteRequest,
 )
-from app.services import design_validation
+from app.services import assets, design_validation
 
 # Setting keys — the authoritative backend money/tax source (Rule 4). ``core.config`` keeps the
 # frontend-mirror/build-time defaults used as a fallback when a row is absent (Phase-2 Q2).
@@ -195,7 +195,11 @@ async def _printed_area_rate(db: AsyncSession) -> Decimal:
         return Decimal(0)
 
 
-async def _price_design_line(db: AsyncSession, line: QuoteDesignLineRequest) -> QuoteLineOut:
+async def _price_design_line(
+    db: AsyncSession,
+    line: QuoteDesignLineRequest,
+    asset_owner: assets.AssetOwner | None = None,
+) -> QuoteLineOut:
     """Validate + price a configured-stole line (SPEC §4, Phase-3 Q4).
 
     The design is re-validated against the DB first (Rule 3, §13.1) — the returned snapshot is the
@@ -212,6 +216,7 @@ async def _price_design_line(db: AsyncSession, line: QuoteDesignLineRequest) -> 
         stole_base_id=line.stole_base_id,
         method=line.method,
         canvas_json=line.canvas_json,
+        asset_owner=asset_owner,
     )
 
     method_surcharge = await _method_surcharge(db, validated.method)
@@ -358,8 +363,14 @@ async def quote(
     *,
     use_cache: bool = True,
     shipping_total: int = 0,
+    asset_owner: assets.AssetOwner | None = None,
 ) -> PriceBreakdown:
     """Price a request's lines into an itemised breakdown (SPEC §4).
+
+    ``asset_owner`` is passed straight through to the design validator, which needs it to decide
+    whether an image object may reference a given ``UploadedAsset`` (§5.7, Phase-5 T10). Pricing
+    itself has no notion of ownership; it is carried here because the quote is where a design is
+    re-validated.
 
     Raises :class:`VariantNotFound` / :class:`ItemNotPurchasable` / :class:`CouponError`; the
     router maps these to machine error codes.
@@ -369,7 +380,7 @@ async def quote(
 
     for line in request.lines:
         if isinstance(line, QuoteDesignLineRequest):
-            priced = await _price_design_line(db, line)
+            priced = await _price_design_line(db, line, asset_owner)
             lines.append(priced)
             subtotal += priced.line_total
             continue

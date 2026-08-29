@@ -77,7 +77,7 @@ def build_proof_scene(
     scale, mockup = mockup_paths(
         scene, facts.stole_hex, top_mm=MOCKUP_TOP_MM, height_mm=MOCKUP_HEIGHT_MM
     )
-    paths.extend(mockup)
+    paths.extend(mockup.paths)
 
     # A reduced mockup has to say so, and say what the real thing measures (§5.4).
     caption_baseline = MOCKUP_TOP_MM + MOCKUP_HEIGHT_MM + 6.0
@@ -193,7 +193,14 @@ def build_proof_scene(
             ),
         )
 
-    return Scene(width_mm=A4_WIDTH_MM, height_mm=A4_HEIGHT_MM, paths=tuple(paths))
+    # The mockup's rasters ride along on the page: `_ordered_elements` puts each one back under
+    # the design paths it belongs beneath, and the chrome keeps the order this function built it in.
+    return Scene(
+        width_mm=A4_WIDTH_MM,
+        height_mm=A4_HEIGHT_MM,
+        paths=tuple(paths),
+        images=mockup.images,
+    )
 
 
 def render_proof_pdf(

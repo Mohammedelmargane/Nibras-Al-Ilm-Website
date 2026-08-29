@@ -40,7 +40,7 @@ from fontTools.misc.transform import Transform
 
 from app.services.render.document import PRODUCTION_CHROME, rect, text_path
 from app.services.render.fonts import ResolvedFont
-from app.services.render.scene import Scene, ScenePath
+from app.services.render.scene import Scene, SceneError, ScenePath
 from app.services.render.settings import load_setting_values, to_bool, to_float
 
 if TYPE_CHECKING:
@@ -168,6 +168,21 @@ def _registration_marks(
 # --- Cut files ----------------------------------------------------------------------------------
 
 
+def _refuse_rasters(scene: Scene) -> None:
+    """Refuse a vinyl job carrying a customer image (§5.7, Phase-5 T10).
+
+    §5.7 permits an uploaded image for **sublimation only** — vinyl cannot reproduce a photograph,
+    and a cutter has nothing to do with pixels. The validator rejects the combination at quote,
+    save, cart-add and checkout, so this is unreachable in the ordinary flow. It is here because the
+    alternative to raising is a cut set and a weeding guide that quietly omit part of the design,
+    which the operator would only discover after pressing the stole.
+    """
+    if scene.images:
+        raise SceneError(
+            "vinyl output cannot carry a raster: §5.7 permits customer images for sublimation only"
+        )
+
+
 def vinyl_cut_scene(scene: Scene, color: str, *, profile: VinylProfile) -> Scene:
     """One colour's sheet: only that colour's paths, mirrored if configured, plus the marks."""
     sheet = scene.subset_by_color(color)
@@ -189,6 +204,7 @@ def render_vinyl_cut_files(scene: Scene, *, profile: VinylProfile) -> tuple[Viny
     and ends up underneath. The colours come from the design's own fills — already validated against
     the ``VinylColor`` rows at order time — so no colour is named in code (Rule 4).
     """
+    _refuse_rasters(scene)
     return tuple(
         VinylCutFile(
             color=color,
@@ -230,6 +246,7 @@ def weeding_guide_scene(
     (the stole's own colour) paints the design area so a white layer on a dark stole is actually
     visible; without it a white-on-white guide would show nothing.
     """
+    _refuse_rasters(scene)
     colors = scene.colors()
     band_mm = LEGEND_TOP_PAD_MM + LEGEND_ROW_MM * len(colors) + LEGEND_BOTTOM_PAD_MM
     page_height = scene.height_mm + band_mm

@@ -2,23 +2,108 @@
 
 ## Current position
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
-Q8 and Q15 resolved by the product owner 2026-08-24, the rest at their task). Phases 1–4 complete —
+Q7, Q8 and Q15 resolved by the product owner, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **687** backend + **143** frontend green, `make build` green.
-Last completed task: **T9 (Phase 5) — `UploadedAsset` + customer image upload with a DPI report**.
-The platform can now hold a customer's image: `POST /assets` accepts one on its **magic bytes**,
-stores the URL, and records the §5.7 preflight; `GET /assets/{id}/dpi-report?width_mm&height_mm`
-answers the rule as §5.7 actually states it — **at the placed size** — with the floor, the warn
-level and the byte cap all `Setting` rows. deps: T1.
-**Next: T10 (Phase 5) — image objects: validator rules, sublimation scene embedding, threshold
-background removal** (`docs/phases/phase-5.md`). Enable the image type in the T1 registry, and with
-it the validator rules that make an image safe: **sublimation only** (§5.7), an `src` that must
-resolve to an `UploadedAsset` *this server issued* (the SSRF/IDOR case), and the DPI floor
-**re-checked at the placed size** on every quote — T9 built the report, T10 is what enforces it.
-Plus the raster embedded at true mm in the transfer, and the ~20-line Pillow white-background
-threshold removal (Q8). deps: T9, T4. Do not begin unprompted.
+Phase-5 planning time. `make lint` green, `make test` **726** backend + **143** frontend green,
+`make build` green.
+Last completed task: **T10 (Phase 5) — image objects: validator rules, sublimation scene embedding,
+threshold background removal**. A customer's photograph now goes end to end: the editor places it,
+the validator holds §5.7 against it on every quote (**sublimation only**, an asset **this session
+owns**, and the DPI floor re-checked **at the placed size**), and the production render embeds the
+raster in the transfer at true mm, mirrored and colour-corrected. `image` entered
+`SUPPORTED_OBJECT_TYPES` in this commit and no earlier — T1's capability-parity invariant means the
+validator rule and the renderer builder land together. deps: T9, T4.
+**Next: T11 (Phase 5) — templates: model, admin CRUD, and customer load**
+(`docs/phases/phase-5.md`; **Q9** — a new `DesignTemplate` table, recorded as a §3 deviation like
+`Payment` and `OrderNumberCounter` before it). deps: T5. Do not begin unprompted.
 
 ## Completed tasks
+- **T10 (Phase 5) — image objects: validator rules, sublimation scene embedding, threshold
+  background removal** (2026-08-29). T9 built the input half and deliberately stopped at the canvas.
+  This is the commit that lets an image *be* a design object, and it is one commit because it has to
+  be: T1's parity invariant says a type reaches the validator and the renderer together, so a rule
+  and a builder for `image` land here or not at all.
+  - **A reference, never an address** (decided with the product owner before implementation). The
+    object carries `assetId`; Fabric's own `src` is what the *browser* fetches to draw the bitmap and
+    **both server tiers ignore it entirely** — the validator resolves the row by id, the renderer
+    reads bytes through `storage_key`. This is the exact `clipArtId` precedent (Fabric serializes a
+    `Path`'s geometry too, and the server re-resolves it from the row), and it is *stronger* than
+    matching `src` against `stored_url`, which was T9's stated plan: nothing anywhere dereferences a
+    client URL, so the SSRF case is closed structurally rather than by recognising a bad address, and
+    a design survives the shop relocating its storage. Demonstrated rather than asserted — every
+    image fixture in the suite and the whole live walkthrough carry
+    `src: "http://169.254.169.254/latest/meta-data/…"`, and the design validates, renders and prints
+    correctly *with it there*. A forged `src` changes only what the customer's own screen draws; the
+    server-rendered proof they approve at the §8 gate is built from the referenced asset.
+  - **Owner-scoped, and that has a cost worth stating.** An image may only reference an asset this
+    session owns, so `asset_owner` is threaded through `pricing.quote` to the quote, cart and
+    checkout paths (the quote route gains an *optional* session; it stays unauthenticated). Four
+    distinct failures — no `assetId`, a malformed one, an unknown id, and **another customer's** row
+    — all answer one `design.image_asset_not_found`, because a distinguishable "exists but not
+    yours" would make the public quote endpoint an enumeration oracle. **A design carrying an image
+    cannot be quoted without an owner at all**, which is the safe direction and unreachable from the
+    editor. Consequence, recorded as a deviation below: a design opened through its §3 `share_token`
+    by a *different* session can no longer be quoted while it carries an image.
+  - **The DPI floor is enforced at the placed size, which is the only size that means anything.**
+    The same 1200 px file is 304.8 DPI across 100 mm and 129.7 across 235 mm; *scaling it up in the
+    editor* is what makes it unprintable, so the check lives after the measurement and reads the
+    placed size off the built scene. Under rotation that is **not** the bounding box — a 45°-turned
+    100 x 66.7 mm image occupies a ~118 mm box and still prints 100 mm wide — so
+    `design_metrics.ImagePlacement` reports the transformed basis vectors, which are
+    rotation-invariant. Below the floor is a **block** (phase-5 Q7); `warn` between 150 and 300
+    still prints, and surfacing that is the editor's job.
+  - **A raster is ordinary ink for everything that already existed.** It is bounds-checked against a
+    panel, assigned to a panel, and priced by area like any object — and the area term is where it
+    shows: 100 x 66.7 mm of full coverage priced 333 dirham on the scratch run where the same design
+    without it priced 0. That is §1 finding 3's point ("clip art and photographs make inked area vary
+    by an order of magnitude") arriving in the quote.
+  - **`Scene` grew a second kind of content, and the seams held.** `paths` is outlined vector
+    geometry; `images` is raster. Keeping them apart is what makes `subset_by_color` — the vinyl
+    separation — *structurally* incapable of putting a bitmap in a cut file, and `vinyl.py` raises
+    loudly on top of that. The §6 mirror needed no special case: `transformed()` composes it onto
+    each raster's placement matrix and a negative determinant flips the pixels. Emission interleaves
+    images into the path list by `object_index` (an insertion, not a sort), so a design's z-order is
+    honoured **and** an image-free scene emits byte-identically to before.
+  - **`production` asked the wrong question.** Its per-panel loop skipped a panel with `not
+    scene.paths`; a panel carrying only a photograph inks a great deal while emitting no path, so it
+    would have been treated as blank and the customer would have received a plain garment. Now
+    `scene.is_empty`.
+  - **The §6 correction table applies to rasters too**, through the per-channel curve
+    (`ColorCorrection.apply_raster`). The measured-swatch map stays fill-only and is documented as
+    such: swatches name *design colours* a shop measured, and a photograph has none. The table ships
+    identity, and identity returns the source object untouched — so the ordinary render **never
+    decodes an image** and a decompression bomb never reaches the worker; only a calibrated shop
+    reaches the decoder. Without this, a calibrated shop would press corrected text beside an
+    uncorrected photograph on the same sheet with nothing in the artefact saying so.
+  - **Background removal is twenty lines of Pillow and its limits are the feature** (phase-5 Q8).
+    A pixel goes transparent when all three channels clear a threshold; both the flag
+    (`configurator.background_removal`, shipping **off**) and the level
+    (`configurator.background_removal_threshold`, 240) are `Setting` rows. It produces a **new**
+    asset and retains the original, because the method is lossy and any design already referencing
+    the original must keep rendering. On the scratch run a logo on white came back with 840 000 of
+    960 000 pixels transparent and the mark itself untouched; a busy photograph came back with
+    `{255}` as its only alpha — nothing removed. That second result is asserted in the suite as
+    *behaviour*: it is the evidence Q8 named as the trigger for the Phase-7 model, not a defect.
+  - **Verified live on the scratch API + worker** (`make scratch-reset`, `make dev-api-scratch`,
+    `make dev-worker-scratch`, per CONVENTIONS §3/§7 — the walkthrough writes): a 1200x800 upload;
+    the design quoted at 100 mm with a non-zero `printed_area`; `422
+    design.image_not_allowed_for_vinyl` on vinyl; `422 design.image_resolution_too_low` at 235 mm;
+    one `UPDATE setting SET value='400'` turning the *unchanged* 100 mm design from priced to
+    refused and back with no restart (Rule 4); the missing / malformed / unknown / **second guest
+    session's** asset all `422 design.image_asset_not_found`, and the same design with **no session
+    cookie** likewise; removal `409` while off and `201` once switched on with the original still
+    `200`. Then the whole §8 pipeline: save → cart → checkout → verify payment → proof. The proof
+    PDF carries the 1200x800 raster and **no embedded font**, and the customer approved it. The
+    sublimation transfer's media box is **256 x 1606 mm** (the 250 x 1600 platen + 3 mm bleed on
+    four edges) and, walking the PDF's own CTM stack, the raster sits at **x 113.0–213.0,
+    y 123.0–189.7 mm at 100.0 x 66.7 mm with a negative determinant** — the mirror-plus-bleed
+    prediction (`x → 3 + 250 − x`) to the tenth of a millimetre.
+  - **Also in this commit, because the feature is unusable without it:** nothing served the local
+    storage root, so `STORAGE_LOCAL_BASE_URL` named a path that 404ed. Invisible while nothing had
+    to *load* a stored file; fatal once Fabric must fetch a bitmap to draw it. A `StaticFiles` mount
+    guarded on the local backend (§13.5/§13.6 remain Phase 7) — recorded as a deviation below.
+  - `make lint` green, `make test` **726** backend (+39) + **143** frontend green, `make build`
+    green.
 - **T9 (Phase 5) — `UploadedAsset` + customer image upload with a DPI report** (2026-08-29).
   §5.7 lets a customer put their own image on a stole and states the manufacturing limit —
   *"minimum 150 DPI at placed size; warn below 300"*. Nothing could hold one until now. T9 is the
@@ -4391,6 +4476,29 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **A shared design carrying a customer image cannot be quoted by the recipient** (Phase 5, T10 —
+  `services/design_validation._resolve_images`; the ownership half decided with the product owner
+  2026-08-29). §3 makes a `Design` resumable from anywhere by its opaque `share_token`, and until
+  T10 a resumed design could be quoted and bought by whoever held the link. An image object is
+  scoped to the session that uploaded the asset, so a *different* session opening a shared design
+  that carries one gets `design.image_asset_not_found` — and must re-upload the image to buy it.
+  **Reason:** the alternative is that an asset URL becomes a bearer token for printing, since §13.5's
+  signed expiring URLs are Phase 7 and today's URLs are plain. Sharing a *layout* is the §3/§7 use
+  case (a class order's names); sharing the right to print someone else's photograph is not.
+  **Cost, and how it is paid:** the failure has its own machine code and its own bilingual message
+  telling the recipient to upload the image again, rather than a generic error. Text, clip art and
+  every other design capability share unchanged. Revisit with Phase 7's signed URLs, where "may this
+  session use this asset" gets a real answer that is not "did they upload it".
+- **The API serves the local storage root at `/media`** (Phase 5, T10 — `app/main.py`). SPEC §13.6
+  says user content should be served from a separate domain or as an attachment, and §13.5 requires
+  signed, expiring URLs; both are Phase-7 hardening, and an S3-backed deployment serves these objects
+  itself. Nothing served the local root at all, which was invisible for Phases 1–4 (a product image
+  that 404s in dev is cosmetic) and fatal for §5.7: the configurator hands an asset URL to Fabric,
+  which fetches it to draw the bitmap, so the editor could not place an image. The mount is guarded
+  on `storage_backend == "local"`, so it cannot silently make a production API a file server, and
+  the existing CORS middleware covers it — which is what lets the canvas load the bitmap
+  `crossOrigin="anonymous"` and stay untainted (a tainted canvas cannot produce the design
+  thumbnail). Development affordance; the §13.5/§13.6 obligations are unchanged and still open.
 - **`UploadedAsset` has a guest owner (`session_id`) and a `storage_key`, beyond §3's column list**
   (Phase 5, T9 — `models/asset.py`, migration `b4d6f8a1c3e5`; the ownership half decided with the
   product owner 2026-08-29). §3 lists `UploadedAsset` as *id, user_id, original_filename,

@@ -7,16 +7,24 @@ harfbuzz-shaped and converted to glyph outlines** so that no output artefact con
 object (Rule 1). This module performs that reconstruction: it reads the *frozen*
 ``OrderItem.design_json["canvas_json"]`` and emits absolute-millimetre outline paths.
 
-**Pure and DB-free (Rule 3).** The print-area dimensions, the verified fonts and the clip-art
-geometry are *injected* by the caller (T10 passes the order item's ``StoleBase`` print area and
-:func:`~app.services.render.fonts.resolve_design_font` results; Phase-5 T4 adds the ``ClipArt``
-rows' normalised paths); this module never opens a session, never dereferences a live ``Design``
-row, and never trusts a client-supplied width — every line's extent comes from harfbuzz (§5.8
-item 5) and every mark's geometry comes from its row, never from the object's own ``path``.
-Anything it cannot reconstruct faithfully — an unknown font, an unresolvable clip-art reference, an
-unsupported object type, a fill it cannot resolve to a colour — raises
+**Pure and DB-free (Rule 3).** The print-area dimensions, the verified fonts, the clip-art geometry
+and the customer's uploaded rasters are *injected* by the caller (Phase-4 T10 passes the order
+item's ``StoleBase`` print area and :func:`~app.services.render.fonts.resolve_design_font`
+results; Phase-5 T4 adds the ``ClipArt`` rows' normalised paths and Phase-5 T10 the
+``UploadedAsset`` bytes); this
+module never opens a session, never dereferences a live ``Design`` row, never fetches a URL, and
+never trusts a client-supplied width — every line's extent comes from harfbuzz (§5.8 item 5), every
+mark's geometry comes from its row rather than the object's own ``path``, and every raster comes
+from the row its ``assetId`` names rather than the object's own ``src``.
+Anything it cannot reconstruct faithfully — an unknown font, an unresolvable clip-art or asset
+reference, an unsupported object type, a fill it cannot resolve to a colour — raises
 :class:`SceneError` rather than silently dropping or substituting content, because a quietly wrong
 print file is the failure this pipeline exists to prevent (§13.1).
+
+**A scene carries two kinds of content.** ``paths`` is outlined vector geometry every output family
+understands; ``images`` is raster content only the sublimation transfer and the proof can carry
+(§5.7 — vinyl cannot reproduce a photograph, and a cutter cannot cut one). Rule 1 still holds for
+both: an uploaded image is a *source asset placed into* an artefact, never an artefact itself.
 
 **What counts as a supported object is not decided here.** It comes from
 :data:`~app.core.fabric.SUPPORTED_OBJECT_TYPES`, the same registry the design validator gates on, so
@@ -56,11 +64,13 @@ consumed.
 
 from __future__ import annotations
 
+import base64
 import re
 import unicodedata
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from math import radians
+from math import hypot, radians
 
 import svgwrite
 from fontTools.misc.transform import Transform
@@ -73,10 +83,12 @@ from fontTools.svgLib import parse_path
 from app.core.arabic import contains_arabic
 from app.core.fabric import (
     SUPPORTED_OBJECT_TYPES,
+    asset_id,
     clip_art_id,
     curvature,
     fnum,
     is_clip_art,
+    is_image,
     is_text,
     normalise_hex_fill,
     normalise_hex_stroke,
@@ -134,12 +146,122 @@ class ScenePath:
 
 
 @dataclass(frozen=True)
+class ImageSource:
+    """A raster a design references: what it is, and — when the caller needs pixels — its bytes.
+
+    ``data`` is ``None`` when the caller only needs **geometry**. The design validator measures a
+    design on every quote (:mod:`app.services.design_metrics`) and has no reason to pull megabytes
+    out of storage to learn where a rectangle sits; the production renderer, which emits the
+    transfer, injects the bytes. :func:`Scene.to_svg` refuses a data-less image rather than emitting
+    an artefact with a hole in it, so the two uses cannot be quietly confused (Phase-5 T10).
+
+    The bytes are read back through the ``UploadedAsset``'s ``storage_key`` by the caller, never
+    fetched from the canvas object's ``src`` — see :func:`~app.core.fabric.asset_id`.
+    """
+
+    mime: str
+    data: bytes | None = None
+
+
+@dataclass(frozen=True)
+class SceneImage:
+    """One placed customer image at true physical size (§5.7, §6, Phase-5 T10).
+
+    Rule 1 in its sharpest form: this is a **source asset placed into an artefact**, never an
+    artefact itself. Nothing here came from the client except the placement — the pixels come from
+    the row the ``assetId`` names, resolved by the caller.
+
+    ``width_mm``/``height_mm`` are the object's *local* box before scaling (Fabric holds a raster's
+    intrinsic pixel count in ``width``/``height`` and scales it with ``scaleX``/``scaleY``; in this
+    canvas one unit is one millimetre — §5.4). ``transform`` maps that local box to absolute
+    print-area millimetres and is the **same** ``translate·rotate·scale`` a text object or a
+    clip-art mark gets (:func:`_placement`), so one geometry model covers every object kind.
+
+    The *placed* size is therefore derived, not declared — the length of each transformed basis
+    vector. That is what §5.7's DPI rule is stated against, and it is rotation-invariant, which the
+    bounding box is not: a 100 × 50 mm image turned 45° has a 106 mm-wide box and is still 100 mm of
+    printed width.
+    """
+
+    source: ImageSource
+    # The `UploadedAsset` this placement draws. Carried so a consumer can name the row without
+    # re-reading the canvas — the validator's DPI check divides that asset's pixel count by the
+    # placed size below, and the two must be talking about the same file.
+    asset_id: uuid.UUID
+    width_mm: float
+    height_mm: float
+    transform: Transform
+    object_index: int
+
+    @property
+    def placed_width_mm(self) -> float:
+        """The printed width in mm — the local width through the transform's x basis vector."""
+        a, b = tuple(self.transform)[0], tuple(self.transform)[1]
+        return hypot(a, b) * self.width_mm
+
+    @property
+    def placed_height_mm(self) -> float:
+        """The printed height in mm — the local height through the transform's y basis vector."""
+        c, d = tuple(self.transform)[2], tuple(self.transform)[3]
+        return hypot(c, d) * self.height_mm
+
+    @property
+    def area_mm2(self) -> float:
+        """Inked area — a raster covers its whole placement, so the parallelogram's area.
+
+        The §4 ``printed_area_cost`` input, on the same footing as a glyph's outline area. A
+        photograph is the object that makes coverage pricing matter: it inks its entire box where a
+        line of text inks a few percent of one (phase-5 §1 finding 3).
+        """
+        a, b, c, d = tuple(self.transform)[:4]
+        return abs(a * d - b * c) * self.width_mm * self.height_mm
+
+    def corners(self) -> tuple[tuple[float, float], ...]:
+        """The placement's four corners in absolute mm, in local order (TL, TR, BR, BL)."""
+        return tuple(
+            self.transform.transformPoint(point)
+            for point in (
+                (0.0, 0.0),
+                (self.width_mm, 0.0),
+                (self.width_mm, self.height_mm),
+                (0.0, self.height_mm),
+            )
+        )
+
+    def bounds(self) -> tuple[float, float, float, float]:
+        """``(min_x, min_y, max_x, max_y)`` in absolute mm — the twin of :func:`path_bounds`."""
+        xs = [x for x, _ in self.corners()]
+        ys = [y for _, y in self.corners()]
+        return (min(xs), min(ys), max(xs), max(ys))
+
+
+@dataclass(frozen=True)
 class Scene:
-    """A reconstructed design at true physical size — the shared input of every output family."""
+    """A reconstructed design at true physical size — the shared input of every output family.
+
+    Two parallel collections rather than one mixed list: ``paths`` is vector geometry every output
+    family understands, ``images`` is raster content only the sublimation transfer and the proof can
+    carry (§5.7 — vinyl cannot reproduce a photograph, and a cutter cannot cut one). Keeping them
+    apart is what lets :meth:`subset_by_color` produce a cut file structurally incapable of
+    containing a bitmap. Their relative stacking is preserved by ``object_index`` at emission
+    (:func:`_ordered_elements`).
+    """
 
     width_mm: float
     height_mm: float
     paths: tuple[ScenePath, ...]
+    # Defaulted, so every document/cut-file scene built before Phase-5 T10 constructs unchanged.
+    images: tuple[SceneImage, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        """Whether this scene would draw nothing at all.
+
+        Not ``not scene.paths``: a panel carrying only a customer photograph inks a great deal while
+        emitting no path, and treating it as empty would send the press operator a stole with no
+        artefact for it (``services/production``).
+        """
+        return not self.paths and not self.images
 
     def colors(self) -> tuple[str, ...]:
         """Distinct fills in first-seen (stacking) order — the §6 vinyl separation order."""
@@ -150,7 +272,14 @@ class Scene:
         return tuple(seen)
 
     def subset_by_color(self, fill: str) -> Scene:
-        """The same scene keeping only one colour's paths — one cut file per colour (§6)."""
+        """The same scene keeping only one colour's paths — one cut file per colour (§6).
+
+        **Images are dropped, structurally.** A cut file is a set of closed contours a blade
+        follows; a raster has no colour to separate on and nothing a cutter could do with it. The
+        validator already refuses an image on a vinyl design (§5.7), so this is unreachable in the
+        ordinary flow — but a colour subset that *could* carry a bitmap is a cut file that could
+        silently contain one, and this is the cheapest place to make that impossible.
+        """
         wanted = fill.lower()
         return Scene(
             width_mm=self.width_mm,
@@ -178,10 +307,12 @@ class Scene:
         so dropping it changes no output.
         """
         kept = tuple(path for path in self.paths if _panel_contains(panel, path.path_d))
+        kept_images = tuple(image for image in self.images if panel.contains(Box(*image.bounds())))
         return Scene(
             width_mm=panel.width_mm,
             height_mm=panel.height_mm,
             paths=kept,
+            images=kept_images,
         ).transformed(Transform().translate(-panel.left_mm, -panel.top_mm))
 
     def transformed(
@@ -204,19 +335,49 @@ class Scene:
             paths=tuple(
                 replace(path, path_d=_transform_path(path.path_d, transform)) for path in self.paths
             ),
+            # A raster cannot have coordinates rewritten the way a path can, so the transform is
+            # composed onto its placement instead — `transform.transform(existing)` applies the
+            # image's own placement first, then this one, which is the same order the baked path
+            # coordinates end up in. That is what carries the §6 mirror and the proof's reduction
+            # onto an image with no special case at either call site.
+            images=tuple(
+                replace(image, transform=transform.transform(image.transform))
+                for image in self.images
+            ),
         )
 
     def recolored(self, correct: Callable[[str], str]) -> Scene:
-        """The same geometry with every fill mapped through ``correct`` (§6 colour correction)."""
+        """The same geometry with every fill mapped through ``correct`` (§6 colour correction).
+
+        Paths only — a raster has no fill to map; see :meth:`map_images`, which the sublimation
+        output pairs with this call so a calibrated shop does not press corrected text beside an
+        uncorrected photograph.
+        """
         return Scene(
             width_mm=self.width_mm,
             height_mm=self.height_mm,
             paths=tuple(replace(path, fill=correct(path.fill).lower()) for path in self.paths),
+            images=self.images,
+        )
+
+    def map_images(self, convert: Callable[[ImageSource], ImageSource]) -> Scene:
+        """The same scene with every raster's **source** mapped through ``convert``.
+
+        The raster twin of :meth:`recolored`: geometry is untouched and only the pixels change. The
+        §6 sublimation correction is the caller (``render/sublimation``); keeping the mapping here
+        rather than reaching into ``images`` at the call site is what keeps ``Scene`` the only thing
+        that knows how a scene is put back together.
+        """
+        return Scene(
+            width_mm=self.width_mm,
+            height_mm=self.height_mm,
+            paths=self.paths,
+            images=tuple(replace(image, source=convert(image.source)) for image in self.images),
         )
 
     def to_svg(self) -> str:
         """Serialise to an SVG at true physical size (mm) with a 1:1 user-unit viewBox."""
-        return _to_svg(self.width_mm, self.height_mm, self.paths)
+        return _to_svg(self.width_mm, self.height_mm, self.paths, self.images)
 
 
 def build_scene(
@@ -226,6 +387,7 @@ def build_scene(
     height_mm: float,
     fonts: Mapping[str, ResolvedFont],
     clip_art: Mapping[int, str] | None = None,
+    images: Mapping[uuid.UUID, ImageSource] | None = None,
 ) -> Scene:
     """Reconstruct the frozen ``canvas_json`` as outline geometry at true mm (§6).
 
@@ -234,19 +396,38 @@ def build_scene(
     that row's normalised path ``d`` — all injected by the caller, so this stays a pure function of
     the frozen snapshot (Rule 3).
 
-    ``clip_art`` defaults to empty rather than being required, because most designs carry no marks.
-    That is safe in the direction that matters: a design that *does* reference one with nothing
-    injected raises :class:`SceneError`, which is the loud failure — never a print file quietly
-    missing the mark.
+    ``images`` maps an ``UploadedAsset`` id to the resolved raster it stands for (Phase-5 T10),
+    resolved by the caller from the row — never fetched from the object's ``src``, which both tiers
+    ignore (:func:`~app.core.fabric.asset_id`).
+
+    ``clip_art`` and ``images`` default to empty rather than being required, because most designs
+    carry neither. That is safe in the direction that matters: a design that *does* reference one
+    with nothing injected raises :class:`SceneError`, which is the loud failure — never a print file
+    quietly missing the mark or the photograph.
 
     Raises :class:`SceneError` on anything that cannot be reconstructed faithfully.
     """
     by_family = {family.lower(): font for family, font in fonts.items()}
     marks = clip_art or {}
+    rasters = images or {}
     paths: list[ScenePath] = []
+    scene_images: list[SceneImage] = []
     for index, obj in enumerate(_objects(canvas_json)):
+        if is_image(obj):
+            # Dispatched here rather than in `_object_paths`, which can only return paths. The
+            # guards a raster shares with every other object kind (hidden, flipped) live in the
+            # builder, so the two branches refuse the same things.
+            placed = _scene_image(obj, index, rasters)
+            if placed is not None:
+                scene_images.append(placed)
+            continue
         paths.extend(_object_paths(obj, index, by_family, marks))
-    return Scene(width_mm=float(width_mm), height_mm=float(height_mm), paths=tuple(paths))
+    return Scene(
+        width_mm=float(width_mm),
+        height_mm=float(height_mm),
+        paths=tuple(paths),
+        images=tuple(scene_images),
+    )
 
 
 # --- Reading the canvas -------------------------------------------------------------------------
@@ -673,6 +854,58 @@ def _curved_line_paths(
     return (_merge_line(strokes, text=""), _merge_line(fills, text=line))
 
 
+def _scene_image(
+    obj: dict, index: int, images: Mapping[uuid.UUID, ImageSource]
+) -> SceneImage | None:
+    """One placed customer image at true mm (§5.7, §6, Rules 1/3, Phase-5 T10).
+
+    **The pixels come from the injected asset, never from the object.** A Fabric image serializes
+    the ``src`` its browser fetched, and this builder ignores it completely, resolving ``assetId``
+    against the ``images`` mapping the caller built from ``UploadedAsset`` rows. That is the Rule-3
+    guarantee in the same form clip art already has (phase-5 Q3): nothing in the render path ever
+    dereferences a client-supplied address, so an ``src`` naming ``http://169.254.169.254/…`` is not
+    blocked — it is simply never read.
+
+    The local box is the object's own ``width``/``height``, which for a raster is its intrinsic
+    pixel count, placed through the **same** ``translate·rotate·scale`` a text object gets. Returns
+    ``None`` for anything that inks nothing (hidden, or collapsed to zero by a scale), which is the
+    same treatment an empty text run gets.
+    """
+    if obj.get("visible") is False:
+        return None
+    if obj.get("flipX") or obj.get("flipY"):
+        # Refused for the same reason as on a path: the editor cannot produce it, so reconstructing
+        # it has never been verified against Fabric, and a guessed mirror on a print file is worse
+        # than a refusal (`_object_paths` refuses the path case identically).
+        raise SceneError(f"object {index}: flipX/flipY is not reconstructed")
+
+    reference = asset_id(obj)
+    if reference is None:
+        # Unreachable through the ordinary flow — `design_validation` rejects an image object with
+        # no usable reference at quote, save, cart-add and checkout — and loud rather than skipped,
+        # because the alternative is a transfer quietly missing the photograph the customer bought.
+        raise SceneError(f"object {index}: image object carries no usable assetId")
+    source = images.get(reference)
+    if source is None:
+        raise SceneError(f"object {index}: no image source injected for asset {reference}")
+
+    width_mm = fnum(obj, "width", 0.0)
+    height_mm = fnum(obj, "height", 0.0)
+    if width_mm <= 0 or height_mm <= 0:
+        return None
+    if fnum(obj, "scaleX", 1.0) == 0 or fnum(obj, "scaleY", 1.0) == 0:
+        return None  # collapsed to nothing — inks nothing, like empty text
+
+    return SceneImage(
+        source=source,
+        asset_id=reference,
+        width_mm=width_mm,
+        height_mm=height_mm,
+        transform=_placement(obj),
+        object_index=index,
+    )
+
+
 def _clip_art_paths(obj: dict, index: int, clip_art: Mapping[int, str]) -> list[ScenePath]:
     """One placed clip-art mark as a single path at true mm (§5.7, §6, Rules 1/3).
 
@@ -818,7 +1051,9 @@ def _object_paths(
     if not is_text(obj) and not is_clip_art(obj):
         # A type was added to the registry without a builder here. Also unreachable — and asserted
         # so by tests/test_capability_parity.py — but it must fail loudly rather than return no
-        # paths, which would silently drop the object from an artefact (§13.1).
+        # paths, which would silently drop the object from an artefact (§13.1). Images are the one
+        # supported kind that never arrives here: `build_scene` dispatches them to `_scene_image`,
+        # because a raster is not a path.
         raise SceneError(
             f"object {index}: type {kind!r} is in SUPPORTED_OBJECT_TYPES but this renderer has "
             "no builder for it"
@@ -919,12 +1154,78 @@ def _fmt(value: float) -> str:
     return f"{value:g}"
 
 
-def _to_svg(width_mm: float, height_mm: float, paths: Sequence[ScenePath]) -> str:
+def _ordered_elements(
+    paths: Sequence[ScenePath], images: Sequence[SceneImage]
+) -> list[ScenePath | SceneImage]:
+    """Interleave rasters into the path sequence at their canvas stacking position.
+
+    SVG paints in document order, so an image emitted last would cover the text a customer put on
+    top of it. Both kinds carry ``object_index`` — their position in ``canvas_json["objects"]`` — so
+    the design's own z-order is the answer.
+
+    **Deliberately an insertion, not a sort.** ``paths`` also carries production chrome
+    (``document.PRODUCTION_CHROME``, index ``-1``: page rules, labels, registration marks) whose
+    order relative to the design is decided by the document that assembled it, not by an index.
+    Sorting the merged sequence would re-order every existing artefact; walking the paths in place
+    and flushing pending images before the first design path they belong under leaves an
+    image-free scene emitting byte-identically to before Phase-5 T10.
+    """
+    pending = sorted(images, key=lambda image: image.object_index)
+    ordered: list[ScenePath | SceneImage] = []
+    for path in paths:
+        if path.object_index >= 0:
+            while pending and pending[0].object_index <= path.object_index:
+                ordered.append(pending.pop(0))
+        ordered.append(path)
+    ordered.extend(pending)
+    return ordered
+
+
+def _image_href(image: SceneImage, index: int) -> str:
+    """The ``data:`` URI for one raster, or raise if the caller injected no bytes.
+
+    §13.3 forbids base64 in the database and in API responses; this is neither — it is a print file
+    being assembled in memory, and an SVG has no other way to carry pixels. The refusal is the point
+    of :class:`ImageSource`'s optional ``data``: a scene built for **measurement** carries no bytes,
+    and turning one into an artefact would produce a transfer with a hole where the customer's image
+    should be.
+    """
+    if image.source.data is None:
+        raise SceneError(
+            f"object {index}: image source carries no bytes; this scene was built for measurement, "
+            "not for output (ImageSource.data is None)"
+        )
+    encoded = base64.b64encode(image.source.data).decode("ascii")
+    return f"data:{image.source.mime};base64,{encoded}"
+
+
+def _to_svg(
+    width_mm: float,
+    height_mm: float,
+    paths: Sequence[ScenePath],
+    images: Sequence[SceneImage] = (),
+) -> str:
     """One SVG at true physical size; user units are millimetres (§5.4, §6)."""
     drawing = svgwrite.Drawing(
         size=(f"{_fmt(width_mm)}mm", f"{_fmt(height_mm)}mm"),
         viewBox=f"0 0 {_fmt(width_mm)} {_fmt(height_mm)}",
     )
-    for path in paths:
-        drawing.add(drawing.path(d=path.path_d, fill=path.fill, fill_rule="nonzero"))
+    for element in _ordered_elements(paths, images):
+        if isinstance(element, ScenePath):
+            drawing.add(drawing.path(d=element.path_d, fill=element.fill, fill_rule="nonzero"))
+            continue
+        # The raster is emitted in its own local box with the placement as a matrix, because pixels
+        # cannot be baked into coordinates the way a path's can. `preserveAspectRatio="none"` makes
+        # the box authoritative: the placement is what the customer set and what the §5.7 DPI rule
+        # was checked against, so the renderer must not quietly letterbox it to a different size.
+        node = drawing.image(
+            href=_image_href(element, element.object_index),
+            insert=(0, 0),
+            size=(_fmt(element.width_mm), _fmt(element.height_mm)),
+        )
+        node["preserveAspectRatio"] = "none"
+        node["transform"] = "matrix({})".format(
+            ",".join(_fmt(value) for value in tuple(element.transform))
+        )
+        drawing.add(node)
     return drawing.tostring()

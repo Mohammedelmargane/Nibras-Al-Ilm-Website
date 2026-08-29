@@ -34,6 +34,7 @@ from app.schemas.pricing import (
     QuoteLineRequest,
     QuoteRequest,
 )
+from app.services import assets as asset_service
 from app.services import pricing
 from app.services.catalogue import _pick
 
@@ -156,6 +157,17 @@ def _quote_line(item: CartItem) -> QuoteLineRequest | QuoteDesignLineRequest:
     return QuoteLineRequest(variant_id=item.product_variant_id, quantity=item.quantity)
 
 
+def asset_owner_of(cart: Cart) -> asset_service.AssetOwner:
+    """The §5.7 image-asset owner a cart's design lines are re-validated against (Phase-5 T10).
+
+    Read off the **cart row** rather than passed in, because the two callers that re-price a cart
+    (``price_cart`` and checkout) are reached from places that hold the owner in different shapes,
+    and the row is the one place both agree on. A cart and the assets its designs reference belong
+    to the same customer by construction — the cart is created for that session or user.
+    """
+    return asset_service.AssetOwner(user_id=cart.user_id, session_id=cart.session_id)
+
+
 def _quote_request(cart: Cart, *, coupon_code: str | None) -> QuoteRequest:
     """Build a pricing request from the cart's lines (variant and/or configured-design)."""
     return QuoteRequest(
@@ -258,7 +270,11 @@ async def apply_coupon(db: AsyncSession, redis: Redis, owner: CartOwner, code: s
         raise EmptyCart()
 
     breakdown = await pricing.quote(
-        db, redis, _quote_request(cart, coupon_code=code), use_cache=False
+        db,
+        redis,
+        _quote_request(cart, coupon_code=code),
+        use_cache=False,
+        asset_owner=asset_owner_of(cart),
     )
     # quote validated the code and returned its normalised form; resolve the row to store its id.
     cart.coupon_id = await db.scalar(select(Coupon.id).where(Coupon.code == breakdown.coupon_code))
@@ -304,7 +320,11 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
     coupon_code = cart.coupon.code if cart.coupon is not None else None
     items = _sorted_items(cart)
     breakdown = await pricing.quote(
-        db, redis, _quote_request(cart, coupon_code=coupon_code), use_cache=False
+        db,
+        redis,
+        _quote_request(cart, coupon_code=coupon_code),
+        use_cache=False,
+        asset_owner=asset_owner_of(cart),
     )
     # quote() preserves line order, so the priced lines align with ``items`` by position.
     items_out: list[CartItemOut] = []

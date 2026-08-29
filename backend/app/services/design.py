@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.configurator import PrintMethod
 from app.models.design import Design
+from app.services import assets as asset_service
 from app.services import design_validation
 
 # Byte length of the URL-safe share token before base64 expansion (~43 chars, well under the
@@ -73,6 +74,10 @@ async def create_design(
         stole_base_id=stole_base_id,
         method=method,
         canvas_json=canvas_json,
+        # A design's owner is also the owner an image object's `assetId` is checked against (§5.7,
+        # Phase-5 T10): you may only place an image you uploaded. The two owner types are siblings
+        # rather than one shared type (see `AssetOwner`), so the pair is re-stated, not passed on.
+        asset_owner=asset_service.AssetOwner(user_id=owner.user_id, session_id=owner.session_id),
     )
 
     design = Design(

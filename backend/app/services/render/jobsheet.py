@@ -73,7 +73,7 @@ def build_job_sheet_scene(
     _, mockup = mockup_paths(
         scene, facts.stole_hex, top_mm=MOCKUP_TOP_MM, height_mm=MOCKUP_HEIGHT_MM
     )
-    paths.extend(mockup)
+    paths.extend(mockup.paths)
 
     top = MOCKUP_TOP_MM + MOCKUP_HEIGHT_MM + 14.0
     paths.append(hairline(top - ROW_MM + 2.0))
@@ -168,7 +168,14 @@ def build_job_sheet_scene(
             ),
         )
 
-    return Scene(width_mm=A4_WIDTH_MM, height_mm=A4_HEIGHT_MM, paths=tuple(paths))
+    # The operator's thumbnail carries the customer's image too — matching what is being pressed is
+    # the whole point of the mockup, and a missing photograph would make it match nothing.
+    return Scene(
+        width_mm=A4_WIDTH_MM,
+        height_mm=A4_HEIGHT_MM,
+        paths=tuple(paths),
+        images=mockup.images,
+    )
 
 
 def render_job_sheet_pdf(

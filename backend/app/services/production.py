@@ -36,9 +36,10 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.core.fabric import clip_art_id, is_clip_art
+from app.core.fabric import asset_id, clip_art_id, is_clip_art, is_image
 from app.core.panels import Panel, canvas_size
 from app.core.storage import StorageBackend, get_storage
+from app.models.asset import UploadedAsset
 from app.models.configurator import ClipArt, DesignFont, PrintMethod
 from app.models.order import Order, OrderItem
 from app.models.production import ProductionFile, ProductionFileKind
@@ -47,7 +48,7 @@ from app.services.render.document import OrderFacts
 from app.services.render.fonts import ResolvedFont, resolve_design_font
 from app.services.render.jobsheet import render_job_sheet_pdf
 from app.services.render.proof import render_proof_pdf
-from app.services.render.scene import Scene, build_scene
+from app.services.render.scene import ImageSource, Scene, build_scene
 from app.services.render.settings import load_setting_values
 from app.services.render.sublimation import load_sublimation_profile, render_sublimation_pdf
 from app.services.render.vinyl import (
@@ -186,6 +187,48 @@ async def _resolve_clip_art(db: AsyncSession, ids: set[int]) -> dict[int, str]:
     return by_id
 
 
+def _images_in(canvas_json: dict) -> set[uuid.UUID]:
+    """The ``UploadedAsset`` ids a frozen canvas references (§5.7, Phase-5 T10)."""
+    objects = canvas_json.get("objects") if isinstance(canvas_json, dict) else None
+    if not isinstance(objects, list):
+        return set()
+    ids = {asset_id(obj) for obj in objects if isinstance(obj, dict) and is_image(obj)}
+    return {reference for reference in ids if reference is not None}
+
+
+async def _resolve_images(
+    db: AsyncSession, ids: set[uuid.UUID], storage: StorageBackend
+) -> dict[uuid.UUID, ImageSource]:
+    """Read each referenced asset's bytes back through storage — **not scoped to an owner**.
+
+    The same asymmetry :func:`_resolve_clip_art` documents, for the same reason: the *validator*
+    checks that the session placing an image owns it, because "may this be sold" is a live question
+    about a live session. This is "was already sold" — a frozen order that must still render, from a
+    worker with no session at all. Refusing here on ownership would jam a paid order at proof time.
+
+    The bytes come from the row's ``storage_key``, never from the canvas object's ``src`` — nothing
+    in this pipeline dereferences a client-supplied URL (:func:`~app.core.fabric.asset_id`).
+    """
+    if not ids:
+        return {}
+    found = await db.execute(select(UploadedAsset).where(UploadedAsset.id.in_(ids)))
+    rows = found.scalars().all()
+    by_id = {row.id: row for row in rows}
+    missing = ids - set(by_id)
+    if missing:
+        raise RenderFailed(f"no UploadedAsset row for {sorted(str(one) for one in missing)!r}")
+    resolved: dict[uuid.UUID, ImageSource] = {}
+    for reference, asset in by_id.items():
+        try:
+            data = storage.read(asset.storage_key)
+        except OSError as exc:
+            # Loud, like a missing font binary: a transfer silently missing the customer's
+            # photograph is the failure this pipeline exists to prevent (§13.1).
+            raise RenderFailed(f"asset {reference} bytes are unreadable: {exc}") from exc
+        resolved[reference] = ImageSource(mime=asset.mime, data=data)
+    return resolved
+
+
 async def _document_font(db: AsyncSession, *, fonts_dir: str | Path | None) -> ResolvedFont:
     values = await load_setting_values(db, (DOCUMENT_FONT_SETTING,))
     family = (values.get(DOCUMENT_FONT_SETTING) or DEFAULT_DOCUMENT_FONT).strip()
@@ -212,6 +255,7 @@ async def _render_item(
     order: Order,
     item: OrderItem,
     *,
+    storage: StorageBackend,
     fonts_dir: str | Path | None,
 ) -> list[_Artefact]:
     """Render one configured item's full artefact set from its frozen snapshot (§6)."""
@@ -233,6 +277,7 @@ async def _render_item(
 
     fonts = await _resolve_fonts(db, _families_in(canvas_json), fonts_dir=fonts_dir)
     clip_art = await _resolve_clip_art(db, _clip_art_in(canvas_json))
+    images = await _resolve_images(db, _images_in(canvas_json), storage)
     label_font = await _document_font(db, fonts_dir=fonts_dir)
     # Built once over the whole canvas — the space the design's coordinates are absolute in — then
     # split per panel below, because each panel is pressed as its own job (§6, product owner
@@ -243,6 +288,7 @@ async def _render_item(
         height_mm=canvas_height_mm,
         fonts=fonts,
         clip_art=clip_art,
+        images=images,
     )
     facts = _order_facts(order, item)
 
@@ -250,8 +296,10 @@ async def _render_item(
     for panel in layout:
         scene = canvas_scene.subset_by_panel(panel)
         # A panel the customer left empty is not pressed, so it gets no files. Emitting an empty
-        # cut file would put a blank sheet in the operator's hands with nothing to weed.
-        if not scene.paths:
+        # cut file would put a blank sheet in the operator's hands with nothing to weed. Asked as
+        # `is_empty` rather than "no paths", because a panel carrying only a customer photograph
+        # inks a great deal while emitting no path at all (§5.7, Phase-5 T10).
+        if scene.is_empty:
             continue
         artefacts.extend(
             await _panel_artefacts(
@@ -403,7 +451,7 @@ async def generate_for_order(
     created: list[ProductionFile] = []
     for index, item in enumerate(items, start=1):
         # Render everything first: a failure must not leave a half-written set behind.
-        artefacts = await _render_item(db, order, item, fonts_dir=fonts_dir)
+        artefacts = await _render_item(db, order, item, storage=backend, fonts_dir=fonts_dir)
         await _clear_previous(db, item, backend)
         for artefact in artefacts:
             key = f"production/{order.order_number}/{index}/{artefact.filename}"

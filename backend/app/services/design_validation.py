@@ -4,11 +4,18 @@
 (T6), a customer design is re-validated here against the database before it is priced or accepted:
 **every object is a kind the platform can manufacture**, the stole exists and is active, the method
 is in that stole's ``allowed_methods``, every vinyl colour used exists and is in stock, every font
-is a real ``DesignFont``, every clip-art mark is an active ``ClipArt`` row, the distinct-colour
-count is within the configurable cap, every object lies wholly within **one** of the stole's print
-areas (``core/panels`` — a stole hangs as two panels, each pressed on its own), and the §5.8 Arabic
-text constraints hold. The first failure raises a
+is a real ``DesignFont``, every clip-art mark is an active ``ClipArt`` row, every customer image
+references an ``UploadedAsset`` this session owns and resolves above the §5.7 DPI floor **at its
+placed size**, the distinct-colour count is within the configurable cap, every object lies wholly
+within **one** of the stole's print areas (``core/panels`` — a stole hangs as two panels, each
+pressed on its own), and the §5.8 Arabic text constraints hold. The first failure raises a
 specific ``DesignValidationError`` code — never a silent correction (§13.1).
+
+**A reference is never an address (Rule 3).** Clip art carries a ``clipArtId`` and an image an
+``assetId``; the geometry and the pixels are resolved from the row, and the object's own ``path`` /
+``src`` are ignored by both tiers. Nothing here or in the renderer dereferences a client-supplied
+URL, so an image ``src`` pointing at a link-local metadata address is not blocked — it is never
+read.
 
 **The object-type check is what keeps this validator and the production renderer in agreement.**
 Both read :data:`~app.core.fabric.SUPPORTED_OBJECT_TYPES`, so this module cannot accept a design
@@ -32,12 +39,14 @@ object's own box sits comfortably inside it — precisely because nothing here r
 its own.
 
 Every rule value comes from a DB row (Rule 4): the stole's ``allowed_methods``, the vinyl stock, the
-font table, and the ``configurator.*`` Settings (the vinyl-colour cap and the §5.4 minimum text
-height / vinyl stroke width) — no hardcoded colours, methods, caps or thresholds.
+font table, and the ``configurator.*`` Settings (the vinyl-colour cap, the §5.4 minimum text
+height / vinyl stroke width, and the §5.7 image DPI floor) — no hardcoded colours, methods, caps or
+thresholds.
 """
 
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -47,18 +56,23 @@ from app.core import panels
 from app.core.arabic import contains_arabic
 from app.core.fabric import (
     SUPPORTED_OBJECT_TYPES,
+    asset_id,
     clip_art_id,
     curvature,
     fnum,
     is_clip_art,
+    is_image,
     is_text,
     normalise_hex_fill,
     normalise_hex_stroke,
     object_type,
 )
+from app.models.asset import UploadedAsset
 from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase, VinylColor
 from app.models.setting import Setting
+from app.services import assets as asset_service
 from app.services import design_metrics, stole_layout
+from app.services.render.scene import ImageSource
 
 # --- Error codes (machine keys the client localizes; no user-facing literals) ------------------
 
@@ -71,6 +85,9 @@ FONT_NOT_FOUND = "design.font_not_found"
 FONT_UNAVAILABLE = "design.font_unavailable"
 CLIP_ART_NOT_FOUND = "design.clip_art_not_found"
 CLIP_ART_INACTIVE = "design.clip_art_inactive"
+IMAGE_NOT_ALLOWED_FOR_VINYL = "design.image_not_allowed_for_vinyl"
+IMAGE_ASSET_NOT_FOUND = "design.image_asset_not_found"
+IMAGE_RESOLUTION_TOO_LOW = "design.image_resolution_too_low"
 OBJECT_OUT_OF_BOUNDS = "design.object_out_of_bounds"
 TEXT_TOO_SMALL = "design.text_too_small"
 VINYL_STROKE_TOO_THIN = "design.vinyl_stroke_too_thin"
@@ -274,6 +291,11 @@ def _check_unsupported_properties(objects: list[dict]) -> None:
     for obj in objects:
         if obj.get("flipX") or obj.get("flipY"):
             raise DesignValidationError(UNSUPPORTED_PROPERTY)
+        # A raster has no fill and never will (§5.7 — it is sublimation-only, so it is never a cut
+        # layer and never enters the colour rules below). Requiring one here would reject every
+        # image object before any of the §5.7 rules got to say something useful about it.
+        if is_image(obj):
+            continue
         # A fill the pipeline cannot name is not just unrenderable, it is a hole in the vinyl rules:
         # `_check_vinyl_colors` skips anything that is not a hex string, so before this check a
         # design could dodge the stock and colour-cap checks entirely by sending `rgb(255,0,0)`.
@@ -398,6 +420,110 @@ async def _resolve_clip_art(db: AsyncSession, objects: list[dict]) -> dict[int, 
     return {mark_id: by_id[mark_id].svg_path for mark_id in ids}
 
 
+async def _resolve_images(
+    db: AsyncSession,
+    owner: asset_service.AssetOwner | None,
+    objects: list[dict],
+    method: str,
+) -> dict[uuid.UUID, UploadedAsset]:
+    """Every image object must reference an ``UploadedAsset`` **this owner owns** (§5.7, Rule 3).
+
+    Two rules, in the order a customer can act on them.
+
+    **Sublimation only.** §5.7 is unconditional: *"permitted for sublimation only (vinyl cannot
+    reproduce photographs)"*. A vinyl design carrying any image is refused before anything is
+    resolved, because "you cannot put a photograph on a vinyl stole" is the useful thing to say —
+    not "that asset was not found".
+
+    **The reference is resolved, the ``src`` is not read.** The canvas carries an ``assetId``
+    (:func:`~app.core.fabric.asset_id`) and Fabric's own ``src`` beside it; only the id reaches the
+    database and the renderer reads the bytes back through the row's ``storage_key``. Nothing in
+    either tier ever dereferences a client-supplied URL, so the SSRF case — an ``src`` naming
+    ``http://169.254.169.254/…`` — is closed structurally rather than by a blocklist.
+
+    **One code for four failures**, deliberately: no usable ``assetId``, no owner to check against,
+    an id that names no row, and an id that names *another customer's* row all raise
+    ``image_asset_not_found``. A distinguishable "it exists but is not yours" would turn the quote
+    endpoint into an enumeration oracle for other customers' uploads — the same anti-enumeration
+    boundary ``services/design`` and ``services/assets`` already hold.
+
+    A design quoted with **no owner at all** therefore cannot carry an image. That is the safe
+    direction: an unattributable request must not be able to print a stranger's photograph, and the
+    editor always has a session.
+    """
+    referenced: dict[int, uuid.UUID] = {}
+    for index, obj in enumerate(objects):
+        if not is_image(obj):
+            continue
+        if method == PrintMethod.vinyl.value:
+            raise DesignValidationError(IMAGE_NOT_ALLOWED_FOR_VINYL)
+        reference = asset_id(obj)
+        if reference is None:
+            raise DesignValidationError(IMAGE_ASSET_NOT_FOUND)
+        referenced[index] = reference
+
+    if not referenced:
+        return {}
+    if owner is None:
+        raise DesignValidationError(IMAGE_ASSET_NOT_FOUND)
+
+    ids = set(referenced.values())
+    found = await db.execute(select(UploadedAsset).where(UploadedAsset.id.in_(ids)))
+    rows = found.scalars().all()
+    by_id = {row.id: row for row in rows}
+    for reference in ids:
+        asset = by_id.get(reference)
+        if asset is None or not asset_service.owns(owner, asset):
+            raise DesignValidationError(IMAGE_ASSET_NOT_FOUND)
+    return by_id
+
+
+async def _check_image_resolution(
+    db: AsyncSession,
+    metrics: design_metrics.DesignMetrics,
+    assets_by_id: dict[uuid.UUID, UploadedAsset],
+) -> None:
+    """Re-check §5.7's DPI floor **at the placed size** — the enforcing copy (Rule 3, phase-5 Q7).
+
+    *"Enforce minimum 150 DPI at placed size; warn below 300."* The rule is stated against the
+    placement, not the file, and that distinction is the whole point: the same 1200 px image is
+    305 DPI across 100 mm and 122 DPI across 250 mm, so **scaling the object up in the editor is
+    what makes it unprintable**. T9 built the report and exposed it at
+    ``GET /assets/{id}/dpi-report`` for the editor to ask live; this is the copy that decides, on
+    every quote, save, cart-add and checkout. A client that never calls that route cannot thereby
+    submit an under-resolution design.
+
+    Below the floor is a **block**, not a warning (phase-5 Q7): §9 makes preflight results advisory,
+    but §9 governs upload products, and a photograph pressed at 120 DPI onto a stole is a reprint.
+    Between the floor and the warn level it prints, so a ``warn`` verdict passes here untouched —
+    the editor is where that is surfaced.
+
+    The placed size comes from the measured scene, never from the client's declared box, so a
+    rotated placement is judged on what it actually prints (``design_metrics.ImagePlacement``).
+    """
+    if not metrics.images:
+        return
+    thresholds = await asset_service.dpi_thresholds(db)
+    for placement in metrics.images:
+        asset = assets_by_id.get(placement.asset_id)
+        if asset is None:  # resolved above; a mismatch here would be a programming error
+            raise DesignValidationError(IMAGE_ASSET_NOT_FOUND)
+        try:
+            report = asset_service.report_for(
+                asset,
+                placement.placed_width_mm,
+                placement.placed_height_mm,
+                thresholds=thresholds,
+            )
+        except asset_service.AssetError as exc:
+            # A stored asset whose preflight record carries no pixel dimensions cannot be judged,
+            # and an unjudgeable image must not be sold — reported as unrenderable, the existing
+            # code for "the pipeline cannot build this".
+            raise DesignValidationError(UNRENDERABLE) from exc
+        if report.is_blocking:
+            raise DesignValidationError(IMAGE_RESOLUTION_TOO_LOW)
+
+
 async def _check_vinyl_colors(
     db: AsyncSession, objects: list[dict], assigned: dict[int, panels.Panel]
 ) -> list[int]:
@@ -483,16 +609,23 @@ async def validate_design(
     stole_base_id: int,
     method: PrintMethod,
     canvas_json: dict,
+    asset_owner: asset_service.AssetOwner | None = None,
 ) -> ValidatedDesign:
     """Re-validate a design against the DB (§13.1) and return its pricing snapshot, or raise.
 
     Raises :class:`DesignValidationError` with a specific ``design.*`` code on the first failure.
 
+    ``asset_owner`` is who is asking, and it matters only for §5.7 customer images: an image object
+    may reference an ``UploadedAsset`` only if this owner owns it (Phase-5 T10). Every caller that
+    can identify a session passes one; a design carrying an image cannot be validated without it,
+    which is the safe direction (see :func:`_resolve_images`).
+
     **The check order is deliberate**, because the first failure is the one the customer is told
     about and it should be the most actionable one. Configuration first (stole, method), then the
     structural questions that decide whether the design is even a thing we can build (object types,
-    fonts), then the §5.8 Arabic rules and the §5.4 minimums — each with a specific message — and
-    only then the measurement, whose bounds check needs everything above to have already passed.
+    fonts, clip art, image assets), then the §5.8 Arabic rules and the §5.4 minimums — each with a
+    specific message — and only then the measurement, whose bounds check and §5.7 DPI check need
+    everything above to have already passed.
     """
     stole = await db.get(StoleBase, stole_base_id)
     if stole is None:
@@ -508,13 +641,18 @@ async def validate_design(
     _check_object_types(objects)
     fonts = await _resolve_fonts(db, objects)
     clip_art = await _resolve_clip_art(db, objects)
+    image_assets = await _resolve_images(db, asset_owner, objects, method_value)
     _check_arabic_constraints(objects)
     await _check_minimum_sizes(db, objects, method_value)
     _check_unsupported_properties(objects)
 
     layout = _panels_of(stole)
-    metrics = _measure(canvas_json, stole, fonts, clip_art)
+    # Metadata only — measuring a placement needs its geometry, not its pixels, so a quote never
+    # pulls an uploaded file out of storage (`render.scene.ImageSource`).
+    image_sources = {asset.id: ImageSource(mime=asset.mime) for asset in image_assets.values()}
+    metrics = _measure(canvas_json, stole, fonts, clip_art, image_sources)
     assigned = _assign_panels(metrics, layout)
+    await _check_image_resolution(db, metrics, image_assets)
 
     press_pass_prices: list[int] = []
     if method_value == PrintMethod.vinyl.value:
@@ -530,7 +668,11 @@ async def validate_design(
 
 
 def _measure(
-    canvas_json: dict, stole: StoleBase, fonts: dict, clip_art: dict[int, str]
+    canvas_json: dict,
+    stole: StoleBase,
+    fonts: dict,
+    clip_art: dict[int, str],
+    images: dict[uuid.UUID, ImageSource] | None = None,
 ) -> design_metrics.DesignMetrics:
     """Measure the design, translating a renderer refusal into a validation code.
 
@@ -551,6 +693,7 @@ def _measure(
             height_mm=height_mm,
             fonts=fonts,
             clip_art=clip_art,
+            images=images,
         )
     except design_metrics.DesignUnmeasurable as exc:
         raise DesignValidationError(UNRENDERABLE) from exc

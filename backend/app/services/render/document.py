@@ -134,20 +134,23 @@ def fit_paths(
     top: float,
     width: float,
     height: float,
-) -> tuple[float, list[ScenePath]]:
-    """Scale a design into a preview box, preserving aspect; returns ``(scale, placed paths)``.
+) -> tuple[float, Scene]:
+    """Scale a design into a preview box, preserving aspect; returns ``(scale, placed scene)``.
 
     A stole's print area is 250 × 1600 mm and a page is 210 × 297 mm, so a document can only ever
     show the design *reduced*. The scale factor is returned so the caller can print what the
     reduction is — a mockup that does not say it is not to scale invites someone to measure it.
+
+    A **scene** rather than a path list, because a design can carry a customer image (§5.7, Phase-5
+    T10) and the proof has to show it — the proof is what the customer approves at the §8 gate, and
+    approving a mockup with the photograph missing would approve the wrong thing.
     """
     if scene.width_mm <= 0 or scene.height_mm <= 0:
-        return 1.0, []
+        return 1.0, Scene(width_mm=scene.width_mm, height_mm=scene.height_mm, paths=())
     scale = min(width / scene.width_mm, height / scene.height_mm)
     offset_x = left + (width - scene.width_mm * scale) / 2
     offset_y = top + (height - scene.height_mm * scale) / 2
-    placed = scene.transformed(Transform().translate(offset_x, offset_y).scale(scale, scale))
-    return scale, list(placed.paths)
+    return scale, scene.transformed(Transform().translate(offset_x, offset_y).scale(scale, scale))
 
 
 # --- Shared page kit ----------------------------------------------------------------------------
@@ -290,12 +293,17 @@ def mockup_paths(
     *,
     top_mm: float,
     height_mm: float,
-) -> tuple[float, list[ScenePath]]:
-    """The design composited over the stole's colour and reduced to fit the page width."""
+) -> tuple[float, Scene]:
+    """The design composited over the stole's colour and reduced to fit the page width.
+
+    Returns the reduced **scene**: its ``paths`` go into the page's path list and its ``images``
+    into the page's image tuple, so a customer photograph reaches the proof (§5.7, Phase-5 T10).
+    """
     composed = Scene(
         width_mm=scene.width_mm,
         height_mm=scene.height_mm,
         paths=(rect(0.0, 0.0, scene.width_mm, scene.height_mm, background_hex),) + scene.paths,
+        images=scene.images,
     )
     return fit_paths(
         composed,

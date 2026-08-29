@@ -10,12 +10,20 @@ absence of any live text (Rule 1, including the guide's own legend) are each che
 from __future__ import annotations
 
 import io
+import uuid
 from xml.etree import ElementTree
 
 import pytest
 from app.models.setting import Setting
 from app.services.render import fonts as render_fonts
-from app.services.render.scene import Scene, ScenePath, build_scene
+from app.services.render.scene import (
+    ImageSource,
+    Scene,
+    SceneError,
+    SceneImage,
+    ScenePath,
+    build_scene,
+)
 from app.services.render.vinyl import (
     LEGEND_INK,
     MARK_INSET_SETTING,
@@ -28,6 +36,7 @@ from app.services.render.vinyl import (
     render_weeding_guide_pdf,
     weeding_guide_scene,
 )
+from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib import parse_path
 from pypdf import PdfReader
@@ -530,3 +539,54 @@ def test_a_stroke_in_the_fill_colour_stays_one_sheet() -> None:
 
     files = render_vinyl_cut_files(scene, profile=VinylProfile(mirror_cut=False))
     assert [f.color for f in files] == [WHITE]
+
+
+# --- §5.7: a raster never reaches a vinyl artefact (Phase-5 T10) ---------------------------
+
+
+def _scene_with_a_raster() -> Scene:
+    """A vinyl scene that has somehow acquired a customer image — the state under test."""
+    return Scene(
+        width_mm=WIDTH_MM,
+        height_mm=HEIGHT_MM,
+        paths=(_rect(10, 20, 30, 40, GOLD),),
+        images=(
+            SceneImage(
+                source=ImageSource(mime="image/png", data=b"\x89PNG\r\n\x1a\n"),
+                asset_id=uuid.uuid4(),
+                width_mm=50.0,
+                height_mm=25.0,
+                transform=Transform().translate(10.0, 100.0),
+                object_index=1,
+            ),
+        ),
+    )
+
+
+def test_a_colour_subset_can_never_carry_a_raster(label_font: render_fonts.ResolvedFont) -> None:
+    """The structural half: a cut file is separated by fill, and a raster has none.
+
+    This is why the two kinds of content live in separate tuples on ``Scene`` — the separation that
+    produces a cut file is *incapable* of putting a bitmap in one, rather than merely not doing so.
+    """
+    assert _scene_with_a_raster().subset_by_color(GOLD).images == ()
+
+
+def test_vinyl_output_refuses_a_design_carrying_a_raster(
+    label_font: render_fonts.ResolvedFont,
+) -> None:
+    """The loud half. §5.7 permits a customer image for **sublimation only**.
+
+    The validator refuses vinyl + image at quote, save, cart-add and checkout, so reaching here
+    means something upstream is wrong. Raising is still right: the alternative is a cut set and a
+    weeding guide that quietly omit part of the design, which the operator discovers only after
+    pressing the stole.
+    """
+    scene = _scene_with_a_raster()
+    with pytest.raises(SceneError, match="sublimation only"):
+        render_vinyl_cut_files(scene, profile=VinylProfile())
+    with pytest.raises(SceneError, match="sublimation only"):
+        weeding_guide_scene(scene, label_font=label_font)
+
+    # The same scene without the raster renders normally, so the guard is what fired.
+    assert render_vinyl_cut_files(_two_color_scene(), profile=VinylProfile())

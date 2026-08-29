@@ -32,6 +32,19 @@ export interface CanvasController {
   // only a `clipArtId` reference + fill (Rule 3 — the server re-resolves the geometry). Placed at
   // the print-area centre and snapped inside the platen like any object.
   addClipArt(options: { clipArtId: number; svgPath: string; fill: string }): void;
+  // Insert a customer image (§5.7, sublimation only). The object carries the `UploadedAsset` id as
+  // its design datum — `src` is only what Fabric fetches to draw the bitmap, and the server ignores
+  // it entirely (Rule 3, the same shape as `clipArtId`). `placedWidthMm`/`placedHeightMm` are the
+  // physical size to place it at, which the tool derives from the asset's preflight so a new image
+  // starts above the §5.7 warn level; the canvas scales the raster's pixel box to reach it and
+  // clamps into the platen like any other object. Async because Fabric has to fetch the bitmap
+  // before it knows its intrinsic size.
+  addImage(options: {
+    assetId: string;
+    src: string;
+    placedWidthMm: number;
+    placedHeightMm: number;
+  }): Promise<void>;
   // Recolour the active (non-scaffold) object — the §5.7 clip-art recolour. Applies the picker's
   // selected colour, which the vinyl palette / hex picker already constrain per method.
   recolourActive(fill: string): void;

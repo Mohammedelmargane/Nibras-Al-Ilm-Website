@@ -114,10 +114,15 @@ class ConfiguratorConfigOut(BaseModel):
     maps each print method to its locale-resolved tooltip, shown when the method is absent from a
     stole's ``allowed_methods`` (Q9 — a method is not a stored row, so the copy lives in bilingual
     Setting rows the shop can reword without a deploy).
+
+    ``background_removal`` is the §5.7 capability flag (phase-5 Q8,
+    ``configurator.background_removal``): the image tool shows its button only when the shop has
+    switched the tool on, rather than offering one that answers 409.
     """
 
     max_vinyl_colors: int
     method_disabled_reasons: dict[str, str]
+    background_removal: bool
     locale: Locale
 
 
