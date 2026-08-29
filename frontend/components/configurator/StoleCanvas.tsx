@@ -4,11 +4,13 @@ import { useEffect, useRef } from "react";
 import {
   Canvas,
   FabricImage,
+  Group,
   Path,
   Rect,
   Textbox,
   cache,
   classRegistry,
+  loadSVGFromURL,
   type FabricObject,
 } from "fabric";
 
@@ -25,6 +27,13 @@ import {
   type Panel,
   type StyleLayout,
 } from "../../lib/canvas/panels";
+import {
+  FABRIC_CONTACT_OPACITY,
+  FOLD_OVERLAY_OPACITY,
+  STOLE_FOLD_OVERLAY_SRC,
+  STOLE_SILHOUETTE_SRC,
+  fitToPanel,
+} from "../../lib/canvas/stole-preview";
 import { migrateDesign, type DesignObject } from "../../lib/canvas/style-switch";
 import { fitBoxWidth, platenRunLength } from "../../lib/canvas/text-fit";
 import { createShapedTextbox, invalidateShapedRuns } from "../../lib/canvas/shaped-textbox";
@@ -72,7 +81,8 @@ type StoleCanvasProps = {
   // How this stole is cut: its print areas and how text behaves on each (`lib/canvas/panels`).
   // Every dimension the canvas uses comes from here — nothing about a platen is known locally.
   style: StyleLayout;
-  backdropHex: string;
+  // The selected colour's own `stole_base.hex` — the §5.6 silhouette's tint (Rule 4).
+  stoleHex: string;
   label: string;
 };
 
@@ -135,13 +145,37 @@ function readObjectId(object: FabricObject | undefined | null): string | null {
   return typeof id === "string" ? id : null;
 }
 
-export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasProps) {
+// Paint the §5.6 silhouette in the stole's colour, leaf by leaf.
+//
+// Recursive because the asset is arbitrary artwork: the placeholder is one shape, but a real
+// silhouette may be a group of them, and setting `fill` on a `Group` does nothing — Fabric renders a
+// group by rendering its children, each with its own fill. Whatever the shop supplies, every drawn
+// part of it ends up the one colour the row carries (Rule 4).
+function tintSilhouette(object: FabricObject, hex: string): void {
+  if (object instanceof Group) {
+    for (const child of object.getObjects()) tintSilhouette(child, hex);
+    return;
+  }
+  object.set("fill", hex);
+}
+
+export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps) {
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const controllerRef = useCanvasController();
-  // Handles the backdrop effect below needs. Held in refs, not state: they are Fabric instances, and
+  // Handles the recolour effect below needs. Held in refs, not state: they are Fabric instances, and
   // putting a Fabric object in React state is exactly what Rule 6 forbids.
+  //
+  // Two of them because the stole's colour has two possible carriers and only ever one at a time:
+  // the flat placeholder rects until the §5.6 assets decode, the silhouettes after. Whichever is
+  // live is the one the effect tints.
   const fabricRef = useRef<Canvas | null>(null);
   const backdropsRef = useRef<Rect[]>([]);
+  const silhouettesRef = useRef<Group[]>([]);
+  // The colour the *next* thing to need one should use. The asset load below resolves long after the
+  // effect that started it closed over `stoleHex`, and a customer can click a swatch in that window;
+  // without this the silhouette would arrive tinted with the mount-time colour and stay wrong until
+  // the next click.
+  const stoleHexRef = useRef(stoleHex);
 
   useEffect(() => {
     const element = canvasElementRef.current;
@@ -166,11 +200,16 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
     // Scale for display + pad by screen px; object coordinates stay in print-area-relative mm.
     canvas.setViewportTransform([scale, 0, 0, scale, VIEWPORT_PAD_PX, VIEWPORT_PAD_PX]);
 
-    // Scene scaffolding (Rule 1 — not design content): a stole backdrop + a dashed print-area rect
-    // **per panel**, non-interactive and excludeFromExport so they never enter usedColors or
-    // toJSON(). Two hanging panels is what the customer is looking at, and each dashed rect is a
-    // separate platen limit — not two halves of one. Stroke widths/dashes are in mm (scaled by the
-    // viewport), divided by scale for a constant on-screen thickness.
+    // Scene scaffolding (Rule 1 — not design content): the §5.6 stole composite + a dashed
+    // print-area rect **per panel**, non-interactive and excludeFromExport so they never enter
+    // usedColors or toJSON(). Two hanging panels is what the customer is looking at, and each dashed
+    // rect is a separate platen limit — not two halves of one. Stroke widths/dashes are in mm
+    // (scaled by the viewport), divided by scale for a constant on-screen thickness.
+    //
+    // The flat fill §5.6 rules out, kept for the two moments the composite cannot cover: the frames
+    // before the assets have decoded, and a shop that has dropped in a silhouette that will not
+    // parse. It is removed the instant the real silhouette is in, and left in place if the load
+    // fails — degrading to the old look rather than to an empty canvas.
     const backdrops = panels.map(
       (panel) =>
         new Rect({
@@ -178,7 +217,7 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
           top: panel.top,
           width: panel.width,
           height: panel.height,
-          fill: backdropHex,
+          fill: stoleHex,
           selectable: false,
           evented: false,
           excludeFromExport: true,
@@ -202,15 +241,155 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
           excludeFromExport: true,
         }),
     );
-    const addScaffold = () => {
-      canvas.add(...backdrops, ...printAreas);
+    // The §5.6 composite, filled in asynchronously below. Held per layer because each one is
+    // restacked to a different place, and mutable because `loadFromJSON` clears the canvas and the
+    // same instances are re-seated behind the reloaded design.
+    const preview: {
+      silhouettes: Group[];
+      folds: FabricImage[];
+      contacts: FabricImage[];
+    } = { silhouettes: [], folds: [], contacts: [] };
+    const previewObjects = () => [...preview.silhouettes, ...preview.folds, ...preview.contacts];
+    // Whether the flat placeholder rects are still part of the scene. Flipped once — the moment the
+    // composite replaces them — and read by `addScaffold`, which runs again after every design load.
+    let placeholderLive = true;
+
+    // Z-order, stated rather than inherited from add order — the assets resolve at an arbitrary
+    // moment, possibly after a design has already been loaded, so "whatever was added last is on
+    // top" is not a usable rule here. Back to front: placeholder, silhouette, folds, print guide,
+    // design, contact pass. `sendObjectToBack` is applied front-to-back, so the last call wins the
+    // backmost slot.
+    //
+    // **Only objects currently in the canvas may be passed.** `sendObjectToBack` removes and
+    // `unshift`s unconditionally, so calling it on an object the canvas no longer holds silently
+    // puts it back — which is why the retired placeholder rects are gated on `placeholderLive`
+    // rather than left in the loop harmlessly.
+    //
+    // Neither `sendObjectToBack` nor `bringObjectToFront` fires `object:added`, so the `object:added`
+    // handler calling this cannot recurse.
+    const restack = () => {
       for (const rect of printAreas) canvas.sendObjectToBack(rect);
-      for (const rect of backdrops) canvas.sendObjectToBack(rect);
+      for (const fold of preview.folds) canvas.sendObjectToBack(fold);
+      for (const silhouette of preview.silhouettes) canvas.sendObjectToBack(silhouette);
+      if (placeholderLive) for (const rect of backdrops) canvas.sendObjectToBack(rect);
+      // Layer 3 (§5.6): the fabric-contact pass stays above every design object, including ones
+      // added after the assets arrived.
+      for (const contact of preview.contacts) canvas.bringObjectToFront(contact);
+    };
+    // Re-seats the whole scene behind a design, and is called again after every `loadFromJSON` —
+    // which `clear()`s the canvas — so it must add exactly what is currently *supposed* to be there.
+    // Once the composite is live the placeholder rects are not: re-adding them would put a hard
+    // rectangle back behind a shaped silhouette on the first template load.
+    const addScaffold = () => {
+      if (placeholderLive) canvas.add(...backdrops);
+      canvas.add(...previewObjects(), ...printAreas);
+      restack();
     };
     addScaffold();
     canvas.renderAll();
     fabricRef.current = canvas;
     backdropsRef.current = backdrops;
+
+    // --- The §5.6 three-layer stole composite ----------------------------------------------
+    // §5.6 refuses a flat fill outright ("it looks synthetic and undersells the product"). Per
+    // panel: a silhouette tinted from the row's own `hex` (Rule 4), the fold overlay multiplied over
+    // it, and — above the design — a weaker second pass of the same overlay so the print reads as
+    // sitting *on* cloth. Phase-5 Q10: the assets are generated placeholders and real artwork is a
+    // shop deliverable; `public/stole/README.md` states what replacing them requires.
+    //
+    // **Every object built here is `excludeFromExport: true`** (Rule 1). The sync loop, the remount
+    // staging (`canvas.toObject`) and `deriveUsedColors` all skip those, so no part of the preview
+    // can reach `canvas.toJSON()`, the quote or a production artefact.
+    //
+    // Loaded async and merged into whatever the canvas holds by then, rather than blocking the
+    // initial render: the editor has to be usable immediately (§14), and the flat rects above are
+    // what the customer sees for the handful of frames this takes.
+    const buildPreview = async () => {
+      const [parsedSvgs, folds, contacts] = await Promise.all([
+        Promise.all(panels.map(() => loadSVGFromURL(STOLE_SILHOUETTE_SRC))),
+        Promise.all(panels.map(() => FabricImage.fromURL(STOLE_FOLD_OVERLAY_SRC))),
+        Promise.all(panels.map(() => FabricImage.fromURL(STOLE_FOLD_OVERLAY_SRC))),
+      ]);
+      if (disposed) return;
+
+      // Layer 1, one per panel. Always wrapped in a `Group`, even when the asset is a single shape:
+      // it makes the placement one calculation instead of two cases, and the group's bounding box is
+      // the artwork's true extent — which is what `fitToPanel` has to stretch onto the panel.
+      const silhouettes = panels.map((panel, index) => {
+        const parts = parsedSvgs[index].objects.filter(
+          (object): object is FabricObject => object !== null,
+        );
+        if (parts.length === 0) throw new Error("stole silhouette parsed to no drawable objects");
+        const silhouette = new Group(parts);
+        silhouette.set({
+          ...fitToPanel({ width: silhouette.width, height: silhouette.height }, panel),
+          selectable: false,
+          evented: false,
+          excludeFromExport: true,
+          hoverCursor: "default",
+        });
+        // The tint is the stole row's own `hex` (Rule 4) — the asset's committed fill is a
+        // placeholder that is always overwritten, never a colour anyone sees. Read through the ref
+        // because the customer may have clicked a different swatch while these assets were decoding.
+        tintSilhouette(silhouette, stoleHexRef.current);
+        return silhouette;
+      });
+
+      // Both overlay passes are clipped to the silhouette's own shape. Without it, `multiply` against
+      // the transparent canvas outside the silhouette paints the overlay's bare grey — an artefact
+      // the rectangular placeholder happens to hide and shaped artwork would not. Clipping is what
+      // keeps Q10's "replacing the two files is the whole change" true for a real outline.
+      //
+      // Cloned from the placed silhouette (`absolutePositioned`, so the clip is read in canvas
+      // coordinates) rather than re-parsed: the parsed elements have already been consumed as the
+      // group's children and an object cannot be in two parents.
+      const clips = await Promise.all(silhouettes.flatMap((s) => [s.clone(), s.clone()]));
+      if (disposed) return;
+      for (const clip of clips) clip.absolutePositioned = true;
+
+      const placeOverlay = (image: FabricImage, panel: Panel, opacity: number, clip: Group) => {
+        image.set({
+          ...fitToPanel({ width: image.width, height: image.height }, panel),
+          opacity,
+          // §5.6 layer 2: one near-white asset multiplied over any stole colour. Multiply against
+          // white is a no-op, so it darkens where a fold is and leaves the tint alone elsewhere —
+          // which is what lets a single asset serve every colour, light and dark alike.
+          globalCompositeOperation: "multiply",
+          clipPath: clip,
+          selectable: false,
+          evented: false,
+          excludeFromExport: true,
+          hoverCursor: "default",
+        });
+      };
+      panels.forEach((panel, index) => {
+        placeOverlay(folds[index], panel, FOLD_OVERLAY_OPACITY, clips[index * 2]);
+        placeOverlay(contacts[index], panel, FABRIC_CONTACT_OPACITY, clips[index * 2 + 1]);
+      });
+
+      preview.silhouettes = silhouettes;
+      preview.folds = folds;
+      preview.contacts = contacts;
+
+      // Add only the preview objects — never the whole scaffold. A `loadFromJSON` may not have run
+      // yet, in which case the print-area rects are still in the canvas and re-adding them would
+      // leave two of each.
+      canvas.add(...previewObjects());
+      // The composite is in: the flat placeholder has done its job and would otherwise show through
+      // a shaped silhouette's transparent corners as a hard rectangle (§5.6).
+      placeholderLive = false;
+      canvas.remove(...backdrops);
+      backdropsRef.current = [];
+      silhouettesRef.current = preview.silhouettes;
+      restack();
+      canvas.requestRenderAll();
+    };
+    // A failure here is not fatal: the flat rects stay, which is the pre-§5.6 look rather than a
+    // blank canvas, and the customer can still design. Reported so a broken replacement asset is
+    // diagnosable instead of silently degrading.
+    void buildPreview().catch((error) => {
+      if (!disposed) console.error("stole preview assets failed to load", error);
+    });
 
     // Pinned design fonts must be registered *and settled in the font set* before Arabic shapes
     // correctly (§5.8-6 / ADR-001) — `designFontsReady` awaits `document.fonts.load()` for every
@@ -627,7 +806,18 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
       scheduleSync();
     };
 
-    canvas.on("object:added", scheduleSync);
+    // A design object added after the preview assets arrived would otherwise sit on top of the §5.6
+    // fabric-contact pass, and the print would stop looking printed onto cloth. Scaffold adds are
+    // skipped — they already restack themselves, and restacking per object during a `loadFromJSON`
+    // would be quadratic for nothing.
+    const onObjectAdded = (event: { target?: FabricObject }) => {
+      if (!(event.target as { excludeFromExport?: boolean } | undefined)?.excludeFromExport) {
+        restack();
+      }
+      scheduleSync();
+    };
+
+    canvas.on("object:added", onObjectAdded);
     canvas.on("object:removed", scheduleSync);
     canvas.on("object:modified", onModified);
     canvas.on("object:moving", onMoving);
@@ -949,37 +1139,45 @@ export default function StoleCanvas({ style, backdropHex, label }: StoleCanvasPr
       }
       fabricRef.current = null;
       backdropsRef.current = [];
+      silhouettesRef.current = [];
       // Dispose **synchronously**: `createLowerCanvas` refuses an element that still carries the
       // `data-fabric` attribute, and only `dispose()` removes it. Deferring this until the load
       // settled is what caused "Trying to initialize a canvas that has already been initialized" —
       // React's dev double-invoke re-runs the effect on the same element straight after the cleanup.
       canvas.dispose();
     };
-    // `backdropHex` is deliberately **not** a dependency: it is read for the initial fill and then
+    // `stoleHex` is deliberately **not** a dependency: it is read for the initial tint and then
     // maintained by the effect below. Rebuilding the whole canvas for a swatch change is what made a
     // stole-colour click tear down and reload the design (two disposal races, and a serialise/reload
     // round-trip on every click). The platen dimensions genuinely do require a rebuild, so they stay.
   }, [style, controllerRef]);
 
-  // Recolour the stole backdrop in place (SPEC §5.1 — the swatch is data-driven, from the row's own
+  // Recolour the stole in place (SPEC §5.1/§5.6 — the swatch is data-driven, from the row's own
   // `hex`). **A considered exception to Hard Rule 6**, taken with the product owner 2026-08-27.
   //
   // Rule 6's subject is design geometry and configuration: Fabric owns the geometry, Zustand owns the
   // config, and the sync runs canvas → store so a store→Fabric effect cannot start a render loop.
-  // The backdrop is neither. It is scene scaffolding — `excludeFromExport: true`, so it never enters
+  // The stole is neither. It is scene scaffolding — `excludeFromExport: true`, so it never enters
   // `toObject()`, `deriveUsedColors`, the quote or any production artefact (Rule 1) — and its colour
   // arrives as a *prop from TanStack server data*, not from the store, so there is no store→Fabric
   // path here and nothing this writes can ever be read back into the store.
   //
   // It stays a Fabric object rather than a CSS background because `toThumbnailDataUrl` renders the
   // canvas, and the saved thumbnail has to show the stole the design sits on.
+  //
+  // Both carriers are tinted, because which one is live depends on a race this effect cannot see: a
+  // colour click landing before the §5.6 assets have decoded finds only the placeholder rects, and
+  // one landing after finds only the silhouettes. A click landing *during* the load is covered by
+  // `stoleHexRef`, which the silhouette reads as it is built. The overlays are colour-agnostic on
+  // purpose — one asset serves every stole (§5.6).
   useEffect(() => {
+    stoleHexRef.current = stoleHex;
     const canvas = fabricRef.current;
-    const backdrops = backdropsRef.current;
-    if (!canvas || backdrops.length === 0) return;
-    for (const backdrop of backdrops) backdrop.set("fill", backdropHex);
+    if (!canvas) return;
+    for (const backdrop of backdropsRef.current) backdrop.set("fill", stoleHex);
+    for (const silhouette of silhouettesRef.current) tintSilhouette(silhouette, stoleHex);
     canvas.requestRenderAll();
-  }, [backdropHex]);
+  }, [stoleHex]);
 
   // The canvas element is not mirrored under RTL — canvas geometry never flips (§12); only the
   // toolbar mirrors. The wrapper uses logical centring only.

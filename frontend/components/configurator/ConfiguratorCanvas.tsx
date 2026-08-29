@@ -49,7 +49,7 @@ export function ConfiguratorCanvas() {
   }
 
   // The canvas needs both halves of the pair: the style for its panel geometry, the colour for the
-  // backdrop swatch (§5.4 / §5.6).
+  // §5.6 stole silhouette's tint (§5.4 / §5.6).
   const pair = stoles.data?.stoles.find((candidate) => candidate.id === selectedStoleId);
   const style = stoles.data?.styles.find((candidate) => candidate.id === pair?.style_id);
   const colour = stoles.data?.colours.find((candidate) => candidate.id === pair?.colour_id);
@@ -60,7 +60,7 @@ export function ConfiguratorCanvas() {
   // Keyed on the **style**, not the stole id: two panels is a different drawing surface from one,
   // and a differently-sized back panel is a different surface again. A canvas rebuild is only
   // warranted when that surface changes; a colour change is just a different swatch behind the
-  // same print areas, and StoleCanvas recolours the backdrops in place. Keying on `stole.id` meant
+  // same print areas, and StoleCanvas retints the silhouettes in place. Keying on `stole.id` meant
   // every colour click tore the canvas down and reloaded the design through `loadFromJSON` — a
   // serialise/reload round-trip that produced two separate disposal races (2026-08-27). All four
   // seeded colours share the standard cut, so in practice this removes the remount entirely; a
@@ -80,7 +80,7 @@ export function ConfiguratorCanvas() {
         gapMm: style.panel_gap_mm,
         crossAlign: style.cross_align as CrossAlign,
       }}
-      backdropHex={colour.hex}
+      stoleHex={colour.hex}
       label={t("canvasLabel", { stole: colour.name })}
     />
   );

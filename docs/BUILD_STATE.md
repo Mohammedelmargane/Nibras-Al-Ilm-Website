@@ -2,22 +2,97 @@
 
 ## Current position
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
-Q7, Q8, Q9 and Q15 resolved by the product owner, the rest at their task). Phases 1–4 complete —
+Q7, Q8, Q9, Q10 and Q15 resolved by the product owner, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **742** backend + **143** frontend green,
+Phase-5 planning time. `make lint` green, `make test` **742** backend + **149** frontend green,
 `make build` green.
-Last completed task: **T11 (Phase 5) — templates: model, admin CRUD, and customer load**. §5.7's
-last unbuilt design asset: the shop promotes a saved `Design` to a `DesignTemplate` (§11 CRUD), and
-a customer starts from one in a click. The template **wins** — loading it switches the stole, the
-colour and the method to the ones it was drawn for — and the canvas is copied **server-side** and
-re-validated exactly like any other save, so a template that has gone stale is rejected with the
-same specific `design.*` code a hand-made design would get. deps: T5; Q9.
-**Next: T12 (Phase 5) — layered stole preview with the multiply texture overlay**
-(`docs/phases/phase-5.md`; **Q10** — placeholder silhouette + procedural fold overlay, structured so
-replacing the two files is the whole change; real artwork is a shop deliverable). deps: —. Do not
-begin unprompted.
+Last completed task: **T12 (Phase 5) — layered stole preview with the multiply texture overlay**.
+§5.6's "do not render a flat SVG fill — it looks synthetic and undersells the product", finally
+obeyed: a tinted silhouette, the fold overlay multiplied over it, and a second weaker pass of the
+same overlay **above** the design so the print reads as printed onto cloth rather than floating over
+it. Every layer is `excludeFromExport`, so none of it can reach `canvas.toJSON()` (Rule 1). The
+artwork is generated placeholders; real artwork is a shop deliverable. deps: —; Q10.
+**Next: T13 (Phase 5) — undo / redo: a bounded serialised stack**
+(`docs/phases/phase-5.md`; §5.3 — a bounded stack of **serialised canvas states**, cap 30, not
+mutation replay; **Q13** is due at the task — recommended answer: canvas state only, and a stole or
+method change clears the history). deps: —. Do not begin unprompted.
 
 ## Completed tasks
+- **T12 (Phase 5) — layered stole preview with the multiply texture overlay** (2026-08-29). §5.6 has
+  said since the spec was written that a flat fill "looks synthetic and undersells the product", and
+  the configurator had been rendering exactly that: one `Rect` per panel, filled with the stole's
+  hex, with the design floating on a solid colour field. The editor read as a diagram of a stole
+  rather than a stole. This is the three-layer composite §5.6 actually asks for.
+  - **The composite, per panel** (`frontend/components/configurator/StoleCanvas.tsx`): an SVG
+    silhouette tinted from `stole_base.hex`; the fold/shadow overlay drawn over it with
+    `globalCompositeOperation = "multiply"`; the dashed print guide; the design; and then a second,
+    weaker pass of the **same** overlay on top. One overlay asset serves every colour, as §5.6
+    requires, and that works because the asset is authored **near-white** — multiply against white
+    is a no-op, so it darkens where a fold is and leaves the tint alone everywhere else. Measured on
+    the real assets: a white stole reads 193–231, a dark navy `#0b1f3a` shifts only ~14 levels. A
+    mid-grey asset would have washed every colour out and made the dark stoles unreadable.
+  - **§5.6's layer 3 is a second overlay pass, not an opacity on the design** — a Rule 1 decision,
+    not a stylistic one. §5.6 words it as "the customer's design objects on top, with a subtle warp
+    or opacity treatment". `opacity` is a *serialized* Fabric property: writing it onto a customer's
+    text would carry a preview effect into `canvas.toJSON()`, through the §13.1 validator and into
+    the §6 production render, where it would come out as a faded print. Drawing the same folds again
+    above the design gets the identical read — the folds darken the lettering exactly as they darken
+    the cloth around it — while touching no design object at all. Confirmed with the product owner
+    before implementation.
+  - **Rule 1, verified rather than asserted.** Every object the preview builds is
+    `excludeFromExport: true`, which the sync loop, the remount staging (`canvas.toObject`) and
+    `deriveUsedColors` already skip. Replayed through fabric's node build — init, assets arriving,
+    a text object added, then a `loadFromJSON` template load — `canvas.toObject().objects` is
+    `["Textbox"]` at every step. No silhouette, no image, no `globalCompositeOperation`.
+  - **Z-order is stated, not inherited from add order.** The assets resolve at an arbitrary moment,
+    possibly after a design has already loaded, so "last added is on top" is not a usable rule here.
+    A `restack()` seats each layer explicitly and the `object:added` handler re-runs it for
+    non-scaffold adds, so a text object added later cannot land above the contact pass. Two traps
+    found and closed while building it: `addScaffold()` — which `applyLoadedDesign` re-runs after
+    *every* `loadFromJSON` — would re-add the retired placeholder rects, and `sendObjectToBack`
+    `unshift`s unconditionally, so calling it on an object the canvas no longer holds silently puts
+    it back. Both are gated on one `placeholderLive` flag. The four-state sequence was replayed
+    off-DOM: exactly one of each layer per panel after a template load, design still beneath the
+    contact pass.
+  - **The overlays are clipped to the silhouette's own shape** (a clone, `absolutePositioned`).
+    `multiply` against the transparent canvas outside the silhouette paints the overlay's bare grey —
+    an artefact the current rectangular placeholder happens to hide and shaped artwork would not.
+    Clipping is what makes Q10's "replacing the two files is the whole change" true for a real
+    outline rather than only for a rectangle.
+  - **The flat `Rect` survives as a placeholder and a fallback.** It paints immediately, is removed
+    the instant the silhouette is in, and is *kept* if the SVG fails to parse — so a shop that drops
+    in a broken asset degrades to the pre-§5.6 look, not to an empty canvas.
+  - **Q10 — resolved: placeholders, with real artwork as a pre-launch shop deliverable.** Nobody has
+    produced stole artwork, and building the compositing against placeholders is correct; pretending
+    the placeholders are the product is not. `frontend/public/stole/` holds a plain silhouette SVG
+    and a procedurally-generated fold PNG (24 KB, 8-bit greyscale), emitted by
+    `frontend/scripts/gen-stole-assets.mjs` (`npm run gen:stole-assets`, pure Node — the PNG encoder
+    is ~40 lines over the built-in `zlib`, so a placeholder costs the project no dependency). The
+    script exists so "these are placeholders" is a fact anyone can re-derive rather than a claim in a
+    comment. `public/stole/README.md` states the deliverable and the five things a replacement must
+    satisfy. The only thing the code knows is the two paths, in
+    `frontend/lib/canvas/stole-preview.ts`.
+  - **One asset, two very different panels.** `fitToPanel` stretches non-uniformly, deliberately: a
+    side strip is 250 × 1600 and the back yoke 450 × 450 — a 6.4:1 against a 1:1 — and §5.6 requires
+    one overlay for every stole, so no single asset preserves both aspects. Soft gradients and simple
+    outlines survive the stretch; the README says so. Per-panel-role artwork would be a code change,
+    not an asset swap.
+  - **A colour click still does not remount the canvas.** The 2026-08-27 Rule-6 exception carries
+    over from the flat backdrop to the silhouette: the tint arrives as a *prop from TanStack server
+    data*, never from the store, so there is no store→Fabric path. `tintSilhouette` recurses, because
+    setting `fill` on a `Group` does nothing — Fabric renders a group by rendering its children. A
+    `stoleHexRef` covers the race the flat rect never had: a swatch clicked *while* the assets are
+    decoding would otherwise have been overwritten by the mount-time colour when they landed.
+  - Files: new `frontend/lib/canvas/stole-preview.ts` + `stole-preview.test.ts` (6 tests — the fit on
+    both seeded panel shapes, the placed origin, the zero-size guard, and a guard on the Q10 two-file
+    contract), new `frontend/public/stole/{silhouette.svg,fold-overlay.png,README.md}`, new
+    `frontend/scripts/gen-stole-assets.mjs`, `frontend/package.json`,
+    `frontend/components/configurator/StoleCanvas.tsx`, and `ConfiguratorCanvas.tsx` (the
+    `backdropHex` prop is now `stoleHex` — the old name had stopped being true).
+  - **Not done, on purpose:** no garment margin around the print area. The silhouette covers exactly
+    the panel rect, the extent the flat backdrop occupied; giving the cloth a border beyond the print
+    area would change what `canvasSize` spans and the viewport maths with it. §5.6 does not ask for
+    it.
 - **T11 (Phase 5) — templates: model, admin CRUD, and customer load** (2026-08-29). §5.7's last
   unbuilt design asset, and the one that is pure catalogue content rather than a drawing tool: a
   `DesignTemplate` is a stole design the shop authored, and loading one is the fastest path from

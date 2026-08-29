@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PLACEHOLDER (phase-5 Q10) — not final artwork. See public/stole/README.md.
+  One shape, one solid fill. The fill is replaced at runtime with the stole colour's own hex.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+  <path d="M0 0 H100 V100 H0 Z" fill="#808080" stroke-width="0"/>
+</svg>
