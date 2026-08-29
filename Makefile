@@ -11,6 +11,9 @@ RUFF         := $(VENV)/bin/ruff
 API_HOST ?= 127.0.0.1
 API_PORT ?= 8000
 
+# The page the §14 performance proxy measures: the configurator in its default locale.
+LIGHTHOUSE_URL ?= http://localhost:3000/ar/configure
+
 # Throwaway database for live acceptance walkthroughs (see CONVENTIONS §3). Its name is fixed
 # here (never taken from input) so the destructive scratch-reset can only ever hit this DB.
 SCRATCH_DB_NAME ?= nibras_scratch
@@ -18,7 +21,7 @@ SCRATCH_DB_NAME ?= nibras_scratch
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
         dev-worker dev-worker-scratch \
-        proof-reminders \
+        proof-reminders lighthouse-configure \
         scratch-reset build build-web test test-api test-web test-fast lint lint-api lint-web \
         lint-changed format clean
 
@@ -110,8 +113,22 @@ scratch-reset: ## Drop, recreate, migrate and seed the throwaway scratch DB (fre
 
 build: build-web ## Build production artefacts (frontend). Backend is not compiled.
 
-build-web: ## Production build of the Next.js frontend (next build)
-	cd $(FRONTEND_DIR) && npm run build
+# `build:budget` is `next build` plus the SPEC §14 bundle-budget check on the way out, and it
+# **fails the build** when /configure goes over (phase-5 T14 / Q14 — see frontend/bundle-budget.json
+# for the numbers and the reasoning). `npm run build` remains a plain unchecked build.
+build-web: ## Production build of the Next.js frontend (next build + the §14 bundle budget)
+	cd $(FRONTEND_DIR) && npm run build:budget
+
+# The other half of the §14 "interactive within 3 s on a mid-range Android over 4G" check: a
+# mobile-throttled Lighthouse run, deliberately NOT a dev dependency and NOT part of `make test`.
+# It needs a Chrome on the box, it is not reproducible across machines, and a number measured on a
+# desktop over localhost would be worth nothing — so it is run on demand and its result recorded,
+# with the real-device measurement handed to the shop (phase-5 Q14, alongside the Q2 Safari/iOS
+# gate). Needs a production build already serving: `make build-web` then `cd frontend && npm start`.
+lighthouse-configure: ## Mobile-throttled Lighthouse run against /ar/configure (needs Chrome + a running `npm start`)
+	npx --yes lighthouse "$(LIGHTHOUSE_URL)" \
+	  --form-factor=mobile --screenEmulation.mobile --throttling-method=simulate \
+	  --only-categories=performance --quiet --chrome-flags="--headless --no-sandbox"
 
 ## --- Quality -----------------------------------------------------------------
 

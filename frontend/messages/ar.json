@@ -444,6 +444,10 @@
     "canvasLoading": "جارٍ تحميل المصمّم…",
     "canvasLabel": "منطقة تصميم {stole}",
     "selectStolePrompt": "اختر شالاً لبدء التصميم.",
+    "canvasView": {
+      "reset": "إعادة ضبط العرض",
+      "zoomHint": "قرّب بإصبعين للتكبير، واسحب بإصبعين لتحريك العرض."
+    },
     "stolePicker": {
       "title": "اللون",
       "loading": "جارٍ تحميل الأوشحة…",
@@ -570,6 +574,11 @@
       "undo": "تراجع",
       "redo": "إعادة",
       "shortcutHint": "Ctrl+Z للتراجع، وCtrl+Shift+Z للإعادة."
+    },
+    "toolPanel": {
+      "title": "أدوات التصميم",
+      "expand": "إظهار",
+      "collapse": "إخفاء"
     },
     "actions": {
       "title": "التصميم",

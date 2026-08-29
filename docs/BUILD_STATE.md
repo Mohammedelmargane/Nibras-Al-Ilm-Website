@@ -2,24 +2,120 @@
 
 ## Current position
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
-Q7, Q8, Q9, Q10 and Q15 resolved by the product owner, the rest at their task). Phases 1–4 complete —
-§15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **742** backend + **175** frontend green,
-`make build` green.
-Last completed task: **T13 (Phase 5) — undo / redo: a bounded serialised stack**.
-§5.3's "a bounded stack of serialised canvas states (cap at 30 entries), not via mutation replay",
-hung off the debounced sync that already exists: one `canvas.toObject()` per 300 ms window feeds the
-quote and the stack alike, and a restore replays through the same `loadFromJSON` a resume uses.
-**Q13 resolved** (canvas state only; a style change clears it by remounting, a method change clears
-it explicitly, a colour change does not). deps: —.
-**Next: T14 (Phase 5) — mobile: touch handling, bottom-sheet toolbar, and the §14 budget**
-(`docs/phases/phase-5.md`; §14 mobile-first + the lazy-load/bundle budget, §12's "the toolbar
-mirrors under RTL, the canvas does not", §5.3). deps: T5, T6, T7, T10, T12, T13 — **all complete**;
-**Q12** and **Q14** are due at the task (recommended answers: one responsive `ToolPanel` control set
-rather than a second mobile tree, and a documented bundle budget + a mobile-throttled Lighthouse run
-as the machine-checkable proxy for the 3 s device claim). Do not begin unprompted.
+Q7, Q8, Q9, Q10, Q12, Q14 and Q15 resolved by the product owner, the rest at their task). Phases 1–4
+complete — §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified
+at Phase-5 planning time. `make lint` green, `make test` **742** backend + **190** frontend green,
+`make build` green **and now enforcing the §14 bundle budget**.
+Last completed task: **T14 (Phase 5) — mobile: touch handling, bottom-sheet toolbar, and the §14
+budget**. One responsive `ToolPanel` (a side column at ≥ md, a bottom sheet below it — **Q12**), a
+two-finger pinch/pan written to the **viewport transform only** through the pure
+`lib/canvas/viewport`, a canvas that is now sized from the room the page actually gives it, and a
+`/configure` bundle budget that fails `make build` on a breach plus a documented on-demand
+mobile-throttled Lighthouse target (**Q14**). deps: T5, T6, T7, T10, T12, T13.
+**Next: T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE** (`docs/phases/phase-5.md`; §15
+Phase-5 acceptance, §16). **No feature code** apart from Q16's admin order-queue print-method filter,
+which rides along: extend `docs/ARCHITECTURE.md` (the four new object types end to end, the T1
+capability-registry invariant), add `docs/CONVENTIONS.md` §8 "Rich design tools — realised
+patterns", close ADR-001's curved-Arabic open item as answered (not demanded), and update
+`.env.example` / `SETUP.md` for any new key. deps: all — **all complete**. Do not begin unprompted.
 
 ## Completed tasks
+- **T14 (Phase 5) — mobile: touch handling, bottom-sheet toolbar, and the §14 budget** (2026-08-29).
+  §14's three demands for this surface — "mobile-first", "functional touch handling — pinch-zoom,
+  drag, and a bottom sheet toolbar rather than a desktop side panel", and "interactive within 3
+  seconds on a mid-range Android device over 4G. Lazy-load Fabric and the clip-art library" — the
+  last of which is a device claim this environment cannot make, so it became a budget that fails the
+  build instead.
+  - **Q12 resolved — one responsive `ToolPanel`, not a second mobile tree.** `ToolPanel.tsx` is a
+    shell that renders `children` exactly once: a static side column from `md` up (`md:static
+    md:order-1 md:flex-1`), a `fixed inset-x-0 bottom-0` sheet with a collapsible body below it. The
+    tools inside do not know which one they are in and were not modified. The sheet's handle is
+    `md:hidden` rather than conditionally rendered, so crossing 768 px does not remount the control
+    tree and lose, say, a half-typed clip-art search. Open by default, because before a stole is
+    picked the panel *is* the page — the style, colour and template pickers all live in it.
+  - **Q14 resolved — an enforced bundle budget plus a documented Lighthouse target.**
+    `frontend/bundle-budget.json` carries the numbers and, in a `_why` block, the reasoning;
+    `frontend/scripts/bundle-budget.mjs` runs `next build`, streams its output through unchanged,
+    parses the route table and **exits non-zero** on a breach; `make build-web` calls it, so `make
+    build` is the gate. Measured at this commit: `/[locale]/configure` **14.9 kB** route JS /
+    **165 kB** first load, shared **103 kB**, against budgets of 22 / 180 / 115. Verified by
+    lowering the ceiling to 100 kB and re-running: `make build` exited 2 naming the route and the
+    overage. The first-load ceiling is the load-bearing one — Fabric alone is ~350 kB, so a
+    regression that pulls it (or the clip-art / template / image chunks) into the initial download
+    clears the budget by a wide margin rather than creeping past it. `make lighthouse-configure` is
+    the timing half: mobile form factor, simulated throttling, run on demand against a production
+    build. Deliberately **not** a dev dependency and **not** in `make test` — it needs a Chrome on
+    the box and is not reproducible across machines, and a number measured on a desktop over
+    localhost would be worth nothing.
+  - **Pinch-zoom and two-finger pan are viewport-only, and that is Rule 6 made structural.**
+    `lib/canvas/viewport.ts` is pure and off-DOM (CONVENTIONS §3, the `bounds.ts` pattern): it owns
+    the fit sizing, the pinch/pan maths and both clamps, and **every function returns
+    `[z, 0, 0, z, tx, ty]`** — a uniform scale plus a translation, a matrix with nowhere to record a
+    moved object. So `canvas.toJSON()` is byte-identical across a zoom by construction rather than
+    by discipline, and the tests assert the shape for gestures nobody thought to try. Pinch and pan
+    are one function: the scene point under the pinch midpoint is held under it as the midpoint
+    moves, so fingers that spread are a zoom, a midpoint that travels is a pan, and the ordinary
+    gesture — always a bit of both — needs no arbitration. Zoom is clamped to
+    `[fit, fit × 4]`; the *clamped* ratio anchors the translation, so a pinch past a stop keeps
+    panning instead of sticking. Single-finger touches were left entirely to Fabric, which already
+    maps them to drag / scale / rotate — §14's "drag" needed no new code, only bigger handles.
+  - **Three real mobile defects closed, all found by reading the canvas rather than from the task.**
+    (1) `MAX_DISPLAY_WIDTH = 360` was a fixed constant and the pad was *added* on top of it, so the
+    canvas element rendered up to 384 px wide inside a 328 px content box on a 360 px phone — the
+    page scrolled sideways. It is now sized from the frame's measured `clientWidth` with the pad
+    taken *out* of the space available, and a `ResizeObserver` (plus a `window.resize` listener, for
+    the height-only changes a mobile URL bar makes that no observer on the frame would report)
+    re-fits on rotation. (2) There was no way to magnify at all: a 250 mm platen in ~330 px makes
+    10 mm lettering about 13 px tall. (3) The §5.4 print-area guides were stroked at `1.5 / scale`
+    mm — right at the fit scale, wrong at any other, so at 4× the dashed border would have been a
+    6 px band over the ink it exists to bound. `restrokeGuides` now divides by the *live* zoom after
+    every viewport change.
+  - **Two documented touches into Fabric's internals, both required for a correct pinch.** The
+    listeners sit on Fabric's own wrapper div in the **capture** phase — the only place a two-finger
+    gesture can be taken cleanly, since Fabric binds `touchstart` on the inner upper canvas and,
+    from the first touch onwards, `touchmove`/`touchend` on the *document*. (a) `endCurrentTransform()`
+    is public but dereferences the protected `_currentTransform` without a null check and there is
+    no public way to ask whether a drag is in flight, so the guard reads that one field; the drag is
+    **committed** rather than dropped, because finger one may genuinely have moved the object and
+    `object:modified` is what records it in the §5.3 history and re-quotes. (b) Fabric enters text
+    editing when a tap *ends* on an already-selected textbox, and the release finishing a pinch is
+    such a tap as far as it can tell — it never saw the moves we swallowed, so its click flag is
+    still set. Clearing the object's `selected` flag at gesture start makes that release re-select
+    instead of opening the on-screen keyboard; the next real tap still edits.
+  - **The final release is deliberately allowed through, and this is the subtle one.** A pinch
+    swallows every touch until the last finger lifts (a finger left behind by a half-released pinch
+    would otherwise hand Fabric a drag whose start it never saw, and the object would jump by the
+    whole gesture's travel) — but the *final* `touchend` is not stopped. Fabric's own `_onTouchEnd`
+    is what removes the document listeners it added and clears `mainTouchId`; swallow it and that id
+    stays stale, every later single touch fails Fabric's "is this the main touch" test, and dragging
+    an object stops working for the rest of the session.
+  - **A re-fit resets the zoom rather than preserving it.** A frame of a different size shows a
+    different amount of stole, so carrying the old magnification across would mean guessing which
+    part of the design the customer was looking at. The "reset view" control is rendered only while
+    zoomed — a customer who pinches in otherwise has no way back — and is driven imperatively; the
+    only thing flowing the other way is a boolean the gesture handler pushes into React, canvas →
+    React like every other sync.
+  - **§12 on the surface where it bites.** The sheet mirrors with `dir` purely by using logical
+    properties, so there is nothing in it to flip by hand; the canvas inside the page does not
+    mirror. `inset-x-0` and `bottom-0` are axis-neutral and block-axis, so neither is a Hard Rule 5
+    violation. New keys: `Configurator.canvasView.{reset,zoomHint}` and
+    `Configurator.toolPanel.{title,expand,collapse}`, Arabic and English.
+  - **Not re-done here:** §14's lazy loading already landed with the tasks that introduced each
+    surface — `StoleCanvas` is `dynamic(…, { ssr: false })` from `ConfiguratorCanvas`, and the
+    clip-art picker, the template picker and the image tool are each `dynamic()` in
+    `ConfiguratorView`. T14 documents the budget those imports buy and makes a regression fail the
+    build.
+  - **Files:** `frontend/lib/canvas/viewport.ts` + `viewport.test.ts` (new, 15 tests),
+    `components/configurator/ToolPanel.tsx` (new), `StoleCanvas.tsx`, `ConfiguratorView.tsx`,
+    `messages/{ar,en}.json`, `frontend/bundle-budget.json` + `scripts/bundle-budget.mjs` (new),
+    `frontend/package.json`, `Makefile`. deps: T5, T6, T7, T10, T12, T13.
+  - **Handed to the shop, both needing hardware this environment does not have:** the real-device
+    "interactive in 3 s on a mid-range Android over 4G" measurement, and the still-open **Q2**
+    Safari-desktop/iOS shaping gate. §15 named T14 as the place to run `spike/arabic-canvas.html`
+    plus the shipped editor *if any Apple hardware became available during the phase*. None did, so
+    it stays exactly what it was: a pre-launch gate held by the shop, with `HarfbuzzShaper` ready at
+    the `TextShaper` seam. This matters more now than it did at Phase 3 — §15's Phase-5 acceptance
+    is designing on a phone, and on iOS every browser engine is WebKit.
 - **T13 (Phase 5) — undo / redo: a bounded serialised stack** (2026-08-29). §5.3, verbatim: *"a
   bounded stack of serialised canvas states (cap at 30 entries), not via mutation replay"*. The
   `history: { canUndo, canRedo }` stub that had sat in the store since Phase 3 is now a real derived

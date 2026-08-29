@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import {
   Canvas,
   FabricImage,
@@ -35,6 +36,16 @@ import {
   STOLE_SILHOUETTE_SRC,
   fitToPanel,
 } from "../../lib/canvas/stole-preview";
+import {
+  fitCanvas,
+  fitTransform,
+  gestureTransform,
+  isFitted,
+  touchSpan,
+  type Gesture,
+  type ScreenPoint,
+  type ViewportTransform,
+} from "../../lib/canvas/viewport";
 import { createDesignHistory } from "../../lib/canvas/history";
 import { addMissing, restackScene } from "../../lib/canvas/scene-stack";
 import { migrateDesign, type DesignObject } from "../../lib/canvas/style-switch";
@@ -89,11 +100,34 @@ type StoleCanvasProps = {
   label: string;
 };
 
+// Display ceilings, not display sizes. What the canvas is actually given is the **measured** width
+// of its frame (§14 — the old fixed 360 produced a 384 px element inside a 328 px content box on a
+// 360 px phone, so the page scrolled sideways) and a height that leaves the rest of the viewport
+// for the bottom sheet. Beyond these there is nothing to gain: a stole rendered larger than this on
+// a desktop is just a bigger picture of the same platen.
 const MAX_DISPLAY_WIDTH = 360;
 const MAX_DISPLAY_HEIGHT = 640;
+// The share of the window the canvas may claim in height, so the §14 bottom sheet always has room
+// beneath it and the customer can see the design and the control they are dragging at once.
+const DISPLAY_HEIGHT_FRACTION = 0.6;
+// Below this the canvas stops shrinking and starts scrolling with the page — a landscape phone has
+// almost no vertical room, and a 100 px stole is not something anyone can design on.
+const MIN_DISPLAY_HEIGHT = 260;
 // Screen-px padding around the print area so the dashed border is fully visible (viewport-only —
 // does not affect object coordinates).
 const VIEWPORT_PAD_PX = 12;
+// The §5.4 print-area guides, in **screen** px: divided by the live zoom when they are stroked, so
+// the dashed platen border stays the same thickness however far the customer has pinched in.
+const GUIDE_STROKE_PX = 1.5;
+const GUIDE_DASH_PX = 8;
+const GUIDE_GAP_PX = 6;
+// Selection handles, in screen px (§14 — "larger hit targets"). Fabric already swaps in a bigger
+// touch target than it draws; both go up here, because a rotate handle on a 10 mm run is a 13 px
+// speck at the fit scale and a fingertip covers about 45 px.
+const TOUCH_CORNER_SIZE = 36;
+const TOUCH_CORNER_DRAW_SIZE = 18;
+// How far outside an object a touch still counts as hitting it.
+const TOUCH_FIND_TOLERANCE = 6;
 const SYNC_DEBOUNCE_MS = 300;
 // Default height (mm) of a new text object. Sized for the 250 mm-wide platen the seeded stoles use:
 // 30 mm read as small once the T2 bounds stopped over-estimating, so a new object now starts at a
@@ -134,6 +168,16 @@ const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY, PANEL_ROLE_KEY, CURVATURE_K
 // which reflows rather than stretches. Hiding these two makes squashing text or a mark impossible
 // while leaving "drag a corner to make it bigger" and "drag a side to set the width" intact.
 const DISTORTING_CONTROLS = { mt: false, mb: false } as const;
+
+// Everything an editable object's handles need, in one place so the four creation paths (new text,
+// clip art, image, and a whole design arriving through `loadFromJSON`) cannot drift apart. The
+// touch sizes are §14's "larger hit targets": Fabric's corner hit area is separate from the square
+// it paints, so the handles can be reachable by thumb without becoming ornaments on a desktop.
+function applyEditorControls(object: FabricObject): void {
+  object.setControlsVisibility(DISTORTING_CONTROLS);
+  object.cornerSize = TOUCH_CORNER_DRAW_SIZE;
+  object.touchCornerSize = TOUCH_CORNER_SIZE;
+}
 // Minimum auto-fit box width (mm) — an empty box still needs somewhere to put the caret.
 const MIN_TEXT_BOX_MM = 20;
 // Slack (mm) added to the measured text so the caret and the final glyph are not clipped by the box
@@ -163,8 +207,18 @@ function tintSilhouette(object: FabricObject, hex: string): void {
 }
 
 export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps) {
+  const t = useTranslations("Configurator");
   const canvasElementRef = useRef<HTMLCanvasElement | null>(null);
+  // The box the page gives the canvas. Measured rather than assumed, so the element can never be
+  // wider than the column it sits in (§14).
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useCanvasController();
+  // Whether the customer has pinched away from the fit view — the only thing the reset control
+  // needs to know. Written *from* the gesture handler, canvas → React, the same one-way direction
+  // as every other sync in this component (Rule 6); nothing here is ever read back into Fabric.
+  const [zoomed, setZoomed] = useState(false);
+  // The imperative handle the reset button calls, set by the effect below alongside the controller.
+  const resetViewRef = useRef<(() => void) | null>(null);
   // Handles the recolour effect below needs. Held in refs, not state: they are Fabric instances, and
   // putting a Fabric object in React state is exactly what Rule 6 forbids.
   //
@@ -191,17 +245,33 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     const panels = panelLayout(style);
     const surface = canvasSize(panels);
 
+    // The room the page has actually given the canvas, capped by the display ceilings (§14). Read
+    // fresh on every re-fit, because a rotation changes both terms.
+    const availableSpace = () => ({
+      width: Math.min(MAX_DISPLAY_WIDTH, frameRef.current?.clientWidth || MAX_DISPLAY_WIDTH),
+      height: Math.min(
+        MAX_DISPLAY_HEIGHT,
+        Math.max(MIN_DISPLAY_HEIGHT, window.innerHeight * DISPLAY_HEIGHT_FRACTION),
+      ),
+    });
+
     // mm → px display scale, over the whole surface so both panels are visible at once.
-    const scale = Math.min(MAX_DISPLAY_WIDTH / surface.width, MAX_DISPLAY_HEIGHT / surface.height);
+    let fit = fitCanvas(surface, availableSpace(), VIEWPORT_PAD_PX);
+    // `scale` is the *fit* scale — the display scale at mount and the floor a pinch may not go
+    // below. The live scale is `canvas.getZoom()`; the two are equal until the customer pinches.
+    const scale = fit.scale;
 
     const canvas = new Canvas(element, {
-      width: surface.width * scale + VIEWPORT_PAD_PX * 2,
-      height: surface.height * scale + VIEWPORT_PAD_PX * 2,
+      width: fit.width,
+      height: fit.height,
       preserveObjectStacking: true,
       selection: true,
+      // §14 larger hit targets. Fabric sizes the touch area of a control independently of the
+      // square it draws, so the handles stay visually restrained while being reachable by thumb.
+      targetFindTolerance: TOUCH_FIND_TOLERANCE,
     });
     // Scale for display + pad by screen px; object coordinates stay in print-area-relative mm.
-    canvas.setViewportTransform([scale, 0, 0, scale, VIEWPORT_PAD_PX, VIEWPORT_PAD_PX]);
+    canvas.setViewportTransform(fitTransform(fit.scale, surface, fit, VIEWPORT_PAD_PX));
 
     // Scene scaffolding (Rule 1 — not design content): the §5.6 stole composite + a dashed
     // print-area rect **per panel**, non-interactive and excludeFromExport so they never enter
@@ -236,14 +306,28 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
           height: panel.height,
           fill: "transparent",
           stroke: PRINT_GUIDE_STROKE,
-          strokeWidth: 1.5 / scale,
-          strokeDashArray: [8 / scale, 6 / scale],
+          strokeWidth: GUIDE_STROKE_PX / scale,
+          strokeDashArray: [GUIDE_DASH_PX / scale, GUIDE_GAP_PX / scale],
           strokeUniform: true,
           selectable: false,
           evented: false,
           excludeFromExport: true,
         }),
     );
+
+    // The guides are stroked in **mm** and the viewport scales them, so the divisor has to follow
+    // the live zoom rather than the mount-time fit scale. Without this the dashed platen border
+    // thickens as the customer pinches in — at 4× it is a 6 px band sitting over the ink it exists
+    // to bound, which is the opposite of what zooming in is for.
+    const restrokeGuides = () => {
+      const zoom = canvas.getZoom();
+      for (const rect of printAreas) {
+        rect.set({
+          strokeWidth: GUIDE_STROKE_PX / zoom,
+          strokeDashArray: [GUIDE_DASH_PX / zoom, GUIDE_GAP_PX / zoom],
+        });
+      }
+    };
     // The §5.6 composite, filled in asynchronously below. Held per layer because each one is
     // restacked to a different place, and mutable because `loadFromJSON` clears the canvas and the
     // same instances are re-seated behind the reloaded design.
@@ -887,6 +971,150 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     canvas.on("selection:updated", pushActiveText);
     canvas.on("selection:cleared", pushActiveText);
 
+    // --- §14 mobile: pinch-zoom, two-finger pan, and re-fitting on rotation ----------------
+    //
+    // **Viewport only, and that is the whole design (Rule 6).** Every gesture below ends in one
+    // `setViewportTransform` with a `[z, 0, 0, z, tx, ty]` matrix from `lib/canvas/viewport`; no
+    // object's `left`, `top`, `scaleX` or `angle` is touched, so `canvas.toJSON()` comes back
+    // byte-identical across a zoom and the server sees the design it would have seen at fit scale
+    // (§5.4).
+    // Single-finger touches are left entirely to Fabric, which already maps them to drag / scale /
+    // rotate — §14's "drag" needed nothing new, only the bigger handles above.
+
+    const frameSize = () => ({ width: canvas.getWidth(), height: canvas.getHeight() });
+
+    // The three things applying a viewport always means: paint it, re-thicken the guides for the
+    // new zoom, and tell React whether a reset is worth offering (canvas → React, one way).
+    const applyViewport = (vt: ViewportTransform) => {
+      canvas.setViewportTransform(vt);
+      restrokeGuides();
+      setZoomed(!isFitted(vt, fit.scale));
+      canvas.requestRenderAll();
+    };
+
+    const resetView = () =>
+      applyViewport(fitTransform(fit.scale, surface, frameSize(), VIEWPORT_PAD_PX));
+    resetViewRef.current = resetView;
+
+    // Re-fit when the frame changes size — a rotation, a resized window, the sheet opening. The
+    // zoom is deliberately reset rather than preserved: the new frame shows a different amount of
+    // stole, so keeping the old magnification would mean guessing which part of the design the
+    // customer was looking at. Dimensions and viewport only; no remount, no object touched.
+    const refit = () => {
+      const next = fitCanvas(surface, availableSpace(), VIEWPORT_PAD_PX);
+      if (
+        Math.abs(next.width - canvas.getWidth()) < 0.5 &&
+        Math.abs(next.height - canvas.getHeight()) < 0.5
+      ) {
+        return;
+      }
+      fit = next;
+      canvas.setDimensions({ width: next.width, height: next.height });
+      resetView();
+    };
+    const frameObserver = new ResizeObserver(refit);
+    if (frameRef.current) frameObserver.observe(frameRef.current);
+    // A phone can change the window's *height* without changing the frame's width — the URL bar
+    // collapsing, the on-screen keyboard — which no ResizeObserver on the frame would report.
+    window.addEventListener("resize", refit);
+
+    // The listeners sit on Fabric's own wrapper div in the **capture** phase, which is the only
+    // place a two-finger gesture can be intercepted cleanly. Fabric binds `touchstart` on the inner
+    // upper canvas and, from the first touch onwards, `touchmove`/`touchend` on the *document*;
+    // capturing on an element between the two runs before both, so `stopPropagation()` here keeps
+    // a pinch out of Fabric's hands entirely rather than racing it.
+    const container = canvas.elements.container;
+
+    const touchPoint = (touch: Touch): ScreenPoint => {
+      const box = canvas.upperCanvasEl.getBoundingClientRect();
+      return { x: touch.clientX - box.x, y: touch.clientY - box.y };
+    };
+    const spanOf = (touches: TouchList) =>
+      touchSpan(touchPoint(touches[0]), touchPoint(touches[1]));
+
+    let gesture: Gesture | null = null;
+    // Once a pinch has begun, every touch is swallowed until the last finger lifts. A finger left
+    // behind by a half-released pinch would otherwise hand Fabric a drag whose start it never saw,
+    // and the object under it would jump by the whole gesture's travel.
+    let swallowing = false;
+    let selectionWasEnabled = canvas.selection;
+
+    // Fabric's `endCurrentTransform()` is public but dereferences `_currentTransform` without a
+    // null check, and offers no public way to ask whether a drag is in flight — hence the one
+    // protected read. **Committing** finger one's drag rather than dropping it is deliberate: it
+    // may genuinely have moved the object before finger two landed, and `object:modified` is what
+    // records that in the §5.3 history and re-quotes it.
+    const endTransformInFlight = () => {
+      if ((canvas as unknown as { _currentTransform?: unknown })._currentTransform) {
+        canvas.endCurrentTransform();
+      }
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length < 2) return;
+      event.preventDefault();
+      event.stopPropagation();
+      swallowing = true;
+      endTransformInFlight();
+      selectionWasEnabled = canvas.selection;
+      canvas.selection = false;
+      // Fabric enters text editing when a tap *ends* on an already-selected textbox, and the
+      // release that finishes a pinch is such a tap as far as it can tell (it never saw the moves
+      // we swallowed, so its click flag is still set). Clearing the flag Fabric keys that off makes
+      // the release re-select instead of opening the keyboard; the next real tap still edits.
+      const active = canvas.getActiveObject() as { selected?: boolean } | null;
+      if (active && "selected" in active) active.selected = false;
+      const span = spanOf(event.touches);
+      gesture = {
+        start: [...canvas.viewportTransform] as ViewportTransform,
+        startDistance: span.distance,
+        distance: span.distance,
+        startCentre: span.centre,
+        centre: span.centre,
+      };
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (!swallowing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!gesture || event.touches.length < 2) return;
+      const span = spanOf(event.touches);
+      applyViewport(
+        gestureTransform(
+          { ...gesture, distance: span.distance, centre: span.centre },
+          {
+            fitScale: fit.scale,
+            surfaceMm: surface,
+            canvasPx: frameSize(),
+            padPx: VIEWPORT_PAD_PX,
+          },
+        ),
+      );
+    };
+
+    // The **final** release is deliberately allowed through. Fabric's own `_onTouchEnd` is what
+    // removes the document listeners it added and clears `mainTouchId`; swallow it and that id
+    // stays stale, every later single touch fails Fabric's "is this the main touch" test, and
+    // dragging an object stops working for the rest of the session.
+    const onTouchEnd = (event: TouchEvent) => {
+      if (!swallowing) return;
+      if (event.touches.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      swallowing = false;
+      gesture = null;
+      canvas.selection = selectionWasEnabled;
+    };
+
+    const touchOptions = { capture: true, passive: false } as const;
+    container.addEventListener("touchstart", onTouchStart, touchOptions);
+    container.addEventListener("touchmove", onTouchMove, touchOptions);
+    container.addEventListener("touchend", onTouchEnd, touchOptions);
+    container.addEventListener("touchcancel", onTouchEnd, touchOptions);
+
     // --- Loading a whole design into this canvas -----------------------------------------
     // Three callers, one mechanism: resuming a saved design on mount, carrying the live design
     // across a stole-style remount, and loading a shop template from the toolbar (§5.7, T11). All
@@ -904,7 +1132,7 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
       let moved = false;
       for (const object of canvas.getObjects()) {
         if ((object as { excludeFromExport?: boolean }).excludeFromExport) continue;
-        object.setControlsVisibility(DISTORTING_CONTROLS);
+        applyEditorControls(object);
         // A carried-across or template run belongs to a panel that may lay text out differently —
         // the yoke is horizontal, centred and wrapping where a side strip is none of those — so
         // the panel's defaults are stamped before it is fitted.
@@ -1027,7 +1255,7 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         });
         (textbox as { id?: string }).id = crypto.randomUUID();
         (textbox as { autoFitWidth?: boolean }).autoFitWidth = true;
-        textbox.setControlsVisibility(DISTORTING_CONTROLS);
+        applyEditorControls(textbox);
         canvas.add(textbox);
         // Size the box to the placeholder before it is shown, so it never appears as an oversized
         // empty rectangle, and re-centre on the fitted width rather than the starting guess.
@@ -1067,7 +1295,7 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         const path = new Path(svgPath, { strokeWidth: 0, fill });
         (path as { clipArtId?: number }).clipArtId = clipArtId;
         (path as { id?: string }).id = crypto.randomUUID();
-        path.setControlsVisibility(DISTORTING_CONTROLS);
+        applyEditorControls(path);
         // Centre the mark in the first panel's print area (clamped so a mark larger than the platen
         // starts at the panel's own origin — constrain then snaps it fully inside and flashes the
         // warning, exactly like a dragged-out object).
@@ -1094,7 +1322,7 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         const intrinsicHeight = image.height || 1;
         (image as { assetId?: string }).assetId = assetId;
         (image as { id?: string }).id = crypto.randomUUID();
-        image.setControlsVisibility(DISTORTING_CONTROLS);
+        applyEditorControls(image);
 
         const home = panels[0];
         (image as { panelRole?: string }).panelRole = home.role;
@@ -1226,6 +1454,13 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
       loadAbort.abort();
       if (syncTimer) clearTimeout(syncTimer);
       if (flashTimer) clearTimeout(flashTimer);
+      frameObserver.disconnect();
+      window.removeEventListener("resize", refit);
+      container.removeEventListener("touchstart", onTouchStart, touchOptions);
+      container.removeEventListener("touchmove", onTouchMove, touchOptions);
+      container.removeEventListener("touchend", onTouchEnd, touchOptions);
+      container.removeEventListener("touchcancel", onTouchEnd, touchOptions);
+      resetViewRef.current = null;
       if (controllerRef.current === controller) controllerRef.current = null;
       // Hand the design forward before the canvas goes away. A stole change remounts this component
       // (ConfiguratorCanvas keys it on the stole id), and without this the customer's work was
@@ -1290,9 +1525,33 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
 
   // The canvas element is not mirrored under RTL — canvas geometry never flips (§12); only the
   // toolbar mirrors. The wrapper uses logical centring only.
+  //
+  // `frameRef` is the box the effect measures to size the canvas (§14): it must be a plain
+  // full-width block, so what it reports is the room the page has, not the size of what is already
+  // inside it.
   return (
-    <div className="flex justify-center">
-      <canvas ref={canvasElementRef} aria-label={label} />
+    <div ref={frameRef} className="w-full">
+      <div className="flex justify-center">
+        <canvas ref={canvasElementRef} aria-label={label} />
+      </div>
+      {/* The way back from a pinch. Rendered only once there is something to reset — a permanent
+          control would cost a row of a screen that has little to spare — and driven imperatively,
+          because it acts on the canvas rather than on any store state (Rule 6). */}
+      {zoomed && (
+        <div className="mt-2 flex justify-center">
+          <button
+            type="button"
+            onClick={() => resetViewRef.current?.()}
+            className="rounded-md border border-neutral-300 px-3 py-2 text-sm"
+          >
+            {t("canvasView.reset")}
+          </button>
+        </div>
+      )}
+      {/* Touch layouts only: on a pointer device there is no gesture to explain. */}
+      <p className="mt-2 text-center text-xs text-neutral-500 md:hidden">
+        {t("canvasView.zoomHint")}
+      </p>
     </div>
   );
 }

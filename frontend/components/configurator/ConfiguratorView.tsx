@@ -16,6 +16,7 @@ import { PricePanel } from "./PricePanel";
 import { ColourPicker, StylePicker } from "./StylePicker";
 import { SublimationColor } from "./SublimationColor";
 import { TextTool } from "./TextTool";
+import { ToolPanel } from "./ToolPanel";
 import { VinylPalette } from "./VinylPalette";
 
 // The clip-art library is lazy-loaded (§14): its chunk (picker + SVG thumbnails) is kept out of the
@@ -83,8 +84,16 @@ export function ConfiguratorView({ resumeDesignId }: { resumeDesignId?: string }
 
   return (
     <CanvasControllerProvider>
-      <div className="mx-auto flex max-w-5xl flex-col gap-6 p-4 md:flex-row">
-        <div className="flex-1 space-y-6">
+      {/* The canvas comes **first in source order** so that on a phone — where `ToolPanel` is a
+          fixed bottom sheet and out of the flow entirely — the design is the page, and the reading
+          order matches what is on screen top to bottom. `md:order-*` puts the two columns back the
+          way round they have always been from `md` up, so the desktop layout is unchanged.
+          `pb-28` below md keeps the collapsed sheet from covering the bottom of the canvas. */}
+      <div className="mx-auto flex max-w-5xl flex-col gap-6 p-4 pb-28 md:flex-row md:pb-4">
+        <div className="flex-1 md:order-2">
+          <ConfiguratorCanvas />
+        </div>
+        <ToolPanel>
           {/* §5.7: the fastest path to conversion, so it comes first. Loading a template sets the
               stole and the method too, which is why it sits above the pickers rather than among
               the editing tools. */}
@@ -108,10 +117,7 @@ export function ConfiguratorView({ resumeDesignId }: { resumeDesignId?: string }
               <DesignActions />
             </>
           )}
-        </div>
-        <div className="flex-1">
-          <ConfiguratorCanvas />
-        </div>
+        </ToolPanel>
       </div>
     </CanvasControllerProvider>
   );

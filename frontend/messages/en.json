@@ -444,6 +444,10 @@
     "canvasLoading": "Loading the designer…",
     "canvasLabel": "Design area for {stole}",
     "selectStolePrompt": "Choose a stole to start designing.",
+    "canvasView": {
+      "reset": "Reset view",
+      "zoomHint": "Pinch to zoom, drag with two fingers to move the view."
+    },
     "stolePicker": {
       "title": "Colour",
       "loading": "Loading stoles…",
@@ -570,6 +574,11 @@
       "undo": "Undo",
       "redo": "Redo",
       "shortcutHint": "Ctrl+Z to undo, Ctrl+Shift+Z to redo."
+    },
+    "toolPanel": {
+      "title": "Design tools",
+      "expand": "Show",
+      "collapse": "Hide"
     },
     "actions": {
       "title": "Design",
