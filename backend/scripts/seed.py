@@ -129,7 +129,7 @@ _SETTINGS: list[tuple[str, str, str]] = [
     ("tax.vat_number", "LY-000000000", "Registered tax identifier shown on invoices."),
     (
         "shop.hours",
-        "السبت-الخميس ٩ص-٦م / Sat-Thu 9:00-18:00",
+        "السبت-الخميس 9ص-6م / Sat-Thu 9:00-18:00",
         "Human-readable opening hours (bilingual).",
     ),
     (
@@ -527,7 +527,7 @@ async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
                     1,
                 ),
                 (
-                    "توصيل مجاني فوق ٥٠٠ د.ل",
+                    "توصيل مجاني فوق 500 د.ل",
                     "Free over 500 LYD",
                     ShippingRateType.free_above_threshold,
                     15,
@@ -546,7 +546,7 @@ async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
             [
                 ("شحن وطني", "National courier", ShippingRateType.flat, 25, None, 0),
                 (
-                    "شحن مجاني فوق ٨٠٠ د.ل",
+                    "شحن مجاني فوق 800 د.ل",
                     "Free over 800 LYD",
                     ShippingRateType.free_above_threshold,
                     25,
@@ -1028,7 +1028,7 @@ _TEMPLATES: list[dict] = [
         "sort_order": 0,
         "fill": "#111111",
         "lines": {
-            PanelRole.left.value: "خريج ٢٠٢٦",
+            PanelRole.left.value: "خريج 2026",
             PanelRole.right.value: "Class of 2026",
         },
     },
@@ -1043,7 +1043,7 @@ _TEMPLATES: list[dict] = [
         "fill": "#FFFFFF",
         "lines": {
             PanelRole.left.value: "كلية الهندسة",
-            PanelRole.right.value: "دفعة ٢٠٢٦",
+            PanelRole.right.value: "دفعة 2026",
         },
     },
     {
@@ -1056,7 +1056,7 @@ _TEMPLATES: list[dict] = [
         "sort_order": 2,
         "fill": "#1D3B8B",
         "lines": {
-            PanelRole.left.value: "خريج ٢٠٢٦",
+            PanelRole.left.value: "خريج 2026",
             PanelRole.right.value: "Class of 2026",
             PanelRole.back.value: "جامعة طرابلس",
         },

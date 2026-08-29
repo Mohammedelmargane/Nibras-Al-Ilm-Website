@@ -4247,6 +4247,17 @@ method change clears the history). deps: —. Do not begin unprompted.
   and the explicit `numeralSystem` argument on every formatter are untouched, so that preference
   toggle still plugs in as an addition — only the locale default changed. Prices, dates and counts
   all route through the three formatters, so this is the single point of change.
+- **The same convention applies to seeded Arabic *content*.** `backend/scripts/seed.py` wrote its
+  Arabic strings with Arabic-Indic digits; all five are now Western: the two template lines
+  (`خريج 2026`, `دفعة 2026`), the two free-shipping rate names (`فوق 500 د.ل`, `فوق 800 د.ل`) and the
+  `shop.hours` setting. Both upserts overwrite on re-run, so `make seed` migrates an existing
+  database. *Consequence worth knowing:* a template line is now a **mixed** Arabic/Latin-digit run,
+  which is exactly the case T5's standing bidi deferral does not itemise — the server shapes the
+  line as one RTL run, so the digits print in reverse (`2026` → `6202`), while the browser's bidi
+  shows them correctly in the editor. This is **not new** — `٢٠٢٦` reversed to `٦٢٠٢` the same way,
+  measured on the seeded Cairo through `shape_clusters` — but the demo templates are now a standing
+  example of the deferred case, so bidi itemisation should be picked up before the templates are
+  printed rather than merely previewed.
 
 ### Phase 5 decisions (2026-08-28, during T7)
 - **A curved text object carries a `curvature` scalar; the arc is re-derived, never trusted.**
