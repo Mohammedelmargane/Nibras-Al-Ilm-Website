@@ -4,7 +4,7 @@
 Phase: **5 — Rich Design Tools, IN PROGRESS** (planned in `docs/phases/phase-5.md`; 15 tasks; Q1,
 Q7, Q8, Q9, Q10 and Q15 resolved by the product owner, the rest at their task). Phases 1–4 complete —
 §15 Phase-4 acceptance passed on a live scratch run (2026-08-24, T13) and was re-verified at
-Phase-5 planning time. `make lint` green, `make test` **742** backend + **149** frontend green,
+Phase-5 planning time. `make lint` green, `make test` **742** backend + **152** frontend green,
 `make build` green.
 Last completed task: **T12 (Phase 5) — layered stole preview with the multiply texture overlay**.
 §5.6's "do not render a flat SVG fill — it looks synthetic and undersells the product", finally
@@ -18,6 +18,38 @@ mutation replay; **Q13** is due at the task — recommended answer: canvas state
 method change clears the history). deps: —. Do not begin unprompted.
 
 ## Completed tasks
+- **Fix (against T11/T5) — side-panel text now runs along the strip, and the seeded templates are
+  legible** (2026-08-29). Reported from the live editor: "the template should have text ready on
+  them, but nothing appears on the three templates."
+  - **The templates were never empty.** `POST /designs/from-template` returned both text objects
+    with correct coordinates, and the editor loaded them. They rendered at **10.4 px, in the top 3%
+    of a 664 px canvas** — invisible in practice on a white stole. Not a T12 regression and not the
+    load path; verified by replaying the real payload onto the composite at the editor's own display
+    scale (540 x 1600 mm at scale 0.4).
+  - **Root cause: the editor was not honouring `ALONG_LENGTH`.** `backend/app/core/panels.py`
+    defines it as *"a side print: the text is turned 90° and runs down the strip, so the run it has
+    to fit is the panel's height"*, `panels.ts` repeats it, and `text-fit.platenRunLength` is built
+    on it — but `applyPanelDefaults` set the angle from `store.textAngle`, which started at **0**.
+    So side-panel text laid out horizontally across a 250 mm strip, bounded by the cross axis
+    instead of the 1600 mm run, and `SINGLE_LINE_AUTOFIT` then shrank it further to dodge a wrap.
+    The seed's 26 mm was a symptom: at 250 mm wide, "Class of 2026" *cannot* be much bigger.
+  - `defaultTextAngle(panel)` in `lib/canvas/panels.ts` (pure, tested — including a check that it
+    agrees with `platenRunLength` about which axis bounds the run). `textAngle` becomes
+    `number | null`, null meaning "whatever this panel implies"; the customer's own choice still
+    wins once made, and the canvas pushes the first panel's default out at mount so the toolbar's
+    rotation control is not showing 0 while `addText` creates text at 90 (canvas → store, Rule 6).
+  - **A second defect, found while fixing the first: a loaded design lost its rotation.**
+    `applyLoadedDesign` re-stamped the angle on every object, so a design saved at 45° came back
+    straightened and a template could not express a rotation at all. The angle is design data the
+    payload owns, so the load path now preserves it (`preserveAngle`); a horizontal panel still
+    forces upright, because that is the panel's rule rather than a preference.
+  - **Templates re-seeded** (`backend/scripts/seed.py`): authored as side prints — `angle: 90`,
+    50 mm on the strips (the size the editor itself starts new text at) and 45 mm on the yoke, the
+    run anchored to centre the line across the strip's width. `test_seeded_templates_are_loadable_designs`
+    still passes, so every re-seeded template validates through the real validator.
+  - Left alone: the picker tiles still show a named grey tile rather than a preview, because all
+    three seeded templates have `thumbnail_url: null`. That is T11's deliberate choice — real
+    template thumbnails are a shop deliverable, and a fake preview would misrepresent the product.
 - **T12 (Phase 5) — layered stole preview with the multiply texture overlay** (2026-08-29). §5.6 has
   said since the spec was written that a flat fill "looks synthetic and undersells the product", and
   the configurator had been rendering exactly that: one `Rect` per panel, filled with the stole's

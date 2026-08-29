@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ALONG_LENGTH_ANGLE,
   canvasSize,
+  defaultTextAngle,
   nearestPanel,
   panelBounds,
   panelByRole,
@@ -10,6 +12,7 @@ import {
   type PanelSpec,
   type StyleLayout,
 } from "./panels";
+import { platenRunLength } from "./text-fit";
 
 // The frontend twin of `backend/tests/test_panels.py` (SPEC §5.4, §5.8-7's one-definition rule).
 // The numbers here are deliberately the same as the backend's: the editor clamps into these rects
@@ -160,5 +163,36 @@ describe("editor layout (step 5)", () => {
     expect(height * scale).toBeLessThanOrEqual(640);
     // Both side panels stay legible rather than collapsing to a sliver.
     expect(250 * scale).toBeGreaterThan(60);
+  });
+});
+
+// The twin of `TextOrientation` in `backend/app/core/panels.py`, which defines `along_length` as
+// "the text is turned 90° and runs down the strip, so the run it has to fit is the panel's height".
+// The editor read a toolbar preference here instead, so side-panel text defaulted to horizontal:
+// bounded by the 250 mm cross axis rather than the 1600 mm run, then shrunk again by
+// SINGLE_LINE_AUTOFIT to dodge a wrap. That is what made the seeded templates look empty.
+describe("defaultTextAngle", () => {
+  it("turns a side strip a quarter turn so the run is the panel's length", () => {
+    for (const role of ["LEFT", "RIGHT", "BAND"] as const) {
+      expect(defaultTextAngle(side(role))).toBe(ALONG_LENGTH_ANGLE);
+    }
+    expect(ALONG_LENGTH_ANGLE).toBe(90);
+  });
+
+  it("leaves the back yoke upright", () => {
+    expect(defaultTextAngle(back())).toBe(0);
+  });
+
+  it("agrees with platenRunLength about which axis bounds the run", () => {
+    // The point of the turn: at the side panel's default angle the run is its 1600 mm length, not
+    // its 250 mm width. If these two ever disagree, text is fitted against the wrong axis.
+    const strip = side("LEFT");
+    expect(platenRunLength(strip.widthMm, strip.heightMm, defaultTextAngle(strip))).toBeCloseTo(
+      strip.heightMm,
+    );
+    const yoke = back();
+    expect(platenRunLength(yoke.widthMm, yoke.heightMm, defaultTextAngle(yoke))).toBeCloseTo(
+      yoke.widthMm,
+    );
   });
 });

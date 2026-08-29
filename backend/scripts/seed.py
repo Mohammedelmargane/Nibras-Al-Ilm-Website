@@ -996,6 +996,23 @@ _TEMPLATE_FONT = "Cairo"
 # Fraction of a panel's width kept clear on every side. A margin, not a rule: the enforced limit is
 # the panel itself (§5.4), and the validator measures the real ink against it.
 _TEMPLATE_INSET = 0.08
+# Fabric's default line height, near enough to place a turned box by. Approximate on purpose: the
+# editor re-fits and re-clamps every object it loads, so this only has to look deliberate.
+_TEMPLATE_LINE_HEIGHT = 1.16
+# Lettering size, by which way the panel's text runs.
+#
+# **A side strip is sized against its length, not its width.** These were 26 mm, chosen back when a
+# template's text was laid out horizontally across a 250 mm strip — bounded by the cross axis, and
+# shrunk further by SINGLE_LINE_AUTOFIT to avoid a wrap. At the editor's display scale that came out
+# around 10 px in the top 3% of the canvas, so the demo templates looked empty. Turned along the
+# strip the run is 1600 mm, and the size that reads as stole lettering rather than a caption is the
+# one the editor itself starts new text at (`DEFAULT_FONT_SIZE_MM`).
+_TEMPLATE_FONT_SIZE_MM = {
+    TextOrientation.along_length: 50,
+    # The yoke wraps on purpose (§5.4), so this is sized to break "جامعة طرابلس" across two lines
+    # on a 450 mm panel rather than to fit it on one.
+    TextOrientation.horizontal: 45,
+}
 
 # (name_ar, name_en, colour_en, style_code, method, category, sort_order, fill_hex, lines-by-role)
 # `fill` on a vinyl template must be a stocked `VinylColor` hex, or the design it produces cannot be
@@ -1050,14 +1067,40 @@ _TEMPLATES: list[dict] = [
 def _template_object(panel, text: str, *, fill: str, font_size_mm: int) -> dict:
     """One text object placed inside ``panel``, in the canvas mm space the editor uses (§5.4).
 
-    The box is the panel less its inset and the text is laid out with the panel's own default
-    alignment, so a side strip reads from its start edge and the back yoke is centred — the same
-    behaviour the editor applies when the customer types there, because both read the row.
+    The text is laid out with the panel's own default alignment and **turned the way the panel
+    says it runs**, so a side strip reads down its length from the start edge and the back yoke is
+    horizontal and centred — the same behaviour the editor applies when the customer types there,
+    because both read the row.
+
+    The width here is provisional: it is the run the panel offers, and the editor hugs the box to
+    its content and re-clamps it on load (``applyLoadedDesign``). What has to be right is the
+    angle, the size and the anchor.
     """
     inset = round(panel.width_mm * _TEMPLATE_INSET)
     # Fabric's own alignment vocabulary; `TextAlign.start` on a panel means the left edge of the
     # box in this top-left local space (the renderer mirrors Fabric here — render/scene).
     align = "center" if panel.default_align is TextAlign.center else "left"
+
+    if panel.orientation is TextOrientation.horizontal:
+        return {
+            "type": "textbox",
+            "text": text,
+            "fontFamily": _TEMPLATE_FONT,
+            "fontSize": font_size_mm,
+            "fill": fill,
+            "textAlign": align,
+            "angle": 0,
+            "left": panel.left_mm + inset,
+            "top": panel.top_mm + inset,
+            "width": panel.width_mm - 2 * inset,
+        }
+
+    # A side print: turned 90 degrees and running down the strip, which is what `ALONG_LENGTH`
+    # means (see `TextOrientation` above) and what makes the panel's *height* the run it has to
+    # fit. Fabric rotates about the box's top-left corner, so at 90 degrees the box extends
+    # **downward and to the left** of (left, top) — hence the anchor sits to the start side of the
+    # strip's centre line by half the line's cross-axis, which centres the run across the width.
+    cross = font_size_mm * _TEMPLATE_LINE_HEIGHT
     return {
         "type": "textbox",
         "text": text,
@@ -1065,9 +1108,10 @@ def _template_object(panel, text: str, *, fill: str, font_size_mm: int) -> dict:
         "fontSize": font_size_mm,
         "fill": fill,
         "textAlign": align,
-        "left": panel.left_mm + inset,
+        "angle": 90,
+        "left": round(panel.left_mm + (panel.width_mm + cross) / 2),
         "top": panel.top_mm + inset,
-        "width": panel.width_mm - 2 * inset,
+        "width": panel.height_mm - 2 * inset,
     }
 
 
@@ -1100,9 +1144,7 @@ async def _upsert_template(db: AsyncSession, spec: dict) -> bool:
                 panel,
                 text,
                 fill=spec["fill"],
-                # The back yoke is a short wide panel and carries the larger line; a side strip is
-                # narrow, so its text is sized to sit inside 250 mm without wrapping mid-phrase.
-                font_size_mm=32 if panel.default_align is TextAlign.center else 26,
+                font_size_mm=_TEMPLATE_FONT_SIZE_MM[panel.orientation],
             )
         )
 

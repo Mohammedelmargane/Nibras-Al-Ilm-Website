@@ -59,6 +59,25 @@ export function panelWraps(panel: PanelSpec): boolean {
   return panel.linePolicy === "MULTI_LINE_WRAP";
 }
 
+// A quarter turn: what `ALONG_LENGTH` means as an angle.
+//
+// The definition is the backend's, and it is not a preference — `app/core/panels.py` states it as
+// the meaning of the enum value: *"`along_length` is a side print: the text is turned 90° and runs
+// down the strip, so the run it has to fit is the panel's height."* `platenRunLength` in
+// `text-fit.ts` is built on the same fact.
+export const ALONG_LENGTH_ANGLE = 90;
+
+// The angle text starts at on this panel, before the customer rotates anything.
+//
+// **Derived from the panel, not remembered from the toolbar.** A side strip is 250 mm across and
+// 1600 mm long; horizontal text on one is bounded by the 250 mm cross-axis, so it can only ever be
+// caption-sized, and `SINGLE_LINE_AUTOFIT` then shrinks it further to avoid a wrap. Turning it is
+// what unlocks the 1600 mm run the panel actually offers — which is why the row says
+// `ALONG_LENGTH` in the first place.
+export function defaultTextAngle(panel: PanelSpec): number {
+  return panel.orientation === "HORIZONTAL" ? 0 : ALONG_LENGTH_ANGLE;
+}
+
 // Place the style's panels left to right in canvas millimetres.
 //
 // Each starts after everything before it plus one gap per boundary, so panels of differing widths

@@ -75,11 +75,18 @@ export interface ConfiguratorState {
   usedColors: string[];
   // The colour the picker selected — what T10's text tool will paint with. Not a design object yet.
   activeColor: string | null;
-  // The angle (degrees) new text is created at. Stole prints usually run along the side, so the tool
-  // remembers the last rotation the user chose and starts new objects there instead of making them
-  // rotate every object by hand after typing. A tool preference, not design geometry — the angle of
-  // an existing object lives on the Fabric object, like every other geometric fact (Rule 6).
-  textAngle: number;
+  // The angle (degrees) new text is created at, or **null for "whatever this panel implies"**.
+  // Stole prints run along the side, so the tool remembers the last rotation the user chose and
+  // starts new objects there instead of making them rotate every object by hand after typing.
+  //
+  // Null is the initial state and it matters: before this existed the field started at 0, so every
+  // new object on a side strip came out horizontal across a 250 mm panel — bounded by the cross
+  // axis instead of the 1600 mm run, and shrunk further by SINGLE_LINE_AUTOFIT to avoid a wrap.
+  // `defaultTextAngle` supplies the panel's own answer until the customer overrides it.
+  //
+  // A tool preference, not design geometry — the angle of an existing object lives on the Fabric
+  // object, like every other geometric fact (Rule 6).
+  textAngle: number | null;
   // `canvas.toJSON()` snapshot for the server quote; bumped-count paired with `designRevision`.
   canvasJson: unknown | null;
   designRevision: number;
@@ -139,7 +146,7 @@ const initialState: ConfiguratorState = {
   pendingResumeLayout: null,
   usedColors: [],
   activeColor: null,
-  textAngle: 0,
+  textAngle: null,
   canvasJson: null,
   designRevision: 0,
   isDirty: false,

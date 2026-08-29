@@ -19,6 +19,7 @@ import { clampDelta, rotatedBounds, rotatedBoundsAbout, type Box } from "../../l
 import { arcPathD, curvedInkBox, isCurved, type PlacedGrapheme } from "../../lib/canvas/curve";
 import {
   canvasSize,
+  defaultTextAngle,
   nearestPanel,
   panelBounds,
   panelLayout,
@@ -290,6 +291,17 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     fabricRef.current = canvas;
     backdropsRef.current = backdrops;
 
+    // Tell the toolbar what angle a new object will actually get, so its rotation control is not
+    // showing 0 while `addText` creates text at 90. `addText` always lands on the first panel, so
+    // that panel's own default is the honest answer. Only while the customer has made no choice —
+    // once they set an angle it is theirs, and a later style change must not quietly reset it.
+    //
+    // Canvas → store, the one direction Rule 6 allows: the canvas derives this from panel geometry
+    // it owns and pushes it out. Nothing reads it back to set a Fabric property.
+    if (store.getState().textAngle === null) {
+      store.getState().setTextAngle(defaultTextAngle(panels[0]));
+    }
+
     // --- The §5.6 three-layer stole composite ----------------------------------------------
     // §5.6 refuses a flat fill outright ("it looks synthetic and undersells the product"). Per
     // panel: a silhouette tinted from the row's own `hex` (Rule 4), the fold overlay multiplied over
@@ -439,12 +451,23 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     // **word boundaries**: with it off, Fabric (and `render/scene._wrap` server-side) tokenises on
     // spaces and measures each candidate line as a whole shaped run. A side panel keeps it on,
     // where it only ever matters for a single word longer than the whole platen.
-    const applyPanelDefaults = (textbox: Textbox, panel: Panel) => {
+    // `preserveAngle`: keep the rotation the object already carries instead of re-stamping it.
+    // Used on the load path, where the angle is *design data* the payload brought with it — a
+    // customer's saved rotation, or the angle a template was authored at. Re-stamping there threw
+    // both away and replaced them with a toolbar preference.
+    const applyPanelDefaults = (textbox: Textbox, panel: Panel, preserveAngle = false) => {
       const wraps = panelWraps(panel);
       (textbox as { panelRole?: string }).panelRole = panel.role;
       textbox.set({
-        // A side print runs along the strip; the back yoke is ordinary horizontal text.
-        angle: panel.orientation === "HORIZONTAL" ? 0 : store.getState().textAngle,
+        // A side print runs along the strip; the back yoke is ordinary horizontal text. The panel
+        // decides, and the toolbar preference only overrides it once the customer has actually set
+        // one — `textAngle` starts null for exactly that reason. A horizontal panel is not a
+        // preference at all: text on the yoke is always upright.
+        angle: panel.orientation === "HORIZONTAL"
+          ? 0
+          : preserveAngle
+            ? textbox.angle
+            : (store.getState().textAngle ?? defaultTextAngle(panel)),
         splitByGrapheme: !wraps,
       });
       const direction = isArabic(textbox.text ?? "") ? "rtl" : "ltr";
@@ -848,8 +871,15 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         // A carried-across or template run belongs to a panel that may lay text out differently —
         // the yoke is horizontal, centred and wrapping where a side strip is none of those — so
         // the panel's defaults are stamped before it is fitted.
+        //
+        // **Except the angle**, which the payload owns: a resumed design keeps the rotation the
+        // customer saved it with, and a template keeps the one it was authored at. Re-stamping it
+        // here overwrote both with whatever the toolbar happened to be set to — so a design saved
+        // at 45° came back straightened, and a template could not express a rotation at all. A
+        // horizontal panel is still forced upright, because that is the panel's rule, not a
+        // preference.
         if (object instanceof Textbox) {
-          applyPanelDefaults(object, panelFor(boxOf(object)));
+          applyPanelDefaults(object, panelFor(boxOf(object)), true);
           enforceArabic(object);
           autoFitWidth(object);
         }

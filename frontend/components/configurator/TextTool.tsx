@@ -58,8 +58,9 @@ export function TextTool() {
   };
 
   // With a selection the control mirrors that object; with none it shows the angle the next text
-  // object will be created at.
-  const currentAngle = activeText ? activeText.angle : textAngle;
+  // object will be created at. `textAngle` is null only in the moment before the canvas has pushed
+  // the first panel's own default out — there is no canvas to rotate anything on yet either.
+  const currentAngle = activeText ? activeText.angle : (textAngle ?? 0);
 
   const addText = () => {
     const fontFamily = fonts.data?.[0]?.family_name ?? "Cairo";
