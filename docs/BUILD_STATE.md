@@ -2,17 +2,17 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**3 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**4 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T3 (Phase 6) — row verdicts: fit, font coverage, empty cells**
-(2026-08-30) — `make lint` green, `make test` **861** backend + **215** frontend green.
-**Next: T4 (Phase 6)** — CSV / XLSX import, parsing only (independent; Q7 already answered).
-Do not begin unprompted.
+Last completed task: **T4 (Phase 6) — CSV / XLSX import, parsing only**
+(2026-08-30) — `make lint` green, `make test` **896** backend + **215** frontend green.
+**Next: T5 (Phase 6)** — the personalisation set API: create, replace rows, per-row verdicts
+(deps T2, T3, T4 — all built). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -29,6 +29,53 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **T4 (Phase 6) — CSV / XLSX import: parsing only** (2026-08-30). §7 item 2's other half of
+  "supply the variable data": a class representative sends whatever their phone's spreadsheet app
+  exported, and this turns those bytes into the rectangular table T5 stores and T3 judges — **or
+  refuses them with a specific code** (§13.1, Rule 3). Pure, DB-free and HTTP-free, the posture
+  `core/svgclipart`, `core/imagetype` and `core/fonttype` already take at the other upload
+  boundaries, which is what lets every hostile and clumsy shape be exercised from bytes alone.
+  Nothing is reachable over HTTP yet — T5 opens `POST /personalization-sets/{id}/import`.
+  - **`app/core/tabular.py`** (new) — `parse_table(data, *, fields, max_rows, max_cell_length,
+    max_bytes) -> ParsedTable`, plus `TableRejected` carrying `code`, `detail`, and the `row` /
+    `column` the failure sits at. Nine codes, one per cause: `too_large`, `not_tabular`,
+    `unknown_column`, `duplicate_column`, `missing_column`, `empty`, `too_many_rows`,
+    `cell_too_long`, `malformed` — surfaced by T5 as `personalization.import_<code>`, the shape
+    `ClipArtRejected` established at the admin boundary.
+  - **`openpyxl>=3.1`** joins the backend dependencies (Q7), used **only** in `read_only=True` +
+    `data_only=True`: the sheet is streamed rather than loaded, and a formula yields the value
+    Excel **cached** — it is never evaluated. A formula no spreadsheet has opened has no cached
+    value, reads as an empty cell, and becomes T3's `row_field_empty` rather than a broken import.
+  - **The format is what the bytes are** (§13.6). ZIP magic → XLSX, OLE2 → refused with *"re-save
+    it as .xlsx"* (the mistake a rep actually makes), otherwise text → CSV. A `.csv` whose bytes
+    are a ZIP is read as a workbook and a `.xlsx` that is really text is read as CSV; the filename
+    is never consulted. A NUL in the decoded text is the tell that cp1256 was willing to "decode" a
+    binary file, and refuses it.
+  - **The decoding ladder is UTF-16-BOM → `utf-8-sig` → cp1256**, and the order is the point:
+    `utf-8-sig` covers both plain UTF-8 and the BOM Excel writes on an Arabic Windows (consumed, so
+    no BOM glyph leaks onto the first header), while **cp1256 is last because it decodes almost any
+    byte sequence** — trying it earlier would turn a UTF-8 file into mojibake instead of failing.
+    The delimiter is sniffed across `,;\t`, because Windows exports CSV with the locale's list
+    separator and that is `;` on an Arabic install.
+  - **Two decisions taken with the product owner** (see "Phase 6 decisions"): every column must
+    name a declared field, refused by name rather than guessed at; and a cell past
+    `personalization.max_cell_length` (default 200) refuses the file rather than being truncated.
+  - **Bounded while reading, not after** (§14). `max_bytes` before a parser sees anything;
+    `max_rows` raises on the row that exceeds it, before it is kept; the cell cap raises on the
+    cell. The XLSX reader takes only `len(fields) + 1` columns, so a 16 384-column sheet is not
+    walked, and **a run of 100 blank rows ends the read** — which is what bounds a decompression
+    bomb that declares a million-row sheet dimension in a few kilobytes.
+  - **What it refuses to decide.** Blank rows are skipped as spreadsheet padding, a short row's
+    absent cells become `""`, and every returned row carries every declared field. Whether an empty
+    cell, a long name or an undrawable character is acceptable stays entirely with T3 — this module
+    answers only *"is the file readable"*.
+  - **Verified:** `make lint` green; `make test` **896** backend (up from 861, +35 in
+    `tests/test_tabular.py`) + **215** frontend green. The claims are asserted against bytes, not
+    fixtures-by-eye: a UTF-8-BOM/CRLF Arabic export resolves its header with no BOM leak, its
+    cp1256 twin parses to the identical rows, a 10 000-row file raises `too_many_rows` **with
+    nothing returned** (a parser that quietly keeps the first 200 is a class order with 9 800
+    graduates missing), a formula cell with a cached value yields the cache and never the formula
+    text, and the §15 acceptance's own 60-row shape parses to 60 rows keyed by field.
 - **T3 (Phase 6) — row verdicts: fit, font coverage, empty cells** (2026-08-30). §7 item 3, the
   server's answer to *"will this graduate's name print"*. Pure — no ORM, no HTTP, no rendering —
   so the thing that decides what a hundred strangers' names do to a garment is exercisable
@@ -4832,6 +4879,31 @@ could not proceed without them.**
   garment is pressed with the **placeholder** on it: a stole reading "اسم". That is unfixable once
   the press has closed and no customer asked for it. **Cheap to revisit:** severity is one field on
   the issue; nothing else changes.
+
+**Two further Phase-6 decisions, taken at T4 (2026-08-30) because §7 item 2 and the phase plan are
+silent on both, and the parser cannot be written without them.**
+
+- **Every column of an imported file must name a declared field; a header is matched to a field
+  key, never guessed at.** A header resolves by normalising it — NFKC, edge marks and whitespace
+  stripped, casefolded, inner spaces to underscores — and matching a declared key exactly. Anything
+  else is refused **naming that column** (`unknown_column`): an Arabic label such as `الاسم`, a
+  serial-number column, a field the master no longer declares. A declared field with no column is
+  `missing_column`. **Reason:** Q1 is explicit that nothing may assume header == key, which makes
+  the resolution a step that has to exist and therefore a step that has to be able to *fail*. The
+  two alternatives both lose data quietly — ignoring an unrecognised column means a `department`
+  the master dropped is silently not printed, and resolving a lone column positionally means a file
+  that turned out to have **no header row** has its first graduate eaten as a header. A refusal that
+  names the column tells the representative exactly what to rename. **Cheap to revisit:** a
+  header-mapping UI at T12 (or an alias map passed in) extends this without changing the contract,
+  because the resolution is one named function with one code.
+- **A cell longer than the per-cell cap refuses the file, naming the row and the column.**
+  `personalization.max_cell_length`, default 200 characters (Rule 4; the row is seeded with the
+  other Phase-6 settings at T6, and the pure parser takes the resolved number). **Reason:** this is
+  the memory/abuse bound, not a fit rule — whether a name fits a panel is measured with harfbuzz in
+  T3 — and a 200-plus-character cell is a mis-parsed file (a whole paragraph landing in one cell),
+  not a long name. §13.1's "reject, never silently correct" and T9's "refused, not truncated" both
+  point the same way: truncating would press a cut-off name onto a stole. **Cheap to revisit:** the
+  cap is a `Setting` and the severity is one raise.
 
 Cheap to revisit once the thing is running (all `Setting` values or UI policy): Q4's amount, Q8's
 cap, Q7, Q12, Q13, Q14. Expensive to reverse, and therefore the ones to challenge before T1: Q1,

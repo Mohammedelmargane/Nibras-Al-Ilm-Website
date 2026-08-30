@@ -33,6 +33,11 @@ dependencies = [
     # white-background threshold removal (T10). Already present transitively via cairosvg —
     # declared explicitly because application code imports it directly.
     "pillow>=10.0",
+    # --- §7 bulk personalisation (Phase 6; phase-6 Q7) ---
+    # Reads the XLSX half of the class-list import (`core/tabular`). Used in `read_only=True` +
+    # `data_only=True` only: the sheet is streamed rather than loaded, and a formula yields its
+    # cached value and is never evaluated. The CSV half needs nothing beyond the stdlib.
+    "openpyxl>=3.1",
 ]
 
 [project.optional-dependencies]
