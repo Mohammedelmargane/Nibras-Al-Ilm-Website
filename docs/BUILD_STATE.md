@@ -2,17 +2,18 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**4 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**5 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T4 (Phase 6) — CSV / XLSX import, parsing only**
-(2026-08-30) — `make lint` green, `make test` **896** backend + **215** frontend green.
-**Next: T5 (Phase 6)** — the personalisation set API: create, replace rows, per-row verdicts
-(deps T2, T3, T4 — all built). Do not begin unprompted.
+Last completed task: **T5 (Phase 6) — the personalisation set API: create, replace rows,
+per-row verdicts** (2026-08-30) — `make lint` green, `make test` **910** backend + **215** frontend
+green, and the §15 sixty-rows/three-flagged shape run live on `nibras_scratch`.
+**Next: T6 (Phase 6)** — bulk pricing: quantity tiers on configured lines + `personalization_fee`
+(deps T2, T5 — both built; needs Q2, Q3, Q4). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -29,6 +30,64 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **T5 (Phase 6) — the personalisation set API: create, replace rows, per-row verdicts**
+  (2026-08-30). The seam T1–T4 were built for: the class roster becomes something a browser can
+  actually call, so §7 item 2's *"upload a CSV/XLSX **or** fill an inline table"* and item 3's
+  *"per-row preview with warnings"* are live behaviour rather than four services nothing reaches.
+  Session-scoped exactly like `/designs` — CSRF-guarded, guest or registered owner, and **a foreign
+  set answers the same generic 404 as a missing one**, the anti-enumeration boundary designs and
+  assets already hold. No price, cart or checkout is touched (that is T6/T7).
+  - **`app/api/personalization.py`** (new, prefix `/personalization-sets`) — `POST ""`,
+    `GET /{id}`, `PUT /{id}/rows`, `GET /{id}/rows`, `POST /{id}/import` (multipart). Registered in
+    `app/main.py`. **`PUT /rows` is the one write path**: inline entry and a reviewed import both
+    land there, so there is exactly one place a row becomes a stored row and one set of rules it
+    passes. `POST /import` only *reads* the file — it parses (T4), measures (T3) and hands the
+    table back for review; nothing about the set has changed when the response is written (Q16).
+  - **`app/services/personalization.py`** grew its second half. The T1 primitives (`fields_in`,
+    `substitute`) stay pure above a divider; below it live `create_set` / `get_set` /
+    `replace_rows` / `verdicts_for` / `parse_import`, the owner scoping and the `Setting` reads.
+    A set **reuses `services.design.DesignOwner`** rather than declaring a third owner type: it is
+    created from a design the same owner owns, and `create_set` resolves the master through
+    `design_service.get_design`, which is what gives the foreign-master 404 for free. The set's
+    `share_token` is minted here and is **its own**, never the master's (Q11).
+  - **`app/schemas/personalization.py`** (new) — the preview and the committed table share
+    `PersonalizationRowOut`, so T12 renders one component for a table it is reviewing and one it
+    has saved. `PersonalizationRowsOut` carries `flagged_count` and `blocks_checkout`: the two
+    numbers the table header shows, and the ones the §15 acceptance counts.
+  - **`design_validation.resolve_geometry()` + `DesignGeometry`** (new, public) — the layout,
+    fonts, clip-art geometry and image metadata a design must be *measured* with, raising the same
+    `design.*` codes. `validate_design` is deliberately **not** refactored onto it: its check order
+    is load-bearing (the first failure is what the customer is told), and hoisting `_panels_of`
+    above the §5.8 / §5.4 checks would change which code a doubly-broken design gets. Also
+    `_threshold_mm` → **`threshold_mm`** (public), so the row verdicts read
+    `configurator.min_text_height_mm` through the validator's own reader and "no row means the hard
+    tier is off" means one thing in both places (Rule 4).
+  - **Six refusals, each with its own code** (§13.1 — reject, never silently correct):
+    `personalization.set_not_found` (404, never 403), `master_has_no_fields`, `too_many_rows`,
+    `unknown_field`, `cell_too_long`, `rate_limited` (429), plus `import_<cause>` from T4's parser
+    carrying the **row and column** it sits at. A master whose font or stole has since gone stale
+    keeps its own `design.*` code — the rows are fine, the design they would print from is not.
+  - **Verdicts are re-measured on every read, never stored.** A verdict depends on the master's
+    geometry and on `configurator.min_text_height_mm`, both of which the shop can change after the
+    row was typed; a cached verdict would be a promise about a stole nobody can keep. Cost is T3's
+    measured budget — one scene build per request plus a shaping advance per row, not a scene build
+    per row — which is why `GET /rows` is rate-limited alongside the writes on one per-IP budget
+    (`personalization_rate_limit_max`, default 20/min, §13.4) and the cheap `GET /{id}` is not.
+  - **Three decisions taken with the product owner before any code** (see "Phase 6 decisions"):
+    the import preview carries verdicts, not just parsed rows; a row carrying an undeclared key is
+    **refused naming it** rather than silently trimmed; and `personalization.max_rows` (200) and
+    `personalization.max_cell_length` (200) are **seeded now**, in `scripts/seed.py`, because T5 is
+    the first code that reads them (the phase plan had put them in T6).
+  - **Verified:** `make lint` green; `make test` **910** backend (up from 896, +14 in
+    `tests/test_personalization_api.py`) + **215** frontend green. The acceptance shape is asserted
+    **at the API boundary**, not in the service: sixty names over HTTP → sixty verdicts →
+    **exactly three flagged**, and the three are the long ones, each carrying the size it will be
+    pressed at. **And run live on `nibras_scratch`** (`make scratch-reset` + `make dev-api-scratch`,
+    a real cookie jar and CSRF token): a three-place stole with a name field on the 450 × 450 back
+    yoke at 40 mm, 60 rows in, 3 flagged at 35.33 / 24.15 / 20.71 mm, a UTF-8-BOM CRLF CSV
+    previewed with its warnings while the stored table stayed at 60, and the three refusals
+    answering `import_unknown_column` (row 1, column `الاسم`), `unknown_field` and a 404 for
+    another session.
 - **T4 (Phase 6) — CSV / XLSX import: parsing only** (2026-08-30). §7 item 2's other half of
   "supply the variable data": a class representative sends whatever their phone's spreadsheet app
   exported, and this turns those bytes into the rectangular table T5 stores and T3 judges — **or

@@ -76,6 +76,7 @@ from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase,
 from app.models.setting import Setting
 from app.services import assets as asset_service
 from app.services import design_metrics, stole_layout
+from app.services.render.fonts import ResolvedFont
 from app.services.render.scene import ImageSource
 
 # --- Error codes (machine keys the client localizes; no user-facing literals) ------------------
@@ -181,7 +182,7 @@ async def _max_personalization_fields(db: AsyncSession) -> int:
         return _DEFAULT_MAX_PERSONALIZATION_FIELDS
 
 
-async def _threshold_mm(db: AsyncSession, key: str) -> float:
+async def threshold_mm(db: AsyncSession, key: str) -> float:
     """A §5.4 minimum in mm from its ``Setting`` row; 0 (check disabled) if absent or malformed."""
     raw = await db.scalar(select(Setting.value).where(Setting.key == key))
     if raw is None:
@@ -304,8 +305,8 @@ async def _check_minimum_sizes(db: AsyncSession, objects: list[dict], method: st
     whether the line happens to contain an ascender. The stroke minimum applies to vinyl only —
     sublimation lays down ink, which has no weeding limit.
     """
-    min_text_mm = await _threshold_mm(db, MIN_TEXT_HEIGHT_SETTING)
-    min_stroke_mm = await _threshold_mm(db, MIN_VINYL_STROKE_SETTING)
+    min_text_mm = await threshold_mm(db, MIN_TEXT_HEIGHT_SETTING)
+    min_stroke_mm = await threshold_mm(db, MIN_VINYL_STROKE_SETTING)
     is_vinyl = method == PrintMethod.vinyl.value
 
     for obj in objects:
@@ -730,6 +731,67 @@ async def validate_design(
         method=method_value,
         press_pass_prices=press_pass_prices,
         printed_area_mm2=metrics.inked_area_mm2,
+    )
+
+
+@dataclass(frozen=True)
+class DesignGeometry:
+    """Everything a design has to be **measured** with, resolved from the database.
+
+    The four things :func:`validate_design` resolves before it can measure anything: the panel
+    layout the objects sit on, the verified font binaries, the clip-art geometry the library owns,
+    and the metadata of the images placed on it. A caller that needs to measure a design *without*
+    judging it — the §7 row verdicts, which shape one graduate's name against the master's fields
+    (:mod:`app.services.personalization_rows`) — needs exactly this and nothing else.
+    """
+
+    layout: tuple[panels.Panel, ...]
+    fonts: dict[str, ResolvedFont]
+    clip_art: dict[int, str]
+    images: dict[uuid.UUID, ImageSource]
+
+
+async def resolve_geometry(
+    db: AsyncSession,
+    *,
+    stole_base_id: int,
+    method: PrintMethod,
+    canvas_json: dict,
+    asset_owner: asset_service.AssetOwner | None = None,
+) -> DesignGeometry:
+    """Resolve a design's measurement inputs against the DB, or raise (§13.1, Rule 3).
+
+    Raises the same specific ``design.*`` codes :func:`validate_design` does, because these are the
+    same four resolutions — a font missing from the catalogue is ``font_not_found`` whether the
+    caller was about to price the design or to measure a name against it. Every reference is
+    resolved from **its row**, never from what the canvas claimed: the mark's geometry comes from
+    ``ClipArt``, the font binary is hash-verified, and an image is looked up by ``assetId`` under
+    this owner (Rule 3).
+
+    **Deliberately not what** :func:`validate_design` **calls.** The validator's check *order* is
+    load-bearing: the first failure is the one the customer is told about, and it runs from the
+    most actionable outward (see its docstring). Routing it through here would hoist
+    :func:`_panels_of` above the §5.8 Arabic and §5.4 minimum-size checks, so a design that is
+    both drawn on a stole whose geometry cannot be resolved *and* carrying justified Arabic would
+    start reporting the stole instead of the text. The four calls below are repeated for that
+    reason and no other; nothing here decides anything the validator does not.
+
+    The image sources carry **metadata only** — measuring a placement needs its geometry, not its
+    pixels, so nothing is pulled out of storage (:class:`~app.services.render.scene.ImageSource`).
+    """
+    stole = await db.get(StoleBase, stole_base_id)
+    if stole is None:
+        raise DesignValidationError(STOLE_NOT_FOUND)
+
+    objects = canvas_objects(canvas_json)
+    fonts = await _resolve_fonts(db, objects)
+    clip_art = await _resolve_clip_art(db, objects)
+    image_assets = await _resolve_images(db, asset_owner, objects, method.value)
+    return DesignGeometry(
+        layout=_panels_of(stole),
+        fonts=fonts,
+        clip_art=clip_art,
+        images={asset.id: ImageSource(mime=asset.mime) for asset in image_assets.values()},
     )
 
 

@@ -219,6 +219,8 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
         "notifications.proof_reminder_hours",
         "inventory.vinyl_waste_margin_mm",
         "personalization.max_fields",
+        "personalization.max_rows",
+        "personalization.max_cell_length",
     } | {
         f"production.sublimation.correction.{channel}_{kind}"
         for channel in ("r", "g", "b")

@@ -252,6 +252,27 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "§7 maximum distinct personalised fields in one master design (e.g. name, department, "
         "year). Above this the validator rejects with `design.too_many_fields`.",
     ),
+    # How many graduates one roster may carry (phase-6 Q8). The §15 acceptance needs 60 and a
+    # graduating class is rarely past 200; each row costs a shaping pass now and a derived design,
+    # a render and an artefact set at checkout, so this is the number that keeps a class order a
+    # bounded amount of work. The one to revisit if a university ever orders as a single set.
+    (
+        "personalization.max_rows",
+        "200",
+        "§7 maximum rows in one personalisation set. A larger table is refused with "
+        "`personalization.too_many_rows`, and an import is refused at the cap while reading "
+        "rather than parsed and truncated.",
+    ),
+    # The per-cell character bound. **Not** a fit rule — whether a name fits its panel is measured
+    # with harfbuzz per row — this is the abuse/memory bound, and a 200-plus-character cell is a
+    # mis-parsed file (a paragraph landing in one cell), not a long name. Refused, never truncated:
+    # truncating would press a cut-off name onto a stole.
+    (
+        "personalization.max_cell_length",
+        "200",
+        "§7 maximum characters in one personalisation cell. Longer refuses the row with "
+        "`personalization.cell_too_long` (or the whole file, naming the cell, on import).",
+    ),
     # --- §5.7 customer image upload (Phase-5 T9; Rule 4) -----------------------------------
     # Note the contrast with the two rows above, which ship at 0 = check off. These do NOT: SPEC
     # §5.7 states both numbers ("minimum 150 DPI at placed size; warn below 300"), so they ship at

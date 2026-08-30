@@ -26,6 +26,7 @@ from app.api import (
     health,
     meta,
     orders,
+    personalization,
     pricing,
     proof,
     shipping,
@@ -100,6 +101,7 @@ app.include_router(pricing.router)
 app.include_router(cart.router)
 app.include_router(designs.router)
 app.include_router(assets.router)
+app.include_router(personalization.router)
 app.include_router(shipping.router)
 app.include_router(checkout.router)
 app.include_router(orders.router)

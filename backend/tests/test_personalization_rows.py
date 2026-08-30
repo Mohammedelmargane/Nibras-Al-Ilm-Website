@@ -254,7 +254,7 @@ def test_an_unset_minimum_turns_the_hard_tier_off(layout: tuple, fonts: dict) ->
     """The seeded value is 0: what is too small to press is measured on the shop's own equipment.
 
     Absent configuration is a shop state, not a customer error — the same reading
-    ``design_validation._threshold_mm`` already gives a missing row — so every overflow is a shrink
+    ``design_validation.threshold_mm`` already gives a missing row — so every overflow is a shrink
     warning until the shop records a number.
     """
     slots = _slots(layout, fonts, _field(text="", top=1550))

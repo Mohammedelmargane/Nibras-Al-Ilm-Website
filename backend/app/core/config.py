@@ -78,6 +78,13 @@ class Settings(BaseSettings):
     asset_upload_rate_limit_max: int = 20
     asset_upload_rate_limit_window_seconds: int = 60
 
+    # Fixed-window rate limit for the §7 class-roster routes — POST /personalization-sets, its
+    # row write and its two measuring reads (per client IP, §13.4). Tighter than design saves:
+    # every one of them shapes a whole table through harfbuzz, so a `GET` here costs what a
+    # quote costs, not what a row read costs.
+    personalization_rate_limit_max: int = 20
+    personalization_rate_limit_window_seconds: int = 60
+
     # The §8 proof endpoints are unauthenticated capability-by-token, so they are the one surface a
     # token could be guessed at; rate-limited per IP like the guest order lookup (§13.8).
     proof_rate_limit_max: int = 20
