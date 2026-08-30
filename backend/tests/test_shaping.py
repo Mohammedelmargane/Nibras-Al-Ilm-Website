@@ -18,6 +18,7 @@ from app.services.render.shaping import (
     shape_clusters,
     shape_text,
     text_extent,
+    unsupported_characters,
 )
 
 # The seeded family hashes (T4 SEED_FONT_HASHES) — resolve the verified server binaries.
@@ -310,3 +311,58 @@ def test_an_rtl_run_returns_its_clusters_in_visual_order() -> None:
 
 def test_an_empty_run_has_no_clusters() -> None:
     assert shape_clusters("", _font("Roboto"), font_size_mm=20.0, direction="ltr") == []
+
+
+# --- Font coverage: which characters the family cannot draw (§7 item 3, Phase-6 T3) -------------
+
+
+def test_a_covered_run_reports_nothing_unsupported() -> None:
+    """The common case: the chosen family draws the name, so there is nothing to warn about."""
+    assert unsupported_characters("مبروك للخريجين", _font("Cairo"), direction="rtl") == ()
+    assert unsupported_characters("Nibras Al-Ilm", _font("Roboto"), direction="ltr") == ()
+    assert unsupported_characters("", _font("Cairo")) == ()
+
+
+def test_unsupported_characters_are_named_one_by_one() -> None:
+    """§7 item 3 is actionable only if the customer is told *which* characters to change.
+
+    Roboto has no CJK, so the two ideographs come back individually — not as a joined pair, which
+    would read as a single exotic symbol nobody can find on a keyboard.
+    """
+    assert unsupported_characters("Nibras 商品", _font("Roboto"), direction="ltr") == ("商", "品")
+
+
+def test_a_character_is_reported_once_however_often_it_appears() -> None:
+    assert unsupported_characters("商商商", _font("Roboto"), direction="ltr") == ("商",)
+
+
+def test_arabic_against_a_latin_only_face_names_the_arabic() -> None:
+    """The realistic failure: a class picks a Latin display face and then types Arabic names."""
+    missing = unsupported_characters("سارة", _font("Roboto"), direction="rtl")
+    assert set(missing) == set("سارة")
+
+
+def test_the_characters_come_back_in_source_order_not_buffer_order() -> None:
+    """An RTL run reports its clusters descending; a customer reads their own name forwards."""
+    text = "سارة"
+    missing = unsupported_characters(text, _font("Roboto"), direction="rtl")
+    assert list(missing) == [char for char in text if char in missing]
+
+
+def test_coverage_is_the_shaper_s_answer_not_a_cmap_lookup() -> None:
+    """Asked of the tier that will draw the text: the glyphs harfbuzz actually produced.
+
+    Independently reproduced here — shape the run and look for glyph id 0 (``.notdef``, fixed by the
+    OpenType specification) — so this fails if the helper ever starts guessing from a character map
+    instead of from the shaped result.
+    """
+    font = _font("Roboto")
+    buf = hb.Buffer()
+    buf.add_str("Nibras 商品")
+    buf.direction = "ltr"
+    buf.guess_segment_properties()
+    hb.shape(hb.Font(hb.Face(hb.Blob(font.sfnt_bytes()))), buf)
+
+    notdef = sum(1 for info in buf.glyph_infos if info.codepoint == 0)
+    assert notdef == 2
+    assert len(unsupported_characters("Nibras 商品", font, direction="ltr")) == notdef

@@ -467,7 +467,7 @@ def _font_for(obj: dict, index: int, by_family: Mapping[str, ResolvedFont]) -> R
     return font
 
 
-def _resolve_direction(text: str, declared: str) -> Direction:
+def resolve_direction(text: str, declared: str) -> Direction:
     """The direction to shape a run in — the declared one only when it fits the script.
 
     The editor stamps ``direction`` on a text object, but the browser still applies bidi: Latin
@@ -475,6 +475,11 @@ def _resolve_direction(text: str, declared: str) -> Direction:
     right-to-left. Honouring a contradictory declaration would reverse the run server-side (harfbuzz
     obeys the buffer direction literally), so a declaration that disagrees with the content's script
     falls back to harfbuzz's own script guess — which is what bidi would have produced.
+
+    **Public because a run has exactly one direction** (Phase-6 T3): the row verdict shapes a
+    graduate's name to decide whether it fits the field, and it must resolve the direction the way
+    the renderer that will print it does. A second copy of this rule is a name measured in one
+    direction and pressed in the other.
     """
     if declared in ("rtl", "ltr") and (declared == "rtl") == contains_arabic(text):
         return declared  # type: ignore[return-value]
@@ -500,10 +505,15 @@ def _grapheme_clusters(text: str) -> list[str]:
     return clusters
 
 
-def _letter_spacing_mm(char_spacing: float, font_size_mm: float) -> float:
+def tracking_mm(char_spacing: float, font_size_mm: float) -> float:
     """Fabric's ``charSpacing`` (1/1000 em) as millimetres of tracking (``_getWidthOfCharSpacing``).
 
     Locked to 0 for any Arabic run (§5.8 item 2), so this only ever affects Latin text.
+
+    **Public for the same reason as :func:`resolve_direction`** (Phase-6 T3): a name is measured
+    with the tracking it will be pressed with, and the conversion lives in one place. Named for the
+    typographic quantity rather than for the keyword it is passed as, so a caller can write
+    ``letter_spacing_mm=tracking_mm(...)`` without shadowing anything.
     """
     return font_size_mm * char_spacing / 1000.0
 
@@ -594,7 +604,7 @@ def _lines_of(
                 paragraph,
                 font,
                 font_size_mm=font_size_mm,
-                direction=_resolve_direction(paragraph, str(obj.get("direction") or "").lower()),
+                direction=resolve_direction(paragraph, str(obj.get("direction") or "").lower()),
                 letter_spacing_mm=letter_spacing_mm,
                 box_width_mm=box_width_mm,
                 split_by_grapheme=split_by_grapheme,
@@ -752,7 +762,7 @@ def _curved_paths(
             font=font,
             font_size_mm=font_size_mm,
             letter_spacing_mm=letter_spacing_mm,
-            direction=_resolve_direction(line, declared_direction),
+            direction=resolve_direction(line, declared_direction),
             fill=fill,
             arc=arc,
             apex=apex,
@@ -1072,7 +1082,7 @@ def _object_paths(
         return []
     fill = _normalise_fill(obj, index)
     font = _font_for(obj, index, by_family)
-    letter_spacing_mm = _letter_spacing_mm(fnum(obj, "charSpacing", 0.0), font_size_mm)
+    letter_spacing_mm = tracking_mm(fnum(obj, "charSpacing", 0.0), font_size_mm)
     declared_direction = str(obj.get("direction") or "").lower()
     text_align = str(obj.get("textAlign") or "left").lower()
     line_height = fnum(obj, "lineHeight", FABRIC_DEFAULT_LINE_HEIGHT)
@@ -1083,7 +1093,7 @@ def _object_paths(
             line,
             font,
             font_size_mm=font_size_mm,
-            direction=_resolve_direction(line, declared_direction),
+            direction=resolve_direction(line, declared_direction),
             letter_spacing_mm=letter_spacing_mm,
         )
         for line in lines
@@ -1096,7 +1106,7 @@ def _object_paths(
     placement = _placement(obj)
     line_advance = font_size_mm * FABRIC_FONT_SIZE_MULT * line_height
     first_baseline = font_size_mm * FABRIC_FONT_SIZE_MULT
-    rtl = _resolve_direction(str(obj.get("text") or ""), declared_direction) == "rtl"
+    rtl = resolve_direction(str(obj.get("text") or ""), declared_direction) == "rtl"
     scale_factor = abs(fnum(obj, "scaleX", 1.0) * fnum(obj, "scaleY", 1.0))
 
     arc = arc_for(box_width_mm, curvature(obj))

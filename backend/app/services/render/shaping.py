@@ -412,3 +412,50 @@ def text_extent(
         direction=direction,
         letter_spacing_mm=letter_spacing_mm,
     ).extent
+
+
+def unsupported_characters(
+    text: str,
+    font: ResolvedFont,
+    *,
+    direction: Direction = "auto",
+) -> tuple[str, ...]:
+    """The characters ``font`` cannot draw — §7 item 3's "unsupported by the chosen font".
+
+    Returned distinct, in **source order**, so a caller can name them back to the customer rather
+    than reporting a generic failure: "ﬁ and ﬂ" is actionable where "this name cannot be printed" is
+    not (Phase-6 T3).
+
+    **The shaped run's ``.notdef`` glyphs, not a cmap lookup.** A cmap says which characters the
+    font maps; it does not say what the shaper does with them. A character can map and still emerge
+    as ``.notdef`` once required marks or a mandatory ligature are applied, and — the case that
+    matters here — a *ligature* covers several characters at once, so only harfbuzz's clusters can
+    say which of them a missing glyph swallowed. Asking the shaper asks the tier that will actually
+    draw the text, which is the same principle :mod:`app.services.design_metrics` applies to extent.
+
+    Glyph id 0 is ``.notdef`` by the OpenType specification — the one glyph index whose meaning is
+    fixed across every font, which is why this needs no per-font configuration.
+    """
+    if not text:
+        return ()
+    ctx = _load_shaping_font(font)
+    buf = _shape_buffer(text, ctx, direction)
+    infos = buf.glyph_infos
+    if not infos:
+        return ()
+
+    spans = _cluster_spans([info.cluster for info in infos], len(text))
+    # Collected per *character* rather than per cluster: a two-character cluster that fails is two
+    # characters the customer has to change, and reporting the joined pair would read as a single
+    # exotic symbol they cannot find on a keyboard.
+    missing: list[str] = []
+    for info in infos:
+        if info.codepoint != 0:
+            continue
+        start, end = spans[info.cluster]
+        for char in text[start:end]:
+            if char not in missing:
+                missing.append(char)
+    # Source order, not buffer order: an RTL run reports its clusters descending, and a list of
+    # characters the customer must find in their own name should read the way they typed it.
+    return tuple(sorted(missing, key=text.index))

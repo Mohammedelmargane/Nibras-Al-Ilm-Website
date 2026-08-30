@@ -1,0 +1,478 @@
+"""§7 item 3's row verdicts — fit, font coverage, empty cells (Phase-6 T3).
+
+DB-free, like the primitive it builds on (``tests/test_personalization.py``): the verdicts decide
+what a hundred strangers' names do to a garment, and that should be exercisable exhaustively without
+a database, a session or a request.
+
+Three claims carry the task. **A name's fit is measured, never estimated** — the assertions go
+through harfbuzz and the panel geometry, and one of them shows a lam-alef string measuring far
+narrower than its character count implies, which is exactly the thing ``len()`` gets wrong.
+**Overflow has two tiers** (phase-6 Q9): a shrink the representative may accept, and a block that
+stops the order, with the boundary sitting exactly on ``configurator.min_text_height_mm``. And
+**every problem in a row is reported at once**, unlike the validator, because the person reading it
+is fixing a table rather than submitting a design.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+from app.core import panels
+from app.services import design_metrics
+from app.services import personalization_rows as rows
+from app.services.render import fonts as render_fonts
+from app.services.render.shaping import advance_mm
+
+# The seeded family hashes (tests/test_shaping.py HASHES) — the verified server binaries.
+CAIRO_SHA = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
+ROBOTO_SHA = "e899ddffc224cb5db4f6c31eb9e3f08adf691a02c0284d2ccad853cce619d138"
+
+# A seeded STANDARD stole: two 250 x 1600 side strips, text turned 90° and running down each.
+PANEL_W = 250.0
+PANEL_H = 1600.0
+
+MIN_TEXT_MM = 10.0  # a plausible `configurator.min_text_height_mm`; the seed ships 0 (Rule 4)
+
+
+@pytest.fixture(scope="module")
+def fonts() -> dict[str, render_fonts.ResolvedFont]:
+    return {
+        "Cairo": render_fonts.resolve_font("Cairo", CAIRO_SHA),
+        "Roboto": render_fonts.resolve_font("Roboto", ROBOTO_SHA),
+    }
+
+
+@pytest.fixture(scope="module")
+def layout() -> tuple[panels.Panel, ...]:
+    return panels.panel_layout(
+        panels.uniform_specs(width_mm=PANEL_W, height_mm=PANEL_H, panel_count=2)
+    )
+
+
+def _field(**over: object) -> dict:
+    """A name field as the editor draws one on a side strip: rotated 90°, Arabic, one line."""
+    obj: dict = {
+        "type": "textbox",
+        "text": "اسم",
+        "fontFamily": "Cairo",
+        "fontSize": 40,
+        "fill": "#ffffff",
+        "left": 60,
+        "top": 100,
+        "angle": 90,
+        "direction": "rtl",
+        "textAlign": "left",
+        "width": 200,
+        "personalizationField": "name",
+    }
+    obj.update(over)
+    return obj
+
+
+def _canvas(*objects: dict) -> dict:
+    return {"version": "6.9.1", "objects": list(objects)}
+
+
+def _slots(layout: tuple[panels.Panel, ...], fonts: dict, *objects: dict) -> tuple:
+    return rows.field_slots(_canvas(*objects), layout=layout, fonts=fonts)
+
+
+def _verdict(slots: tuple, fonts: dict, name: str, *, minimum: float = MIN_TEXT_MM):
+    return rows.verdict_for_row(slots, {"name": name}, fonts=fonts, min_text_height_mm=minimum)
+
+
+def _codes(verdict) -> list[str]:
+    return [issue.code for issue in verdict.issues]
+
+
+# --- Where a field sits, and how much room that leaves it ---------------------------------------
+
+
+def test_a_field_is_found_on_the_panel_it_prints_on(layout: tuple, fonts: dict) -> None:
+    (slot,) = _slots(layout, fonts, _field())
+
+    assert slot.key == "name"
+    assert slot.object_index == 0
+    assert slot.panel_index == 0  # the LEFT strip
+    assert slot.font_family == "Cairo"
+    assert slot.font_size_mm == 40
+
+
+def test_the_room_shrinks_as_the_field_moves_toward_the_panel_edge(
+    layout: tuple, fonts: dict
+) -> None:
+    """The reason the editor's own cap is not enough on its own.
+
+    ``platen_run_length`` answers "how long a run does this panel hold at this angle" and is the
+    same 1600 mm wherever the box is; the editor can afford that because it clamps a growing box
+    back inside the panel. The server is measuring a name it cannot move, so a field anchored near
+    the far edge has to be told what is actually left in front of it.
+    """
+    room = [_slots(layout, fonts, _field(top=top))[0].run_length_mm for top in (100, 800, 1400)]
+
+    assert room == sorted(room, reverse=True)
+    assert room[0] > 1400  # near the top of the strip: nearly the whole 1600 mm
+    assert room[2] < 250  # near the bottom: only what is left below it
+    # And never more than the panel itself offers, whatever the position.
+    assert max(room) <= PANEL_H
+
+
+def test_the_run_grows_forward_along_the_baseline(layout: tuple, fonts: dict) -> None:
+    """The direction ``_forward_headroom`` assumes, checked against the renderer itself.
+
+    Fabric pins a Textbox by ``left``/``top`` and grows its width, so a longer line extends along
+    the object's local +x — which at 90° is canvas +y. Measured rather than asserted from the
+    transform, so this fails if the placement model ever changes underneath.
+    """
+    short = design_metrics.measure_design(
+        _canvas(_field(text="اسم")), width_mm=500, height_mm=PANEL_H, fonts=fonts
+    ).bounds[0]
+    long = design_metrics.measure_design(
+        _canvas(_field(text="اسم الخريج المبروك الطرابلسي")),
+        width_mm=500,
+        height_mm=PANEL_H,
+        fonts=fonts,
+    ).bounds[0]
+
+    assert long.max_y_mm > short.max_y_mm  # forward: the leading edge moved
+    assert long.min_y_mm == pytest.approx(short.min_y_mm, abs=0.5)  # the anchor did not
+
+
+def test_a_blank_placeholder_is_still_a_field(layout: tuple, fonts: dict) -> None:
+    """A name field drawn empty inks nothing, so it has no measured box — and still has a panel."""
+    (slot,) = _slots(layout, fonts, _field(text="", top=200))
+
+    assert slot.key == "name"
+    assert slot.run_length_mm == pytest.approx(PANEL_H - 200, abs=1.0)
+
+
+def test_an_unmarked_object_is_not_a_field(layout: tuple, fonts: dict) -> None:
+    obj = _field()
+    del obj["personalizationField"]
+    assert _slots(layout, fonts, obj) == ()
+
+
+def test_a_hidden_field_is_skipped_like_the_renderer_skips_it(layout: tuple, fonts: dict) -> None:
+    """A field that lays no ink cannot block a checkout over a name that is never pressed."""
+    assert _slots(layout, fonts, _field(visible=False)) == ()
+
+
+def test_a_field_outside_every_panel_is_left_to_the_validator(layout: tuple, fonts: dict) -> None:
+    """The design is already unmanufacturable; repeating that per row buries the row problems."""
+    assert _slots(layout, fonts, _field(top=-500)) == ()
+
+
+# --- The fit: two tiers, both measured (phase-6 Q9/Q10) -----------------------------------------
+
+
+def test_a_name_that_fits_is_reported_ok(layout: tuple, fonts: dict) -> None:
+    """The §15 acceptance's own comparison: the same name at 12 characters fits the field."""
+    slots = _slots(layout, fonts, _field(top=1400))
+    verdict = _verdict(slots, fonts, "سارة")
+
+    assert verdict.status == "ok"
+    assert verdict.issues == ()
+    assert verdict.fitted_sizes == {}
+    assert not verdict.blocks_checkout
+
+
+def test_a_long_name_is_shrunk_and_the_size_is_reported(layout: tuple, fonts: dict) -> None:
+    """A name that fits only by shrinking, but stays legible — Q9's first tier, a warning."""
+    slots = _slots(layout, fonts, _field(top=1400))
+    verdict = _verdict(slots, fonts, "سارة المبروك")
+
+    assert verdict.status == "warning"
+    assert not verdict.blocks_checkout
+    (issue,) = verdict.issues
+    assert issue.code == rows.ROW_TEXT_SHRUNK
+    assert issue.field == "name"
+    assert issue.fitted_size_mm is not None
+    assert issue.fitted_size_mm < 40  # smaller than the master drew it...
+    assert issue.fitted_size_mm >= MIN_TEXT_MM  # ...but still legible
+    assert verdict.fitted_sizes == {0: issue.fitted_size_mm}
+
+
+def test_the_reported_size_actually_fits(layout: tuple, fonts: dict) -> None:
+    """The number is a promise, so it is checked by re-measuring rather than trusted."""
+    slots = _slots(layout, fonts, _field(top=1400))
+    (slot,) = slots
+    name = "سارة المبروك"
+    (issue,) = _verdict(slots, fonts, name).issues
+
+    assert issue.fitted_size_mm is not None
+    fitted = advance_mm(name, fonts["Cairo"], font_size_mm=issue.fitted_size_mm, direction="rtl")
+    assert fitted <= slot.run_length_mm
+    # ...and it is the *largest* size that does: a hair bigger and it no longer fits, so the shrink
+    # is minimal rather than merely safe (phase-6 Q10 — never smaller than it has to be).
+    bigger = advance_mm(
+        name, fonts["Cairo"], font_size_mm=issue.fitted_size_mm * 1.02, direction="rtl"
+    )
+    assert bigger > slot.run_length_mm
+
+
+def test_a_name_that_cannot_fit_even_at_the_minimum_blocks_the_row(
+    layout: tuple, fonts: dict
+) -> None:
+    """Q9's second tier, and §5.4's *"impossible to submit"* — with the size it would need."""
+    slots = _slots(layout, fonts, _field(text="", top=1550))
+    verdict = _verdict(slots, fonts, "عبد الرحمن بن محمد المبروك الطرابلسي الغرياني")
+
+    assert verdict.status == "error"
+    assert verdict.blocks_checkout
+    (issue,) = verdict.issues
+    assert issue.code == rows.ROW_TEXT_OVERFLOW
+    assert issue.required_size_mm is not None
+    assert issue.required_size_mm < MIN_TEXT_MM
+    assert issue.fitted_size_mm is None
+    # A blocked row is recorded at the floor, not at a size no press could hold — a preview (T13)
+    # shows the smallest legible type rather than a hairline.
+    assert verdict.fitted_sizes == {0: MIN_TEXT_MM}
+
+
+def test_the_boundary_between_a_warning_and_a_block_is_the_setting(
+    layout: tuple, fonts: dict
+) -> None:
+    """The two tiers meet exactly at ``configurator.min_text_height_mm`` — Rule 4, no second number.
+
+    The same name and the same field, judged twice: once with a minimum just under the size it needs
+    and once with one just over. Nothing else moves.
+    """
+    slots = _slots(layout, fonts, _field(top=1400))
+    name = "سارة المبروك الطرابلسي"
+    needed = _verdict(slots, fonts, name, minimum=0.0).issues[0].fitted_size_mm
+    assert needed is not None
+
+    below = _verdict(slots, fonts, name, minimum=needed - 0.5)
+    above = _verdict(slots, fonts, name, minimum=needed + 0.5)
+
+    assert _codes(below) == [rows.ROW_TEXT_SHRUNK]
+    assert _codes(above) == [rows.ROW_TEXT_OVERFLOW]
+
+
+def test_an_unset_minimum_turns_the_hard_tier_off(layout: tuple, fonts: dict) -> None:
+    """The seeded value is 0: what is too small to press is measured on the shop's own equipment.
+
+    Absent configuration is a shop state, not a customer error — the same reading
+    ``design_validation._threshold_mm`` already gives a missing row — so every overflow is a shrink
+    warning until the shop records a number.
+    """
+    slots = _slots(layout, fonts, _field(text="", top=1550))
+    verdict = _verdict(slots, fonts, "عبد الرحمن بن محمد المبروك الطرابلسي الغرياني", minimum=0.0)
+
+    assert _codes(verdict) == [rows.ROW_TEXT_SHRUNK]
+    assert not verdict.blocks_checkout
+
+
+def test_a_field_is_never_grown_to_fill_the_panel(layout: tuple, fonts: dict) -> None:
+    """Auto-shrink, **never grow** (Q10): a three-letter name must not become enormous."""
+    slots = _slots(layout, fonts, _field(top=100))  # ~1500 mm of room for a 3-letter name
+    verdict = _verdict(slots, fonts, "علي")
+
+    assert verdict.status == "ok"
+    assert verdict.fitted_sizes == {}
+
+
+def test_fit_is_harfbuzz_and_not_a_character_count(layout: tuple, fonts: dict) -> None:
+    """The assertion that proves the measurement is real (§5.8-5).
+
+    Eight characters of lam-alef shape into four ligatures and print far narrower than eight
+    characters that do not ligate. A verdict counting characters would flag the wrong one of these
+    two names; measuring the shaped run flags neither, or the right one.
+    """
+    ligating = "لالالالا"
+    plain = "لململململ"[:8]
+    assert len(ligating) == len(plain) == 8
+
+    cairo = fonts["Cairo"]
+    assert (
+        advance_mm(ligating, cairo, font_size_mm=40, direction="rtl")
+        < advance_mm(plain, cairo, font_size_mm=40, direction="rtl") - 20
+    )
+
+    # ...and the verdicts follow the ink, not the count: a field with room for the ligated string
+    # but not the plain one splits them, where any character-count rule would treat them alike.
+    room = advance_mm(ligating, cairo, font_size_mm=40, direction="rtl") + 5
+    slots = _slots(layout, fonts, _field(text="", top=PANEL_H - room))
+    assert _verdict(slots, fonts, ligating).status == "ok"
+    assert _codes(_verdict(slots, fonts, plain)) == [rows.ROW_TEXT_SHRUNK]
+
+
+def test_two_objects_sharing_a_key_are_both_fitted(layout: tuple, fonts: dict) -> None:
+    """A stole hangs as two panels and the name belongs on both (phase-6 Q1).
+
+    The narrower of the two decides its own object's size: each panel is pressed on its own, so a
+    field crowded on the right strip must not silently shrink the left one, and a field with room
+    must not be shrunk to match its twin.
+    """
+    slots = _slots(
+        layout,
+        fonts,
+        _field(text="", top=200),  # LEFT: plenty of room
+        _field(text="", left=310, top=1450),  # RIGHT: nearly at the bottom edge
+    )
+    assert [slot.panel_index for slot in slots] == [0, 1]
+
+    verdict = _verdict(slots, fonts, "سارة المبروك الطرابلسي")
+
+    assert _codes(verdict) == [rows.ROW_TEXT_SHRUNK]  # only the crowded one complains
+    assert set(verdict.fitted_sizes) == {1}
+    assert verdict.fitted_sizes[1] < 40
+
+
+# --- Empty cells (§7 item 3) --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("values", [{}, {"name": ""}, {"name": "   "}, {"name": None}])
+def test_a_missing_or_blank_cell_blocks_the_row(layout: tuple, fonts: dict, values: dict) -> None:
+    """An unfilled field prints the *placeholder*, not a blank — a stole reading "اسم".
+
+    ``substitute`` leaves an object the row does not fill exactly as the master drew it, so this is
+    not a cosmetic omission: it is a garment pressed with the word "Name" on it, unfixable once the
+    press has closed. Decided with the product owner, 2026-08-30.
+    """
+    slots = _slots(layout, fonts, _field())
+    verdict = rows.verdict_for_row(slots, values, fonts=fonts, min_text_height_mm=MIN_TEXT_MM)
+
+    assert _codes(verdict) == [rows.ROW_FIELD_EMPTY]
+    assert verdict.blocks_checkout
+    assert verdict.issues[0].field == "name"
+
+
+def test_an_empty_cell_is_not_also_measured(layout: tuple, fonts: dict) -> None:
+    """One problem, one issue: there is no name to report a fit for."""
+    slots = _slots(layout, fonts, _field(top=1400))
+    verdict = rows.verdict_for_row(slots, {}, fonts=fonts, min_text_height_mm=MIN_TEXT_MM)
+
+    assert len(verdict.issues) == 1
+    assert verdict.fitted_sizes == {}
+
+
+def test_a_value_for_a_field_the_master_does_not_declare_is_ignored(
+    layout: tuple, fonts: dict
+) -> None:
+    """Mapping a spreadsheet's headers onto field keys is the import step's job (T4).
+
+    A stray column is not a fact about the graduate, so it must not turn an otherwise good row red.
+    """
+    slots = _slots(layout, fonts, _field(top=100))
+    verdict = rows.verdict_for_row(
+        slots,
+        {"name": "سارة", "faculty": "الهندسة"},
+        fonts=fonts,
+        min_text_height_mm=MIN_TEXT_MM,
+    )
+
+    assert verdict.status == "ok"
+
+
+# --- Font coverage (§7 item 3) ------------------------------------------------------------------
+
+
+def test_characters_the_font_cannot_draw_are_named(layout: tuple, fonts: dict) -> None:
+    """ "Unsupported by the chosen font" is only actionable if the customer is told which ones."""
+    slots = _slots(layout, fonts, _field(fontFamily="Roboto", direction="ltr", text="Name"))
+    verdict = _verdict(slots, fonts, "Sara 商品")
+
+    assert rows.ROW_UNSUPPORTED_CHARACTERS in _codes(verdict)
+    issue = next(i for i in verdict.issues if i.code == rows.ROW_UNSUPPORTED_CHARACTERS)
+    assert issue.characters == ("商", "品")
+    assert issue.severity == "error"
+    assert verdict.blocks_checkout
+
+
+def test_an_arabic_name_in_a_latin_only_family_is_caught(layout: tuple, fonts: dict) -> None:
+    """The realistic failure: a class picks a display face, then types Arabic names into it."""
+    slots = _slots(layout, fonts, _field(fontFamily="Roboto", text="Name"))
+    verdict = _verdict(slots, fonts, "سارة")
+
+    issue = next(i for i in verdict.issues if i.code == rows.ROW_UNSUPPORTED_CHARACTERS)
+    assert set(issue.characters) == set("سارة")
+
+
+# --- A row reports everything wrong with it -----------------------------------------------------
+
+
+def test_every_problem_in_a_row_is_reported_at_once(layout: tuple, fonts: dict) -> None:
+    """Unlike the validator, which stops at the first failure because it guards one submission.
+
+    The representative is fixing a table: a name that is both unprintable in this font *and* too
+    long should not need two passes to discover.
+    """
+    slots = _slots(layout, fonts, _field(fontFamily="Roboto", text="", direction="ltr", top=1550))
+    verdict = _verdict(slots, fonts, "Abdurrahman 商品 Al-Tarabulsi Al-Ghiryani")
+
+    assert _codes(verdict) == [rows.ROW_UNSUPPORTED_CHARACTERS, rows.ROW_TEXT_OVERFLOW]
+    assert verdict.status == "error"
+
+
+def test_a_warning_and_an_error_together_still_block(layout: tuple, fonts: dict) -> None:
+    """``error`` beats ``warning`` beats ``ok`` — the one word the table's row shows."""
+    slots = _slots(
+        layout,
+        fonts,
+        _field(text="", top=1400),  # room to shrink into
+        _field(text="", left=310, top=1595),  # essentially no room at all
+    )
+    verdict = _verdict(slots, fonts, "سارة المبروك")
+
+    assert {issue.severity for issue in verdict.issues} == {"warning", "error"}
+    assert verdict.status == "error"
+    assert verdict.blocks_checkout
+
+
+# --- The whole table ----------------------------------------------------------------------------
+
+
+def test_sixty_rows_in_sixty_verdicts_out_exactly_three_flagged(layout: tuple, fonts: dict) -> None:
+    """The §15 acceptance's own shape, at the level that decides it.
+
+    Fifty-seven ordinary names and three that overflow the field, which is precisely what the
+    acceptance says the representative sees.
+    """
+    slots = _slots(layout, fonts, _field(text="", top=1400))
+    table = [{"name": "سارة"} for _ in range(57)]
+    table += [{"name": "عبد الرحمن بن محمد المبروك الطرابلسي"} for _ in range(3)]
+
+    verdicts = rows.verdicts_for_rows(slots, table, fonts=fonts, min_text_height_mm=MIN_TEXT_MM)
+
+    assert len(verdicts) == 60
+    assert [verdict.row_index for verdict in verdicts] == list(range(60))
+    assert sum(1 for verdict in verdicts if verdict.status != "ok") == 3
+    assert {verdict.status for verdict in verdicts[:57]} == {"ok"}
+
+
+def test_a_sixty_row_pass_is_measured_and_bounded(layout: tuple, fonts: dict) -> None:
+    """Q8's cost model, asserted rather than assumed.
+
+    The design deliberately builds **one** scene for the whole set — enough to place each field on
+    its panel — and then spends only a shaping advance per row, because
+    :func:`~app.services.render.shaping.advance_mm` measures the pen without drawing outlines. The
+    alternative, a ~17 ms scene build per row, is what put Q8's 200-row cap at ~3.5 s.
+
+    The ceiling is loose on purpose: this is a regression guard against the per-row scene build
+    creeping back, not a benchmark.
+    """
+    slots = _slots(layout, fonts, _field(text="", top=1400))
+    table = [{"name": f"سارة المبروك {index}"} for index in range(60)]
+    rows.verdicts_for_rows(slots, table[:2], fonts=fonts, min_text_height_mm=MIN_TEXT_MM)  # warm
+
+    started = time.perf_counter()
+    verdicts = rows.verdicts_for_rows(slots, table, fonts=fonts, min_text_height_mm=MIN_TEXT_MM)
+    elapsed = time.perf_counter() - started
+
+    assert len(verdicts) == 60
+    assert elapsed < 1.0
+
+
+def test_a_master_with_no_fields_yields_no_verdicts(layout: tuple, fonts: dict) -> None:
+    """Q19: a design with no marked field is an ordinary design, and the bulk flow is inert."""
+    plain = _field()
+    del plain["personalizationField"]
+    slots = _slots(layout, fonts, plain)
+
+    verdicts = rows.verdicts_for_rows(
+        slots, [{"name": "سارة"}], fonts=fonts, min_text_height_mm=MIN_TEXT_MM
+    )
+
+    assert [verdict.status for verdict in verdicts] == ["ok"]

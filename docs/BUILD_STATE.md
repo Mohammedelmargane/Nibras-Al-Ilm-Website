@@ -2,17 +2,17 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**2 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**3 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T2 (Phase 6) — `PersonalizationSet` / `PersonalizationEntry` models +
-migration + the cart FK** (2026-08-30) — `make lint` green, `make test` **815** backend + **215**
-frontend green. **Next: T3 (Phase 6)** — row verdicts: fit, font coverage, empty cells (depends on
-T1). Do not begin unprompted.
+Last completed task: **T3 (Phase 6) — row verdicts: fit, font coverage, empty cells**
+(2026-08-30) — `make lint` green, `make test` **861** backend + **215** frontend green.
+**Next: T4 (Phase 6)** — CSV / XLSX import, parsing only (independent; Q7 already answered).
+Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -29,6 +29,65 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **T3 (Phase 6) — row verdicts: fit, font coverage, empty cells** (2026-08-30). §7 item 3, the
+  server's answer to *"will this graduate's name print"*. Pure — no ORM, no HTTP, no rendering —
+  so the thing that decides what a hundred strangers' names do to a garment is exercisable
+  exhaustively without a database. Three of §7 item 3's four checks; the fourth, the **row count**,
+  belongs where rows arrive (`personalization.max_rows`, Q8, T4/T5).
+  - **`app/services/personalization_rows.py`** — `field_slots()` resolves the master once,
+    `verdict_for_row()` / `verdicts_for_rows()` judge each row. Four codes:
+    `personalization.row_field_empty`, `row_unsupported_characters`, `row_text_shrunk` (warning),
+    `row_text_overflow` (error). A `RowVerdict` carries its issues, a derived `status`
+    (`ok` | `warning` | `error`), `blocks_checkout`, and **`fitted_sizes`** — object index → the
+    font size T7 bakes into the derived canvas (Q10).
+  - **The room a name has is the panel's run, capped by where the field sits** (decided with the
+    product owner 2026-08-30 — see "Phase 6 decisions"). Recorded there rather than only here
+    because it is the one modelling choice in the task.
+  - **Two overflow tiers, meeting exactly at `configurator.min_text_height_mm`** (Q9). A name that
+    fits only by shrinking but stays at or above the minimum is a warning the representative may
+    accept; one that cannot fit even at the minimum is a row error carrying the size it *would*
+    have needed. A blocked row's `fitted_sizes` records the **floor**, not the unusable size, so a
+    T13 preview shows the smallest legible type rather than a hairline. The seeded minimum is 0,
+    which turns the hard tier off — absent configuration is a shop state, not a customer error,
+    the same reading `design_validation._threshold_mm` already gives a missing row (Rule 4).
+  - **The shrink is solved, not searched.** A run's advance is *proportional* to the font size —
+    harfbuzz advances are font units and Fabric's `charSpacing` is 1/1000 **em**, so the tracking
+    scales too — which makes the fitted size `size × room / advance` in closed form. Verified by
+    re-measuring, with at most three hair's-breadth nudges so a float's last bit cannot leave a
+    name a micrometre over the platen. A test asserts the result is the **largest** size that fits,
+    not merely a safe one.
+  - **An empty cell is an error, not a warning** (decided with the product owner 2026-08-30).
+    `substitute()` leaves an unfilled field exactly as the master drew it, so a blank cell does not
+    print blank — it prints the *placeholder*. A stole reading "اسم" is unfixable once the press has
+    closed.
+  - **Every problem in a row is reported at once**, unlike `design_validation`, which stops at the
+    first failure. The validator guards one submission and should name the most actionable thing;
+    the representative is fixing a table of sixty and wants the whole row in one pass.
+  - **`unsupported_characters()` in `render/shaping.py`** — the shaped run's `.notdef` glyphs
+    (glyph id 0, fixed by the OpenType specification), mapped back through the existing
+    `_cluster_spans` to the **source characters**, distinct and in source order. §7 item 3 is only
+    actionable if the customer is told *which* characters to change; and a cmap lookup cannot say
+    which characters a failing ligature swallowed, which is why this asks the shaper.
+  - **`app/core/textfit.py`** — the backend twin of `frontend/lib/canvas/text-fit.ts`, carrying
+    `platen_run_length` (the twin's `fitBoxWidth` is deliberately **not** ported: sizing the derived
+    box is T7's). `tests/test_textfit.py` ports the frontend test's cases so the tiers agree
+    numerically. Not in the phase plan's file list; added because the fit decision needs the
+    editor's own number and a second copy of it is how two tiers drift.
+  - **`render/scene.py`: `_resolve_direction` → `resolve_direction`, `_letter_spacing_mm` →
+    `tracking_mm`** (public; no behaviour change). A name is measured with the direction and the
+    tracking it will be *drawn* with, read from the renderer rather than restated. Renamed rather
+    than merely un-underscored because `letter_spacing_mm` is also the keyword every call site
+    passes, and a module function of that name shadows itself at the one place that calls it.
+  - **Measured cost.** `field_slots` builds **one** scene for the whole set (~99 ms cold while the
+    sfnt is parsed, 0.1 ms warm); each row then costs a shaping advance only. **60 rows in 0.71 ms;
+    200 rows — Q8's cap — in 1.97 ms**, against the ~3.5 s Q8 projected from a scene build per row.
+    A loose 1 s ceiling is asserted in the tests as a regression guard against that build creeping
+    back per row, not as a benchmark.
+  - **Verified:** `make lint` green; `make test` **861** backend (up from 815) + **215** frontend
+    green. The §15 acceptance's own shape asserted at this level: sixty rows in, sixty verdicts out,
+    **exactly three flagged**. The measurement is proved to be harfbuzz and not `len()` by a
+    lam-alef string — eight characters shaping into four ligatures — measuring 103.0 mm against
+    155.2 mm for eight characters that do not ligate, with the verdicts following the ink.
 - **T2 (Phase 6) — `PersonalizationSet` + `PersonalizationEntry` + migration + the cart FK**
   (2026-08-30). The storage layer under §7: T1 taught the server how to *fill in* a field, T2 gives
   it somewhere to keep the roster. Schema only — two tables, one activated foreign key, a
@@ -4742,6 +4801,37 @@ block gives: a phase plan is not somewhere you can look a decision up.
   `in_production` and restocks on cancellation, and Q5 makes that number the row count. Confirmed
   rather than assumed, because a class order is the first time it is large enough for an off-by-one
   to empty a shelf.
+
+**Two further Phase-6 decisions, taken at T3 (2026-08-30) because §7 is ambiguous and the task
+could not proceed without them.**
+
+- **The room a personalised field has is the run its panel offers at the object's angle, capped by
+  where the field actually sits** — not the master Textbox's own `width`. §7 item 3 says "names too
+  long for the field's **bounding box**", which reads as if the master's box is a frame. It is not:
+  the editor's `autoFitWidth` (`components/configurator/StoleCanvas.tsx`) makes a field's box **hug
+  its own placeholder**, capped at `platenRunLength`, so the `width` in the canvas is a consequence
+  of the placeholder text. Measuring against it would flag every name longer than the placeholder,
+  including ones the shop prints without noticing. **So the room is the panel's:**
+  `platen_run_length(panel.width, panel.height, angle, cross_axis)` — the same number the editor
+  caps at, ported to `app/core/textfit.py` as a twin — **taken together with the headroom the field
+  has from where it sits** (`_forward_headroom`). The second term is the server's own: the editor
+  does not need position because it *clamps a growing box back inside the panel*, and the server
+  cannot move a name it is only measuring. Without it a field anchored near a strip's far end would
+  be told it has the whole 1600 mm, and the row would pass the table only for T7's re-validation to
+  refuse the derived design with `design.object_out_of_bounds` — a checkout blocked by a message
+  about the design when the fact is about the row. **Cheap to revisit:** both terms are geometry,
+  not stored data. **Cost:** the headroom assumes the run grows **forward** along the baseline,
+  which is what Fabric does (the box is pinned by `left`/`top` and its width grows) — asserted
+  against the renderer itself in `tests/test_personalization_rows.py` rather than derived from the
+  transform, so a change to the placement model fails a test instead of silently mis-measuring.
+- **An empty cell is a row error that blocks checkout, not a warning.** §7 item 3 lists "empty
+  cells" among the validations without saying what they cost, and Q9 makes only a below-minimum
+  overflow a hard block. **Reason:** an unfilled field does not print blank.
+  `personalization.substitute` leaves an object the row does not fill exactly as the master drew it
+  (T1, deliberately — so the empty cell is *visible* rather than papered over), which means the
+  garment is pressed with the **placeholder** on it: a stole reading "اسم". That is unfixable once
+  the press has closed and no customer asked for it. **Cheap to revisit:** severity is one field on
+  the issue; nothing else changes.
 
 Cheap to revisit once the thing is running (all `Setting` values or UI policy): Q4's amount, Q8's
 cap, Q7, Q12, Q13, Q14. Expensive to reverse, and therefore the ones to challenge before T1: Q1,
