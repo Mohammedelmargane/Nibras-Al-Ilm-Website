@@ -1,23 +1,95 @@
 # BUILD_STATE
 
 ## Current position
-Phase: **5 — Rich Design Tools, COMPLETE** (planned in `docs/phases/phase-5.md`; 15 tasks, all
-built). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
+**1 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
+Last completed task: **T1 (Phase 6) — personalised fields: the shared reader, server-side
+substitution, validator rules** (2026-08-30) — `make lint` green, `make test` **798** backend +
+**215** frontend green. **Next: T2 (Phase 6)** — `PersonalizationSet` / `PersonalizationEntry`
+models + migration + the cart FK. Do not begin unprompted.
+Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
 `docs/CONVENTIONS.md` §8 "Rich design tools — realised patterns" added, ADR-001 updated, `SETUP.md`
 corrected. **Two live defects the verification pass found and fixed** — see the T15 entry. deps: all.
-**Next: Phase 6 — Bulk Personalisation** (SPEC §7, §15). Not yet planned: run `/phase` to verify
-Phase 5 and plan Phase 6. Do not begin unprompted.
+**Phase 6 — Bulk Personalisation** (SPEC §7, §15). **Planned 2026-08-30** in
+`docs/phases/phase-6.md`: Phase 5 re-verified green (743 + 190 tests, lint, build, bundle budget),
+**16 tasks**, and **§4 Q1–Q20 adopted at their recommended answers by the product owner** — see
+"Phase 6 decisions" below. Two things the phase inherits as debt it must clear, because §7 item 5
+stands on them: **§4's `apply_quantity_tier` has never existed for a configured stole**
+(`services/pricing.py:237` is `unit_price * quantity + setup_fee`) and **`personalization_fee` has
+never existed** — both land in T6. Two launch gates stay open and are not this phase's to close:
+the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §14's **Playwright**
+coverage, which this phase does close.
 
 ## Completed tasks
+- **T1 (Phase 6) — personalised fields: the shared reader, server-side substitution, validator
+  rules** (2026-08-30). Phase 6's first task and the primitive every later one stands on: a way for
+  a text object to say *"I am the name field"*, and a way for the server to fill it in. Backend plus
+  the frontend twin; nothing is reachable over HTTP yet.
+  - **The canvas carries a key, never the substituted text** (Rule 3, phase-6 Q1) — the same shape
+    `clipArtId` and `curvature` established in Phase 5. `core/fabric.PERSONALIZATION_FIELD_KEY`
+    (`personalizationField`) plus `personalization_field()` and `is_field_key()`; the substituted
+    string is written server-side from a validated row value (T7), so a customer can never author
+    what a field prints, only say which field an object is.
+  - **The key syntax is `^[a-z][a-z0-9_]{0,31}$`** — the key is *machinery*: it identifies one field
+    across the canvas, the row table, the derived design and, via §7 item 6, a production folder
+    name, so it stays ASCII and free of anything a path or a header would escape. Recorded in the
+    docstring so **T4 cannot inherit the wrong assumption**: an imported sheet headed `الاسم` is
+    expected, and mapping that header onto a key is the import step's job — nothing may assume
+    header == key.
+  - **`services/personalization.py` (new, pure)** — `fields_in()` and `substitute()`. Deep-copies,
+    so one master feeding sixty rows cannot leak the first graduate's name into the second;
+    substitutes **every** object carrying the key, because a stole hangs as two panels and the name
+    belongs on both (Q1 — a key names a *field*, not an object); leaves a key absent from the values
+    alone, because an empty cell is a row verdict §7 item 3 requires the customer to *see*, not
+    something a substitution quietly papers over; and guards on `is_text` so a stray key on a clip-art
+    path can never have `text` written onto it.
+  - **Four validator rules, each with its own code** (§13.1 — reject, never silently correct),
+    checked immediately after the object-type check because "can this be personalised" is the same
+    kind of structural question as "can this be printed": `design.field_on_non_text`,
+    `design.field_key_invalid`, `design.field_per_char_styles`, `design.too_many_fields`.
+  - **The per-character-styles rule is an addition beyond the phase plan's three codes, and it is
+    necessary.** Fabric indexes `styles` by character position, so substituting a different name
+    moves the styling onto arbitrary letters — a design that validated, priced and froze, then
+    printed wrong. §5.8 item 1 already requires uniform styling; the existing validator enforced it
+    only for *Arabic* content (`ARABIC_PER_CHAR_STYLES`), so a Latin master with per-char styles was
+    accepted. A field needs the rule whatever the script, because its text is not what was typed.
+    Changes behaviour for no existing design — none has fields.
+  - **The field cap is a `Setting`** (`personalization.max_fields`, seeded at 5), read exactly the
+    way `configurator.max_vinyl_colors` is, default standing in when the row is absent or malformed
+    (Rule 4). It counts **distinct keys, not objects**, so the two-panel name is one field.
+  - **A two-tier divergence found and closed while writing the tests — the reader must not
+    stringify.** The first cut coerced any non-string claim with `str(value)` / `String(value)`.
+    `str(True)` is `"True"`, which fails the key syntax; `String(true)` is **`"true"`, which passes
+    it** — so `{"personalizationField": true}` would have been a valid field to the editor and a
+    malformed one to the validator: the same design, two answers. Both tiers now read a non-string
+    claim as the **empty key**, unusable everywhere by construction. The near-miss has its own test
+    on each side rather than only a comment. This is precisely what the twin-parity discipline
+    exists for, and it was caught by the frontend test failing, not by review.
+  - **Verified, and the guards checked for vacuity.** The substitution claim is asserted by
+    *diffing* the derived canvas against the master — identical but for the substituted `text` —
+    rather than by reading the interesting object. Two mutations were run to prove the tests bite:
+    making `substitute` stop after the first match fails
+    `test_every_object_carrying_the_key_is_substituted` (the two-panel bug), and widening the
+    frontend key pattern fails the parity test. `make lint` green, `make test` **798** backend
+    (+55) + **215** frontend (+25) green.
+  - **Deliberately not done:** `StoleCanvas`'s `CUSTOM_PROPS` is untouched, so the property does not
+    yet serialise — that belongs with T10's field-marking control, which is also what will add any
+    `Configurator.errors.*` string. No message-file changes: all four codes are structurally
+    unreachable from the UI, the same reason `design.unsupported_object` and `design.arabic_curved`
+    carry none today.
+  - **Files:** `backend/app/core/fabric.py`, `backend/app/services/personalization.py` (new),
+    `backend/app/services/design_validation.py`, `backend/scripts/seed.py`,
+    `frontend/lib/canvas/fields.ts` (new), `frontend/lib/canvas/fields.test.ts` (new),
+    `backend/tests/test_personalization.py` (new), `backend/tests/test_design_validation.py`,
+    `backend/tests/test_seed.py`. deps: —
 - **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE** (2026-08-29). The phase's closing
   task: prove §15's acceptance on a running system, write down what Phase 5 established, and record
   the state. Feature code was limited to **Q16** by the phase plan; two live defects surfaced during
@@ -4522,6 +4594,106 @@ Phase 5 and plan Phase 6. Do not begin unprompted.
 
 ## Decisions made
 
+### Phase 6 decisions (2026-08-30, resolving docs/phases/phase-6.md §4 Q1–Q20)
+
+Adopted by the product owner at the planning session, all twenty at their recommended answer, before
+any Phase-6 code exists. Recorded here rather than only in the phase plan, for the reason the Phase-4
+block gives: a phase plan is not somewhere you can look a decision up.
+
+- **Q1 — a personalised field is a `personalizationField` string key on a text object.** The canvas
+  carries a *name*, never the substituted text — the same Rule-3 shape as `clipArtId` and
+  `curvature`, read by a shared `core/fabric` function with a frontend twin. **Two objects may share
+  a key and are substituted together**, because a stole has two side panels and the graduate's name
+  usually belongs on both; a key is a *field*, not an object id. Keys are lowercase ASCII/digits/
+  underscore, ≤32 chars, so one can also be a folder-name component and a CSV header unescaped.
+- **Q2 — quantity tiers resolve through a new nullable `StoleStyle.product_id`.** §4 says tiers come
+  from `PriceTier` rows; `PriceTier` hangs off `Product`; a design references a `StoleBase`, which
+  had no product. The FK makes §4 literally true, lets the shop edit tiers in the catalogue CRUD it
+  already has, stops the storefront product page and the configurator quote from being able to
+  disagree, and lets two cuts tier differently. Unset → no tiers, which is today's behaviour. **The
+  only schema change the phase's pricing work needs.** Rejected: a `Setting` naming a product slug —
+  no migration, but one global tier table for every cut, and an indirection that reads as a
+  workaround.
+- **Q3 — a tier replaces the `base` term only.** `unit_price = tier_price(quantity) +
+  method_surcharge + printed_area_cost + press_pass_cost`. **This is a stated refinement of §4**,
+  whose `apply_quantity_tier(unit_price, quantity)` reads as if the tier applies to the whole
+  computed unit price. It does not, deliberately: the volume break is on the garment, while ink area
+  and press passes are per-unit consumption — a vinyl colour is still cut, weeded and pressed sixty
+  times — so tiering them would hand a customer a volume discount on labour and material.
+- **Q4 — `personalization_fee` is a per-unit `Setting`,** added to the unit price of every line
+  carrying a personalisation set and itemised as its own breakdown component; absent row = 0
+  (Rule 4). **Not** conditional on the values actually differing: sixty rows is sixty designs to
+  derive, validate, render and file whether or not two graduates share a name.
+- **Q5 — a personalised line's quantity is the row count, server-derived, and not editable.**
+  `update_item` refuses to change it; the cart shows "60 names", not a stepper. Quantity and row
+  count disagreeing is not a state with a correct interpretation.
+- **Q6 — the N `Design` rows are materialised at checkout,** inside the transaction that freezes the
+  order, with `PersonalizationEntry.design_id` linking back and the substituted canvases frozen into
+  `OrderItem.design_json` (§3 — production never dereferences a live row). Before checkout a row is
+  values and a preview is substituted on demand. Generating earlier would leave sixty rows per
+  abandoned cart plus a staleness problem on every master edit, bought for nothing.
+- **Q7 — both CSV and XLSX are accepted;** `openpyxl` (`read_only=True`) joins the backend
+  dependencies. A class representative sends whatever the phone's spreadsheet app exports, and
+  refusing the commoner of the two formats pushes the work onto the shop. Sniffed by magic bytes,
+  capped while reading, never trusted by extension (§13.6).
+- **Q8 — `personalization.max_rows` Setting, default 200.** The acceptance needs 60; a graduating
+  class is rarely past 200; each row costs a ~17 ms scene build (measured at Phase-5 T2), so 200 is
+  a ~3.5 s verdict pass. The number to revisit if a university ever orders as one set.
+- **Q9 — overflow has two tiers.** A name that fits only by shrinking but stays at or above
+  `configurator.min_text_height_mm` is a **soft warning** the rep may accept; a name that cannot fit
+  even at the minimum is a **row error that blocks checkout**, carrying its own code and the size it
+  would have needed. This is what reconciles §7 item 3's "warnings" with §5.4's "impossible to
+  submit"; §15's "warnings for three that overflow" are the second kind.
+- **Q10 — a field auto-shrinks to fit, never grows,** down to the §5.4 minimum, computed
+  **server-side** and baked into the derived canvas so preview, proof and cut file carry one number.
+- **Q11 — the set gets its own `share_token`, not the master design's.** A design token opens the
+  editor on the whole design; a class link opens a name form. Different capability, different
+  audience, and revoking one must not revoke the other.
+- **Q12 — a classmate never sees the other names.** The public endpoint returns the field list, the
+  stole name and the master thumbnail; a submission returns only that person's own row and verdict.
+  A class list is personal data and the link is unauthenticated and freely forwardable. §13 has no
+  rule either way, which is why this is recorded as a decision rather than cited as one.
+- **Q13 — no post-submission edit or delete by the classmate;** duplicates allowed, the rep prunes.
+  An edit capability needs a second per-entry credential system for a case the rep fixes in seconds.
+- **Q14 — `{index}_{name}` is a zero-padded 1-based index plus the primary field's value, kept in
+  Arabic** and sanitised (path separators, control characters, leading dots, Windows reserved names;
+  40-char cap), falling back to the index alone when nothing survives. The press operator reads
+  Arabic; transliterating would make the folder harder to match against the garment. The master
+  index PDF carries the full unsanitised value and is the authoritative mapping. Storage keys keep
+  their existing `production/{order_number}/…` namespace — §7's shape is the **ZIP member path**,
+  which is what the acceptance opens.
+- **Q15 — every unit gets its own manufacturing artefacts; the documents stay at order level.** Per
+  unit: the sublimation transfer or the per-colour cut files and weeding guide, per panel. Per
+  order: one proof, one job sheet, one master index — §6 already specifies the proof as carrying a
+  "per-unit personalisation list", so one approval gates all sixty (§8). Consequence: sixty units ×
+  two panels is the largest render job the pipeline has faced, so generation commits incrementally
+  and the ZIP download streams instead of being assembled whole in memory.
+- **Q16 — the class table is its own route** (`/[locale]/configure/class/[setId]`), not a panel
+  inside the editor: sixty rows with previews and warnings is a page of work, the person doing it is
+  often not the person who drew the design, and the Phase-5 bottom-sheet layout has no room for a
+  table on a phone. Import shows the parsed rows for review before committing.
+- **Q17 — the Playwright harness is built in this phase (T11), and runs in `make test-e2e`, not
+  `make test`.** §14 names it non-negotiable, it has never existed, and the defect it would have
+  caught (the Phase-5 T15 cart break) survived two phases. It needs a running API, a worker, a
+  seeded database and a built frontend, so `make test` stays the fast hermetic gate it is today.
+  **This is the decision that takes the phase from fifteen tasks to sixteen.**
+- **Q18 — Phase 6 proceeds with the Safari/iOS shaping gate still open,** unchanged in kind from
+  Phase 3 and Phase 5 but larger in volume: the class link puts the platform on dozens of phones the
+  shop does not own. If Apple hardware appears during the phase, run it at T14 where mobile and
+  Arabic input are already the subject. The class-link page itself renders names in HTML, not on a
+  canvas, so it adds no new shaping exposure.
+- **Q19 — a design with marked fields is still an ordinary design** and can be bought on its own,
+  printing the placeholder text as drawn. Field marking is metadata the bulk flow reads; it changes
+  no existing path — which is what keeps T1 from breaking every Phase-3 to Phase-5 test.
+- **Q20 — inventory is unchanged:** `services/inventory.py` decrements by `OrderItem.quantity` at
+  `in_production` and restocks on cancellation, and Q5 makes that number the row count. Confirmed
+  rather than assumed, because a class order is the first time it is large enough for an off-by-one
+  to empty a shelf.
+
+Cheap to revisit once the thing is running (all `Setting` values or UI policy): Q4's amount, Q8's
+cap, Q7, Q12, Q13, Q14. Expensive to reverse, and therefore the ones to challenge before T1: Q1,
+Q3, Q5, Q6, Q9/Q10, Q11, Q15.
+
 ### Phase 5 decisions (2026-08-29, during T15)
 - **Q16 resolved — the order queue's print-method filter ships; the production-day view and
   low-stock alerting do not.** §11 lists all three and §15 assigns none of them to a phase. The
@@ -4925,7 +5097,10 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   real browser is currently made by a manual walkthrough.** The T15 walkthrough was written as a
   throwaway script (touch taps, a CDP two-finger pinch, the Fabric canvas read through the React
   fiber) and deliberately not committed — turning it into a maintained harness is a task, not a line
-  item inside a verification pass. **It should be one of the first things Phase 6 or 7 picks up.**
+  item inside a verification pass. **ASSIGNED 2026-08-30 to Phase-6 T11** (phase plan Q17): the
+  harness plus the checkout and configurator happy paths, run by a new `make test-e2e` rather than
+  `make test`, which stays the fast hermetic gate. T11's own verification is that reverting the
+  `lib/api/cart.ts` fix makes the configurator spec fail.
 - **Nothing verifies the frontend↔backend wire contract** (same root cause as above, worth naming
   separately). The Zod mirrors in `frontend/lib/api/*.ts` are hand-maintained copies of the Pydantic
   schemas, and when one side gains a nullable field the other is not told. The cart defect was

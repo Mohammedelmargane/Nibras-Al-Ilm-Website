@@ -242,6 +242,16 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "§5.4 minimum vinyl stroke width in mm. 0 disables the check; set it from what the shop's "
         "cutter and weeding can actually handle — thinner vinyl tears when weeded.",
     ),
+    # --- §7 bulk personalisation (Phase-6 T1; Rule 4) --------------------------------------
+    # How many distinct personalised fields one master design may declare. §7 puts the realistic
+    # range at "typically a name field, sometimes a department or year"; 5 leaves a school room for
+    # more without letting a master turn into a spreadsheet. A shop policy number, hence a row.
+    (
+        "personalization.max_fields",
+        "5",
+        "§7 maximum distinct personalised fields in one master design (e.g. name, department, "
+        "year). Above this the validator rejects with `design.too_many_fields`.",
+    ),
     # --- §5.7 customer image upload (Phase-5 T9; Rule 4) -----------------------------------
     # Note the contrast with the two rows above, which ship at 0 = check off. These do NOT: SPEC
     # §5.7 states both numbers ("minimum 150 DPI at placed size; warn below 300"), so they ship at

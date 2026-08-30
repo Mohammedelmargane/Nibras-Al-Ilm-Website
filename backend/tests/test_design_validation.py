@@ -1523,3 +1523,176 @@ async def test_an_image_out_of_the_print_area_is_rejected_like_any_object(
             asset_owner=_owner(),
         )
     assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
+
+
+# --- §7 personalisation fields (Phase-6 T1) ---------------------------------------------------
+#
+# A master design marks text objects as fields; the class order fills each in per graduate. The
+# canvas carries a **key**, never the substituted text (Rule 3), so these rules are about whether a
+# claimed field is one the platform can actually fill in — checked before fonts, clip art or
+# measurement, because "can this be personalised" is the same kind of structural question as "can
+# this be printed".
+
+
+async def test_a_field_on_a_clip_art_object_is_rejected(db_session: AsyncSession) -> None:
+    """Substitution writes a name into ``text``; a path has nowhere to put one."""
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_mark(seed.mark_id, personalizationField="name")),
+        )
+    assert exc.value.code == dv.FIELD_ON_NON_TEXT
+
+
+async def test_a_field_on_an_image_object_is_rejected(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.sublimation,
+            canvas_json=_canvas(_image(personalizationField="name")),
+            asset_owner=_owner(),
+        )
+    assert exc.value.code == dv.FIELD_ON_NON_TEXT
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "",  # a claim with nothing to identify
+        "   ",
+        "Name",  # the key is machinery, not a label
+        "1name",
+        "name-2",
+        "../name",  # §7 item 6 makes a key part of a production folder name
+        "الاسم",  # an Arabic header is expected at import; an Arabic key is not
+        "a" * 33,
+        42,  # not a string at all — kept as a claim by the reader, rejected as a key here
+        True,
+    ],
+)
+async def test_an_unusable_field_key_is_rejected(key: object, db_session: AsyncSession) -> None:
+    """A malformed claim is never read as ordinary text (§13.1 — reject, never silently correct).
+
+    Reading it as text is the quiet failure this code exists to prevent: the design validates, the
+    class order is placed, and every graduate's stole is pressed with the placeholder on it.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(personalizationField=key)),
+        )
+    assert exc.value.code == dv.FIELD_KEY_INVALID
+
+
+async def test_per_character_styles_on_a_field_are_rejected(db_session: AsyncSession) -> None:
+    """Fabric indexes ``styles`` by character position, and a field's content changes.
+
+    Style character 0 of the placeholder gold and the styling lands on whatever letter happens to
+    sit there in each graduate's name — a design that validated, priced and froze, then printed
+    wrong. §5.8 item 1 already requires uniform styling; the Arabic branch enforces it for Arabic
+    content, and a field needs it whatever the script, because its text is not what was typed.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(
+                _obj(
+                    text="Name",
+                    personalizationField="name",
+                    styles={"0": {"0": {"fill": _GOLD}}},
+                )
+            ),
+        )
+    assert exc.value.code == dv.FIELD_PER_CHAR_STYLES
+
+
+async def test_more_fields_than_the_cap_are_rejected(db_session: AsyncSession) -> None:
+    seed = await _seed(db_session)
+    db_session.add(Setting(key=dv.MAX_PERSONALIZATION_FIELDS_SETTING, value="2"))
+    await db_session.flush()
+
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(
+                _obj(text="A", personalizationField="name", top=10),
+                _obj(text="B", personalizationField="department", top=70),
+                _obj(text="C", personalizationField="graduation_year", top=130),
+            ),
+        )
+    assert exc.value.code == dv.TOO_MANY_FIELDS
+
+
+async def test_the_cap_counts_distinct_fields_not_objects(db_session: AsyncSession) -> None:
+    """A stole hangs as two panels and the name belongs on both — that is one field, not two."""
+    seed = await _seed(db_session)
+    db_session.add(Setting(key=dv.MAX_PERSONALIZATION_FIELDS_SETTING, value="1"))
+    await db_session.flush()
+
+    validated = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.two_panel_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(
+            _obj(text="الاسم", personalizationField="name", left=10),
+            _obj(text="الاسم", personalizationField="name", left=_SECOND_PANEL_LEFT_MM + 10),
+        ),
+    )
+    assert validated.method == PrintMethod.vinyl.value
+
+
+async def test_a_master_with_fields_validates_like_any_other_design(
+    db_session: AsyncSession,
+) -> None:
+    """Field marking changes no existing path (phase-6 Q19).
+
+    A design with fields is still an ordinary design: it validates, and its pricing snapshot is the
+    same one the PricingService has consumed since Phase 3 — the placeholder text is priced exactly
+    as drawn, because until a row is substituted that *is* what would be pressed.
+    """
+    seed = await _seed(db_session)
+    marked = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(_obj(text="الاسم", personalizationField="name")),
+    )
+    plain = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(_obj(text="الاسم")),
+    )
+    assert marked == plain
+
+
+async def test_the_object_type_is_still_checked_before_the_field_rules(
+    db_session: AsyncSession,
+) -> None:
+    """An unmanufacturable object claiming a field reports the *manufacturing* problem.
+
+    Telling the customer their field key is on the wrong kind of object would point them at the
+    second problem when the first is that the object cannot be printed at all.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas({"type": "circle", "fill": _WHITE, "personalizationField": "name"}),
+        )
+    assert exc.value.code == dv.UNSUPPORTED_OBJECT

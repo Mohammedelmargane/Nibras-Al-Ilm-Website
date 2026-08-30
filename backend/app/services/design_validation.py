@@ -8,8 +8,9 @@ is a real ``DesignFont``, every clip-art mark is an active ``ClipArt`` row, ever
 references an ``UploadedAsset`` this session owns and resolves above the §5.7 DPI floor **at its
 placed size**, the distinct-colour count is within the configurable cap, every object lies wholly
 within **one** of the stole's print areas (``core/panels`` — a stole hangs as two panels, each
-pressed on its own), and the §5.8 Arabic text constraints hold. The first failure raises a
-specific ``DesignValidationError`` code — never a silent correction (§13.1).
+pressed on its own), every §7 personalisation field is a usable key on a uniformly styled text
+object, and the §5.8 Arabic text constraints hold. The first failure raises a specific
+``DesignValidationError`` code — never a silent correction (§13.1).
 
 **A reference is never an address (Rule 3).** Clip art carries a ``clipArtId`` and an image an
 ``assetId``; the geometry and the pixels are resolved from the row, and the object's own ``path`` /
@@ -39,9 +40,9 @@ object's own box sits comfortably inside it — precisely because nothing here r
 its own.
 
 Every rule value comes from a DB row (Rule 4): the stole's ``allowed_methods``, the vinyl stock, the
-font table, and the ``configurator.*`` Settings (the vinyl-colour cap, the §5.4 minimum text
-height / vinyl stroke width, and the §5.7 image DPI floor) — no hardcoded colours, methods, caps or
-thresholds.
+font table, and the ``configurator.*`` / ``personalization.*`` Settings (the vinyl-colour cap, the
+§5.4 minimum text height / vinyl stroke width, the §5.7 image DPI floor, and the §7 field cap) — no
+hardcoded colours, methods, caps or thresholds.
 """
 
 from __future__ import annotations
@@ -62,11 +63,13 @@ from app.core.fabric import (
     curvature,
     fnum,
     is_clip_art,
+    is_field_key,
     is_image,
     is_text,
     normalise_hex_fill,
     normalise_hex_stroke,
     object_type,
+    personalization_field,
 )
 from app.models.asset import UploadedAsset
 from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase, VinylColor
@@ -100,6 +103,10 @@ ARABIC_CURVED = "design.arabic_curved"
 VINYL_COLOR_NOT_FOUND = "design.vinyl_color_not_found"
 VINYL_COLOR_OUT_OF_STOCK = "design.vinyl_color_out_of_stock"
 TOO_MANY_COLORS = "design.too_many_colors"
+FIELD_ON_NON_TEXT = "design.field_on_non_text"
+FIELD_KEY_INVALID = "design.field_key_invalid"
+FIELD_PER_CHAR_STYLES = "design.field_per_char_styles"
+TOO_MANY_FIELDS = "design.too_many_fields"
 
 # The Setting that caps distinct vinyl colours per design (Q8, Rule 4). Default when the row is
 # absent, matching the seed.
@@ -116,6 +123,13 @@ _DEFAULT_MAX_VINYL_COLORS = 4
 # would be exactly the hardcoded rule Rule 4 forbids.
 MIN_TEXT_HEIGHT_SETTING = "configurator.min_text_height_mm"
 MIN_VINYL_STROKE_SETTING = "configurator.min_vinyl_stroke_mm"
+
+# The §7 cap on distinct personalisation fields in one master design (Phase-6 T1, Rule 4). §7 puts
+# the realistic range at "typically a name field, sometimes a department or year"; the default
+# leaves headroom for a school that wants more. A shop policy number, not structure — so a row,
+# read the same way the vinyl-colour cap is, with the default standing in when it is absent.
+MAX_PERSONALIZATION_FIELDS_SETTING = "personalization.max_fields"
+_DEFAULT_MAX_PERSONALIZATION_FIELDS = 5
 
 
 class DesignValidationError(Exception):
@@ -155,6 +169,18 @@ async def _max_vinyl_colors(db: AsyncSession) -> int:
         return _DEFAULT_MAX_VINYL_COLORS
 
 
+async def _max_personalization_fields(db: AsyncSession) -> int:
+    raw = await db.scalar(
+        select(Setting.value).where(Setting.key == MAX_PERSONALIZATION_FIELDS_SETTING)
+    )
+    if raw is None:
+        return _DEFAULT_MAX_PERSONALIZATION_FIELDS
+    try:
+        return int(raw)
+    except ValueError:
+        return _DEFAULT_MAX_PERSONALIZATION_FIELDS
+
+
 async def _threshold_mm(db: AsyncSession, key: str) -> float:
     """A §5.4 minimum in mm from its ``Setting`` row; 0 (check disabled) if absent or malformed."""
     raw = await db.scalar(select(Setting.value).where(Setting.key == key))
@@ -179,6 +205,51 @@ def _check_object_types(objects: list[dict]) -> None:
     for obj in objects:
         if object_type(obj) not in SUPPORTED_OBJECT_TYPES:
             raise DesignValidationError(UNSUPPORTED_OBJECT)
+
+
+async def _check_personalization_fields(db: AsyncSession, objects: list[dict]) -> None:
+    """The §7 rules on a master design's personalised fields (§13.1, Rules 3/4).
+
+    Runs straight after the object-type check, because "is this a field we can fill in" is the same
+    kind of structural question as "is this an object we can print" — and both must be answered
+    before anything reads a property whose meaning depends on the answer.
+
+    Four rejections, each with its own code:
+
+    * **A field must be a text object.** Substitution writes a string into ``text``; a clip-art path
+      or a raster has nowhere for a name to go, so a key on one is a design the shop could never
+      personalise. :func:`~app.services.personalization.substitute` guards on the same condition, so
+      this is the rule and that is its by-construction backstop.
+    * **The key must be usable** (:func:`~app.core.fabric.is_field_key`). A blank, a number, or a
+      key carrying characters a folder name or a spreadsheet header would have to escape is
+      rejected here rather than being read as ordinary text — a field the server stopped seeing is
+      a name that silently never gets substituted.
+    * **A field object carries no per-character styles.** Fabric indexes ``styles`` by character
+      position, so substituting a different name moves the styling onto arbitrary letters: a design
+      that validated, priced and froze, then printed wrong. §5.8 item 1 already requires a text
+      object to be uniformly styled; the Arabic branch below enforces it for Arabic content, and a
+      field needs it whatever the script, because its content is not what the customer typed.
+    * **The distinct-key count is capped** by ``personalization.max_fields`` (Rule 4).
+
+    A design with no fields at all is untouched by every one of these — which is every design the
+    platform has taken so far.
+    """
+    keys: list[str] = []
+    for obj in objects:
+        key = personalization_field(obj)
+        if key is None:
+            continue
+        if not is_text(obj):
+            raise DesignValidationError(FIELD_ON_NON_TEXT)
+        if not is_field_key(key):
+            raise DesignValidationError(FIELD_KEY_INVALID)
+        if obj.get("styles"):  # non-empty dict or list
+            raise DesignValidationError(FIELD_PER_CHAR_STYLES)
+        if key not in keys:
+            keys.append(key)
+
+    if keys and len(keys) > await _max_personalization_fields(db):
+        raise DesignValidationError(TOO_MANY_FIELDS)
 
 
 def _panels_of(stole: StoleBase) -> tuple[panels.Panel, ...]:
@@ -616,10 +687,10 @@ async def validate_design(
 
     **The check order is deliberate**, because the first failure is the one the customer is told
     about and it should be the most actionable one. Configuration first (stole, method), then the
-    structural questions that decide whether the design is even a thing we can build (object types,
-    fonts, clip art, image assets), then the §5.8 Arabic rules and the §5.4 minimums — each with a
-    specific message — and only then the measurement, whose bounds check and §5.7 DPI check need
-    everything above to have already passed.
+    structural questions that decide whether the design is even a thing we can build **or
+    personalise** (object types, §7 fields, fonts, clip art, image assets), then the §5.8 Arabic
+    rules and the §5.4 minimums — each with a specific message — and only then the measurement,
+    whose bounds check and §5.7 DPI check need everything above to have already passed.
     """
     stole = await db.get(StoleBase, stole_base_id)
     if stole is None:
@@ -633,6 +704,7 @@ async def validate_design(
 
     objects = canvas_objects(canvas_json)
     _check_object_types(objects)
+    await _check_personalization_fields(db, objects)
     fonts = await _resolve_fonts(db, objects)
     clip_art = await _resolve_clip_art(db, objects)
     image_assets = await _resolve_images(db, asset_owner, objects, method_value)

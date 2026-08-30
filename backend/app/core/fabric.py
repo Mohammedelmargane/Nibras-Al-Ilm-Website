@@ -51,6 +51,24 @@ MAX_CURVATURE = 100.0
 # acceptable and the renderer deciding it is separable must be the same judgement.
 _HEX_FILL = re.compile(r"^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$")
 
+# The custom Fabric property naming the §7 personalisation field a text object stands in for
+# (Phase-6 T1, phase-6 Q1). The **frontend twin** is `PERSONALIZATION_FIELD_KEY` in
+# `frontend/lib/canvas/fields.ts`; the two are asserted equal by `tests/test_personalization.py`,
+# the same parity discipline `MAX_CURVATURE` and `app.core.arabic` / `lib/arabic.ts` keep.
+PERSONALIZATION_FIELD_KEY = "personalizationField"
+
+# A usable field key: lowercase ASCII letter first, then letters, digits or underscores, 32 max.
+#
+# **The key is machinery, not a label.** It identifies the same field across the canvas, the row
+# table, the derived design and — via §7 item 6 — a production folder name, so it stays ASCII and
+# free of anything a path, a header or a URL would have to escape. The *label* a customer reads is
+# a separate, bilingual thing.
+#
+# **This does not mean an imported spreadsheet's headers must be ASCII.** A Libyan class
+# representative will send a sheet headed `الاسم`, and mapping that header onto this key is the
+# import step's job (Phase-6 T4/T5) — nothing anywhere may assume header == key.
+_FIELD_KEY = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+
 # --- The capability registry (SPEC §13.1, §6, Rules 1/3) ----------------------------------------
 #
 # Every Fabric object type this platform can carry **end to end**: the validator has a rule for it
@@ -147,6 +165,43 @@ def clip_art_id(obj: dict[str, Any]) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         return None
     return value
+
+
+def is_field_key(key: str) -> bool:
+    """Whether ``key`` is a usable §7 personalisation field key (see :data:`_FIELD_KEY`)."""
+    return bool(_FIELD_KEY.match(key))
+
+
+def personalization_field(obj: dict[str, Any]) -> str | None:
+    """The §7 personalisation field an object claims to stand in for, or ``None`` for none.
+
+    **The key is the entire personalisation payload the server reads from an object**, the same
+    Rule-3 shape as :func:`clip_art_id` and :func:`curvature`: the canvas carries a *name*, and the
+    substituted text is written server-side from a validated row value (Phase-6 T7). A customer can
+    therefore never author what is printed into a field, only say which field an object is.
+
+    **Absent, or ``null``, means no claim.** Anything else *is* a claim — a non-string is
+    deliberately not dropped. Reading ``{"personalizationField": 42}`` as ordinary text would be a
+    field the server quietly stopped seeing, which is a name that never gets substituted on a
+    garment somebody paid for; returning the claim lets the validator reject it as an invalid *key*,
+    which is the specific and actionable failure (§13.1 rejects, it never silently corrects).
+
+    **A non-string claim is the empty key, in both tiers, rather than that value stringified.**
+    Coercing would put each language's own rules inside a shared one: ``str(True)`` is ``"True"``
+    here and ``String(true)`` is ``"true"`` in the twin — and ``true`` *matches* the key syntax, so
+    one tier would read a valid field where the other read a malformed one. The empty key is
+    unusable in both by construction, so every non-string payload lands on the same verdict.
+
+    Whether the claimed key is usable is :func:`is_field_key`; this only answers what was claimed.
+    Reading it lives here, beside the other reference readers, so the validator's rules and the
+    substitution cannot come to disagree about which objects are fields.
+    """
+    value = obj.get(PERSONALIZATION_FIELD_KEY)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        return ""
+    return value.strip()
 
 
 def normalise_hex_fill(obj: dict[str, Any]) -> str | None:
