@@ -2,17 +2,17 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**1 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**2 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T1 (Phase 6) — personalised fields: the shared reader, server-side
-substitution, validator rules** (2026-08-30) — `make lint` green, `make test` **798** backend +
-**215** frontend green. **Next: T2 (Phase 6)** — `PersonalizationSet` / `PersonalizationEntry`
-models + migration + the cart FK. Do not begin unprompted.
+Last completed task: **T2 (Phase 6) — `PersonalizationSet` / `PersonalizationEntry` models +
+migration + the cart FK** (2026-08-30) — `make lint` green, `make test` **815** backend + **215**
+frontend green. **Next: T3 (Phase 6)** — row verdicts: fit, font coverage, empty cells (depends on
+T1). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -29,6 +29,59 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **T2 (Phase 6) — `PersonalizationSet` + `PersonalizationEntry` + migration + the cart FK**
+  (2026-08-30). The storage layer under §7: T1 taught the server how to *fill in* a field, T2 gives
+  it somewhere to keep the roster. Schema only — two tables, one activated foreign key, a
+  hand-written additive migration (`f7a1c4e6b9d2`), and tests. Nothing is reachable over HTTP yet
+  (T5 opens the routes, T6 prices the line, T7 materialises the derived designs).
+  - **`personalization_set`** — one class order: `master_design_id` (RESTRICT — a set is meaningless
+    without the design it derives from, and the master outlives it, the same edge
+    `design.stole_base_id` has), the `user_id` / `session_id` guest-owner pair `Design` and `Cart`
+    already use, `share_token`, `entries_open`.
+  - **The set carries its own `share_token`, never the master's** (phase-6 Q11). A design token opens
+    the *editor* on a whole design; a class link opens a *name form* only. Different capabilities,
+    different audiences, and revoking one must not revoke the other.
+  - **No owner-present CHECK, deliberately** — unlike `Cart`, like `Design`. `Cart.user_id` is
+    CASCADE, so a deleted account takes the cart with it; a SET NULL owner column *plus* an
+    owner-present CHECK would make deleting a registered user fail on every set they own. Ownership
+    is a service-layer boundary (T5, where a foreign set 404s like a foreign design), not a DB one.
+  - **No `quantity` column** (Rule 2 / Q5). A personalised line's quantity *is* its row count,
+    derived server-side. A stored copy could disagree with the table, and "sixty names at
+    quantity 2" is a state with no correct reading.
+  - **`personalization_entry`** — one graduate: `set_id` (CASCADE), `row_index` unique within the set
+    (§7 item 6's zero-padded folder index is derived from it, Q14), `field_values` JSONB, `source`,
+    and `design_id` **SET NULL** — null until checkout materialises the unit (Q6), and SET NULL
+    rather than CASCADE because losing a derived design must never delete a graduate out of the
+    roster.
+  - **The cart FK is activated, CASCADE** (decided with the product owner 2026-08-30). The column
+    has been a bare, FK-less UUID since Phase 2 T1. CASCADE mirrors `cart_item.design_id`: a
+    personalised line's identity *is* its set, so a line whose roster is gone is unfulfillable and
+    goes with it. SET NULL was rejected — it would silently turn a sixty-stole line into a one-stole
+    line of the master, which is a price change nobody asked for (Rule 2).
+  - **The §3 XOR is untouched.** A personalised line carries `design_id` = the **master** *and*
+    `personalization_set_id` = the set; `ck_cart_item_variant_xor_design` is between *variant* and
+    *design*, so it holds exactly as written. Asserted both ways: the constraint text does not
+    mention the new column, and a real line carrying both flushes cleanly.
+  - **`entries_open` defaults to open** (decided with the product owner 2026-08-30). The token is
+    unguessable and only reaches classmates when the representative deliberately shares it, so "open"
+    and "closed-until-shared" behave identically; the representative closes entries once the roster
+    is complete. Asserted through the **server** default, not the Python one.
+  - **Two naming corrections the phase plan did not anticipate**, both found by writing the tests:
+    the values column is **`field_values`**, not `values` (SQLAlchemy's `ColumnCollection` already
+    has a `.values()` method, so `table.c.values` silently yields the *method* — a column of that
+    name is unreachable through the metadata API); and the entry-source enum member is
+    **`EntrySource.import_`** with the value `import`, since `import` is a Python keyword. The column
+    is built with `values_callable` so the database stores `import` — the first enum in the codebase
+    where name and value differ, and there is a DB test that reads the stored string back as raw SQL
+    to prove it.
+  - **Verified:** `make lint` green; `make test` **815** backend (up from 798) + **215** frontend
+    green. Migration round-trip on a throwaway database: `upgrade head` from empty, `downgrade base`
+    leaving only `alembic_version` and **zero orphan PG enum types**, then `upgrade head` again —
+    plus a single-step down/up on the seeded scratch DB, which is the one that exercises the
+    downgrade with a live `cart_item` FK in place. 10 new DB tests assert the relational edges
+    against real Postgres (missing master refused, set delete taking its rows and *only* its rows,
+    derived-design delete nulling the link, row_index unique per set but not across sets, share
+    token unique, cart line cascade), 7 new metadata tests the shape. deps: —
 - **T1 (Phase 6) — personalised fields: the shared reader, server-side substitution, validator
   rules** (2026-08-30). Phase 6's first task and the primitive every later one stands on: a way for
   a text object to say *"I am the name field"*, and a way for the server to fill it in. Backend plus
@@ -5200,6 +5253,18 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **`personalization_entry` is a table §3's domain-model list does not name** (Phase 6, T2 —
+  `models/personalization.py`, migration `f7a1c4e6b9d2`). §3 names `PersonalizationSet` only
+  indirectly, through `CartItem.personalization_set_id`, and §7 item 5 names it by name; **neither
+  names a row table for the entries themselves**. **Reason:** §7 items 2 and 3 require the variable
+  data to be *stored, listed, per-row validated and per-row previewed* — an imported table the
+  customer edits, each row carrying its own verdict and, after checkout, its own derived design.
+  That is a row per graduate; the alternative, a JSONB array on the set, would make `row_index`
+  uniqueness, the `design_id` link (Q6) and the per-row queries T5/T9/T13 need into application
+  bookkeeping instead of database facts, and would put the public class-link form's appends into a
+  read-modify-write race. The minimal faithful realisation of a specified concept, in the same class
+  as `payment` and `order_number_counter` before it — not a new domain concept: `PersonalizationSet`
+  is exactly the thing §7 names, and an entry is one of its rows.
 - **A `DesignTemplate` table is added beyond §3's explicit domain-model list** (Phase 5, T11 —
   `models/template.py`, migration `c1e4a7b9d2f5`; phase-5 **Q9**). §3 names no template table, while
   §5.7 requires templates ("pre-built stole designs a customer can load and edit") and §11 lists

@@ -45,6 +45,7 @@ from app.models.configurator import (
 )
 from app.models.design import Design
 from app.models.order import OrderStatus, PaymentMethod, PaymentStatus
+from app.models.personalization import EntrySource, PersonalizationEntry, PersonalizationSet
 from app.models.production import ProductionFile, ProductionFileKind
 from sqlalchemy.dialects import postgresql
 
@@ -134,6 +135,14 @@ PHASE_5_T11_TABLES = {
     "design_template",
 }
 
+# Phase-6 T2 additive subset. SPEC §3 names `PersonalizationSet` only through
+# `CartItem.personalization_set_id`; §7 items 4/5 are what the two tables realise — one class order
+# and its rows. Not a deviation: the column has pointed at this table since Phase 2.
+PHASE_6_T2_TABLES = {
+    "personalization_set",
+    "personalization_entry",
+}
+
 
 def test_table_set_exact() -> None:
     # Exactly the Phase-1 subset plus the additive tables through Phase-5 T11 — no placeholders.
@@ -149,6 +158,7 @@ def test_table_set_exact() -> None:
         | PHASE_5_T3_TABLES
         | PHASE_5_T9_TABLES
         | PHASE_5_T11_TABLES
+        | PHASE_6_T2_TABLES
         | STOLE_STYLE_TABLES
     )
 
@@ -398,6 +408,30 @@ def test_cart_item_design_id_has_foreign_key() -> None:
     assert any(fk.column.table.name == "design" for fk in fks)
 
 
+def test_cart_item_personalization_set_id_has_foreign_key() -> None:
+    # Phase-6 T2 wires the second dormant Phase-2 column (SPEC §3, §7 item 5). CASCADE: a
+    # personalised line's identity is its set — its quantity is the row count (Q5) — so a line
+    # whose set is gone is unfulfillable and goes with it, like design_id above.
+    column = CartItem.__table__.c.personalization_set_id
+    fks = list(column.foreign_keys)
+    assert fks, "cart_item.personalization_set_id must now carry a foreign key"
+    assert any(fk.column.table.name == "personalization_set" for fk in fks)
+    assert all(fk.ondelete == "CASCADE" for fk in fks)
+    assert column.nullable, "an ordinary line carries no set"
+    assert column.index
+
+
+def test_cart_item_xor_is_between_variant_and_design_only() -> None:
+    # A personalised line carries the **master** design *and* the set, so the §3 XOR is untouched
+    # by Phase 6 — it names only the two columns it always named.
+    check = next(
+        c
+        for c in CartItem.__table__.constraints
+        if getattr(c, "name", None) == "ck_cart_item_variant_xor_design"
+    )
+    assert "personalization_set_id" not in str(check.sqltext)
+
+
 def test_design_method_is_constrained_non_native_enum() -> None:
     # Structural print method (Q10): VARCHAR + CHECK, not a native PG type (clean downgrade).
     method_col = Design.__table__.c.method
@@ -414,6 +448,87 @@ def test_design_ownership_and_share_token() -> None:
     assert Design.__table__.c.share_token.unique
     # Guest ownership mirrors the guest cart — a session_id column, no bilingual/content fields.
     assert "session_id" in Design.__table__.c.keys()
+
+
+def test_personalization_pks_are_uuid() -> None:
+    # A set and its rows are customer-facing (the class link is a public capability) → UUID PKs,
+    # like Design/Cart/Order (CONVENTIONS §3).
+    for model in (PersonalizationSet, PersonalizationEntry):
+        assert isinstance(model.__table__.c.id.type, postgresql.UUID), model
+        assert model.__table__.c.id.primary_key, model
+
+
+def test_personalization_set_ownership_and_own_share_token() -> None:
+    # The master edge is RESTRICT: a set is meaningless without the design it derives from, and
+    # the master outlives it (the same edge design.stole_base_id has).
+    master_fks = list(PersonalizationSet.__table__.c.master_design_id.foreign_keys)
+    assert any(fk.column.table.name == "design" for fk in master_fks)
+    assert all(fk.ondelete == "RESTRICT" for fk in master_fks)
+    assert not PersonalizationSet.__table__.c.master_design_id.nullable
+
+    # The guest-owner pair Design and Cart already use. SET NULL on the account, so deleting a
+    # user does not erase their set — which is also why there is no owner-present CHECK here.
+    user_fks = list(PersonalizationSet.__table__.c.user_id.foreign_keys)
+    assert all(fk.ondelete == "SET NULL" for fk in user_fks)
+    assert "session_id" in PersonalizationSet.__table__.c.keys()
+    assert not any(
+        getattr(c, "name", "") == "ck_personalization_set_owner_present"
+        for c in PersonalizationSet.__table__.constraints
+    )
+
+    # The class link is the set's own credential, never the master's (phase-6 Q11): a design token
+    # opens the editor, this one opens a name form.
+    assert PersonalizationSet.__table__.c.share_token.unique
+    assert not PersonalizationSet.__table__.c.share_token.nullable
+    assert PersonalizationSet.__table__.c.share_token is not Design.__table__.c.share_token
+    # The gate T9's public form checks; open from creation.
+    assert not PersonalizationSet.__table__.c.entries_open.nullable
+
+
+def test_personalization_set_has_no_quantity_column() -> None:
+    # Rule 2 / phase-6 Q5: a personalised line's quantity IS its row count, derived server-side.
+    # A stored copy could disagree with the table, and there is no correct reading of that state.
+    assert "quantity" not in PersonalizationSet.__table__.c.keys()
+
+
+def test_personalization_entry_row_identity_and_values() -> None:
+    # One row per graduate, its place in the table unique — §7 item 6's zero-padded production
+    # folder index is derived from it (Q14), so two rows must never claim the same place.
+    assert any(
+        getattr(c, "name", None) == "uq_personalization_entry_set_row"
+        and [col.name for col in c.columns] == ["set_id", "row_index"]
+        for c in PersonalizationEntry.__table__.constraints
+    )
+    # Field key -> the graduate's value. JSONB, like OrderItem's snapshot columns. Named
+    # `field_values` because SQLAlchemy's ColumnCollection already has a `.values()` method, so a
+    # column called `values` cannot be reached as `table.c.values` at all.
+    assert isinstance(PersonalizationEntry.__table__.c.field_values.type, postgresql.JSONB)
+    assert not PersonalizationEntry.__table__.c.field_values.nullable
+    assert "values" not in PersonalizationEntry.__table__.c.keys()
+
+    set_fks = list(PersonalizationEntry.__table__.c.set_id.foreign_keys)
+    assert any(fk.column.table.name == "personalization_set" for fk in set_fks)
+    assert all(fk.ondelete == "CASCADE" for fk in set_fks)
+
+    # The derived design is materialised at checkout (Q6) — null until then, and SET NULL rather
+    # than CASCADE so losing it never deletes the graduate's row out of the roster.
+    design_fks = list(PersonalizationEntry.__table__.c.design_id.foreign_keys)
+    assert any(fk.column.table.name == "design" for fk in design_fks)
+    assert all(fk.ondelete == "SET NULL" for fk in design_fks)
+    assert PersonalizationEntry.__table__.c.design_id.nullable
+
+
+def test_entry_source_is_constrained_non_native_enum_by_value() -> None:
+    # Structural non-native enum (VARCHAR + CHECK), like design.method / production_file.kind.
+    source_col = PersonalizationEntry.__table__.c.source
+    assert isinstance(source_col.type, sa.Enum)
+    assert source_col.type.native_enum is False
+    assert source_col.type.create_constraint is True
+    # The CHECK carries the enum **values**, not the member names — `import` is a Python keyword,
+    # so the member is `import_`, and without values_callable SQLAlchemy would persist that name.
+    assert set(source_col.type.enums) == {"import", "inline", "self_service"}
+    assert set(source_col.type.enums) == {m.value for m in EntrySource}
+    assert EntrySource.import_.value == "import"
 
 
 def test_production_file_pk_is_integer() -> None:

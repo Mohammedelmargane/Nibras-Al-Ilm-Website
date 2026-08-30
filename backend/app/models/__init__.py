@@ -46,6 +46,11 @@ from app.models.order import (
     PaymentStatus,
 )
 from app.models.payment import Payment
+from app.models.personalization import (
+    EntrySource,
+    PersonalizationEntry,
+    PersonalizationSet,
+)
 from app.models.production import ProductionFile, ProductionFileKind
 from app.models.setting import Setting
 from app.models.template import DesignTemplate
@@ -62,6 +67,7 @@ __all__ = [
     "DesignFont",
     "DesignTemplate",
     "DiscountType",
+    "EntrySource",
     "Order",
     "OrderEvent",
     "OrderItem",
@@ -70,6 +76,8 @@ __all__ = [
     "Payment",
     "PaymentMethod",
     "PaymentStatus",
+    "PersonalizationEntry",
+    "PersonalizationSet",
     "PriceTier",
     "PrintMethod",
     "Product",
