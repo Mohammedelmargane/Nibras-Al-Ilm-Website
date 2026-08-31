@@ -546,7 +546,7 @@ def test_production_file_references_order_item() -> None:
 
 
 def test_production_file_kind_is_constrained_non_native_enum() -> None:
-    # Structural artefact kind (VARCHAR + CHECK, clean downgrade) covering all five families.
+    # Structural artefact kind (VARCHAR + CHECK, clean downgrade) covering all six families.
     kind_col = ProductionFile.__table__.c.kind
     assert isinstance(kind_col.type, sa.Enum)
     assert kind_col.type.native_enum is False
@@ -558,6 +558,7 @@ def test_production_file_kind_is_constrained_non_native_enum() -> None:
         "weeding_guide",
         "proof",
         "job_sheet",
+        "master_index",
     }
 
 
@@ -565,6 +566,12 @@ def test_production_file_color_hex_nullable_and_generated_at() -> None:
     # color_hex only set on per-colour vinyl cut files; generated_at is the §3 timestamp.
     assert ProductionFile.__table__.c.color_hex.nullable
     assert "generated_at" in ProductionFile.__table__.c.keys()
+
+
+def test_production_file_unit_columns_are_nullable() -> None:
+    # §7 item 6: set on a per-graduate artefact, null on the order-level documents (phase-6 Q15).
+    assert ProductionFile.__table__.c.unit_index.nullable
+    assert ProductionFile.__table__.c.unit_label.nullable
 
 
 def test_order_proof_fields_present_and_token_unique() -> None:

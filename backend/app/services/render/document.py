@@ -15,12 +15,16 @@ isolated, logically-ordered Arabic letterforms, which is the failure ADR-001 exi
 
 from __future__ import annotations
 
+import io
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+import cairosvg
 from fontTools.misc.transform import Transform
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib import parse_path
+from pypdf import PdfReader, PdfWriter
 
 from app.services.render.fonts import ResolvedFont
 from app.services.render.labels import label
@@ -280,6 +284,96 @@ def metadata_row(
         ),
     )
     return paths
+
+
+def paginate[Row](rows: Sequence[Row], *, first: int, rest: int) -> list[list[Row]]:
+    """Split ``rows`` across pages.
+
+    ``first`` fit under page 1's header, ``rest`` on each continuation page.
+
+    Page 1 of a document carries a title and a facts block, so it holds fewer rows than the
+    continuation pages behind it. An empty ``rows`` still yields one (empty) page — a document with
+    no rows is a document, and returning no pages would produce a zero-page PDF.
+    """
+    if first < 1 or rest < 1:
+        raise ValueError("a page must hold at least one row")
+    if not rows:
+        return [[]]
+    pages = [list(rows[:first])]
+    remaining = rows[first:]
+    for start in range(0, len(remaining), rest):
+        pages.append(list(remaining[start : start + rest]))
+    return pages
+
+
+def fit_size_mm(
+    text: str,
+    font: ResolvedFont,
+    *,
+    width_mm: float,
+    size_mm: float,
+    floor_mm: float,
+) -> float:
+    """The largest size at or below ``size_mm`` whose shaped advance fits ``width_mm``, floored.
+
+    A table cell whose value is measured rather than guessed: the advance comes from harfbuzz, so a
+    lam-alef ligature is not counted as two glyphs' width (§5.8 item 5). Shrink-only, never grow —
+    the same rule phase-6 Q10 applies to the garment, applied to a column so a long name cannot
+    overlap its neighbour. It is deliberately **not** a truncation: phase-6 Q14 makes the master
+    index the carrier of the full, unsanitised value, so the text always survives whole.
+    """
+    advance = shape_text(text, font, font_size_mm=size_mm).extent.advance_mm
+    if advance <= width_mm or advance <= 0:
+        return size_mm
+    return max(floor_mm, size_mm * width_mm / advance)
+
+
+def table_cell(
+    text: str,
+    font: ResolvedFont,
+    *,
+    x_mm: float,
+    baseline_mm: float,
+    width_mm: float,
+    size_mm: float,
+    floor_mm: float,
+    fill: str = INK,
+) -> ScenePath | None:
+    """One cell of a roster table: placed at ``x_mm``, shrunk to ``width_mm`` if it needs to be.
+
+    The shared row primitive behind the §7 master index and a class order's proof. Unlike
+    :func:`metadata_row` it is one run in one column, so the caller is responsible for keeping each
+    cell single-script — a value and its label never share one.
+    """
+    if not text.strip():
+        return None
+    fitted = fit_size_mm(text, font, width_mm=width_mm, size_mm=size_mm, floor_mm=floor_mm)
+    return text_path(text, font, x_mm=x_mm, baseline_mm=baseline_mm, size_mm=fitted, fill=fill)
+
+
+def render_pages(pages: Sequence[Scene]) -> bytes:
+    """Render one :class:`Scene` per page into a single PDF.
+
+    ``cairosvg.svg2pdf`` emits exactly one page per SVG, so anything longer than a page — the §7
+    master index, a class order's proof — is rendered page by page and merged here. This is the only
+    place in the pipeline that assembles a multi-page document; every renderer still produces the
+    same outline-only :class:`Scene` it always did, and a one-page document passes a one-element
+    sequence and comes out byte-identical to a direct ``svg2pdf`` call.
+    """
+    if not pages:
+        raise ValueError("a document needs at least one page")
+    first = cairosvg.svg2pdf(bytestring=pages[0].to_svg().encode("utf-8"))
+    if len(pages) == 1:
+        return first
+
+    writer = PdfWriter()
+    writer.append(PdfReader(io.BytesIO(first)))
+    for page in pages[1:]:
+        rendered = cairosvg.svg2pdf(bytestring=page.to_svg().encode("utf-8"))
+        writer.append(PdfReader(io.BytesIO(rendered)))
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
 
 
 def design_text_lines(scene: Scene) -> list[str]:

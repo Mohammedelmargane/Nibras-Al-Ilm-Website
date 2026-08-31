@@ -110,14 +110,20 @@ async def _render_and_store_proof(
         raise ProofRenderFailed()
 
     backend = storage if storage is not None else get_storage()
+    # Stop at the proof. `_item_artefacts` yields the documents first, so the generator is
+    # abandoned before a single manufacturing file is rendered — which on a class order means the
+    # §8 gate does not render sixty graduates' cut files to produce one page for the customer.
+    proof_artefact = None
     try:
-        artefacts = await production._render_item(
+        async for artefact in production._item_artefacts(
             db, order, item, storage=backend, fonts_dir=fonts_dir
-        )
+        ):
+            if artefact.kind == ProductionFileKind.proof:
+                proof_artefact = artefact
+                break
     except production.ProductionError as exc:
         raise ProofRenderFailed() from exc
 
-    proof_artefact = next((a for a in artefacts if a.kind == ProductionFileKind.proof), None)
     if proof_artefact is None:  # pragma: no cover - T9 always renders one
         raise ProofRenderFailed()
 

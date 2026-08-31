@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 
 import pytest
 from app.api.deps import get_redis_client, get_session_store
@@ -17,16 +18,17 @@ from app.core.session import SessionStore
 from app.core.storage import LocalStorageBackend
 from app.db.session import get_session
 from app.main import app
-from app.models.order import OrderStatus
+from app.models.order import OrderItem, OrderStatus
 from app.models.production import ProductionFile, ProductionFileKind
 from app.models.setting import Setting
 from app.services import proof as service
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
+from pypdf import PdfReader
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.test_production import _seed_fonts, _seed_order
+from tests.test_production import _graduate, _seed_class_order, _seed_fonts, _seed_order
 
 pytestmark = pytest.mark.db
 
@@ -250,3 +252,40 @@ async def test_an_approved_proof_is_never_chased(db_session: AsyncSession, stora
     await db_session.flush()
 
     assert await service.send_due_reminders(db_session) == 0
+
+
+async def test_a_class_orders_proof_is_rendered_without_rendering_sixty_stoles(
+    db_session: AsyncSession, storage, notifications
+) -> None:
+    """§8's gate is one page for the customer, not the whole job — the units come after approval.
+
+    The proof is the gate's *input*, so it is rendered before any material is committed. On a class
+    order that must not mean building sixty graduates' cut files: ``_item_artefacts`` yields the
+    documents first and this consumer abandons the generator at the proof, so nothing per-unit is
+    rendered or stored until §6 generation actually runs.
+    """
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(
+        db_session, [_graduate(index) for index in range(1, 61)], approved=False
+    )
+    order.status = OrderStatus.payment_confirmed
+    await db_session.flush()
+    await service.send_proof(db_session, order, actor="admin", storage=storage)
+
+    rows = (
+        (
+            await db_session.execute(
+                select(ProductionFile)
+                .join(OrderItem, ProductionFile.order_item_id == OrderItem.id)
+                .where(OrderItem.order_id == order.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert [row.kind for row in rows] == [ProductionFileKind.proof]
+    assert all(row.unit_index is None for row in rows)
+
+    # …and the one page that was rendered carries every graduate the customer is approving (§6).
+    reader = PdfReader(BytesIO(storage.read(rows[0].storage_key)))
+    assert len(reader.pages) > 1

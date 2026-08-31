@@ -20,5 +20,14 @@
   "jobsheet.single_transfer": "ورقة نقل واحدة",
   "jobsheet.text_lines": "النصوص",
   "method.sublimation": "التسامي",
-  "method.vinyl": "الفينيل"
+  "method.vinyl": "الفينيل",
+  "index.title": "الفهرس الرئيسي",
+  "index.order_number": "رقم الطلب",
+  "index.customer": "العميل",
+  "index.stole": "الوشاح",
+  "index.method": "طريقة الطباعة",
+  "index.units": "عدد القطع",
+  "index.folder": "المجلد",
+  "index.page": "صفحة",
+  "proof.unit": "رقم"
 }

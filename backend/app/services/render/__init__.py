@@ -26,6 +26,7 @@ from app.services.render.fonts import (
     resolve_design_font,
     resolve_font,
 )
+from app.services.render.index_sheet import IndexUnit, render_master_index_pdf
 from app.services.render.jobsheet import render_job_sheet_pdf
 from app.services.render.proof import render_proof_pdf
 from app.services.render.scene import (
@@ -57,6 +58,7 @@ from app.services.render.vinyl import (
 __all__ = [
     "ColorCorrection",
     "FontResolutionError",
+    "IndexUnit",
     "OrderFacts",
     "ResolvedFont",
     "Scene",
@@ -71,6 +73,7 @@ __all__ = [
     "load_sublimation_profile",
     "load_vinyl_profile",
     "render_job_sheet_pdf",
+    "render_master_index_pdf",
     "render_proof_pdf",
     "render_sublimation_pdf",
     "render_vinyl_cut_files",

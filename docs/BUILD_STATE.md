@@ -2,18 +2,20 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**7 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**8 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T7 (Phase 6) — the set through cart and checkout: N designs materialised
-and frozen** (2026-08-31) — `make lint` green, `make test` **936** backend + **215** frontend green,
-and the whole §7 items 4/5 flow run live on `nibras_scratch` up to `NB-2026-0001`, sixty stoles.
-**Next: T8 (Phase 6)** — nested production output + the master index PDF (deps T7 — built; needs
-Q14, Q15). Do not begin unprompted.
+Last completed task: **T8 (Phase 6) — nested production output + the master index PDF**
+(2026-08-31) — `make lint` green, `make test` **997** backend + **215** frontend green, and §7
+item 6 run live on `nibras_scratch` to `NB-2026-0002`: **sixty graduate folders** opened out of the
+downloaded ZIP, each carrying that unit's cut file at 250 × 1600 mm, plus one proof, one job sheet
+and one `master_index.pdf`.
+**Next: T9 (Phase 6)** — the class link: self-service name entry (deps T5 — built; needs Q11, Q12,
+Q13). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -29,6 +31,80 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **T8 (Phase 6) — nested production output + the master index PDF** (2026-08-31). T7 froze N
+  substituted canvases into `OrderItem.design_json` and **nothing read them**: `_render_item`
+  rendered one artefact set per order item, so a sixty-name class order manufactured one stole's
+  worth of files. §7 item 6 — the artefact half of the §15 Phase-6 acceptance — now has an
+  implementation. Backend only; the §11 per-unit admin surface is T15.
+  - **One artefact set per graduate, and the documents not multiplied** (Q15). Per unit, per
+    pressed panel: the transfer, or the cut files and the weeding guide. At the order level and
+    **once**: the proof, the job sheet and the new `master_index.pdf`. The reasoning is who
+    consumes the file — the press operator works garment by garment, while §8 is *one* approval and
+    the job sheet is *one* briefing. A non-personalised item's filename list is byte-identical to
+    before, which the whole pre-existing suite still asserts.
+  - **`ProductionFile` gains `unit_index` / `unit_label`** (nullable, migration `b7d3f1a9c2e6`,
+    which also widens the `production_file_kind` CHECK with `master_index`). Columns rather than
+    something parsed back out of `storage_key`, because the ZIP layout is **composed** from them:
+    the storage key keeps its flat `production/{order}/{item}/{unit}/…` namespace and §7's
+    `{index}_{name}` is the **member path**, which is what the shop actually opens (Q14). Both null
+    on an order-level document, which is exactly what every pre-Phase-6 row already means — the
+    migration cannot change what an existing order downloads as.
+  - **Q14's sanitiser keeps Arabic Arabic.** `production.unit_label` strips path separators and the
+    Windows-illegal set, drops Unicode `Cc`/`Cf` (which is what removes an RLM smuggled into a
+    name, and rejects a name that is *only* one), collapses whitespace to `_`, refuses the Windows
+    device names, caps at 40 characters, and returns `None` when nothing survives — the folder is
+    then the padded index alone. Transliterating was rejected: the press operator reads the folder
+    against the garment. Two graduates with the same name can never collide because the **index**
+    is the part that is always present and always unique.
+  - **The master index is the authority the folder name is not.** A folder can lose information; the
+    PDF carries every graduate's **full, unsanitised** value beside it. `render/index_sheet.py` is
+    built on the existing `document.py` kit, so it is outlines only (Rule 1) and bilingual by the
+    same two-mirrored-column construction as the proof. The **field key is its own column header** —
+    keys are lowercase ASCII precisely so one can be a folder component and a CSV header (Q1), so a
+    key→word table would have been the hardcoded rule Rule 4 forbids. A cell that would overflow its
+    column is **shrunk, never truncated**, measured with harfbuzz.
+  - **`pypdf` moved from `[dev]` to `[project.dependencies]`** — the phase's second dependency, and
+    a decision taken with the product owner before any code (see "Phase 6 decisions"). `cairosvg`
+    emits one page per SVG, and neither a 60-row index nor a 60-name proof fits on A4. Rejected: one
+    tall page (210 × 1 960 mm at the 200-row cap is not a printable document) and replaying the
+    `Scene` onto a `reportlab` canvas (a second renderer that can silently disagree with cairosvg on
+    the same geometry). The merge lives in one place, `document.render_pages`.
+  - **The proof gained §6's per-unit personalisation list.** §6 names it in the proof's field list
+    and Q15 gives the reason: one approval gates all sixty, so the customer must see all sixty names
+    on the thing they approve. Rows flow onto continuation pages; the mockup stays the **master**,
+    because that is what was drawn. Without `units` the proof is the one-page document Phase 4 built.
+  - **Artefacts stream.** `_render_item` became the async generator `_item_artefacts`: each artefact
+    is rendered, stored and recorded one at a time, so 60 units × 2 panels of PDF bytes are never all
+    resident. §13.1's "no half-written set" is kept in two places instead of one — every live
+    dependency (fonts, clip art, images, the layout, the method profile) is resolved **before the
+    first byte is written**, and anything already written is deleted if a later artefact fails.
+    `_previous_files` is deliberately read *before* the new rows are added: `db.execute` autoflushes,
+    and a SELECT issued afterwards would have made regeneration delete its own output.
+  - **The §8 proof gate no longer renders the job to produce its own input.** `services/proof.py`
+    consumed `_render_item`'s whole list to pick one artefact out of it. It now abandons the
+    generator at the proof — which the emission order puts first — so sending a class order's proof
+    renders one document and **zero** graduates' cut files. Asserted rather than assumed.
+  - **The ZIP is streamed.** 60 units is 123 members and 2.6 MB here, and several hundred on a
+    two-panel multi-colour order; `buffer.getvalue()` on a whole `BytesIO` is where that stops
+    fitting. Members are emitted in member-name order, so the zero-padded folders list in order.
+  - **Tests:** new `tests/test_index_sheet.py` (13) and `tests/test_render_document.py` (12, the
+    three shared primitives), **+13** in `tests/test_production.py`, **+6** in
+    `tests/test_admin_production_api.py`, **+5** in `tests/test_proof.py`, **+1** each in
+    `test_proof_api.py` and `test_models.py`. `make lint` green; `make test` **997** backend (up
+    from 936) + **215** frontend green. Migration round-tripped `downgrade base` / `upgrade head`.
+  - **And run live on `nibras_scratch`** (`make scratch-reset`, `make dev-api-scratch` +
+    `make dev-worker-scratch`) on the seeded THREE_PLACE / White stole, vinyl, sixty Arabic names:
+    one cart line at quantity **60**, 60 × 167 000 = **10 020 000**, order `NB-2026-0002`, proof
+    approved on the token alone, then the ZIP opened and re-parsed — **123 members**: 60 folders
+    `01_سارة_الطرابلسي` … `60_زينب_الدرناوي`, each with its cut file measuring **250 × 1600 mm** and
+    **zero** `<text>` elements across all sixty; `master_index.pdf` **2 pages**, the proof **3**
+    (the roster's continuation pages), the job sheet **1**, all A4 with **no embedded font and no
+    text operator**; `07_etcpasswd` where a name was a path, `12` where a name sanitised to nothing,
+    and `01_…` / `21_…` where two graduates share a name — **59 distinct cut geometries out of 60**,
+    which is exactly the duplicate. **Rule 3, the harsh version:** the master's canvas emptied and
+    all **420** roster cells rewritten to `VANDAL` *directly in the database*, then regenerated — all
+    60 cut SVGs came back **byte-identical** (the 61 PDFs that moved differ only in `/CreationDate`,
+    which is why the SVG is the deterministic evidence).
 - **T7 (Phase 6) — the set through cart and checkout: N designs materialised and frozen**
   (2026-08-31). The join T1–T6 were built around and none of them crossed: `PersonalizationSet` had
   never been written onto a cart line, no code derived a quantity from a row count, and
@@ -4966,6 +5042,25 @@ coverage, which this phase does close.
   belong to T2/T3/T8. Verified: `make install`, `make lint`, `make test` all green.
 
 ## Decisions made
+
+### Phase 6 decisions (2026-08-31, during T8)
+
+Two the phase plan left open, taken with the product owner before any T8 code.
+
+- **`pypdf` becomes a runtime dependency.** `cairosvg.svg2pdf` emits exactly one page per SVG, and
+  neither the §7 master index (60–200 rows) nor a class order's proof fits on A4. **Why:** the merge
+  is ten lines, the library is pure Python and was already installed for the render tests, and it
+  keeps one renderer for every artefact. Rejected: **one tall page** — 210 × 1 960 mm at the 200-row
+  cap, which the shop cannot print; and **replaying the `Scene` paths onto a `reportlab` canvas** —
+  no new dependency, but a second rendering backend for the same geometry, and a divergence between
+  the two would be invisible until it reached the press.
+- **The ZIP keeps its per-item segment.** §7 item 6 writes `order/NB-2026-0417/{index}_{name}/…`
+  with no item level; the existing archive already nests every artefact under an item index, and the
+  unit folders nest inside it. **Why:** a non-personalised order's ZIP is then byte-identical to
+  today's, and an order carrying two configured lines — one personalised, one not — stays
+  unambiguous. §7's shape is honoured where it matters: the graduate folder is `{index}_{name}` and
+  it is what the acceptance opens.
+
 
 ### Phase 6 decisions (2026-08-31, during T7)
 

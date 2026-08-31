@@ -7,11 +7,19 @@ recorded as a ``ProductionFile`` row hanging off the ``OrderItem`` it was render
 targets the frozen snapshot, **never a live ``Design``** (Rule 3): the snapshot is the render
 source, so if the item is gone the files are meaningless (CASCADE).
 
-``kind`` covers the five artefact families the render pipeline emits. SPEC §3's example list names
+``kind`` covers the six artefact families the render pipeline emits. SPEC §3's example list names
 only three (``sublimation_transfer``/``vinyl_cut``/``proof``); the phase-4 breakdown expands it
-because the weeding guide (T8) and job sheet (T9) are also stored as ``ProductionFile`` rows. It
-is a structural non-native enum (VARCHAR + CHECK), like ``order_status``/``print_method``/
-``vinyl_finish`` — a clean downgrade, no orphan PG type.
+because the weeding guide (T8) and job sheet (T9) are also stored as ``ProductionFile`` rows, and
+phase-6 T8 adds the §7 master index. It is a structural non-native enum (VARCHAR + CHECK), like
+``order_status``/``print_method``/``vinyl_finish`` — a clean downgrade, no orphan PG type.
+
+**Phase 6 makes one item many garments.** A class order manufactures one artefact set *per
+graduate*, so a row says which unit it belongs to: ``unit_index`` (1-based, the §7 item 6 folder
+index) and ``unit_label`` (that graduate's sanitised name). Both are null on the order-level
+documents — the proof, the job sheet and the master index, which are rendered once for the whole
+set (phase-6 Q15). They are columns rather than something parsed back out of ``storage_key``
+because the ZIP layout is built from them: the download composes ``{index}_{name}`` from these two
+fields, and §11's per-unit admin view queries by them.
 
 Internal, staff-facing rows always reached through the parent ``order_item`` → integer PK, like
 ``OrderEvent`` (CONVENTIONS §3; the customer reaches the proof via ``Order.proof_token``, never a
@@ -28,7 +36,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum, ForeignKey, String, func
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -40,14 +48,16 @@ if TYPE_CHECKING:
 
 
 class ProductionFileKind(enum.StrEnum):
-    """The five rendered artefact families (§6). Extends §3's three-value example with the
-    weeding guide (T8) and job sheet (T9), which are also stored as ProductionFile rows."""
+    """The six rendered artefact families (§6, §7). Extends §3's three-value example with the
+    weeding guide (T8) and job sheet (T9), and with the §7 item 6 master index (phase-6 T8) —
+    all stored as ProductionFile rows."""
 
     sublimation_transfer = "sublimation_transfer"
     vinyl_cut = "vinyl_cut"
     weeding_guide = "weeding_guide"
     proof = "proof"
     job_sheet = "job_sheet"
+    master_index = "master_index"
 
 
 class ProductionFile(IntPKMixin, Base):
@@ -74,6 +84,14 @@ class ProductionFile(IntPKMixin, Base):
     )
     # Set only on a per-colour vinyl cut file; null for the whole-design artefacts (§3).
     color_hex: Mapped[str | None] = mapped_column(String(9), nullable=True)
+    # The graduate this artefact was rendered for — §7 item 6's 1-based folder index. Null on the
+    # order-level documents, which are rendered once for the whole set (phase-6 Q15).
+    unit_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # That graduate's name, already sanitised into a folder-name component (phase-6 Q14) — Arabic
+    # kept as Arabic, because the press operator matches the folder against the garment. Null both
+    # on an order-level document and on a unit whose name sanitised to nothing, where the folder is
+    # the zero-padded index alone.
+    unit_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # A stored URL, never base64 (§13.3), like Design.thumbnail_url.
     file_url: Mapped[str] = mapped_column(String(1024), nullable=False)
     # The StorageBackend key the artefact lives under — the internal handle the §6 ZIP download

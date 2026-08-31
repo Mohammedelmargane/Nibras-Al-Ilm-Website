@@ -12,6 +12,7 @@ import zipfile
 from collections.abc import AsyncIterator
 
 import pytest
+from app.api.admin import production as production_api
 from app.api.deps import get_redis_client, get_session_store
 from app.core.config import settings
 from app.core.security import hash_password
@@ -29,7 +30,7 @@ from pypdf import PdfReader
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.test_production import _seed_fonts, _seed_order
+from tests.test_production import _graduate, _seed_class_order, _seed_fonts, _seed_order
 
 pytestmark = pytest.mark.db
 
@@ -290,3 +291,155 @@ async def test_generated_at_is_recorded(client, db_session, storage) -> None:
 
     assert created[0].generated_at >= before
     assert isinstance(await db_session.get(Order, order.id), Order)
+
+
+# --- The nested class-order ZIP (§7 item 6, Phase-6 T8) ------------------------------
+
+
+async def test_the_zip_of_a_class_order_nests_one_folder_per_graduate(
+    client, db_session, storage
+) -> None:
+    """§7 item 6's acceptance, opened out of the archive rather than read off a storage key."""
+    await _seed_fonts(db_session)
+    names = [_graduate(index) for index in range(1, 61)]
+    order = await _seed_class_order(db_session, names)
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(
+        f"/admin/orders/{order.order_number}/production-files.zip", headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+
+    archive = zipfile.ZipFile(io.BytesIO(resp.content))
+    names_in_zip = archive.namelist()
+    assert len(names_in_zip) == len(created)
+
+    # Sixty subfolders, zero-padded to the row count's width and named in Arabic (phase-6 Q14).
+    folders = {name.split("/")[2] for name in names_in_zip if name.count("/") == 3}
+    assert len(folders) == 60
+    assert f"01_{names[0].replace(' ', '_')}" in folders
+    assert f"60_{names[59].replace(' ', '_')}" in folders
+
+    # …plus the three order-level documents, at the item level and not inside a graduate's folder.
+    top = {name.split("/")[-1] for name in names_in_zip if name.count("/") == 2}
+    assert top == {"proof.pdf", "job_sheet.pdf", "master_index.pdf"}
+
+
+async def test_the_zip_lists_the_graduate_folders_in_order(client, db_session, storage) -> None:
+    """The zero-padding is what makes a directory listing sort — 060 after 059, not after 006."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, [_graduate(index) for index in range(1, 61)])
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(
+        f"/admin/orders/{order.order_number}/production-files.zip", headers=headers
+    )
+    names_in_zip = zipfile.ZipFile(io.BytesIO(resp.content)).namelist()
+
+    indices = [
+        int(name.split("/")[2].split("_")[0]) for name in names_in_zip if name.count("/") == 3
+    ]
+    assert indices == sorted(indices)
+
+
+async def test_a_graduate_folder_carries_that_units_artefacts_at_true_size(
+    client, db_session, storage
+) -> None:
+    """The manufacturing files in a folder are that graduate's, measured out of the archive."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, ["سارة", "أحمد", "مريم"])
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(
+        f"/admin/orders/{order.order_number}/production-files.zip", headers=headers
+    )
+    archive = zipfile.ZipFile(io.BytesIO(resp.content))
+
+    for index, name in enumerate(["سارة", "أحمد", "مريم"], start=1):
+        folder = f"{order.order_number}/1/{index}_{name}"
+        members = [entry for entry in archive.namelist() if entry.startswith(f"{folder}/")]
+        assert any(entry.endswith(".svg") for entry in members), folder
+        guide = next(entry for entry in members if entry.endswith("weeding_guide.pdf"))
+        page = PdfReader(io.BytesIO(archive.read(guide))).pages[0]
+        assert float(page.mediabox.width) > 0
+
+    # The three cut files are three different names, not one design filed three times.
+    cuts = {archive.read(entry) for entry in archive.namelist() if entry.endswith(".svg")}
+    assert len(cuts) == 3
+
+
+async def test_a_name_that_sanitised_to_nothing_is_a_folder_of_its_index_alone(
+    client, db_session, storage
+) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, ["سارة", "...", "أحمد"])
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(
+        f"/admin/orders/{order.order_number}/production-files.zip", headers=headers
+    )
+    folders = {
+        name.split("/")[2]
+        for name in zipfile.ZipFile(io.BytesIO(resp.content)).namelist()
+        if name.count("/") == 3
+    }
+    assert folders == {"1_سارة", "2", "3_أحمد"}
+
+
+async def test_two_graduates_with_the_same_name_get_two_folders_in_the_zip(
+    client, db_session, storage
+) -> None:
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, ["سارة", "سارة"])
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(
+        f"/admin/orders/{order.order_number}/production-files.zip", headers=headers
+    )
+    folders = {
+        name.split("/")[2]
+        for name in zipfile.ZipFile(io.BytesIO(resp.content)).namelist()
+        if name.count("/") == 3
+    }
+    assert folders == {"1_سارة", "2_سارة"}
+
+
+async def test_the_zip_is_streamed_rather_than_buffered(client, db_session, storage) -> None:
+    """A 60-unit archive is hundreds of artefacts; it must not be assembled in memory first.
+
+    Asserted in two places, because neither alone is the claim: the response carries no
+    ``Content-Length``, which is what a buffered body would set, and the generator behind it emits
+    a member at a time rather than one block at the end. ASGI transport in-process coalesces the
+    chunks, so the second half cannot be observed over HTTP.
+    """
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, [_graduate(index) for index in range(1, 13)])
+    rows = await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    async with client.stream(
+        "GET", f"/admin/orders/{order.order_number}/production-files.zip", headers=headers
+    ) as resp:
+        assert resp.status_code == 200
+        assert "content-length" not in resp.headers
+        body = b"".join([chunk async for chunk in resp.aiter_bytes()])
+
+    archive = zipfile.ZipFile(io.BytesIO(body))
+    assert archive.testzip() is None
+    assert len(archive.namelist()) == len(rows)
+
+    members = sorted(
+        (
+            production_api._member_name(row, width=production_api._folder_width(rows)),
+            row.storage_key,
+        )
+        for row in rows
+    )
+    chunks = list(production_api._stream_archive(members, storage))
+    assert len(chunks) > len(members) // 2  # a chunk per member, not one at the end
+    assert zipfile.ZipFile(io.BytesIO(b"".join(chunks))).testzip() is None

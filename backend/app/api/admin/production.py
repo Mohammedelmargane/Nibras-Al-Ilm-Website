@@ -18,15 +18,17 @@ from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import Iterator
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import require_csrf, require_role
 from app.core import queue
-from app.core.storage import get_storage
+from app.core.storage import StorageBackend, get_storage
 from app.db.session import get_session
 from app.models.order import Order, OrderItem
 from app.models.production import ProductionFile
@@ -73,9 +75,69 @@ async def _load_or_404(db: AsyncSession, order_number: str) -> Order:
     return order
 
 
-def _member_name(storage_key: str) -> str:
-    """The ZIP member path — the storage key without its ``production/`` namespace prefix."""
-    return storage_key.removeprefix("production/")
+def _member_name(row: ProductionFile, *, width: int) -> str:
+    """The ZIP member path for one artefact (§7 item 6).
+
+    The storage key keeps its flat ``production/{order}/{item}/{unit}/…`` namespace; §7's
+    ``{index}_{name}`` shape is the **member path**, which is what the shop actually opens
+    (phase-6 Q14). The human half of it is composed from ``unit_index``/``unit_label``, not parsed
+    back out of the key: the index is zero-padded to the set's width so a directory listing sorts,
+    and it is what keeps two graduates with the same name in two different folders.
+    """
+    base = row.storage_key.removeprefix("production/")
+    if row.unit_index is None:
+        return base
+    head, _, filename = base.rpartition("/")
+    item_head, _, _unit_segment = head.rpartition("/")
+    folder = f"{row.unit_index:0{width}d}" + (f"_{row.unit_label}" if row.unit_label else "")
+    return f"{item_head}/{folder}/{filename}"
+
+
+def _folder_width(rows: list[ProductionFile]) -> int:
+    """The zero-padding width: the widest ``unit_index`` in the order, or 1 when there are none."""
+    highest = max((row.unit_index or 0 for row in rows), default=0)
+    return len(str(max(highest, 1)))
+
+
+class _ArchiveSink(io.RawIOBase):
+    """A write-only sink the ZIP is built into, drained after every member.
+
+    ``zipfile`` writes to any file-like object; a non-seekable one simply makes it emit data
+    descriptors, which every extractor reads. Draining after each member is what keeps a 60-unit
+    order's archive out of memory — the alternative is a ``BytesIO`` holding several hundred
+    rendered PDFs at once.
+    """
+
+    def __init__(self) -> None:
+        self._chunks: list[bytes] = []
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data) -> int:  # type: ignore[override]
+        chunk = bytes(data)
+        self._chunks.append(chunk)
+        return len(chunk)
+
+    def drain(self) -> bytes:
+        data = b"".join(self._chunks)
+        self._chunks.clear()
+        return data
+
+
+def _stream_archive(
+    members: list[tuple[str, str]],
+    storage: StorageBackend,
+) -> Iterator[bytes]:
+    """Yield the ZIP as it is built, one member at a time (``(member path, storage key)``)."""
+    sink = _ArchiveSink()
+    with zipfile.ZipFile(sink, "w", zipfile.ZIP_DEFLATED) as archive:
+        for member, storage_key in members:
+            archive.writestr(member, storage.read(storage_key))
+            if chunk := sink.drain():
+                yield chunk
+    if chunk := sink.drain():
+        yield chunk
 
 
 @router.post("/{order_number}/production-files", status_code=status.HTTP_202_ACCEPTED)
@@ -133,21 +195,24 @@ async def list_files(
 async def download_zip(
     order_number: str,
     db: AsyncSession = Depends(get_session),
-) -> Response:
-    """Download every stored artefact for an order as one ZIP (§6, §11 one-click)."""
+) -> StreamingResponse:
+    """Download every stored artefact for an order as one ZIP (§6, §11 one-click).
+
+    **Streamed**, not assembled: a class order is one folder per graduate (§7 item 6), so this can
+    be several hundred artefacts, and building the whole archive in memory before answering is
+    where a 60-unit order stops fitting.
+    """
     order = await _load_or_404(db, order_number)
     rows: list[ProductionFile] = [file for item in order.items for file in item.production_files]
     if not rows:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"code": NO_FILES})
 
-    storage = get_storage()
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        for row in sorted(rows, key=lambda item: item.storage_key):
-            archive.writestr(_member_name(row.storage_key), storage.read(row.storage_key))
+    width = _folder_width(rows)
+    # Sorted by **member** path, so the zero-padded unit folders list in graduate order.
+    members = sorted((_member_name(row, width=width), row.storage_key) for row in rows)
 
-    return Response(
-        content=buffer.getvalue(),
+    return StreamingResponse(
+        _stream_archive(members, get_storage()),
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="{order.order_number}-production.zip"'

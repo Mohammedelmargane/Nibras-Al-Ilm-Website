@@ -20,5 +20,14 @@
   "jobsheet.single_transfer": "Single transfer sheet",
   "jobsheet.text_lines": "Text",
   "method.sublimation": "Sublimation",
-  "method.vinyl": "Vinyl"
+  "method.vinyl": "Vinyl",
+  "index.title": "Master index",
+  "index.order_number": "Order number",
+  "index.customer": "Customer",
+  "index.stole": "Stole",
+  "index.method": "Print method",
+  "index.units": "Units",
+  "index.folder": "Folder",
+  "index.page": "Page",
+  "proof.unit": "No."
 }

@@ -29,6 +29,10 @@ dependencies = [
     "svgwrite>=1.4",
     "cairosvg>=2.7",
     "reportlab>=4.0",
+    # Multi-page assembly (`render/document.render_pages`). `cairosvg.svg2pdf` emits exactly one
+    # page per SVG, and neither the §7 master index nor a class order's proof fits on one A4 —
+    # so each page is rendered on its own and merged here (Phase-6 T8). Pure Python.
+    "pypdf>=4.0",
     # Raster image handling: intrinsic pixel dimensions for the §5.7 DPI report (T9) and the
     # white-background threshold removal (T10). Already present transitively via cairosvg —
     # declared explicitly because application code imports it directly.
@@ -49,10 +53,6 @@ dev = [
     "mypy>=1.10",
     # In-memory Redis for the session-store tests — keeps a live Redis out of `make test`.
     "fakeredis>=2.21",
-    # Reads back the emitted production PDFs (media box, content-stream geometry, absence of any
-    # font/text operator) — §14 requires those claims to be re-parsed from the artefact, not eyed.
-    # Test-only: the renderer writes PDFs, it never reads them.
-    "pypdf>=4.0",
 ]
 
 [tool.setuptools.packages.find]

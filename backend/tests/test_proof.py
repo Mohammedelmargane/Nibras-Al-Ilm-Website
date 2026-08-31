@@ -22,11 +22,13 @@ from app.services.render.document import (
     PRODUCTION_CHROME,
     OrderFacts,
 )
+from app.services.render.index_sheet import IndexUnit
 from app.services.render.labels import label
 from app.services.render.proof import (
     MOCKUP_HEIGHT_MM,
     MOCKUP_TOP_MM,
     NOTE_SIZE_MM,
+    build_proof_pages,
     build_proof_scene,
     render_proof_pdf,
 )
@@ -425,4 +427,90 @@ def test_a_curved_design_agrees_between_the_proof_and_the_cut_file(
     assert (
         aspect(design_box(vinyl_cut_scene(flat, GOLD, profile=VinylProfile())))
         > aspect(cut_box) * 2
+    )
+
+
+# --- The per-unit personalisation list (§6, Phase-6 T8) ------------------------------
+
+
+def _roster(count: int) -> list[IndexUnit]:
+    """A class roster as the frozen order holds it — distinct Arabic names, 1-based."""
+    given = ["سارة", "أحمد", "فاطمة", "محمد", "عائشة", "مريم", "يوسف", "خديجة", "إبراهيم", "زينب"]
+    family = ["الطرابلسي", "المصراتي", "البنغازي", "الزنتاني", "السبهاوي", "الدرناوي", "الأجدابي"]
+    units = []
+    for index in range(1, count + 1):
+        first = given[(index - 1) % len(given)]
+        last = family[((index - 1) // len(given)) % len(family)]
+        name = f"{first} {last}"
+        units.append(
+            IndexUnit(unit_index=index, label=name.replace(" ", "_"), values={"name": name})
+        )
+    return units
+
+
+def test_a_class_orders_proof_lists_every_graduate(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """§6's "per-unit personalisation list": one approval gates all sixty (§8, phase-6 Q15)."""
+    units = _roster(60)
+    pages = build_proof_pages(design, facts=FACTS, label_font=label_font, units=units)
+
+    printed = [path.text for page in pages for path in page.paths if path.text]
+    for unit in units:
+        assert printed.count(unit.values["name"]) == 1, unit.unit_index
+
+
+def test_a_class_orders_proof_flows_onto_continuation_pages(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """Sixty names do not fit under the mockup; a proof showing eight approves the wrong thing."""
+    pdf = render_proof_pdf(design, facts=FACTS, label_font=label_font, units=_roster(60))
+    reader = PdfReader(io.BytesIO(pdf))
+
+    assert len(reader.pages) > 1
+    for page in reader.pages:
+        assert float(page.mediabox.width) / PT_PER_MM == pytest.approx(A4_WIDTH_MM, abs=1e-3)
+        assert float(page.mediabox.height) / PT_PER_MM == pytest.approx(A4_HEIGHT_MM, abs=1e-3)
+        assert "/Font" not in str(page.get("/Resources"))
+        content = page.get_contents().get_data().decode("latin-1")
+        assert "Tj" not in content and "TJ" not in content
+
+
+def test_an_ordinary_design_still_produces_exactly_one_page(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """Nothing about the Phase-4 proof moves when no roster is supplied."""
+    assert len(build_proof_pages(design, facts=FACTS, label_font=label_font)) == 1
+    assert (
+        len(
+            PdfReader(
+                io.BytesIO(render_proof_pdf(design, facts=FACTS, label_font=label_font))
+            ).pages
+        )
+        == 1
+    )
+
+
+def test_every_proof_page_carries_the_authority_note(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """§5.5: a continuation sheet read on its own must still say what approving it means."""
+    pages = build_proof_pages(design, facts=FACTS, label_font=label_font, units=_roster(60))
+    note = label("proof.authority_note", "ar")
+    for page in pages:
+        assert note in {path.text for path in page.paths}
+
+
+def test_a_graduates_number_and_name_are_separate_runs(
+    design: Scene, label_font: render_fonts.ResolvedFont
+) -> None:
+    """The single-script rule (`document.metadata_row`): a mixed run reverses the Arabic."""
+    pages = build_proof_pages(design, facts=FACTS, label_font=label_font, units=_roster(12))
+    printed = [path.text for page in pages for path in page.paths if path.text]
+
+    assert "01" in printed
+    assert not any(
+        any(char.isdigit() and char.isascii() for char in text)
+        and any("؀" <= char <= "ۿ" for char in text)
+        for text in printed
     )

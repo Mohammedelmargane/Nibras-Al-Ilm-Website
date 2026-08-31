@@ -20,16 +20,26 @@ the shipped binaries against their recorded hashes (§5.8-6), not to alter the d
 row) and which are resolved **without** the active filter, so retiring a mark cannot break an order
 already placed with it.
 
-**Regeneration replaces.** Re-running for an item deletes its previous artefacts from storage and
-its rows from the database first, so a second run after a design fix leaves no orphaned objects and
-no stale duplicates in the ZIP.
+**Regeneration replaces.** Re-running for an item renders the new set, then deletes whatever the
+previous run left that this one did not produce — so a second run after a design fix leaves no
+orphaned objects and no stale duplicates in the ZIP.
+
+**A class order manufactures one artefact set per graduate (§7 item 6, phase-6 T8).** The N
+substituted canvases T7 froze into ``design_json["personalization"]["units"]`` are each rendered at
+true size into their own folder; the *documents* are not multiplied — one proof, one job sheet and
+one master index cover the whole set (phase-6 Q15), because a class order is one approval (§8) and
+one press briefing, not sixty. Sixty units across two panels is the largest job this pipeline
+faces, so artefacts are yielded, stored and recorded **one at a time** rather than assembled into a
+list: the bytes of a rendered PDF are never held past the moment they reach storage.
 """
 
 from __future__ import annotations
 
 import asyncio
+import unicodedata
 import uuid
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -46,12 +56,18 @@ from app.models.production import ProductionFile, ProductionFileKind
 from app.services import stole_layout
 from app.services.render.document import OrderFacts
 from app.services.render.fonts import ResolvedFont, resolve_design_font
+from app.services.render.index_sheet import IndexUnit, render_master_index_pdf
 from app.services.render.jobsheet import render_job_sheet_pdf
 from app.services.render.proof import render_proof_pdf
 from app.services.render.scene import ImageSource, Scene, build_scene
 from app.services.render.settings import load_setting_values
-from app.services.render.sublimation import load_sublimation_profile, render_sublimation_pdf
+from app.services.render.sublimation import (
+    SublimationProfile,
+    load_sublimation_profile,
+    render_sublimation_pdf,
+)
 from app.services.render.vinyl import (
+    VinylProfile,
     load_vinyl_profile,
     render_vinyl_cut_files,
     render_weeding_guide_pdf,
@@ -113,13 +129,70 @@ class RenderFailed(ProductionError):
 
 @dataclass(frozen=True)
 class _Artefact:
-    """One rendered file on its way to storage."""
+    """One rendered file on its way to storage.
+
+    ``unit_index``/``unit_label`` are set only on a per-graduate artefact (§7 item 6); the proof,
+    the job sheet and the master index are rendered once for the whole set and carry neither.
+    """
 
     kind: ProductionFileKind
     filename: str
     data: bytes
     content_type: str
     color_hex: str | None = None
+    unit_index: int | None = None
+    unit_label: str | None = None
+
+    @property
+    def storage_segment(self) -> str:
+        """The key segment this artefact lives under, below its order item's."""
+        return "" if self.unit_index is None else f"{self.unit_index}/"
+
+
+# Phase-6 Q14's folder-name budget: long enough for a full Libyan name, short enough that the
+# nested path survives a Windows extraction. Layout chrome, not a business rule (Rule 4).
+UNIT_LABEL_MAX_CHARS = 40
+
+# Characters a folder name may never carry, whatever the filesystem: the POSIX separator, the
+# Windows separator, and the rest of the Windows-illegal set.
+_UNSAFE_LABEL_CHARS = frozenset('/\\:*?"<>|')
+
+# Names Windows resolves to devices rather than directories, at any case.
+_RESERVED_LABELS = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{digit}" for digit in range(1, 10)}
+    | {f"lpt{digit}" for digit in range(1, 10)}
+)
+
+
+def unit_label(value: str) -> str | None:
+    """Sanitise one graduate's name into a folder-name component (phase-6 Q14).
+
+    **Arabic stays Arabic.** The press operator reads the folder against the garment in hand, and
+    transliterating would make that match harder, not easier — so this strips what a filesystem
+    cannot carry and nothing else.
+
+    Removed: path separators and the Windows-illegal set; Unicode ``Cc``/``Cf`` — control *and*
+    format characters, which is what takes out a right-to-left mark smuggled into a name and a name
+    that is nothing but one; leading dots and spaces, which produce a hidden or unopenable
+    directory. Whitespace collapses to ``_``, the result is capped at
+    :data:`UNIT_LABEL_MAX_CHARS`, and a Windows reserved device name is refused outright.
+
+    Returns ``None`` when nothing survives, and the caller falls back to the zero-padded index
+    alone — which is also why two graduates with the same name can never collide: the index is the
+    part of the folder that is always there and always unique.
+    """
+    kept: list[str] = []
+    for char in unicodedata.normalize("NFC", value):
+        if char in _UNSAFE_LABEL_CHARS:
+            continue
+        if unicodedata.category(char) in ("Cc", "Cf"):
+            continue
+        kept.append("_" if char.isspace() else char)
+    label = "".join(kept).strip("._ ")[:UNIT_LABEL_MAX_CHARS].strip("._ ")
+    if not label or label.lower() in _RESERVED_LABELS:
+        return None
+    return label
 
 
 def _frozen(design_json: dict, key: str) -> object:
@@ -250,19 +323,111 @@ def _order_facts(order: Order, item: OrderItem) -> OrderFacts:
     )
 
 
-async def _render_item(
+@dataclass(frozen=True)
+class _FrozenUnit:
+    """One graduate as the frozen snapshot holds them (§7 item 4, written by checkout at T7)."""
+
+    unit_index: int
+    field_values: dict[str, str]
+    canvas_json: dict
+    label: str | None
+
+    @property
+    def index_row(self) -> IndexUnit:
+        """This unit as the master index and the proof print it — full values, sanitised folder."""
+        return IndexUnit(
+            unit_index=self.unit_index, label=self.label, values=dict(self.field_values)
+        )
+
+
+def _frozen_units(design_json: dict) -> tuple[list[str], list[_FrozenUnit]]:
+    """The roster the order was placed with — ``([], [])`` on an ordinary configured line.
+
+    Read **only** from ``design_json``, never from the ``PersonalizationSet`` rows it was derived
+    from (Rule 3): the roster can be edited, a graduate's name corrected and the master redrawn, and
+    none of it may move ink on an order already placed. The snapshot is self-contained by
+    construction — ``checkout._freeze_personalization`` writes each unit's own substituted canvas
+    rather than a pointer to the ``Design`` row it was written to.
+    """
+    block = design_json.get("personalization")
+    if not isinstance(block, dict):
+        return [], []
+    fields = [str(field) for field in block.get("fields") or []]
+    raw_units = block.get("units")
+    if not isinstance(raw_units, list) or not raw_units:
+        raise RenderFailed("frozen personalization block carries no units")
+
+    primary = fields[0] if fields else None
+    units: list[_FrozenUnit] = []
+    for raw in raw_units:
+        if not isinstance(raw, dict):
+            raise RenderFailed("a frozen personalization unit is not an object")
+        canvas_json = raw.get("canvas_json")
+        if not isinstance(canvas_json, dict):
+            raise RenderFailed("a frozen personalization unit has no canvas_json")
+        values = {str(key): str(value) for key, value in (raw.get("field_values") or {}).items()}
+        try:
+            index = int(raw["unit_index"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RenderFailed("a frozen personalization unit has no unit_index") from exc
+        # The folder is named from the **primary** field — the first one the master declares, in
+        # canvas order (phase-6 Q14). A stole carrying a name and a department is filed by name.
+        units.append(
+            _FrozenUnit(
+                unit_index=index,
+                field_values=values,
+                canvas_json=canvas_json,
+                label=unit_label(values.get(primary, "")) if primary else None,
+            )
+        )
+    units.sort(key=lambda unit: unit.unit_index)
+    return fields, units
+
+
+@dataclass(frozen=True)
+class _RenderContext:
+    """Everything an item's artefacts are rendered from, resolved once before any byte is written.
+
+    Resolution is the failure mode that must not leave files behind — a missing font binary, a
+    deleted clip-art row, an unreadable asset. Doing it all up front is what keeps "fails loudly
+    without writing files" (§13.1) true even though the artefacts themselves now stream out one at
+    a time.
+    """
+
+    layout: list[Panel]
+    canvas_width_mm: float
+    canvas_height_mm: float
+    fonts: dict[str, ResolvedFont]
+    clip_art: dict[int, str]
+    images: dict[uuid.UUID, ImageSource]
+    label_font: ResolvedFont
+    facts: OrderFacts
+    method: str
+    profile: SublimationProfile | VinylProfile
+
+    def scene(self, canvas_json: dict) -> Scene:
+        """One canvas at true size — the space its object coordinates are absolute in."""
+        return build_scene(
+            canvas_json,
+            width_mm=self.canvas_width_mm,
+            height_mm=self.canvas_height_mm,
+            fonts=self.fonts,
+            clip_art=self.clip_art,
+            images=self.images,
+        )
+
+
+async def _render_context(
     db: AsyncSession,
     order: Order,
     item: OrderItem,
+    design_json: dict,
+    canvases: Sequence[dict],
     *,
     storage: StorageBackend,
     fonts_dir: str | Path | None,
-) -> list[_Artefact]:
-    """Render one configured item's full artefact set from its frozen snapshot (§6)."""
-    design_json = item.design_json or {}
-    canvas_json = _frozen(design_json, "canvas_json")
-    if not isinstance(canvas_json, dict):
-        raise RenderFailed("frozen canvas_json is not an object")
+) -> _RenderContext:
+    """Resolve every live dependency of an item's render, before the first artefact is built."""
     method = str(design_json.get("method") or "")
 
     # The panel geometry comes from the **frozen snapshot**, never a live style row (Rule 3): a
@@ -275,55 +440,135 @@ async def _render_item(
         raise RenderFailed(str(exc)) from exc
     canvas_width_mm, canvas_height_mm = canvas_size(layout)
 
-    fonts = await _resolve_fonts(db, _families_in(canvas_json), fonts_dir=fonts_dir)
-    clip_art = await _resolve_clip_art(db, _clip_art_in(canvas_json))
-    images = await _resolve_images(db, _images_in(canvas_json), storage)
-    label_font = await _document_font(db, fonts_dir=fonts_dir)
-    # Built once over the whole canvas — the space the design's coordinates are absolute in — then
-    # split per panel below, because each panel is pressed as its own job (§6, product owner
-    # 2026-08-28).
-    canvas_scene: Scene = build_scene(
-        canvas_json,
-        width_mm=canvas_width_mm,
-        height_mm=canvas_height_mm,
-        fonts=fonts,
-        clip_art=clip_art,
-        images=images,
-    )
-    facts = _order_facts(order, item)
+    # Unioned across the master **and** every derived canvas. `derive_canvas` rewrites only `text`
+    # and `fontSize`, so in practice the sets are identical — the union is one cheap pass that makes
+    # the render independent of that invariant instead of quietly assuming it.
+    families: set[str] = set()
+    clip_art_ids: set[int] = set()
+    image_ids: set[uuid.UUID] = set()
+    for canvas_json in canvases:
+        families |= _families_in(canvas_json)
+        clip_art_ids |= _clip_art_in(canvas_json)
+        image_ids |= _images_in(canvas_json)
 
+    profile: SublimationProfile | VinylProfile
+    if method == PrintMethod.sublimation.value:
+        profile = await load_sublimation_profile(db)
+    elif method == PrintMethod.vinyl.value:
+        profile = await load_vinyl_profile(db)
+    else:
+        raise RenderFailed(f"unsupported print method {method!r}")
+
+    return _RenderContext(
+        layout=layout,
+        canvas_width_mm=canvas_width_mm,
+        canvas_height_mm=canvas_height_mm,
+        fonts=await _resolve_fonts(db, families, fonts_dir=fonts_dir),
+        clip_art=await _resolve_clip_art(db, clip_art_ids),
+        images=await _resolve_images(db, image_ids, storage),
+        label_font=await _document_font(db, fonts_dir=fonts_dir),
+        facts=_order_facts(order, item),
+        method=method,
+        profile=profile,
+    )
+
+
+async def _item_artefacts(
+    db: AsyncSession,
+    order: Order,
+    item: OrderItem,
+    *,
+    storage: StorageBackend,
+    fonts_dir: str | Path | None,
+) -> AsyncIterator[_Artefact]:
+    """Yield one configured item's artefacts, one at a time, from its frozen snapshot (§6, §7).
+
+    A generator rather than a list because a class order is sixty garments: holding every rendered
+    PDF until the last one is built is where a 60-unit order stops fitting in memory (phase-6 Q15).
+    The caller stores each artefact as it arrives and never keeps its bytes.
+
+    Order of emission — the documents first, then the manufacturing files — is what keeps a
+    **non-personalised** item's filename list byte-identical to what it produced before this task:
+    per panel, the method's files followed by that panel's proof and job sheet.
+    """
+    design_json = item.design_json or {}
+    master_canvas = _frozen(design_json, "canvas_json")
+    if not isinstance(master_canvas, dict):
+        raise RenderFailed("frozen canvas_json is not an object")
+    fields, units = _frozen_units(design_json)
+
+    context = await _render_context(
+        db,
+        order,
+        item,
+        design_json,
+        [master_canvas, *(unit.canvas_json for unit in units)],
+        storage=storage,
+        fonts_dir=fonts_dir,
+    )
+    master_scene = context.scene(master_canvas)
+
+    if not units:
+        for artefact in _single_unit_artefacts(master_scene, context):
+            yield artefact
+        return
+
+    # A class order (§7 item 6). The documents are rendered **once** for the whole set (phase-6
+    # Q15): one proof — which is what the §8 approval gate turns on, and which now carries every
+    # graduate's name — one job sheet, and the master index that maps a name to its folder.
+    index_rows = [unit.index_row for unit in units]
+    for panel_scene, suffix in _pressed_panels(master_scene, context):
+        for artefact in _document_artefacts(panel_scene, context, suffix=suffix, units=index_rows):
+            yield artefact
+    yield _Artefact(
+        kind=ProductionFileKind.master_index,
+        filename="master_index.pdf",
+        data=render_master_index_pdf(
+            facts=context.facts,
+            fields=fields,
+            units=index_rows,
+            label_font=context.label_font,
+        ),
+        content_type="application/pdf",
+    )
+
+    for unit in units:
+        unit_scene = context.scene(unit.canvas_json)
+        pressed = _pressed_panels(unit_scene, context)
+        for panel_scene, suffix in pressed:
+            for artefact in _manufacturing_artefacts(panel_scene, context, suffix=suffix):
+                yield replace(artefact, unit_index=unit.unit_index, unit_label=unit.label)
+
+
+def _pressed_panels(scene: Scene, context: _RenderContext) -> list[tuple[Scene, str]]:
+    """The panels this design actually inks, each re-origined at its own true size (§6, §5.4).
+
+    A panel the customer left empty is not pressed, so it gets no files. Emitting an empty cut file
+    would put a blank sheet in the operator's hands with nothing to weed. Asked as ``is_empty``
+    rather than "no paths", because a panel carrying only a customer photograph inks a great deal
+    while emitting no path at all (§5.7, Phase-5 T10).
+
+    A design that inks nothing anywhere is not an error: a customer may have cleared the canvas and
+    bought the plain garment, and the shop still needs a proof and a job sheet for it. That case
+    falls back to one **unsuffixed** panel — exactly what this produced before panels existed, since
+    there is no panel to name when no panel is pressed.
+    """
+    pressed = [
+        (subset, _panel_suffix(panel, len(context.layout)))
+        for panel in context.layout
+        if not (subset := scene.subset_by_panel(panel)).is_empty
+    ]
+    if pressed:
+        return pressed
+    return [(scene.subset_by_panel(context.layout[0]), "")]
+
+
+def _single_unit_artefacts(scene: Scene, context: _RenderContext) -> list[_Artefact]:
+    """An ordinary configured line: per panel, the method's files then its proof and job sheet."""
     artefacts: list[_Artefact] = []
-    for panel in layout:
-        scene = canvas_scene.subset_by_panel(panel)
-        # A panel the customer left empty is not pressed, so it gets no files. Emitting an empty
-        # cut file would put a blank sheet in the operator's hands with nothing to weed. Asked as
-        # `is_empty` rather than "no paths", because a panel carrying only a customer photograph
-        # inks a great deal while emitting no path at all (§5.7, Phase-5 T10).
-        if scene.is_empty:
-            continue
-        artefacts.extend(
-            await _panel_artefacts(
-                db,
-                scene,
-                facts=facts,
-                method=method,
-                label_font=label_font,
-                suffix=_panel_suffix(panel, len(layout)),
-            )
-        )
-    if not artefacts:
-        # A design that inks nothing anywhere is not an error: a customer may have cleared the
-        # canvas and bought the plain garment, and the shop still needs a proof and a job sheet for
-        # it. Emitting one unsuffixed set is exactly what this produced before panels existed —
-        # there is no panel to name when no panel is pressed.
-        artefacts = await _panel_artefacts(
-            db,
-            canvas_scene.subset_by_panel(layout[0]),
-            facts=facts,
-            method=method,
-            label_font=label_font,
-            suffix="",
-        )
+    for panel_scene, suffix in _pressed_panels(scene, context):
+        artefacts.extend(_manufacturing_artefacts(panel_scene, context, suffix=suffix))
+        artefacts.extend(_document_artefacts(panel_scene, context, suffix=suffix, units=None))
     return artefacts
 
 
@@ -338,86 +583,118 @@ def _panel_suffix(panel: Panel, panel_count: int) -> str:
     return "" if panel_count <= 1 else f"_{panel.role.value.lower()}"
 
 
-async def _panel_artefacts(
-    db: AsyncSession,
+def _manufacturing_artefacts(
     scene: Scene,
+    context: _RenderContext,
     *,
-    facts: OrderFacts,
-    method: str,
-    label_font: ResolvedFont,
     suffix: str,
 ) -> list[_Artefact]:
-    """One panel's full artefact set (§6) — the scene is already panel-local, at true panel size.
+    """One panel's machine input (§6) — the scene is already panel-local, at true panel size.
 
-    Every renderer below is panel-agnostic by construction: ``subset_by_panel`` re-origins the
+    Every renderer below is panel-agnostic by construction: ``subset_by_panel`` re-origines the
     geometry and shrinks the page, so what arrives here is indistinguishable from a single-panel
-    design's scene. That is the whole reason the sublimation, vinyl, proof and job-sheet renderers
-    needed no change for two-panel stoles.
+    design's scene. That is the whole reason the sublimation and vinyl renderers needed no change
+    for two-panel stoles, and none for sixty graduates either — a unit's canvas is just another
+    canvas at true size.
     """
     artefacts: list[_Artefact] = []
-    if method == PrintMethod.sublimation.value:
-        profile = await load_sublimation_profile(db)
+    if context.method == PrintMethod.sublimation.value:
+        assert isinstance(context.profile, SublimationProfile)  # noqa: S101 — set by `_render_context`
         artefacts.append(
             _Artefact(
                 kind=ProductionFileKind.sublimation_transfer,
                 filename=f"sublimation_transfer{suffix}.pdf",
-                data=render_sublimation_pdf(scene, profile=profile),
+                data=render_sublimation_pdf(scene, profile=context.profile),
                 content_type="application/pdf",
             )
         )
-    elif method == PrintMethod.vinyl.value:
-        profile = await load_vinyl_profile(db)
-        for cut in render_vinyl_cut_files(scene, profile=profile):
-            artefacts.append(
-                _Artefact(
-                    kind=ProductionFileKind.vinyl_cut,
-                    filename=f"cut_{cut.layer_index}_{cut.color.lstrip('#')}{suffix}.svg",
-                    data=cut.svg.encode("utf-8"),
-                    content_type="image/svg+xml",
-                    color_hex=cut.color,
-                )
-            )
+        return artefacts
+
+    assert isinstance(context.profile, VinylProfile)  # noqa: S101 — set by `_render_context`
+    for cut in render_vinyl_cut_files(scene, profile=context.profile):
         artefacts.append(
             _Artefact(
-                kind=ProductionFileKind.weeding_guide,
-                filename=f"weeding_guide{suffix}.pdf",
-                data=render_weeding_guide_pdf(
-                    scene,
-                    profile=profile,
-                    label_font=label_font,
-                    background_hex=facts.stole_hex,
-                ),
-                content_type="application/pdf",
+                kind=ProductionFileKind.vinyl_cut,
+                filename=f"cut_{cut.layer_index}_{cut.color.lstrip('#')}{suffix}.svg",
+                data=cut.svg.encode("utf-8"),
+                content_type="image/svg+xml",
+                color_hex=cut.color,
             )
         )
-    else:
-        raise RenderFailed(f"unsupported print method {method!r}")
-
-    # Both methods get the customer proof and the operator's job sheet (§6 "Both").
     artefacts.append(
         _Artefact(
-            kind=ProductionFileKind.proof,
-            filename=f"proof{suffix}.pdf",
-            data=render_proof_pdf(scene, facts=facts, label_font=label_font),
-            content_type="application/pdf",
-        )
-    )
-    artefacts.append(
-        _Artefact(
-            kind=ProductionFileKind.job_sheet,
-            filename=f"job_sheet{suffix}.pdf",
-            data=render_job_sheet_pdf(scene, facts=facts, label_font=label_font),
+            kind=ProductionFileKind.weeding_guide,
+            filename=f"weeding_guide{suffix}.pdf",
+            data=render_weeding_guide_pdf(
+                scene,
+                profile=context.profile,
+                label_font=context.label_font,
+                background_hex=context.facts.stole_hex,
+            ),
             content_type="application/pdf",
         )
     )
     return artefacts
 
 
-async def _clear_previous(db: AsyncSession, item: OrderItem, storage: StorageBackend) -> None:
-    """Delete an item's previous artefacts from storage *and* the database (regeneration)."""
+def _document_artefacts(
+    scene: Scene,
+    context: _RenderContext,
+    *,
+    suffix: str,
+    units: Sequence[IndexUnit] | None,
+) -> list[_Artefact]:
+    """One panel's customer proof and operator job sheet (§6 "Both").
+
+    On a class order these are rendered from the **master** scene and once for the whole set
+    (phase-6 Q15) — one approval gates all sixty (§8) — with ``units`` supplying §6's per-unit
+    personalisation list on the proof.
+    """
+    return [
+        _Artefact(
+            kind=ProductionFileKind.proof,
+            filename=f"proof{suffix}.pdf",
+            data=render_proof_pdf(
+                scene, facts=context.facts, label_font=context.label_font, units=units
+            ),
+            content_type="application/pdf",
+        ),
+        _Artefact(
+            kind=ProductionFileKind.job_sheet,
+            filename=f"job_sheet{suffix}.pdf",
+            data=render_job_sheet_pdf(scene, facts=context.facts, label_font=context.label_font),
+            content_type="application/pdf",
+        ),
+    ]
+
+
+async def _previous_files(db: AsyncSession, item: OrderItem) -> list[ProductionFile]:
+    """The rows a previous run left for this item.
+
+    Read **before** the new rows are added: ``db.execute`` autoflushes, so a SELECT issued after
+    ``db.add`` would return the artefacts this run just created and regeneration would delete its
+    own output.
+    """
     rows = await db.execute(select(ProductionFile).where(ProductionFile.order_item_id == item.id))
-    for row in rows.scalars().all():
-        storage.delete(row.storage_key)
+    return list(rows.scalars().all())
+
+
+async def _replace_previous(
+    db: AsyncSession,
+    previous: Sequence[ProductionFile],
+    written: set[str],
+    storage: StorageBackend,
+) -> None:
+    """Retire the previous run's artefacts, keeping the objects this run has just overwritten.
+
+    Keys are deterministic, so a regeneration that produces the same file writes it to the same
+    place: those objects are the *new* bytes and must survive. What is deleted is what this run did
+    not produce — a colour dropped from the design, or a graduate removed from the roster, whose
+    folder would otherwise stay in the ZIP as an order nobody placed.
+    """
+    for row in previous:
+        if row.storage_key not in written:
+            storage.delete(row.storage_key)
         await db.delete(row)
     await db.flush()
 
@@ -433,6 +710,12 @@ async def generate_for_order(
 
     Raises :class:`ProofNotApproved` unless the customer has approved a proof — the §8 hard gate,
     re-checked here because the queue puts time between the request and the render.
+
+    Artefacts stream: each is stored and recorded as it is rendered, because a class order is sixty
+    garments and holding the whole set in memory is where that stops working (phase-6 Q15). The
+    §13.1 guarantee is kept in two places instead of one — every live dependency is resolved before
+    the first byte is written (:func:`_render_context`), and anything already written is deleted if
+    a later artefact fails, so a failed run leaves no half-set behind.
     """
     order = await db.scalar(
         select(Order).where(Order.id == _as_uuid(order_id)).options(selectinload(Order.items))
@@ -450,19 +733,36 @@ async def generate_for_order(
     backend = storage if storage is not None else get_storage()
     created: list[ProductionFile] = []
     for index, item in enumerate(items, start=1):
-        # Render everything first: a failure must not leave a half-written set behind.
-        artefacts = await _render_item(db, order, item, storage=backend, fonts_dir=fonts_dir)
-        await _clear_previous(db, item, backend)
-        for artefact in artefacts:
-            key = f"production/{order.order_number}/{index}/{artefact.filename}"
-            url = backend.save(key, artefact.data, artefact.content_type)
-            row = ProductionFile(
-                order_item_id=item.id,
-                kind=artefact.kind,
-                color_hex=artefact.color_hex,
-                file_url=url,
-                storage_key=key,
-            )
+        previous = await _previous_files(db, item)
+        written: list[str] = []
+        rows: list[ProductionFile] = []
+        try:
+            async for artefact in _item_artefacts(
+                db, order, item, storage=backend, fonts_dir=fonts_dir
+            ):
+                key = (
+                    f"production/{order.order_number}/{index}/"
+                    f"{artefact.storage_segment}{artefact.filename}"
+                )
+                url = backend.save(key, artefact.data, artefact.content_type)
+                written.append(key)
+                rows.append(
+                    ProductionFile(
+                        order_item_id=item.id,
+                        kind=artefact.kind,
+                        color_hex=artefact.color_hex,
+                        unit_index=artefact.unit_index,
+                        unit_label=artefact.unit_label,
+                        file_url=url,
+                        storage_key=key,
+                    )
+                )
+        except Exception:
+            for key in written:
+                backend.delete(key)
+            raise
+        await _replace_previous(db, previous, set(written), backend)
+        for row in rows:
             db.add(row)
             created.append(row)
     await db.flush()

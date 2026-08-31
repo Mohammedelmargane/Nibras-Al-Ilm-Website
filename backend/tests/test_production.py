@@ -20,6 +20,7 @@ from app.core.storage import LocalStorageBackend
 from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.configurator import ClipArt, DesignFont, StoleBase, StolePanel, StoleStyle
 from app.models.order import Order, OrderItem, OrderStatus, PaymentMethod, PaymentStatus
+from app.models.personalization import PersonalizationEntry
 from app.models.production import ProductionFile, ProductionFileKind
 from app.models.setting import Setting
 from app.services import production as service
@@ -28,7 +29,7 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib import parse_path
 from PIL import Image
 from pypdf import PdfReader
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -990,3 +991,356 @@ async def test_a_missing_asset_row_fails_the_render_loudly(
     # `detail` is the operator-facing "why", the code is what the API returns — both matter here,
     # because a render that fails without naming the missing asset is a support ticket.
     assert "no UploadedAsset row" in failed.value.detail
+
+
+# --- Nested per-graduate output + the master index (§7 item 6, Phase-6 T8) ------------
+
+
+PLACEHOLDER = "«الاسم»"
+
+# Distinct Arabic names — a test that counts folders cannot tell a duplicate from a repeat.
+_GIVEN = [
+    "سارة",
+    "أحمد",
+    "فاطمة",
+    "محمد",
+    "عائشة",
+    "عبد الرحمن",
+    "مريم",
+    "يوسف",
+    "خديجة",
+    "إبراهيم",
+]  # noqa: E501
+_FAMILY = ["الطرابلسي", "المصراتي", "البنغازي", "الزنتاني", "السبهاوي", "الدرناوي", "الأجدابي"]
+
+
+def _graduate(index: int) -> str:
+    given = _GIVEN[(index - 1) % len(_GIVEN)]
+    family = _FAMILY[((index - 1) // len(_GIVEN)) % len(_FAMILY)]
+    return f"{given} {family}"
+
+
+def _field(left: float, *, text: str, fill: str, family: str) -> dict:
+    return {
+        "type": "Textbox",
+        "text": text,
+        "personalizationField": "name",
+        "fontFamily": family,
+        "fontSize": 30,
+        "fill": fill,
+        "left": left,
+        "top": 100,
+        "width": 200,
+        "direction": "rtl",
+        "textAlign": "right",
+    }
+
+
+def _master_canvas(*, fill: str = GOLD, family: str = "Amiri", gap_mm: int | None = None) -> dict:
+    """The master a class order is derived from: text objects marked as a personalised field.
+
+    With ``gap_mm`` the name is marked on **both** side panels — phase-6 Q1's case, where a key is
+    a field rather than an object id and every object carrying it is substituted together.
+    """
+    objects = [_field(20, text=PLACEHOLDER, fill=fill, family=family)]
+    if gap_mm is not None:
+        objects.append(_field(WIDTH_MM + gap_mm + 20, text=PLACEHOLDER, fill=fill, family=family))
+    return {"objects": objects}
+
+
+def _unit_canvas(name: str, *, gap_mm: int | None = None) -> dict:
+    """One graduate's substituted canvas — the shape `checkout._freeze_personalization` writes."""
+    canvas = _master_canvas(gap_mm=gap_mm)
+    for obj in canvas["objects"]:
+        obj["text"] = name
+    return canvas
+
+
+def _personalization(names: list[str], *, gap_mm: int | None = None) -> dict:
+    """The frozen `design_json["personalization"]` block T7 writes at checkout."""
+    return {
+        "set_id": str(uuid.uuid4()),
+        "fields": ["name"],
+        "units": [
+            {
+                "unit_index": index,
+                "design_id": str(uuid.uuid4()),
+                "entry_id": str(uuid.uuid4()),
+                "field_values": {"name": name},
+                "canvas_json": _unit_canvas(name, gap_mm=gap_mm),
+            }
+            for index, name in enumerate(names, start=1)
+        ],
+    }
+
+
+async def _seed_class_order(
+    db: AsyncSession,
+    names: list[str],
+    *,
+    method: str = "vinyl",
+    panels: tuple[int, int] | None = None,
+    approved: bool = True,
+) -> Order:
+    """A placed class order: one configured line whose snapshot carries N substituted canvases."""
+    gap_mm = panels[1] if panels else None
+    order = await _seed_order(
+        db,
+        method=method,
+        canvas=_master_canvas(gap_mm=gap_mm),
+        panels=panels,
+        approved=approved,
+    )
+    item = next(item for item in order.items if item.design_id is not None)
+    item.design_json = {
+        **item.design_json,
+        "personalization": _personalization(names, gap_mm=gap_mm),
+    }
+    item.quantity = len(names)
+    await db.flush()
+    return order
+
+
+def _stored_keys(storage: LocalStorageBackend) -> set[str]:
+    root = storage._path_for("")
+    return {str(path.relative_to(root)) for path in root.rglob("*") if path.is_file()}
+
+
+async def test_a_class_order_manufactures_one_artefact_set_per_graduate(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """§7 item 6 / the §15 acceptance: sixty names is sixty folders, not one design sixty times."""
+    await _seed_fonts(db_session)
+    names = [_graduate(index) for index in range(1, 61)]
+    order = await _seed_class_order(db_session, names)
+
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    rows = await _files(db_session, order)
+
+    units = {row.unit_index for row in rows if row.unit_index is not None}
+    assert units == set(range(1, 61))
+    # Each carries that unit's full manufacturing set: one cut file per colour plus its guide.
+    for index in units:
+        kinds = [row.kind for row in rows if row.unit_index == index]
+        assert kinds.count(ProductionFileKind.vinyl_cut) == 1
+        assert kinds.count(ProductionFileKind.weeding_guide) == 1
+
+
+async def test_the_documents_are_rendered_once_for_the_whole_set(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """phase-6 Q15: one approval gates all sixty (§8) — so one proof, one job sheet, one index."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, [_graduate(i) for i in range(1, 61)])
+
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    rows = await _files(db_session, order)
+
+    documents = [
+        row
+        for row in rows
+        if row.kind
+        in (
+            ProductionFileKind.proof,
+            ProductionFileKind.job_sheet,
+            ProductionFileKind.master_index,
+        )
+    ]
+    assert [row.kind for row in documents].count(ProductionFileKind.proof) == 1
+    assert [row.kind for row in documents].count(ProductionFileKind.job_sheet) == 1
+    assert [row.kind for row in documents].count(ProductionFileKind.master_index) == 1
+    # An order-level document belongs to no graduate.
+    assert all(row.unit_index is None and row.unit_label is None for row in documents)
+
+
+async def test_the_master_index_is_a_pdf_whose_page_count_matches_the_roster(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Read back out of the artefact, never by eye (CONVENTIONS §7)."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, [_graduate(i) for i in range(1, 61)])
+
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    rows = await _files(db_session, order)
+
+    index = next(row for row in rows if row.kind is ProductionFileKind.master_index)
+    reader = PdfReader(BytesIO(storage.read(index.storage_key)))
+    assert len(reader.pages) > 1  # sixty rows do not fit on one A4
+    for page in reader.pages:
+        assert "/Font" not in str(page.get("/Resources"))
+
+
+async def test_each_graduates_cut_file_carries_their_own_name(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Rule 1's output half: sixty distinct names produce sixty distinct sets of glyph outlines."""
+    await _seed_fonts(db_session)
+    names = [_graduate(index) for index in range(1, 61)]
+    order = await _seed_class_order(db_session, names)
+
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    rows = await _files(db_session, order)
+
+    cuts = {
+        row.unit_index: storage.read(row.storage_key)
+        for row in rows
+        if row.kind is ProductionFileKind.vinyl_cut and row.unit_index is not None
+    }
+    assert len(set(cuts.values())) == len(names)
+    # …and none of them is the master's placeholder, which is what a broken substitution would ship.
+    master_only = await _seed_order(db_session, canvas=_master_canvas())
+    await service.generate_for_order(db_session, master_only.id, storage=storage)
+    placeholder = next(
+        storage.read(row.storage_key)
+        for row in await _files(db_session, master_only)
+        if row.kind is ProductionFileKind.vinyl_cut
+    )
+    assert placeholder not in cuts.values()
+
+
+async def test_every_unit_cut_file_still_contains_zero_text_elements(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """§6: a cutter cannot interpret a text object, and sixty units is sixty chances to ship one."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, [_graduate(i) for i in range(1, 13)])
+
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    for row in await _files(db_session, order):
+        if row.kind is not ProductionFileKind.vinyl_cut:
+            continue
+        root = ElementTree.fromstring(storage.read(row.storage_key).decode("utf-8"))
+        assert root.findall(f".//{SVG_NS}text") == []
+
+
+async def test_two_graduates_with_the_same_name_get_two_distinct_folders(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """phase-6 Q14: the index prefix is what guarantees it — the name alone would collide."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, ["سارة", "سارة", "أحمد"])
+
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    rows = [row for row in await _files(db_session, order) if row.unit_index is not None]
+
+    labels = {row.unit_index: row.unit_label for row in rows}
+    assert labels == {1: "سارة", 2: "سارة", 3: "أحمد"}
+    keys = {row.storage_key for row in rows}
+    assert len(keys) == len(rows)  # same name, different storage — nothing overwrote anything
+
+
+async def test_a_name_that_sanitises_to_nothing_falls_back_to_its_index_alone(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """phase-6 Q14: the folder is the padded index; the index PDF still carries what was typed."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, ["سارة", "...", "أحمد"])
+
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    rows = [row for row in await _files(db_session, order) if row.unit_index == 2]
+
+    assert rows
+    assert all(row.unit_label is None for row in rows)
+
+
+async def test_regeneration_after_the_roster_shrinks_leaves_no_orphan_folder(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Regeneration replaces: a graduate removed from the roster must leave the ZIP too."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, [_graduate(index) for index in range(1, 6)])
+    await service.generate_for_order(db_session, order.id, storage=storage)
+
+    item = next(item for item in order.items if item.design_id is not None)
+    item.design_json = {
+        **item.design_json,
+        "personalization": _personalization([_graduate(index) for index in range(1, 4)]),
+    }
+    await db_session.flush()
+    await service.generate_for_order(db_session, order.id, storage=storage)
+
+    rows = await _files(db_session, order)
+    assert {row.unit_index for row in rows if row.unit_index is not None} == {1, 2, 3}
+    assert not any("/4/" in key or "/5/" in key for key in _stored_keys(storage))
+
+
+async def test_a_class_order_renders_with_no_personalisation_rows_in_the_database(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Rule 3: production reads the frozen snapshot and dereferences no live roster row at all."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, ["سارة", "أحمد"])
+
+    # No PersonalizationSet and no PersonalizationEntry was ever created for this order.
+    assert await db_session.scalar(select(func.count()).select_from(PersonalizationEntry)) == 0
+
+    files = await service.generate_for_order(db_session, order.id, storage=storage)
+    assert [row.unit_index for row in files if row.unit_index is not None]
+
+
+async def test_a_failure_partway_through_a_class_order_writes_no_files(
+    db_session: AsyncSession, storage: LocalStorageBackend, monkeypatch
+) -> None:
+    """§13.1: half a set on disk is worse than none — including half of sixty."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, [_graduate(index) for index in range(1, 6)])
+
+    def _boom(**_kwargs: object) -> bytes:
+        raise service.RenderFailed("index render exploded")
+
+    # The proof and the job sheet are already stored by the time the index is rendered.
+    monkeypatch.setattr(service, "render_master_index_pdf", _boom)
+    with pytest.raises(service.RenderFailed):
+        await service.generate_for_order(db_session, order.id, storage=storage)
+
+    assert _stored_keys(storage) == set()
+
+
+async def test_each_panel_of_each_graduate_is_pressed_separately(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """A two-panel stole × three graduates is six pressings, and every file says which is which."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, ["سارة", "أحمد", "مريم"], panels=(2, 20))
+
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    rows = [
+        row
+        for row in await _files(db_session, order)
+        if row.kind is ProductionFileKind.weeding_guide and row.unit_index is not None
+    ]
+    assert len(rows) == 6
+    assert {key.rsplit("/", 1)[-1] for key in (row.storage_key for row in rows)} == {
+        "weeding_guide_left.pdf",
+        "weeding_guide_right.pdf",
+    }
+
+
+# --- Folder-name sanitisation (phase-6 Q14) -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("سارة", "سارة"),  # Arabic stays Arabic — the operator reads it
+        ("Sara Ahmed", "Sara_Ahmed"),  # whitespace collapses rather than splitting a path
+        ("../../etc/passwd", "etcpasswd"),  # separators and leading dots removed
+        ('a\\b:c*d?e"f<g>h|i', "abcdefghi"),  # the whole Windows-illegal set
+        ("سارة‏", "سارة"),  # a right-to-left mark smuggled into a name
+        ("‏", None),  # …and a name that is nothing else
+        ("CON", None),  # a Windows device name is not a directory
+        ("com9", None),
+        ("...", None),
+        ("   ", None),
+        ("", None),
+    ],
+)
+def test_unit_label_sanitisation(value: str, expected: str | None) -> None:
+    assert service.unit_label(value) == expected
+
+
+def test_a_long_name_is_capped_rather_than_refused() -> None:
+    """A 60-character name is a real name; it is shortened for the filesystem, never dropped."""
+    label = service.unit_label("محمد" * 30)
+    assert label is not None
+    assert len(label) == service.UNIT_LABEL_MAX_CHARS
