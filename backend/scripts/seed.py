@@ -217,6 +217,19 @@ _SETTINGS: list[tuple[str, str, str]] = [
         str(_dirham(0)),
         "Flat per-configured-order setup fee (dirham); a T5 pricing input (§4).",
     ),
+    # §4's `personalization_fee` (phase-6 Q4, built in T6): a flat per-unit charge on a line
+    # carrying a personalisation set — the work of deriving, validating, rendering and filing N
+    # distinct designs rather than pressing one design N times. **Demo data**, like the method
+    # surcharges above: a row the shop edits, not a number the platform decides. Unlike
+    # `printed_area_rate` it ships non-zero, because the unit is a whole fee per stole rather than
+    # a rate per mm² — a wrong guess here is off by dirham, not by orders of magnitude.
+    (
+        "pricing.personalization_fee",
+        str(_dirham(5)),
+        "§4/§7 per-unit personalisation fee (dirham), charged on every line carrying a "
+        "personalisation set and itemised as its own breakdown component. 0 = the shop does not "
+        "charge for it.",
+    ),
     (
         "pricing.printed_area_rate",
         "0",
@@ -820,11 +833,22 @@ async def _upsert_font(
     await db.flush()
 
 
-async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
+async def _seed_configurator(db: AsyncSession, *, tier_product: Product) -> tuple[int, int, int]:
     """Seed the configurator inventory; return ``(offerings, vinyl_colors, fonts)``. Idempotent.
 
     An "offering" is one cell of the style x colour matrix — a purchasable stole. Four colours in
     three cuts, less the one pair the shop does not sell, is 11.
+
+    ``tier_product`` is the catalogue product whose ``PriceTier`` ladder tiers a configured line's
+    quantity (phase-6 Q2). The ladder is read as the *shape* of the break rather than as an
+    absolute price (T6), so its 120 / 105 / 90 LYD bands mean "15 LYD off at ten, 30 at fifty" and
+    a cut's own prices — including Maroon's 10 LYD colour premium below — survive being tiered.
+
+    Only the **STANDARD** cut is wired to it, and that is a shop decision, not a technical one: a
+    three-place stole is three pressings and a band is one, so how steeply each cut's volume
+    discount should fall is a different question per cut. The other two are left unset — no tiers,
+    which is the pre-T6 behaviour — and the shop gives a cut its own ladder by giving it its own
+    product.
     """
     # ≥3 colours incl. a dark one whose allowed_methods excludes sublimation (the §15 / §5.1
     # acceptance scenario — sublimation "does not work on dark fabrics").
@@ -837,6 +861,8 @@ async def _seed_configurator(db: AsyncSession) -> tuple[int, int, int]:
         ("عنابي", "Maroon", "#7B1E3B", "polyester", ["sublimation", "vinyl"], 25),
     ]
     styles = {spec["code"]: await _upsert_style(db, spec) for spec in STYLES}
+    styles["STANDARD"].product_id = tier_product.id
+    await db.flush()
 
     # The **style x colour matrix** (product owner, 2026-08-28): one row per pair the shop sells,
     # each at its own price. A pair absent from this table is a pair that cannot be picked, quoted
@@ -1363,7 +1389,9 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
     n_coupons = await _upsert_coupon(db)
 
     # --- Configurator inventory (T3) -----------------------------------------------------
-    n_stoles, n_vinyl, n_fonts = await _seed_configurator(db)
+    # The configurable product is also the tier source for the STANDARD cut (phase-6 Q2): its
+    # ladder, seeded above and unread until T6, is what gives a class order its volume break.
+    n_stoles, n_vinyl, n_fonts = await _seed_configurator(db, tier_product=configurable)
     n_clip_art = await _seed_clip_art(db)
     n_templates = await _seed_templates(db)
 

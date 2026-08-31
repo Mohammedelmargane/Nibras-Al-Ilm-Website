@@ -64,7 +64,9 @@
       "variant": "Option",
       "method_surcharge": "Print method",
       "press_pass": "Colour press passes",
-      "printed_area": "Printed area"
+      "printed_area": "Printed area",
+      "quantity_tier": "Quantity discount",
+      "personalization": "Personalisation"
     },
     "errors": {
       "generic": "Something went wrong. Please try again.",

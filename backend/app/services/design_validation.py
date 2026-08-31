@@ -158,6 +158,10 @@ class ValidatedDesign:
     # Exact inked area in mm², measured through the renderer — the §4 `printed_area_cost` input.
     # Measured here rather than in the pricing service so a design is shaped once per quote.
     printed_area_mm2: float = 0.0
+    # The catalogue product whose `PriceTier` ladder tiers this line's quantity (`StoleStyle
+    # .product_id`, Phase-6 Q2/T6). Carried here because it is a pricing fact resolved off a row
+    # the validator has already loaded; `None` = this cut has no ladder, so no volume break.
+    tier_product_id: int | None = None
 
 
 async def _max_vinyl_colors(db: AsyncSession) -> int:
@@ -731,6 +735,8 @@ async def validate_design(
         method=method_value,
         press_pass_prices=press_pass_prices,
         printed_area_mm2=metrics.inked_area_mm2,
+        # `style` is a selectin relationship, so this costs nothing beyond the load above.
+        tier_product_id=stole.style.product_id,
     )
 
 

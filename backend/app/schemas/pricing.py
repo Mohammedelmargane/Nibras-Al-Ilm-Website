@@ -15,6 +15,7 @@ checks, not this hint.
 
 from __future__ import annotations
 
+import uuid
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -39,12 +40,19 @@ class QuoteDesignLineRequest(BaseModel):
     ``stole_base_id`` and ``method`` it is built on and the ``canvas_json`` (``canvas.toJSON()``)
     the T5 validator re-checks and prices. Mirrors the ``Design`` columns so a saved design
     re-prices through the identical path (T6).
+
+    ``personalization_set_id`` names the class roster this line is priced for (§7 item 5, Phase-6
+    T6). Naming it is the **only** thing the client gets to say about it: the server re-resolves
+    the set under the caller's ownership and reads the per-unit fee from a ``Setting`` row, so a
+    payload can neither invent a fee nor dodge one (Rule 2/3). The row *count* is not read here
+    either — a personalised line's quantity is derived server-side from the set at the cart (Q5).
     """
 
     quantity: int = Field(..., ge=1)
     stole_base_id: int = Field(..., ge=1)
     method: PrintMethod
     canvas_json: dict = Field(default_factory=dict)
+    personalization_set_id: uuid.UUID | None = None
     item_type: Literal["design"] = "design"
 
 
@@ -62,6 +70,10 @@ class PriceComponent(BaseModel):
     component (the resolved quantity-tier unit price) and, when non-zero, a ``variant``
     adjustment. The §4 configured-stole surcharges (method, printed area, press pass, …) plug in
     here as extra components in Phase 3 without changing the shape.
+
+    ``amount`` is **signed**: a configured line's ``quantity_tier`` component is negative at a
+    volume break (Phase-6 T6), which is what lets a discount be shown as its own line rather than
+    silently shrinking ``base``. A renderer must not assume components are positive.
     """
 
     code: str

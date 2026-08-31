@@ -71,6 +71,20 @@ class StoleStyle(IntPKMixin, TimestampMixin, Base):
 
     __tablename__ = "stole_style"
 
+    # The catalogue product whose ``PriceTier`` ladder tiers a configured line of this cut
+    # (Phase-6 Q2). §4 says quantity tiers come from ``PriceTier`` rows; ``PriceTier`` hangs off
+    # ``Product``; a design references a ``StoleBase``, which had no product — this edge is what
+    # makes §4 literally true for a configured stole, lets the shop edit the ladder in the
+    # catalogue CRUD it already has, and lets two cuts tier differently. **Nullable, and unset
+    # means no tiers** — exactly the pre-Phase-6 behaviour. SET NULL rather than RESTRICT: a style
+    # whose product is gone still cuts stoles, it just stops having a volume break.
+    #
+    # A pricing edge only. The style's *geometry* is its panels, which is why
+    # ``stole_layout.freeze_style`` does not carry this into a frozen order.
+    product_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("product.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
     # Stable machine identifier (STANDARD / THREE_PLACE / AMERICAN). Not an enum column: adding a
     # fourth cut of stole must be a row, not a migration (Rule 4). The *behaviours* a panel can
     # have are enums in `core/panels`; which sets of panels the shop sells is data.

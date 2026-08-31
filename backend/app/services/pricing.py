@@ -18,6 +18,7 @@ Reads are cached in Redis for the cheap, idempotent quote endpoint (§4). Checko
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
@@ -28,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
-from app.models.catalogue import Product, ProductType, ProductVariant
+from app.models.catalogue import PriceTier, Product, ProductType, ProductVariant
 from app.models.commerce import Coupon, DiscountType
 from app.models.setting import Setting
 from app.schemas.pricing import (
@@ -39,7 +40,8 @@ from app.schemas.pricing import (
     QuoteLineOut,
     QuoteRequest,
 )
-from app.services import assets, design_validation
+from app.services import assets, design_validation, personalization
+from app.services.design import DesignOwner
 
 # Setting keys — the authoritative backend money/tax source (Rule 4). ``core.config`` keeps the
 # frontend-mirror/build-time defaults used as a fallback when a row is absent (Phase-2 Q2).
@@ -55,6 +57,11 @@ SETUP_FEE_SETTING = "pricing.setup_fee"
 # platen is 400,000 mm²), so the row holds a Decimal string and the product is rounded once, with
 # banker's rounding, like every other fractional term (§2/§4). Absent row = 0 = area pricing off.
 PRINTED_AREA_RATE_SETTING = "pricing.printed_area_rate"
+# §4's `personalization_fee` (Phase-6 Q4): a flat per-unit charge on every line carrying a
+# personalisation set, in dirham. **Not** conditional on the names actually differing — sixty rows
+# is sixty designs to derive, validate, render and file whether or not two graduates share a name.
+# Absent row = 0 = the shop does not charge for it (Rule 4).
+PERSONALIZATION_FEE_SETTING = "pricing.personalization_fee"
 
 # Redis key prefix for the per-variant pricing cache.
 _VARIANT_CACHE_PREFIX = "pricing:variant:"
@@ -65,6 +72,13 @@ COMPONENT_VARIANT = "pricing.component.variant"
 COMPONENT_METHOD_SURCHARGE = "pricing.component.method_surcharge"
 COMPONENT_PRESS_PASS = "pricing.component.press_pass"
 COMPONENT_PRINTED_AREA = "pricing.component.printed_area"
+# The §4 quantity break on a configured line (Phase-6 Q3): the **signed** move the ladder makes
+# from its own list band to the band this quantity falls in — negative at a volume break, and 0
+# (so, absent) at a quantity the ladder does not discount. Itemised rather than folded into `base`,
+# because a breakdown whose job is to say *why* it costs what it costs should not hide the reason
+# the price fell (§4).
+COMPONENT_QUANTITY_TIER = "pricing.component.quantity_tier"
+COMPONENT_PERSONALIZATION = "pricing.component.personalization"
 
 
 class PricingError(Exception):
@@ -195,21 +209,115 @@ async def _printed_area_rate(db: AsyncSession) -> Decimal:
         return Decimal(0)
 
 
+async def _personalization_fee(db: AsyncSession) -> int:
+    """The per-unit §7 personalisation fee from ``pricing.personalization_fee``; 0 when absent.
+
+    The same reader shape as :func:`_method_surcharge` and :func:`_setup_fee`: the amount is a
+    shop rate and lives in a row, so raising it moves every quote with no deploy (Rule 4).
+    """
+    raw = await _setting(db, PERSONALIZATION_FEE_SETTING)
+    if raw is None:
+        return 0
+    try:
+        return int(raw)
+    except ValueError:
+        return 0
+
+
+def _tier_for(tiers: Sequence[tuple[int, int | None, int]], quantity: int) -> int | None:
+    """The unit price of the tier band ``quantity`` falls in, or ``None`` when none matches.
+
+    The one place tier *band-matching* lives, shared by the standard path
+    (:func:`_resolve_unit_base`) and the configured-stole path
+    (:func:`_configured_tier_adjustment`), so "a quantity in a gap between tiers matches nothing"
+    cannot come to mean two different things. ``max_qty`` ``None`` is the open-ended top band.
+    What the matched price *means* differs by path, and that difference is
+    :func:`_configured_tier_adjustment`'s docstring to justify.
+    """
+    for min_qty, max_qty, unit_price in tiers:
+        if quantity >= min_qty and (max_qty is None or quantity <= max_qty):
+            return unit_price
+    return None
+
+
+async def _configured_tier_adjustment(db: AsyncSession, product_id: int, quantity: int) -> int:
+    """§4's ``apply_quantity_tier`` for a configured stole: the signed move a volume break makes.
+
+    ``product_id`` is the ``StoleStyle.product_id`` the validator resolved (Phase-6 Q2) — the edge
+    that makes "tiers come from ``PriceTier`` rows" literally true for a design, so a shop edits a
+    configured line's volume breaks in the catalogue CRUD it already has (Rule 4).
+
+    **The ladder is read as the shape of the break, not as the absolute price** — the one place
+    this path departs from :func:`_resolve_unit_base`, where ``PriceTier.unit_price`` *is* the
+    price. The reason is that a configured stole's price hangs on the **pair** (style x colour, the
+    2026-08-28 "price on the pair" decision) while a ladder hangs on the **cut**, so an absolute
+    band would silently overrule the more specific row: the seeded Maroon standard stole carries a
+    10 LYD colour premium, and against a ladder whose first band is the plain cut's 120 LYD that
+    premium vanished *at quantity one*, where there is no volume at all. Subtracting the ladder's
+    own list band leaves the pair's price alone and moves only what the break is for::
+
+        adjustment = tier_price(quantity) - tier_price(list band)
+
+    so the break is the same money off whichever colour is chosen, and a quantity in the list band
+    adjusts by nothing. The list band is the ladder's **lowest** band, which is its price before
+    any discount, whether or not it happens to start at 1. A quantity matching no band at all
+    (a gap, or below the ladder's floor) adjusts by nothing, which is :func:`_tier_for`'s rule
+    unchanged. A refinement of phase-6 Q3, whose "the tier replaces the ``base`` term" was written
+    before the pair/cut mismatch was visible; Q3's actual point — that the break moves the garment
+    and never the ink, the passes or the labour — is untouched.
+
+    Deliberately **not** Redis-cached, unlike the variant snapshot: a design line has already paid
+    for a full re-validation and a harfbuzz shaping pass by the time it gets here, so one indexed
+    read by ``product_id`` is not this endpoint's cost, and going to the database keeps a quote and
+    the checkout re-price reading the same ladder.
+    """
+    result = await db.execute(
+        select(PriceTier.min_qty, PriceTier.max_qty, PriceTier.unit_price)
+        .where(PriceTier.product_id == product_id)
+        .order_by(PriceTier.min_qty)
+    )
+    tiers = [tuple(row) for row in result.all()]
+    if not tiers:
+        return 0
+    banded = _tier_for(tiers, quantity)
+    if banded is None:
+        return 0
+    # Ordered by `min_qty`, so the first row is the ladder's undiscounted list band.
+    return banded - tiers[0][2]
+
+
 async def _price_design_line(
     db: AsyncSession,
     line: QuoteDesignLineRequest,
     asset_owner: assets.AssetOwner | None = None,
 ) -> QuoteLineOut:
-    """Validate + price a configured-stole line (SPEC §4, Phase-3 Q4).
+    """Validate + price a configured-stole line (SPEC §4, Phase-3 Q4, Phase-6 T6).
 
     The design is re-validated against the DB first (Rule 3, §13.1) — the returned snapshot is the
-    pricing input — then priced ``base_price + method_surcharge + printed_area_cost +
-    press_pass_cost``. The press-pass cost is the sum of each distinct vinyl colour's
-    ``price_per_press`` (vinyl only), so adding a colour raises the quote (the §15 acceptance
-    behaviour). ``printed_area_cost`` is §4's coverage term: the design's **measured** inked area
-    (harfbuzz outlines, from the validator's snapshot — never re-measured here, so a quote shapes
-    the design once) times the shop's per-mm² rate. The one-off ``setup_fee`` is added to the line
-    total once (not per unit); a configured stole has no quantity tier until Phase 6.
+    pricing input — then priced ``base_price + quantity_tier + method_surcharge + printed_area_cost
+    + press_pass_cost + personalization_fee``. The press-pass cost is the sum of each distinct
+    vinyl colour's ``price_per_press`` (vinyl only), so adding a colour raises the quote (the §15
+    acceptance behaviour). ``printed_area_cost`` is §4's coverage term: the design's **measured**
+    inked area (harfbuzz outlines, from the validator's snapshot — never re-measured here, so a
+    quote shapes the design once) times the shop's per-mm² rate. The one-off ``setup_fee`` is added
+    to the line total once (not per unit).
+
+    **The quantity tier moves the ``base`` term and nothing else** (Phase-6 Q3, a stated refinement
+    of §4, whose ``apply_quantity_tier(unit_price, quantity)`` reads as if it applied to the whole
+    computed unit price). The volume break is on the garment; the method surcharge, the inked area
+    and the press passes are per-unit consumption that does not fall because sixty were ordered — a
+    vinyl colour is still cut, weeded and pressed sixty times — so tiering them would hand the
+    customer a volume discount on labour and material. It is expressed as a signed adjustment
+    beside the pair's own list price rather than as a quieter ``base``, so the customer can see the
+    break — and, per :func:`_configured_tier_adjustment`, it is a *move* the ladder describes
+    rather than the ladder's absolute price, which is what keeps a colour premium from evaporating
+    the moment its cut is given a ladder.
+
+    **The personalisation fee needs a set that exists and is the caller's** (Q4, Rule 3). The set
+    is re-resolved through :mod:`app.services.personalization`, which gives a foreign set the same
+    generic 404 a missing one gets; a bad id is refused rather than quietly priced without the fee
+    (§13.1). Nothing about the *rows* is read here — a personalised line's quantity is derived from
+    the row count at the cart (Q5), not from a number this request could have made up.
     """
     validated = await design_validation.validate_design(
         db,
@@ -223,15 +331,50 @@ async def _price_design_line(
     press_pass_cost = sum(validated.press_pass_prices)
     area_rate = await _printed_area_rate(db)
     printed_area_cost = _round_half_even(Decimal(str(validated.printed_area_mm2)) * area_rate)
-    unit_price = validated.base_price + method_surcharge + printed_area_cost + press_pass_cost
+
+    tier_adjustment = 0
+    if validated.tier_product_id is not None:
+        tier_adjustment = await _configured_tier_adjustment(
+            db, validated.tier_product_id, line.quantity
+        )
+
+    personalization_fee = 0
+    if line.personalization_set_id is not None:
+        await personalization.get_set(
+            db,
+            # The set's owner type and the asset owner are structurally identical siblings; the
+            # pair is restated at the boundary rather than shared, as `personalization.verdicts_for`
+            # restates it in the other direction.
+            DesignOwner(
+                user_id=asset_owner.user_id if asset_owner else None,
+                session_id=asset_owner.session_id if asset_owner else None,
+            ),
+            line.personalization_set_id,
+        )
+        personalization_fee = await _personalization_fee(db)
+
+    unit_price = (
+        validated.base_price
+        + tier_adjustment
+        + method_surcharge
+        + printed_area_cost
+        + press_pass_cost
+        + personalization_fee
+    )
 
     components = [PriceComponent(code=COMPONENT_BASE, amount=validated.base_price)]
+    if tier_adjustment != 0:
+        components.append(PriceComponent(code=COMPONENT_QUANTITY_TIER, amount=tier_adjustment))
     if method_surcharge != 0:
         components.append(PriceComponent(code=COMPONENT_METHOD_SURCHARGE, amount=method_surcharge))
     if printed_area_cost != 0:
         components.append(PriceComponent(code=COMPONENT_PRINTED_AREA, amount=printed_area_cost))
     if press_pass_cost != 0:
         components.append(PriceComponent(code=COMPONENT_PRESS_PASS, amount=press_pass_cost))
+    if personalization_fee != 0:
+        components.append(
+            PriceComponent(code=COMPONENT_PERSONALIZATION, amount=personalization_fee)
+        )
 
     setup_fee = await _setup_fee(db)
     line_total = unit_price * line.quantity + setup_fee
@@ -306,10 +449,8 @@ def _resolve_unit_base(pricing: VariantPricing, quantity: int) -> int:
     Tiers are absolute per-unit prices for their quantity band; a tier-less product, or a quantity
     that falls in a gap between tiers, falls back to the product's ``base_price``.
     """
-    for min_qty, max_qty, unit_price in pricing.tiers:
-        if quantity >= min_qty and (max_qty is None or quantity <= max_qty):
-            return unit_price
-    return pricing.base_price
+    tier_price = _tier_for(pricing.tiers, quantity)
+    return pricing.base_price if tier_price is None else tier_price
 
 
 async def _apply_coupon(

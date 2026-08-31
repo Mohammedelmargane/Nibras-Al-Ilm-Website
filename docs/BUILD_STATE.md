@@ -2,18 +2,19 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**5 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**6 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T5 (Phase 6) — the personalisation set API: create, replace rows,
-per-row verdicts** (2026-08-30) — `make lint` green, `make test` **910** backend + **215** frontend
-green, and the §15 sixty-rows/three-flagged shape run live on `nibras_scratch`.
-**Next: T6 (Phase 6)** — bulk pricing: quantity tiers on configured lines + `personalization_fee`
-(deps T2, T5 — both built; needs Q2, Q3, Q4). Do not begin unprompted.
+Last completed task: **T6 (Phase 6) — bulk pricing: quantity tiers on configured lines +
+`personalization_fee`** (2026-08-31) — `make lint` green, `make test` **920** backend + **215**
+frontend green, and both §4 terms verified live on `nibras_scratch`. **§4 has no unbuilt terms
+left.**
+**Next: T7 (Phase 6)** — the set through cart and checkout: N designs materialised and frozen
+(deps T6 — built; needs Q5, Q6). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -23,13 +24,94 @@ corrected. **Two live defects the verification pass found and fixed** — see th
 `docs/phases/phase-6.md`: Phase 5 re-verified green (743 + 190 tests, lint, build, bundle budget),
 **16 tasks**, and **§4 Q1–Q20 adopted at their recommended answers by the product owner** — see
 "Phase 6 decisions" below. Two things the phase inherits as debt it must clear, because §7 item 5
-stands on them: **§4's `apply_quantity_tier` has never existed for a configured stole**
-(`services/pricing.py:237` is `unit_price * quantity + setup_fee`) and **`personalization_fee` has
-never existed** — both land in T6. Two launch gates stay open and are not this phase's to close:
+stood on them: **§4's `apply_quantity_tier` had never existed for a configured stole** and
+**`personalization_fee` had never existed** — **both cleared in T6** (2026-08-31). Two launch gates stay open and are not this phase's to close:
 the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §14's **Playwright**
 coverage, which this phase does close.
 
 ## Completed tasks
+- **T6 (Phase 6) — bulk pricing: quantity tiers on configured lines + `personalization_fee`**
+  (2026-08-31). The phase's inherited debt, cleared: **both of §4's unbuilt terms now exist.**
+  `apply_quantity_tier` had never applied to a configured stole (`_price_design_line` was
+  `unit_price * quantity + setup_fee`) and `personalization_fee` had never existed at all, so §7
+  item 5 — "the class order is priced with its quantity tier and its personalisation fee" — had
+  nothing under it. A configured line is now
+  `base_price + quantity_tier + method_surcharge + printed_area_cost + press_pass_cost +
+  personalization_fee`, per unit, itemised. Nothing about the cart, checkout or the row *count*
+  moves here (T7).
+  - **`StoleStyle.product_id`** (nullable FK → `product`, `ondelete="SET NULL"`, migration
+    `a3c5e7b9d1f4`) — the phase's only schema change (Q2), and the edge that makes §4's "tiers come
+    from `PriceTier` rows" literally true for a design. A design references a `StoleBase`, which
+    had no product, so there was no ladder to read. The shop now edits a class order's volume
+    breaks in the catalogue CRUD it already has. **Unset → no tiers, which is exactly the pre-T6
+    behaviour**, so the migration cannot move a price on its own. SET NULL rather than the
+    configurator's usual RESTRICT: a style whose product is deleted still cuts stoles, it only
+    stops having a volume break. Carried to the pricing service on
+    `ValidatedDesign.tier_product_id` — resolved off a row the validator has already loaded, so
+    the ladder costs one indexed read and no extra join.
+  - **The tier moves the `base` term and nothing else** (Q3). The method surcharge, the inked area
+    and the press passes are per-unit consumption that does not fall because sixty were ordered — a
+    vinyl colour is still cut, weeded and pressed sixty times — so tiering them would hand the
+    customer a volume discount on ink and press labour. Asserted explicitly
+    (`test_tier_moves_the_base_term_only`, with the area term deliberately switched **on**, since
+    that is the term most easily tiered by accident) because it is the part of this task a reader
+    doubts.
+  - **The ladder is read as the *shape* of the break, not as an absolute price** — a refinement of
+    Q3 taken with the product owner this session, and the one thing live verification forced. Q3
+    said the tier *replaces* `base`; that was written before the pair/cut mismatch was visible. A
+    configured stole's price hangs on the **pair** (style × colour, the 2026-08-28 "price on the
+    pair" decision) while a `PriceTier` ladder hangs on the **cut**, so an absolute band silently
+    overrules the more specific row: on `nibras_scratch` the seeded Maroon standard stole, which
+    carries a deliberate 10 LYD colour premium, priced *identically to White* — and it did so at
+    **quantity one**, where there is no volume at all. So
+    `adjustment = tier_price(quantity) − tier_price(lowest band)`: the pair keeps its own price and
+    the ladder moves only what a break is for, by the same money whichever colour is chosen. The
+    reference is the ladder's **lowest** band (its price before any discount), whether or not that
+    band starts at 1; a quantity matching no band adjusts by nothing, which is the existing
+    gap-in-the-ladder rule unchanged. See "Deviations from spec" — `PriceTier.unit_price` now means
+    absolute on the catalogue-variant path and relative-to-the-list-band on the configured path,
+    and that divergence is the cost of the fix.
+  - **`pricing.component.quantity_tier` is a signed component.** The break is itemised beside the
+    pair's list price rather than folded into a quieter `base`, because a breakdown whose job is to
+    say *why* it costs what it costs should not hide the reason the price fell. It is the first
+    negative `PriceComponent.amount` in the project — noted in `schemas/pricing.py` so a renderer
+    does not assume components are positive — and the components still sum to `unit_price`
+    (asserted). It is **absent, not zero**, at a quantity the ladder does not discount.
+  - **`pricing.personalization_fee`** (Q4) — a flat per-**unit** charge on every line carrying a
+    personalisation set, itemised as its own component, read from a `Setting` row and seeded at
+    5 LYD as demo data (Rule 4: raising the row moves the quote with no deploy, asserted in a test
+    and live). Not conditional on the names actually differing: sixty rows is sixty designs to
+    derive, validate, render and file whether or not two graduates share a name. Absent row = 0.
+  - **Naming a set is the only thing the client gets to say about it** (Rule 2/3).
+    `QuoteDesignLineRequest.personalization_set_id` is re-resolved through
+    `personalization.get_set` under the caller's ownership, so **a foreign set answers the same
+    generic 404 as a missing one** (`personalization.set_not_found`, wired at `api/pricing.py`) —
+    never a quote that quietly drops the fee (§13.1, reject rather than silently correct). The row
+    *count* is not read here either: a personalised line's quantity is server-derived at the cart
+    (Q5, T7).
+  - **`_tier_for` is now shared** by the catalogue path (`_resolve_unit_base`) and the configured
+    path (`_configured_tier_adjustment`), so "a quantity in a gap between tiers matches nothing"
+    cannot come to mean two different things in two places. What the matched price *means* is what
+    differs, and only there.
+  - **Seed:** `pricing.personalization_fee`, and the **STANDARD** cut wired to the existing
+    `custom-graduation-stole` product, whose 120 / 105 / 90 LYD ladder was seeded in Phase 1 and has
+    been unread ever since. Only that cut is wired, and that is a shop decision rather than a
+    technical one — a three-place stole is three pressings and a band is one, so how steeply each
+    cut discounts is a different question per cut. (`personalization.max_rows`, which the phase plan
+    put here, was already seeded at T5.) Two message keys in both locales; the frontend needed no
+    component change — `CartLineItem` / `PricePanel` already resolve a component code to its
+    `Cart.components` key and `Intl.NumberFormat` already renders a negative amount.
+  - **Verified:** `make lint` green; `make test` **920** backend (up from 910, +10 in
+    `tests/test_pricing.py`) + **215** frontend green — the tier boundary asserted at **49/50** the
+    way the Phase-2 tier tests assert theirs, the fee absent from a line carrying no set *while the
+    rate row is non-zero*, a style with no product priced identically at 1 and 60, and every
+    pre-existing pricing test untouched and green. **And run live on `nibras_scratch`**
+    (`make scratch-reset` + `make dev-api-scratch`, a real cookie jar and CSRF token): White and
+    Maroon standard stoles quoted at 1 / 9 / 10 / 49 / 50 — the premium intact at every quantity and
+    the break identical for both — a 60-row-capable set adding exactly 5 LYD × 60, the same quote
+    without the set carrying no personalisation component, the fee following its `Setting` row from
+    5 to 9 LYD with no restart, and both an unknown and a foreign set answering
+    `personalization.set_not_found`.
 - **T5 (Phase 6) — the personalisation set API: create, replace rows, per-row verdicts**
   (2026-08-30). The seam T1–T4 were built for: the class roster becomes something a browser can
   actually call, so §7 item 2's *"upload a CSV/XLSX **or** fill an inline table"* and item 3's
@@ -4838,6 +4920,13 @@ block gives: a phase plan is not somewhere you can look a decision up.
   computed unit price. It does not, deliberately: the volume break is on the garment, while ink area
   and press passes are per-unit consumption — a vinyl colour is still cut, weeded and pressed sixty
   times — so tiering them would hand a customer a volume discount on labour and material.
+  **REFINED at T6 (2026-08-31), with the product owner:** the "replaces" half did not survive live
+  verification. The ladder hangs on the **cut** while the price hangs on the **pair**, so an
+  absolute band erased the seeded Maroon standard stole's 10 LYD colour premium — at quantity one.
+  The tier is now the *delta* from the ladder's lowest band, `tier_price(quantity) −
+  tier_price(list band)`, added beside the pair's own `base_price`. The half of Q3 quoted above —
+  that the break moves the garment and never the ink, the passes or the labour — is unchanged and
+  is what the refinement protects. See "Deviations from spec".
 - **Q4 — `personalization_fee` is a per-unit `Setting`,** added to the unit price of every line
   carrying a personalisation set and itemised as its own breakdown component; absent row = 0
   (Rule 4). **Not** conditional on the values actually differing: sixty rows is sixty designs to
@@ -5474,6 +5563,32 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **A configured stole's quantity tier is a *delta* from the ladder's list band, not the ladder's
+  absolute unit price** (Phase 6, T6 — `services/pricing.py` `_configured_tier_adjustment`; decided
+  with the product owner 2026-08-31). §4 says `apply_quantity_tier(unit_price, quantity)` and
+  phase-6 Q3 refined that to "the tier **replaces** the `base` term"; `PriceTier.unit_price` is an
+  absolute per-unit price, and on the catalogue-variant path (`_resolve_unit_base`) it still is.
+  On the configured path it is read as `tier_price(quantity) − tier_price(lowest band)` instead.
+  **Reason:** Q3 was written before the pair/cut mismatch was visible. A configured stole's price
+  hangs on the **pair** (`stole_base`, style × colour — the 2026-08-28 "price on the pair"
+  decision), while a `PriceTier` ladder hangs on the **cut** through `StoleStyle.product_id`, so an
+  absolute band overrules the more specific row: verified live on `nibras_scratch`, the seeded
+  Maroon standard stole's deliberate 10 LYD colour premium vanished and it priced identically to
+  White **at quantity one**, where there is no volume at all. Reading the ladder as the *shape* of
+  the break keeps both decisions true — the pair keeps its price, the break is the same money off
+  whichever colour is chosen, and a quantity in the list band discounts nothing. **The cost, stated
+  plainly:** `PriceTier.unit_price` now means two things depending on the path it is read from.
+  That is the reason to revisit this if the shop ever wants a cut's ladder to *be* its price list.
+  Q3's actual point — that the break moves the garment and never the ink, the press passes or the
+  labour — is untouched.
+- **`StoleStyle.product_id` is added beyond §3's explicit domain-model list** (Phase 6, Q2, built
+  in T6 — `models/configurator.py`, migration `a3c5e7b9d1f4`). §3 gives `StoleStyle` no product
+  edge, and §4 says quantity tiers come from `PriceTier` rows, which hang off `Product`; a design
+  references a `StoleBase`, so the two statements could not both be true. The nullable FK is the
+  missing edge. **Nullable with no backfill: unset means no tiers, which is exactly the pre-T6
+  behaviour**, so it cannot move a price on its own. A pricing edge only — the style's *geometry*
+  is its panels, which is why `stole_layout.freeze_style` does not carry it into a frozen order.
+  The minimal faithful realisation of §4, not a new domain concept.
 - **`personalization_entry` is a table §3's domain-model list does not name** (Phase 6, T2 —
   `models/personalization.py`, migration `f7a1c4e6b9d2`). §3 names `PersonalizationSet` only
   indirectly, through `CartItem.personalization_set_id`, and §7 item 5 names it by name; **neither

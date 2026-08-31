@@ -21,6 +21,7 @@ from app.db.session import get_session
 from app.schemas.pricing import PriceBreakdown, QuoteRequest
 from app.services import assets as asset_service
 from app.services import design_validation
+from app.services import personalization as personalization_service
 from app.services import pricing as pricing_service
 
 router = APIRouter(prefix="/pricing", tags=["pricing"])
@@ -77,6 +78,14 @@ async def create_quote(
         # An invalid configured design (§13.1 / §5.8) — the client localizes the specific code.
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
+    except personalization_service.SetNotFound as exc:
+        # A design line naming a set that does not exist, or belongs to someone else: the same
+        # generic 404 `/personalization-sets` gives, so a quote cannot be used to enumerate
+        # rosters — and never a quote that silently drops the per-unit fee (§13.1, Rule 3).
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": exc.code},
         ) from exc
     except pricing_service.VariantNotFound as exc:

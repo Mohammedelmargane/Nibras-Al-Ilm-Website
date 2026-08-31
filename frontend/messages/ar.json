@@ -64,7 +64,9 @@
       "variant": "الخيار",
       "method_surcharge": "طريقة الطباعة",
       "press_pass": "تمريرات ضغط الألوان",
-      "printed_area": "مساحة الطباعة"
+      "printed_area": "مساحة الطباعة",
+      "quantity_tier": "خصم الكمية",
+      "personalization": "التخصيص بالأسماء"
     },
     "errors": {
       "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",

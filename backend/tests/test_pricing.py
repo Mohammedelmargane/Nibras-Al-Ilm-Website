@@ -7,6 +7,8 @@ path, and the endpoint's rate limit. Prices are written directly in dirham (inte
 
 from __future__ import annotations
 
+import secrets
+import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -20,11 +22,16 @@ from app.main import app
 from app.models.catalogue import Category, PriceTier, Product, ProductType, ProductVariant
 from app.models.commerce import Coupon, DiscountType
 from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor, VinylFinish
+from app.models.design import Design
+from app.models.personalization import PersonalizationSet
 from app.models.setting import Setting
 from app.schemas.pricing import QuoteDesignLineRequest, QuoteLineRequest, QuoteRequest
+from app.services import assets as asset_service
+from app.services import personalization as personalization_service
 from app.services import pricing as pricing_service
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.stole_factory import colour, uniform_style
@@ -500,25 +507,81 @@ _STOLE_BASE = 120_000
 _WHITE, _BLACK, _GOLD = "#FFFFFF", "#111111", "#C9A227"
 _VINYL_SURCHARGE = 5_000
 _WHITE_PRESS, _BLACK_PRESS, _GOLD_PRESS = 5_000, 5_000, 7_000
+_PERSONALIZATION_FEE = 5_000
+# The configured line's quantity ladder (phase-6 Q2/Q3), mirroring the seeded one. Read as the
+# *shape* of the break rather than as an absolute price (T6): the lowest band is the ladder's list
+# price, so it discounts nothing, and the breaks are 15 LYD off at ten and 30 off at fifty.
+_TIERS = [(1, 9, _STOLE_BASE), (10, 49, 105_000), (50, None, 90_000)]
+# A pair priced above the ladder's list band — the seeded Maroon standard stole's 10 LYD colour
+# premium, which is the case that made the ladder a delta rather than an absolute price.
+_PREMIUM_BASE = 130_000
+_OWNER_SESSION = "sess-class-rep"
 
 
 @dataclass
 class DesignSeed:
-    stole_id: int
+    stole_id: int  # STANDARD cut, tiered through its style's product (phase-6 Q2)
+    premium_stole_id: int  # the same tiered cut in a colour that costs 10 LYD more
+    untiered_stole_id: int  # same fabric, a cut whose style names no product → no tiers
+    owner_session: str  # the guest session the personalisation set below belongs to
 
 
 async def _seed_design(db: AsyncSession) -> DesignSeed:
     style = uniform_style()
+    untiered_style = uniform_style(code="AMERICAN", panel_count=1)
     fabric = colour("Custom")
-    db.add_all([style, fabric])
+    premium_fabric = colour("Maroon", hex_="#7B1E3B")
+    db.add_all([style, untiered_style, fabric, premium_fabric])
     await db.flush()
+
+    # The tier source for a configured line (phase-6 Q2): a catalogue product whose `PriceTier`
+    # ladder hangs off it, reached through `StoleStyle.product_id`. The ladder mirrors the seeded
+    # one — its first band is the stole's list price, so a single stole is not silently re-priced
+    # by the arrival of tiers, and the breaks bite at 10 and 50.
+    category = Category(slug="stoles", name_ar="أوشحة", name_en="Stoles", sort_order=0)
+    db.add(category)
+    await db.flush()
+    tier_product = Product(
+        category_id=category.id,
+        slug="custom-stole",
+        name_ar="وشاح",
+        name_en="Stole",
+        type=ProductType.configurable,
+        base_price=_STOLE_BASE,
+    )
+    db.add(tier_product)
+    await db.flush()
+    for min_qty, max_qty, unit_price in _TIERS:
+        db.add(
+            PriceTier(
+                product_id=tier_product.id,
+                min_qty=min_qty,
+                max_qty=max_qty,
+                unit_price=unit_price,
+            )
+        )
+    style.product_id = tier_product.id
+
     stole = StoleBase(
         stole_colour_id=fabric.id,
         stole_style_id=style.id,
         base_price=_STOLE_BASE,
         stock_qty=10,
     )
-    db.add(stole)
+    # The same tiered cut, a dearer colour: the pair carries the price, the ladder carries the cut.
+    premium_stole = StoleBase(
+        stole_colour_id=premium_fabric.id,
+        stole_style_id=style.id,
+        base_price=_PREMIUM_BASE,
+        stock_qty=10,
+    )
+    untiered_stole = StoleBase(
+        stole_colour_id=fabric.id,
+        stole_style_id=untiered_style.id,
+        base_price=_STOLE_BASE,
+        stock_qty=10,
+    )
+    db.add_all([stole, premium_stole, untiered_stole])
 
     def vinyl(hex_: str, price: int) -> VinylColor:
         return VinylColor(
@@ -552,10 +615,51 @@ async def _seed_design(db: AsyncSession) -> DesignSeed:
             Setting(key="pricing.method_surcharge.sublimation", value="10000"),
             Setting(key="pricing.setup_fee", value="0"),
             Setting(key="configurator.max_vinyl_colors", value="4"),
+            # Seeded **non-zero** so "no personalisation component" is a fact about the line
+            # rather than about the rate being off (phase-6 Q4).
+            Setting(
+                key=pricing_service.PERSONALIZATION_FEE_SETTING,
+                value=str(_PERSONALIZATION_FEE),
+            ),
         ]
     )
     await db.flush()
-    return DesignSeed(stole_id=stole.id)
+    return DesignSeed(
+        stole_id=stole.id,
+        premium_stole_id=premium_stole.id,
+        untiered_stole_id=untiered_stole.id,
+        owner_session=_OWNER_SESSION,
+    )
+
+
+async def _seed_set(db: AsyncSession, stole_id: int, *, session_id: str | None) -> uuid.UUID:
+    """A master design + the class roster hanging off it, owned by ``session_id``.
+
+    Inserted rather than driven over HTTP: what pricing needs from a set is that it **exists and is
+    the caller's**, and the T5 API tests already own the create/fill path.
+    """
+    master = Design(
+        session_id=session_id,
+        stole_base_id=stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json={"version": "6.9.1", "objects": [_text_obj(_WHITE)]},
+        share_token=secrets.token_urlsafe(16),
+    )
+    db.add(master)
+    await db.flush()
+    personalization_set = PersonalizationSet(
+        master_design_id=master.id,
+        session_id=session_id,
+        share_token=secrets.token_urlsafe(16),
+    )
+    db.add(personalization_set)
+    await db.flush()
+    return personalization_set.id
+
+
+def _owner(session_id: str | None) -> asset_service.AssetOwner:
+    """The guest owner a quote is made as — what the set is scoped against (Rule 3)."""
+    return asset_service.AssetOwner(user_id=None, session_id=session_id)
 
 
 def _text_obj(fill: str, top: int = 10) -> dict:
@@ -574,7 +678,13 @@ def _text_obj(fill: str, top: int = 10) -> dict:
     }
 
 
-def _design_request(stole_id: int, fills: list[str], quantity: int = 1) -> QuoteRequest:
+def _design_request(
+    stole_id: int,
+    fills: list[str],
+    quantity: int = 1,
+    *,
+    personalization_set_id: uuid.UUID | None = None,
+) -> QuoteRequest:
     canvas = {
         "version": "6.9.1",
         "objects": [_text_obj(fill, top=10 + i * 100) for i, fill in enumerate(fills)],
@@ -586,9 +696,15 @@ def _design_request(stole_id: int, fills: list[str], quantity: int = 1) -> Quote
                 stole_base_id=stole_id,
                 method=PrintMethod.vinyl,
                 canvas_json=canvas,
+                personalization_set_id=personalization_set_id,
             )
         ]
     )
+
+
+def _component(line, code: str) -> int | None:
+    """One component's amount, or ``None`` when the line does not carry it."""
+    return next((c.amount for c in line.components if c.code == code), None)
 
 
 @pytest.fixture
@@ -763,3 +879,265 @@ async def test_design_quote_endpoint_invalid_returns_422(pricing_client, design_
     )
     assert resp.status_code == 422
     assert resp.json()["detail"]["code"] == "design.object_out_of_bounds"
+
+
+# --- Bulk pricing: quantity tiers + personalization_fee (SPEC §4, §7 item 5, Phase-6 T6) ---
+
+
+@pytest.mark.db
+async def test_configured_line_prices_at_three_tiers(db_session, redis, design_seed):
+    """§4's `apply_quantity_tier` for a configured stole (Q2): the ladder is `PriceTier` rows.
+
+    The same design, three quantities, three unit prices — and the ladder is reached through
+    `StoleStyle.product_id`, so the shop edits a class order's volume break in the catalogue CRUD
+    it already has rather than anywhere in this file (Rule 4).
+    """
+    prices = {}
+    for quantity in (9, 49, 50):
+        breakdown = await pricing_service.quote(
+            db_session, redis, _design_request(design_seed.stole_id, [_WHITE], quantity=quantity)
+        )
+        prices[quantity] = breakdown.lines[0].unit_price
+
+    surcharges = _VINYL_SURCHARGE + _WHITE_PRESS
+    assert prices == {
+        9: _STOLE_BASE + surcharges,  # first band = list price: tiers change nothing here
+        49: 105_000 + surcharges,
+        50: 90_000 + surcharges,
+    }
+    # The boundary, asserted the way the Phase-2 tier tests assert theirs: one more stole crosses.
+    assert prices[50] < prices[49] < prices[9]
+
+
+@pytest.mark.db
+async def test_tier_moves_the_base_term_only(db_session, redis, design_seed):
+    """Q3, and the part of this task a reader will doubt.
+
+    A volume break is on the *garment*. The method surcharge, the inked area and the press passes
+    are per-unit consumption — a vinyl colour is still cut, weeded and pressed sixty times — so
+    they must be byte-identical at 1 and at 60, and the whole unit-price move must be the tier
+    component. Asserted with the area term **on**, because that is the term most easily tiered by
+    accident.
+    """
+    db_session.add(Setting(key=pricing_service.PRINTED_AREA_RATE_SETTING, value="10"))
+    await db_session.flush()
+
+    single = (
+        await pricing_service.quote(
+            db_session, redis, _design_request(design_seed.stole_id, [_WHITE, _GOLD], quantity=1)
+        )
+    ).lines[0]
+    bulk = (
+        await pricing_service.quote(
+            db_session, redis, _design_request(design_seed.stole_id, [_WHITE, _GOLD], quantity=60)
+        )
+    ).lines[0]
+
+    for code in (
+        pricing_service.COMPONENT_BASE,
+        pricing_service.COMPONENT_METHOD_SURCHARGE,
+        pricing_service.COMPONENT_PRINTED_AREA,
+        pricing_service.COMPONENT_PRESS_PASS,
+    ):
+        assert _component(single, code) == _component(bulk, code), code
+
+    tier = _component(bulk, pricing_service.COMPONENT_QUANTITY_TIER)
+    assert tier == 90_000 - _STOLE_BASE < 0
+    assert bulk.unit_price == single.unit_price + tier
+    assert _component(single, pricing_service.COMPONENT_QUANTITY_TIER) is None
+
+
+@pytest.mark.db
+async def test_tiered_components_still_sum_to_the_unit_price(db_session, redis, design_seed):
+    """The breakdown invariant survives a signed component (§4 — itemised, and it must add up)."""
+    line = (
+        await pricing_service.quote(
+            db_session, redis, _design_request(design_seed.stole_id, [_WHITE], quantity=60)
+        )
+    ).lines[0]
+    assert sum(c.amount for c in line.components) == line.unit_price
+
+
+@pytest.mark.db
+async def test_a_colour_premium_survives_its_cut_getting_a_ladder(db_session, redis, design_seed):
+    """The ladder is the *shape* of the break, not the absolute price (T6, refining Q3).
+
+    A configured stole's price hangs on the **pair** and a ladder hangs on the **cut**, so an
+    absolute tier band would overrule the more specific row: the seeded Maroon standard stole is
+    10 LYD dearer than the plain cut the ladder was written against, and against an absolute
+    ladder that premium disappeared *at quantity one*, where there is no volume at all. The pair
+    keeps its price; only the break moves it, and by the same money whichever colour is chosen.
+    """
+    surcharges = _VINYL_SURCHARGE + _WHITE_PRESS
+
+    async def unit_price(stole_id: int, quantity: int) -> int:
+        breakdown = await pricing_service.quote(
+            db_session, redis, _design_request(stole_id, [_WHITE], quantity=quantity)
+        )
+        return breakdown.lines[0].unit_price
+
+    # Quantity one: no volume, so no break — the premium is intact and no component is emitted.
+    assert await unit_price(design_seed.premium_stole_id, 1) == _PREMIUM_BASE + surcharges
+    line = (
+        await pricing_service.quote(
+            db_session, redis, _design_request(design_seed.premium_stole_id, [_WHITE], quantity=1)
+        )
+    ).lines[0]
+    assert _component(line, pricing_service.COMPONENT_QUANTITY_TIER) is None
+
+    # At a break, both colours move by the same money and the premium is still 10 LYD.
+    for quantity, discount in ((10, 15_000), (50, 30_000)):
+        plain = await unit_price(design_seed.stole_id, quantity)
+        premium = await unit_price(design_seed.premium_stole_id, quantity)
+        assert plain == _STOLE_BASE - discount + surcharges
+        assert premium == _PREMIUM_BASE - discount + surcharges
+        assert premium - plain == _PREMIUM_BASE - _STOLE_BASE
+
+
+@pytest.mark.db
+async def test_the_list_band_is_the_ladders_lowest_band(db_session, redis, design_seed):
+    """A ladder that does not start at one still discounts nothing in its own first band.
+
+    The reference is the lowest band's price — the ladder's price *before* any break — not the
+    band that happens to cover a single unit, which a shop selling only by the ten would not have.
+    """
+    first = await db_session.get(PriceTier, (await _tier_ids(db_session))[0])
+    await db_session.delete(first)  # drop the 1–9 band: the ladder now starts at ten
+    await db_session.flush()
+
+    async def line_at(quantity: int):
+        breakdown = await pricing_service.quote(
+            db_session, redis, _design_request(design_seed.stole_id, [_WHITE], quantity=quantity)
+        )
+        return breakdown.lines[0]
+
+    surcharges = _VINYL_SURCHARGE + _WHITE_PRESS
+    # Below the ladder's floor: no band matches, so nothing is adjusted (the `_tier_for` rule).
+    below = await line_at(1)
+    assert below.unit_price == _STOLE_BASE + surcharges
+    assert _component(below, pricing_service.COMPONENT_QUANTITY_TIER) is None
+    # In the new lowest band: it is the list band now, so it discounts nothing.
+    inside = await line_at(10)
+    assert inside.unit_price == _STOLE_BASE + surcharges
+    assert _component(inside, pricing_service.COMPONENT_QUANTITY_TIER) is None
+    # The break above it is measured from that band: 105 -> 90 is 15 LYD, not 30.
+    top = await line_at(50)
+    assert _component(top, pricing_service.COMPONENT_QUANTITY_TIER) == 90_000 - 105_000
+
+
+async def _tier_ids(db: AsyncSession) -> list[int]:
+    """The seeded ladder's row ids in band order."""
+    result = await db.execute(select(PriceTier.id).order_by(PriceTier.min_qty))
+    return [row[0] for row in result.all()]
+
+
+@pytest.mark.db
+async def test_a_style_with_no_product_has_no_tiers(db_session, redis, design_seed):
+    """Q2's "unset → no tiers, which is exactly today's behaviour" — the no-regression guarantee."""
+    for quantity in (1, 60):
+        line = (
+            await pricing_service.quote(
+                db_session,
+                redis,
+                _design_request(design_seed.untiered_stole_id, [_WHITE], quantity=quantity),
+            )
+        ).lines[0]
+        assert line.unit_price == _STOLE_BASE + _VINYL_SURCHARGE + _WHITE_PRESS
+        assert _component(line, pricing_service.COMPONENT_QUANTITY_TIER) is None
+
+
+@pytest.mark.db
+async def test_personalization_fee_is_charged_per_unit_and_itemised(db_session, redis, design_seed):
+    """§4's `personalization_fee` + §7 item 5 (Q4): per unit, on any line carrying a set."""
+    set_id = await _seed_set(db_session, design_seed.stole_id, session_id=design_seed.owner_session)
+    owner = _owner(design_seed.owner_session)
+
+    plain = (
+        await pricing_service.quote(
+            db_session,
+            redis,
+            _design_request(design_seed.stole_id, [_WHITE], quantity=60),
+            asset_owner=owner,
+        )
+    ).lines[0]
+    personalised = (
+        await pricing_service.quote(
+            db_session,
+            redis,
+            _design_request(
+                design_seed.stole_id, [_WHITE], quantity=60, personalization_set_id=set_id
+            ),
+            asset_owner=owner,
+        )
+    ).lines[0]
+
+    # Absent from the line carrying no set — and the rate row is non-zero, so that means something.
+    assert _component(plain, pricing_service.COMPONENT_PERSONALIZATION) is None
+    fee = _component(personalised, pricing_service.COMPONENT_PERSONALIZATION)
+    assert fee == _PERSONALIZATION_FEE
+    assert personalised.unit_price == plain.unit_price + _PERSONALIZATION_FEE
+    # Per unit, not per line: sixty graduates is sixty designs to derive, render and file.
+    assert personalised.line_total == plain.line_total + 60 * _PERSONALIZATION_FEE
+
+
+@pytest.mark.db
+async def test_raising_the_personalization_fee_setting_moves_the_quote(
+    db_session, redis, design_seed
+):
+    """Rule 4: the fee is a row, so the shop changes it without a deploy."""
+    set_id = await _seed_set(db_session, design_seed.stole_id, session_id=design_seed.owner_session)
+    request = _design_request(design_seed.stole_id, [_WHITE], personalization_set_id=set_id)
+    owner = _owner(design_seed.owner_session)
+
+    before = await pricing_service.quote(db_session, redis, request, asset_owner=owner)
+
+    setting = await db_session.get(Setting, pricing_service.PERSONALIZATION_FEE_SETTING)
+    setting.value = str(_PERSONALIZATION_FEE * 2)
+    await db_session.flush()
+
+    after = await pricing_service.quote(db_session, redis, request, asset_owner=owner)
+    assert after.lines[0].unit_price == before.lines[0].unit_price + _PERSONALIZATION_FEE
+
+
+@pytest.mark.db
+async def test_a_foreign_set_cannot_be_priced(db_session, redis, design_seed):
+    """Rule 3: the set is re-resolved under the caller's ownership before it touches a price.
+
+    Someone else's roster answers exactly as a missing one does — the anti-enumeration boundary the
+    set API holds — and never as a quote that quietly drops the fee (§13.1).
+    """
+    foreign = await _seed_set(db_session, design_seed.stole_id, session_id="sess-someone-else")
+    request = _design_request(design_seed.stole_id, [_WHITE], personalization_set_id=foreign)
+
+    with pytest.raises(personalization_service.SetNotFound):
+        await pricing_service.quote(
+            db_session, redis, request, asset_owner=_owner(design_seed.owner_session)
+        )
+
+    unknown = _design_request(design_seed.stole_id, [_WHITE], personalization_set_id=uuid.uuid4())
+    with pytest.raises(personalization_service.SetNotFound):
+        await pricing_service.quote(
+            db_session, redis, unknown, asset_owner=_owner(design_seed.owner_session)
+        )
+
+
+@pytest.mark.db
+async def test_quote_endpoint_404s_an_unknown_set(pricing_client, design_seed):
+    """The wire shape of the refusal above: the same generic 404 `/personalization-sets` gives."""
+    resp = await pricing_client.post(
+        "/pricing/quote",
+        json={
+            "lines": [
+                {
+                    "item_type": "design",
+                    "quantity": 1,
+                    "stole_base_id": design_seed.stole_id,
+                    "method": "vinyl",
+                    "canvas_json": {"version": "6.9.1", "objects": [_text_obj(_WHITE)]},
+                    "personalization_set_id": str(uuid.uuid4()),
+                }
+            ]
+        },
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "personalization.set_not_found"
