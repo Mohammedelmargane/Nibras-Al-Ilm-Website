@@ -18,21 +18,27 @@ one write path for the table, and the per-row verdicts the representative reads.
 the database, because the fields come off a stored master, the caps are ``Setting`` rows (Rule 4)
 and a foreign set must be indistinguishable from a missing one. Nothing above the divider imports
 anything below it.
+
+Phase-6 T7 added the last step below the divider: :func:`materialise_units`, which turns a roster
+into the N ``Design`` rows §7 item 4 asks for. It runs **once**, inside the transaction that freezes
+the order (phase-6 Q6), and it is the only place a derived design is ever written.
 """
 
 from __future__ import annotations
 
 import copy
+import math
 import secrets
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import tabular
 from app.core.fabric import canvas_objects, is_text, personalization_field
+from app.models.cart import CartItem
 from app.models.design import Design
 from app.models.personalization import EntrySource, PersonalizationEntry, PersonalizationSet
 from app.models.setting import Setting
@@ -49,6 +55,12 @@ TOO_MANY_ROWS = "personalization.too_many_rows"
 UNKNOWN_FIELD = "personalization.unknown_field"
 CELL_TOO_LONG = "personalization.cell_too_long"
 RATE_LIMITED = "personalization.rate_limited"
+# A roster with no rows: it cannot be added to a cart and it cannot be ordered, because a line's
+# quantity *is* its row count (phase-6 Q5) and `cart_item.quantity > 0` is a CHECK.
+SET_EMPTY = "personalization.set_empty"
+# Emptying a roster that a cart line still references — refused rather than allowed to produce that
+# same impossible line (Phase-6 T7; see :class:`SetInCart`).
+SET_IN_CART = "personalization.set_in_cart"
 
 # The prefix an import refusal is reported under: `TableRejected.code` is the *cause*
 # (`unknown_column`, `not_tabular`, …) and this makes it a namespaced key the client localizes,
@@ -107,6 +119,42 @@ def substitute(canvas_json: dict, values: Mapping[str, str]) -> dict:
     return result
 
 
+def derive_canvas(
+    canvas_json: dict,
+    values: Mapping[str, str],
+    fitted_sizes: Mapping[int, float] | None = None,
+) -> dict:
+    """One graduate's canvas: the master, substituted, at the size their name actually fits at.
+
+    :func:`substitute` plus phase-6 Q10's **auto-shrink, never grow**. ``fitted_sizes`` maps a
+    *master object index* to the font size that object must be pressed at for this row — the number
+    :func:`app.services.personalization_rows.verdict_for_row` solved by shaping the value with
+    harfbuzz. Baking it in here is what makes the preview, the proof and the cut file carry one
+    number instead of three independently re-derived ones.
+
+    The index space is :func:`~app.core.fabric.canvas_objects`' — the same one
+    :func:`~app.services.personalization_rows.field_slots` indexes its slots by, and the one
+    :func:`substitute` walks — so the two need agree on nothing but a position in that list.
+
+    Only ``fontSize`` moves. The Textbox's ``width`` is left as the master drew it: a shrink can
+    only make the run *shorter*, so a field that was inside its panel stays inside it, and rewriting
+    the box would change where a right-aligned or centred name sits for no gain. A non-finite or
+    non-positive size is ignored rather than written — an object that inks nothing is the renderer's
+    existing case, and it should not become one here by way of a bad float.
+    """
+    result = substitute(canvas_json, values)
+    if not fitted_sizes:
+        return result
+    objects = canvas_objects(result)
+    for index, size in fitted_sizes.items():
+        if not 0 <= index < len(objects):
+            continue
+        if not math.isfinite(size) or size <= 0:
+            continue
+        objects[index]["fontSize"] = size
+    return result
+
+
 # --- The set: rows, owners and verdicts (Phase-6 T5) -------------------------------------------
 #
 # Everything above is pure. Everything below owns the §7 *set* — the class roster behind one
@@ -134,6 +182,58 @@ class SetNotFound(PersonalizationError):
 
     def __init__(self, reference: object) -> None:
         super().__init__(SET_NOT_FOUND, detail=str(reference))
+
+
+class SetEmpty(PersonalizationError):
+    """A roster with no rows cannot be bought (Phase-6 T7).
+
+    A personalised line's quantity **is** its row count (phase-6 Q5) and ``cart_item.quantity > 0``
+    is a CHECK, so a zero-row set has no line it could take. Refused where the roster enters
+    commerce — the cart add and the checkout freeze — rather than corrected into a quantity nobody
+    asked for (§13.1).
+    """
+
+    def __init__(self, reference: object) -> None:
+        super().__init__(SET_EMPTY, detail=str(reference))
+
+
+class SetInCart(PersonalizationError):
+    """The table may not be emptied while a cart line is sold against it (Phase-6 T7).
+
+    The mirror of :class:`SetEmpty`, one step earlier: rather than let a roster reach zero rows and
+    then decide what to do with the line that was sixty stoles a moment ago, the *input* that would
+    break the invariant is what gets refused, with its own code, which is §13.1's own posture.
+    Replacing sixty rows with fifty-eight is untouched — the count is re-derived at the next price
+    (:func:`app.services.cart.sync_personalization_quantities`); only emptying it is refused, and
+    removing the cart line lifts the refusal.
+
+    Decided with the product owner, 2026-08-31. The alternatives were silently dropping the
+    customer's cart line, and a cart that answers 422 to every read including the ``DELETE`` that
+    would have fixed it.
+    """
+
+    def __init__(self, reference: object) -> None:
+        super().__init__(SET_IN_CART, detail=str(reference))
+
+
+class RowRejected(PersonalizationError):
+    """One row of the table stops the order, and this says which row and why (§7 item 3, §13.1).
+
+    Raised by :func:`materialise_units` at the first row whose verdict blocks checkout. ``code`` is
+    that row's **own** verdict code (``personalization.row_field_empty``,
+    ``row_unsupported_characters``, ``row_text_overflow``) rather than a generic "a row is bad",
+    and ``row_index`` / ``field`` locate it in the table the representative is looking at — a
+    sixty-row roster refused without a row number is a refusal nobody can act on.
+
+    The first blocking row wins. The whole verdict list is one ``GET /rows`` away and is what the
+    class table renders; repeating it inside a checkout refusal would return the same measurement
+    twice in two shapes.
+    """
+
+    def __init__(self, code: str, *, row_index: int, field: str) -> None:
+        super().__init__(code, detail=f"row {row_index}: {field}")
+        self.row_index = row_index
+        self.field = field
 
 
 @dataclass(frozen=True)
@@ -264,7 +364,9 @@ async def replace_rows(
       column (T4). Storing it would be data the shop can never print, and dropping it would lose a
       ``department`` the master had yesterday without saying so;
     * **a cell longer than** ``personalization.max_cell_length`` — the abuse bound, not a fit rule:
-      whether a name fits its panel is measured with harfbuzz in the verdicts.
+      whether a name fits its panel is measured with harfbuzz in the verdicts;
+    * **emptying a table a cart line is sold against** (:class:`SetInCart`, Phase-6 T7) — the line's
+      quantity is this row count, and zero is not a quantity a line can hold.
 
     A declared field the row **omits** is stored as ``""`` rather than refused, so the stored table
     is rectangular exactly as :class:`~app.core.tabular.ParsedTable` guarantees an imported one is,
@@ -273,6 +375,9 @@ async def replace_rows(
     """
     personalization_set, master = await get_set(db, owner, set_id)
     fields = fields_in(master.canvas_json)
+
+    if not rows and await _is_in_a_cart(db, set_id):
+        raise SetInCart(set_id)
 
     max_rows = await _setting_int(db, tabular.MAX_ROWS_SETTING, tabular.DEFAULT_MAX_ROWS)
     if len(rows) > max_rows:
@@ -321,6 +426,38 @@ def _normalised_row(
     return row
 
 
+async def _is_in_a_cart(db: AsyncSession, set_id: uuid.UUID) -> bool:
+    """Whether any cart line is currently sold against this roster.
+
+    Deliberately not owner-scoped: a set has exactly one owner and therefore at most one cart that
+    could reference it, so the row's existence is the whole answer and re-deriving the owner would
+    only add a way for the two to disagree.
+    """
+    return bool(
+        await db.scalar(
+            select(CartItem.id).where(CartItem.personalization_set_id == set_id).limit(1)
+        )
+    )
+
+
+async def row_count(db: AsyncSession, set_id: uuid.UUID) -> int:
+    """How many rows the roster holds — a personalised cart line's quantity (phase-6 Q5).
+
+    One indexed count rather than loading the entries, because the two callers that need only the
+    number (:func:`app.services.cart.add_personalization_item` and
+    :func:`app.services.cart.sync_personalization_quantities`) run it on every cart read. Owner
+    scoping belongs to :func:`get_set`, which those callers do first.
+    """
+    return int(
+        await db.scalar(
+            select(func.count())
+            .select_from(PersonalizationEntry)
+            .where(PersonalizationEntry.set_id == set_id)
+        )
+        or 0
+    )
+
+
 async def verdicts_for(
     db: AsyncSession,
     master: Design,
@@ -365,6 +502,95 @@ async def verdicts_for(
         rows=tuple(dict(values) for values in rows),
         verdicts=tuple(verdicts),
     )
+
+
+@dataclass(frozen=True)
+class DerivedUnit:
+    """One graduate's stole: their row, the design derived from it, and where it sits in the order.
+
+    ``unit_index`` is **1-based** — it is §7 item 6's folder index (``001_``, phase-6 Q14), which
+    T8 zero-pads to the row count's width. Everything a caller needs to freeze the unit is here, so
+    the checkout snapshot is built by reading this list rather than by re-walking the roster.
+    """
+
+    unit_index: int
+    entry: PersonalizationEntry
+    design: Design
+    canvas_json: dict
+
+
+async def materialise_units(
+    db: AsyncSession, owner: DesignOwner, set_id: uuid.UUID
+) -> tuple[PersonalizationSet, Design, list[DerivedUnit]]:
+    """Turn a roster into the N derived designs §7 item 4 asks for — or refuse the order (Rule 3).
+
+    Called **once**, from inside the transaction that freezes the order (phase-6 Q6). Generating
+    earlier would leave sixty rows per abandoned cart and a staleness problem every time the master
+    or the table changed; generating here means a derived design exists only for a stole somebody
+    has actually bought.
+
+    Three things happen, in this order, and the order is the point:
+
+    1. **Every row is re-measured** (:func:`verdicts_for`) against the master's *current* geometry
+       and the shop's *current* ``configurator.min_text_height_mm``. A verdict is never stored (T5),
+       so this is not a cached judgement being trusted — it is the §13.1 "verify again at checkout"
+       check, run on the one part of a personalised order that is not the master's own already-
+       validated design: the sixty untrusted strings.
+    2. **The first blocking row stops the order** with :class:`RowRejected` — that row's own code
+       and index — before a single ``Design`` is written. Never a silent drop: a name that cannot be
+       pressed is the customer's to fix, and a class of sixty arriving fifty-nine strong is the
+       failure this refusal exists to prevent.
+    3. Only then is one ``Design`` written per entry, from :func:`derive_canvas` — the substituted
+       text plus the shrunk sizes the verdict just solved (phase-6 Q10) — and linked back from
+       ``PersonalizationEntry.design_id``.
+
+    The derived rows are constructed here rather than through
+    :func:`app.services.design.create_design`, whose contract is to run the full ``validate_design``
+    on the way in. That would be sixty scene builds (~1 s) re-checking geometry that belongs to the
+    **master**, which the same request has already validated while re-pricing the line. What varies
+    per row is the text, and step 1 *is* its server-side re-validation — measured with harfbuzz
+    against the panel the name will print on, which is exactly what §13.1's bounds rule asks for.
+
+    They are owned by the roster's owner and carry their own ``share_token``, so a derived unit is
+    an ordinary design in every respect except that nobody had to draw it.
+    """
+    personalization_set, master = await get_set(db, owner, set_id)
+    entries = await entries_of(db, set_id)
+    if not entries:
+        raise SetEmpty(set_id)
+
+    table = await verdicts_for(db, master, [entry.field_values for entry in entries], owner=owner)
+    for verdict in table.verdicts:
+        blocking = next((issue for issue in verdict.issues if issue.severity == "error"), None)
+        if blocking is not None:
+            raise RowRejected(blocking.code, row_index=verdict.row_index, field=blocking.field)
+
+    units: list[DerivedUnit] = []
+    for unit_index, (entry, verdict) in enumerate(zip(entries, table.verdicts, strict=True), 1):
+        canvas_json = derive_canvas(master.canvas_json, entry.field_values, verdict.fitted_sizes)
+        design = Design(
+            user_id=personalization_set.user_id,
+            session_id=personalization_set.session_id,
+            stole_base_id=master.stole_base_id,
+            method=master.method,
+            canvas_json=canvas_json,
+            thumbnail_url=master.thumbnail_url,
+            share_token=secrets.token_urlsafe(_SHARE_TOKEN_BYTES),
+        )
+        db.add(design)
+        units.append(
+            DerivedUnit(
+                unit_index=unit_index,
+                entry=entry,
+                design=design,
+                canvas_json=canvas_json,
+            )
+        )
+    await db.flush()
+    for unit in units:
+        unit.entry.design_id = unit.design.id
+    await db.flush()
+    return personalization_set, master, units
 
 
 async def parse_import(

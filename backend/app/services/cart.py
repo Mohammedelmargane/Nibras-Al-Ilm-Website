@@ -9,7 +9,15 @@ never taken from the client: :func:`price_cart` re-derives every price through t
 ``CartItem`` only as a display cache (checkout re-prices, T8).
 
 A cart is owned by a registered ``user_id`` or a guest ``session_id`` (Q12). Phase 2 lines are
-variant-based and reference ``standard`` products only (Q1/Q7).
+variant-based and reference ``standard`` products only (Q1/Q7); Phase 3 added configured-design
+lines and Phase 6 the **personalised** line — one class roster sold N times (§7 item 5).
+
+**A personalised line's quantity is not a number the cart stores an opinion about.** It *is* the
+roster's row count (phase-6 Q5), re-derived by :func:`sync_personalization_quantities` at the top of
+every price, because the count moves after the line is added — a classmate submits through the class
+link, the representative corrects the table. ``update_item`` refuses to set it at all. The stored
+column is a cache of that derivation, the same posture ``unit_price`` already takes towards the
+price (Rule 2).
 """
 
 from __future__ import annotations
@@ -35,8 +43,9 @@ from app.schemas.pricing import (
     QuoteRequest,
 )
 from app.services import assets as asset_service
-from app.services import pricing
+from app.services import personalization, pricing
 from app.services.catalogue import _pick
+from app.services.design import DesignOwner
 
 
 @dataclass(frozen=True)
@@ -73,6 +82,15 @@ class DesignUnavailable(CartError):
 
 class EmptyCart(CartError):
     """A coupon cannot be applied to a cart with no lines."""
+
+
+class QuantityDerived(CartError):
+    """A personalised line's quantity is the roster's row count and cannot be set (phase-6 Q5).
+
+    Refused rather than accepted-and-overwritten: sixty names at quantity 2 is either 120 stoles or
+    a bug, and there is no way to tell which from the request (§13.1). The way to change it is to
+    change the roster.
+    """
 
 
 async def get_or_create_cart(db: AsyncSession, owner: CartOwner) -> Cart:
@@ -153,6 +171,10 @@ def _quote_line(item: CartItem) -> QuoteLineRequest | QuoteDesignLineRequest:
             method=design.method,
             canvas_json=design.canvas_json,
             quantity=item.quantity,
+            # Naming the roster is what applies §4's per-unit `personalization_fee` (T6). The fee's
+            # amount and the set's ownership are re-resolved inside the PricingService; nothing
+            # about the money crosses this boundary (Rule 2).
+            personalization_set_id=item.personalization_set_id,
         )
     return QuoteLineRequest(variant_id=item.product_variant_id, quantity=item.quantity)
 
@@ -221,10 +243,22 @@ async def add_design_item(
     The design must be owned by this cart's owner. It is **not** re-validated here — the single
     Rule-3 gate is :func:`price_cart`, which re-prices every line through the T5 design validator
     (§13.1); an invalid design raises there and the request rolls back with nothing persisted.
+
+    **A personalised line is never merged into**, even though it carries this same ``design_id`` as
+    its master (Phase-6 T7). A design with marked fields is still an ordinary design and may be
+    bought on its own, printing the placeholder as drawn (phase-6 Q19) — so buying one stole of the
+    master while a roster of sixty sits in the cart is two lines, not a roster of sixty-one.
     """
     cart = await get_or_create_cart(db, owner)
     await _design_for_owner(db, owner, design_id)
-    existing = next((item for item in cart.items if item.design_id == design_id), None)
+    existing = next(
+        (
+            item
+            for item in cart.items
+            if item.design_id == design_id and item.personalization_set_id is None
+        ),
+        None,
+    )
     if existing is not None:
         existing.quantity += quantity
     else:
@@ -233,15 +267,98 @@ async def add_design_item(
     return await get_or_create_cart(db, owner)
 
 
+def _design_owner_of(owner: CartOwner) -> DesignOwner:
+    """The cart owner as a design/roster owner.
+
+    The two dataclasses are structurally identical siblings rather than one shared type (the same
+    relationship ``AssetOwner`` has with both), so the pair is restated at the boundary — which is
+    what ``services.pricing`` and ``services.personalization`` already do in the other direction.
+    """
+    return DesignOwner(user_id=owner.user_id, session_id=owner.session_id)
+
+
+async def add_personalization_item(db: AsyncSession, owner: CartOwner, set_id: uuid.UUID) -> Cart:
+    """Add the class roster as **one** line, sold once per graduate (§7 item 5, Phase-6 T7).
+
+    The request names the set and nothing else. The master is read off the roster rather than sent,
+    and the quantity is its row count rather than a number the client picked (phase-6 Q5) — the two
+    things §7 item 5 makes the server's, not the payload's.
+
+    The set is resolved through :func:`app.services.personalization.get_set` under this cart's
+    owner, so another session's roster answers the same generic 404 a missing one does — the
+    anti-enumeration boundary designs, assets and quotes already hold. An **empty** roster is
+    refused (:class:`~app.services.personalization.SetEmpty`): its line would have to be quantity
+    zero, which is neither a purchase nor something ``cart_item``'s CHECK can hold.
+
+    Adding the same roster twice **does not** double it. §7 item 5 says a single line item, and a
+    roster is not a thing you can own two of — the second add re-derives the same count onto the
+    same line, which is what a customer clicking twice means.
+
+    Like :func:`add_design_item`, the master is not re-validated here: the Rule-3 gate is
+    :func:`price_cart`, which re-prices the line through the T5 design validator, and the *rows* are
+    re-measured at checkout where they become designs (§13.1, phase-6 Q6).
+    """
+    cart = await get_or_create_cart(db, owner)
+    personalization_set, _ = await personalization.get_set(db, _design_owner_of(owner), set_id)
+    rows = await personalization.row_count(db, set_id)
+    if rows == 0:
+        raise personalization.SetEmpty(set_id)
+
+    existing = next((item for item in cart.items if item.personalization_set_id == set_id), None)
+    if existing is not None:
+        existing.quantity = rows
+    else:
+        db.add(
+            CartItem(
+                cart_id=cart.id,
+                design_id=personalization_set.master_design_id,
+                personalization_set_id=personalization_set.id,
+                quantity=rows,
+            )
+        )
+    await db.flush()
+    return await get_or_create_cart(db, owner)
+
+
+async def sync_personalization_quantities(db: AsyncSession, cart: Cart) -> None:
+    """Re-derive every personalised line's quantity from its roster's live row count (phase-6 Q5).
+
+    The count moves *after* the line is added — a classmate submits through the class link, the
+    representative fixes three names that overflowed — and the stored column is only a cache of the
+    derivation, exactly as ``unit_price`` is a cache of the price. Run at the top of the two places
+    that build a pricing request (:func:`price_cart` and ``services.checkout.place_order``), so the
+    quote, the stock check and the frozen order all see one number.
+
+    A roster emptied out from under its line cannot happen: ``replace_rows`` refuses to empty a set
+    a cart references (:class:`~app.services.personalization.SetInCart`), which is what keeps this
+    from ever having to invent a meaning for quantity zero.
+    """
+    for item in cart.items:
+        if item.personalization_set_id is None:
+            continue
+        rows = await personalization.row_count(db, item.personalization_set_id)
+        if rows and rows != item.quantity:
+            item.quantity = rows
+
+
 async def update_item(
     db: AsyncSession, owner: CartOwner, item_id: uuid.UUID, quantity: int
 ) -> Cart:
-    """Set a line's quantity outright; re-validate stock (§13.1)."""
+    """Set a line's quantity outright; re-validate stock (§13.1).
+
+    A **personalised** line refuses it (:class:`QuantityDerived`, phase-6 Q5): its quantity is the
+    roster's row count, and the way to change it is to change the roster. The stock re-check applies
+    to variant lines only — a design line carries no variant to check, and its stole's stock is
+    covered by the validator on the re-price.
+    """
     cart = await get_or_create_cart(db, owner)
     item = next((i for i in cart.items if i.id == item_id), None)
     if item is None:
         raise CartItemNotFound(str(item_id))
-    await _validate_variant(db, item.product_variant_id, quantity)
+    if item.personalization_set_id is not None:
+        raise QuantityDerived(str(item_id))
+    if item.product_variant_id is not None:
+        await _validate_variant(db, item.product_variant_id, quantity)
     item.quantity = quantity
     await db.flush()
     return await get_or_create_cart(db, owner)
@@ -303,7 +420,12 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
     Persists each line's ``unit_price``/``line_total`` as a display cache; the authoritative
     money is the freshly recomputed breakdown returned here. An empty cart short-circuits to
     zeroed totals (the quote endpoint requires at least one line).
+
+    A personalised line's **quantity** is re-derived first (phase-6 Q5), because it is as much a
+    server-computed cache as its price is and the roster it counts can have changed since the line
+    was added.
     """
+    await sync_personalization_quantities(db, cart)
     if not cart.items:
         return CartOut(
             id=cart.id,
@@ -337,7 +459,10 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
             items_out.append(
                 CartItemOut(
                     id=item.id,
-                    item_type="design",
+                    # A personalised line is a design line plus its roster (§7 item 5): every
+                    # master field still describes the stole being printed, so only the type and
+                    # the set id differ, and the cart renders "N names" off the derived quantity.
+                    item_type=("design" if item.personalization_set_id is None else "personalized"),
                     product_name=_pick(stole.name_ar, stole.name_en, locale),
                     quantity=item.quantity,
                     unit_price=line.unit_price,
@@ -347,6 +472,7 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
                     stole_base_id=design.stole_base_id,
                     method=design.method.value,
                     thumbnail_url=design.thumbnail_url,
+                    personalization_set_id=item.personalization_set_id,
                 )
             )
             continue

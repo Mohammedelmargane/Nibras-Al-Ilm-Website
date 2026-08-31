@@ -6,6 +6,10 @@ safe ``GET`` passes through), mirroring ``api/admin/products.py``. Business logi
 ``services/cart``; this layer resolves the cart owner, maps domain errors to machine ``{"code": …}``
 keys the client localizes, and returns the freshly re-priced cart (Rule 2 — prices are never taken
 from the request).
+
+Three line shapes reach ``POST /items``: a variant, a configured design, and — since Phase 6 — a
+**class roster** (§7 item 5), which names a ``personalization_set_id`` and carries no quantity of
+its own, because that is the roster's row count (phase-6 Q5).
 """
 
 from __future__ import annotations
@@ -25,7 +29,7 @@ from app.models.cart import Cart
 from app.schemas.cart import AddItemRequest, ApplyCouponRequest, CartOut, UpdateItemRequest
 from app.schemas.catalogue import Locale
 from app.services import cart as cart_service
-from app.services import design_validation, pricing
+from app.services import design_validation, personalization, pricing
 from app.services.cart import CartOwner
 
 router = APIRouter(prefix="/cart", tags=["cart"], dependencies=[Depends(require_csrf)])
@@ -79,6 +83,26 @@ async def _respond(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "cart.design_unavailable"},
         ) from exc
+    except personalization.SetNotFound as exc:
+        # A roster that does not exist, or belongs to another session: the same generic 404
+        # `/personalization-sets` and `/pricing/quote` give, so the cart cannot enumerate rosters.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": exc.code},
+        ) from exc
+    except personalization.PersonalizationError as exc:
+        # An empty roster (`personalization.set_empty`) — a specific refusal carrying its own code,
+        # never a line silently created at some quantity nobody chose (§13.1).
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
+    except cart_service.QuantityDerived as exc:
+        # Phase-6 Q5: a personalised line's quantity is its roster's row count.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "cart.quantity_derived"},
+        ) from exc
     except design_validation.DesignValidationError as exc:
         # Rule 3 at the cart boundary: a saved design re-validated at add-time can be rejected even
         # if it was valid when saved (the stole/colours/DB state may have changed since, §13.1).
@@ -121,8 +145,11 @@ async def add_item(
     db: AsyncSession = Depends(get_session),
     redis: Redis = Depends(get_redis_client),
 ) -> CartOut:
-    # Exactly one of variant_id / design_id is set (enforced by AddItemRequest).
-    if payload.design_id is not None:
+    # Exactly one of variant_id / design_id / personalization_set_id is set (AddItemRequest).
+    if payload.personalization_set_id is not None:
+        # No quantity: it is the roster's row count, derived server-side (phase-6 Q5).
+        load_cart = cart_service.add_personalization_item(db, owner, payload.personalization_set_id)
+    elif payload.design_id is not None:
         load_cart = cart_service.add_design_item(db, owner, payload.design_id, payload.quantity)
     else:
         load_cart = cart_service.add_item(db, owner, payload.variant_id, payload.quantity)

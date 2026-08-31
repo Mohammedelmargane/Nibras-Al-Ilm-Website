@@ -2,19 +2,18 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**6 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**7 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T6 (Phase 6) — bulk pricing: quantity tiers on configured lines +
-`personalization_fee`** (2026-08-31) — `make lint` green, `make test` **920** backend + **215**
-frontend green, and both §4 terms verified live on `nibras_scratch`. **§4 has no unbuilt terms
-left.**
-**Next: T7 (Phase 6)** — the set through cart and checkout: N designs materialised and frozen
-(deps T6 — built; needs Q5, Q6). Do not begin unprompted.
+Last completed task: **T7 (Phase 6) — the set through cart and checkout: N designs materialised
+and frozen** (2026-08-31) — `make lint` green, `make test` **936** backend + **215** frontend green,
+and the whole §7 items 4/5 flow run live on `nibras_scratch` up to `NB-2026-0001`, sixty stoles.
+**Next: T8 (Phase 6)** — nested production output + the master index PDF (deps T7 — built; needs
+Q14, Q15). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -30,6 +29,80 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **T7 (Phase 6) — the set through cart and checkout: N designs materialised and frozen**
+  (2026-08-31). The join T1–T6 were built around and none of them crossed: `PersonalizationSet` had
+  never been written onto a cart line, no code derived a quantity from a row count, and
+  `PersonalizationEntry.design_id` was null on every row that would ever exist. §7 item 4 ("the
+  system generates N `Design` records derived from the master") and item 5 ("a single line item
+  referencing a `PersonalizationSet`") now both have an implementation, and the §15 acceptance's
+  "checks out as one order" has something under it. Backend only — the class table and the cart
+  display are T12/T14.
+  - **A roster is one line whose quantity is the roster** (Q5). `POST /cart/items` takes a
+    `personalization_set_id` **alone**: no `design_id` (the set knows its master) and no quantity —
+    and a quantity sent beside a set is **refused**, not overwritten, because silently correcting
+    `quantity: 5` to 60 is the one thing §13.1 names. The count is re-derived by
+    `cart.sync_personalization_quantities` at the top of every price, not only at the add, because
+    it moves afterwards (a classmate submits through the class link, the rep fixes three names); the
+    stored column is a cache of that derivation exactly as `unit_price` is a cache of the price.
+    `update_item` refuses outright (`cart.quantity_derived`). Adding the same roster twice is still
+    one line; **adding the master on its own is a separate line** — `add_design_item` now merges
+    only into lines with no set, which Q19 ("a design with marked fields is still an ordinary
+    design") makes a real flow rather than a hypothetical one.
+  - **The N designs are materialised at checkout, inside the freezing transaction** (Q6), by the new
+    `personalization.materialise_units`. Three steps in a load-bearing order: every row is
+    **re-measured** against the master's *current* geometry and the shop's *current*
+    `configurator.min_text_height_mm` (a verdict is never stored — T5 — so this is a real §13.1
+    re-check, not a cached judgement being trusted); the **first blocking row stops the order**
+    with its own code and index before a single `Design` is written; and only then does each entry
+    become a `Design` from `derive_canvas`. The refusal shape is
+    `{"code": "personalization.row_text_overflow", "row": 59, "field": "name"}` — a class of sixty
+    arriving fifty-nine strong is precisely the failure it exists to prevent.
+  - **`derive_canvas` bakes Q10's shrink into the canvas.** `substitute` plus the `fitted_sizes` the
+    verdict solved with harfbuzz, written to `fontSize` and nothing else — the box `width` is left
+    as the master drew it, because a shrink only ever makes the run shorter and rewriting the box
+    would move where a right-aligned name sits. Verified live: the three long names are frozen at
+    **35.33 / 24.15 / 20.71 mm**, the same numbers the table showed the representative.
+  - **The derived designs are built directly, not through `design_service.create_design`**, whose
+    contract is to run the full `validate_design`. That would be sixty scene builds (~1 s)
+    re-checking geometry belonging to the **master**, which the same request has already validated
+    while re-pricing the line. What varies per row is the text, and the verdict pass *is* its
+    server-side re-validation — measured with harfbuzz against the panel the name prints on, which
+    is what §13.1's bounds rule asks for. Documented at the call site so the omission reads as a
+    decision rather than an oversight.
+  - **`OrderItem.design_json` gains a `personalization` block** beside the master canvas and the
+    frozen panel geometry: `set_id`, `fields`, and one `units` entry per graduate carrying a
+    **1-based `unit_index`** (Q14's folder index, which T8 zero-pads), `field_values`, the
+    substituted `canvas_json`, and `design_id`/`entry_id` as provenance rather than as things to
+    read back. Self-contained for the same reason `stole_layout.freeze_style` is — production never
+    dereferences a live row. `product_snapshot` gains the same facts in miniature (`set_id`,
+    `fields`, `unit_count`) so the §11 admin table and the documents need not open `design_json`.
+    Every existing consumer (`orders._item_detail`, `proof._out`, `production._order_facts`) reads
+    the snapshot by key and is untouched; an ordinary configured line freezes byte-identically to
+    before, which the pre-existing exact-equality test still asserts.
+  - **Two decisions taken with the product owner this session** (see "Phase 6 decisions"):
+    a roster a cart line is sold against **may not be emptied** (`personalization.set_in_cart`,
+    422), and **checkout closes the class link** (`entries_open = false`).
+  - **Q20 confirmed rather than assumed:** `services/inventory.py` decrements by `OrderItem.quantity`
+    at `in_production`, and that quantity is now the row count, so sixty names is sixty stoles off
+    the shelf with no inventory change at all. Asserted in a test because this is the first time
+    that number is large enough for an off-by-one to empty a shelf.
+  - **Tests:** new `tests/personalization_factory.py` (the three-place cut, the real Cairo binary
+    and its hash, the Rule-4 rows, and the master/roster helpers — the `stole_factory.py` precedent),
+    then **+10 in `tests/test_cart.py`** and **+6 in `tests/test_checkout.py`**. `make lint` green;
+    `make test` **936** backend (up from 920) + **215** frontend green.
+  - **And run live on `nibras_scratch`** (`make scratch-reset` + `make dev-api-scratch`, a real
+    cookie jar and CSRF token) on the seeded THREE_PLACE / White stole: 60 names in, 3 flagged at
+    35.33 / 24.15 / 20.71 mm; **one** cart line at `item_type: personalized`, quantity **60**,
+    unit price 165 000 (150 000 base + 10 000 sublimation + **5 000 personalisation**), line total
+    9 900 000; a quantity beside the set refused and `PATCH` refused with `cart.quantity_derived`;
+    the roster cut to 58 and the cart following it to 58 with no request; `PUT /rows []` refused
+    with `personalization.set_in_cart` while the roster kept its 58; a blanked name refusing
+    checkout as `{"code": "personalization.row_field_empty", "row": 7, "field": "name"}` with the
+    cart intact; then **`NB-2026-0001`, 60 x 165 000 + 15 000 shipping = 9 915 000**, `entries_open`
+    false, all 60 rows carrying distinct `design_id`s, 60 `Design` rows present, and every frozen
+    unit canvas equal to the `Design` row it was written to. **Rule 3, the harsh version:** the
+    master's canvas emptied and every roster row rewritten *directly in the database*, and the
+    order's `design_json` came back **byte-identical** (same md5), unit 1 still reading سارة.
 - **T6 (Phase 6) — bulk pricing: quantity tiers on configured lines + `personalization_fee`**
   (2026-08-31). The phase's inherited debt, cleared: **both of §4's unbuilt terms now exist.**
   `apply_quantity_tier` had never applied to a configured stole (`_price_design_line` was
@@ -4893,6 +4966,25 @@ coverage, which this phase does close.
   belong to T2/T3/T8. Verified: `make install`, `make lint`, `make test` all green.
 
 ## Decisions made
+
+### Phase 6 decisions (2026-08-31, during T7)
+
+Two states Q5 and Q6 did not reach, taken with the product owner before any T7 code.
+
+- **A roster a cart line is sold against may not be emptied.** `PUT /personalization-sets/{id}/rows`
+  with zero rows is refused with `personalization.set_in_cart` (422) while a `cart_item` references
+  the set; removing the line lifts the refusal, and replacing sixty rows with fifty-eight is
+  untouched. **Why:** a personalised line's quantity *is* the row count (Q5) and
+  `cart_item.quantity > 0` is a CHECK, so zero rows is a state the line cannot hold — and §13.1's
+  posture is to reject the *input* that would break an invariant, with its own code, at the moment
+  it is submitted. Rejected: silently dropping the customer's cart line (a line vanishing without
+  their asking), and raising at price time (a cart that answers 422 to every read *including the
+  `DELETE` that would fix it*). Costs one indexed query on the write path.
+- **Checkout closes the class link.** `PersonalizationSet.entries_open` is set false inside the
+  transaction that freezes the order. **Why:** the order is frozen at that point, so a name arriving
+  through the class link afterwards would never be manufactured and the classmate who typed it would
+  get no signal that they were too late. The representative still sees the whole roster; only
+  submissions stop. T9 builds the link itself against a set that can now say it is closed.
 
 ### Phase 6 decisions (2026-08-30, resolving docs/phases/phase-6.md §4 Q1–Q20)
 

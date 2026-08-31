@@ -5,7 +5,9 @@ per test). Coverage: add / merge / update / remove; **totals come from the Prici
 the request** (Rule 2); server-side re-validation rejecting out-of-stock, non-purchasable and
 unknown variants with specific codes (§13.1); coupon apply/remove reflected in the breakdown and
 an invalid coupon rejected without being stored; guest-cart persistence across requests in one
-session; the CSRF guard; and the no-session 401.
+session; the CSRF guard; and the no-session 401. Phase-6 T7 adds the **personalised** line — a class
+roster sold once per graduate (§7 item 5) — whose quantity is the roster's row count and never the
+client's (phase-6 Q5).
 
 A guest session is established over HTTP (``POST /auth/guest``) so the cookie + CSRF token round-
 trip exactly as a browser's would; ``get_redis_client`` and ``get_session_store`` share one
@@ -25,10 +27,24 @@ from app.db.session import get_session
 from app.main import app
 from app.models.catalogue import Category, PriceTier, Product, ProductType, ProductVariant
 from app.models.commerce import Coupon, DiscountType
+from app.models.configurator import StoleBase
 from app.models.setting import Setting
+from app.services import pricing
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from tests.personalization_factory import (
+    OVERFLOWS,
+    cairo_font,
+    create_master,
+    create_set,
+    personalization_settings,
+    put_rows,
+    roster,
+    sixty_names,
+)
+from tests.stole_factory import colour, three_place_style
 
 pytestmark = pytest.mark.db
 
@@ -43,6 +59,7 @@ class CartSeed:
     gold_variant_id: int  # stole, delta +5000, stock 3
     conf_variant_id: int  # non-standard (configurable) product
     coupon_code: str  # a live 10%-off coupon
+    stole_base_id: int  # three-place configurator stole, base_price 120_000 (the §7 master's)
 
 
 async def _seed(db: AsyncSession) -> CartSeed:
@@ -81,12 +98,29 @@ async def _seed(db: AsyncSession) -> CartSeed:
     conf = ProductVariant(product_id=configurable.id, sku="CONF", price_delta=0, stock_qty=5)
     db.add_all([navy, gold, conf])
 
+    # A three-place configurator stole so a §7 master can be drawn on its 450 x 450 back yoke.
+    style = three_place_style()
+    fabric = colour("Yoke", allowed_methods=["sublimation", "vinyl"])
+    db.add_all([style, fabric])
+    await db.flush()
+    stole_base = StoleBase(
+        stole_colour_id=fabric.id,
+        stole_style_id=style.id,
+        base_price=120_000,
+        stock_qty=100,
+        is_active=True,
+    )
+    db.add_all([stole_base, cairo_font()])
+
     db.add_all(
         [
             Setting(key="currency.code", value="LYD"),
             Setting(key="currency.minor_unit_scale", value="1000"),
             Setting(key="tax.rate_percent", value="0"),
+            # The §7 per-unit fee (Rule 4, T6) — a round number so a 60-name line is legible.
+            Setting(key=pricing.PERSONALIZATION_FEE_SETTING, value="5000"),
             Coupon(code="SAVE10", discount_type=DiscountType.percent, value=10, is_active=True),
+            *personalization_settings(),
         ]
     )
     await db.flush()
@@ -96,6 +130,7 @@ async def _seed(db: AsyncSession) -> CartSeed:
         gold_variant_id=gold.id,
         conf_variant_id=conf.id,
         coupon_code="SAVE10",
+        stole_base_id=stole_base.id,
     )
 
 
@@ -323,3 +358,192 @@ async def test_no_session_is_unauthenticated(cart_client, seed):
     resp = await cart_client.get("/cart")  # never established a session
     assert resp.status_code == 401
     assert resp.json()["detail"] == {"code": "auth.not_authenticated"}
+
+
+# --- The personalised line (§7 item 5, Phase-6 T7) ----------------------------------------------
+
+
+async def test_sixty_names_are_one_line_of_quantity_sixty(cart_client, seed):
+    """§7 item 5: *"a single line item referencing a PersonalizationSet"*, priced N times."""
+    headers = await _guest(cart_client)
+    built = await roster(cart_client, headers, seed.stole_base_id, sixty_names())
+
+    resp = await cart_client.post(
+        "/cart/items",
+        json={"personalization_set_id": built["set"]["id"]},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+
+    assert len(body["items"]) == 1
+    line = body["items"][0]
+    assert line["item_type"] == "personalized"
+    assert line["personalization_set_id"] == built["set"]["id"]
+    # The quantity was never sent. It is the roster's row count (phase-6 Q5).
+    assert line["quantity"] == 60
+    assert line["design_id"] == built["master"]["id"]  # the master is read off the set
+    # T6's per-unit fee, itemised, on every one of the sixty (phase-6 Q4).
+    fee = next(c for c in line["components"] if c["code"] == pricing.COMPONENT_PERSONALIZATION)
+    assert fee["amount"] == 5_000
+    assert line["line_total"] == line["unit_price"] * 60
+
+
+async def test_quantity_is_not_the_clients_to_send(cart_client, seed):
+    """A quantity beside a roster is refused, not overwritten (§13.1, phase-6 Q5)."""
+    headers = await _guest(cart_client)
+    built = await roster(cart_client, headers, seed.stole_base_id, sixty_names())
+    resp = await cart_client.post(
+        "/cart/items",
+        json={"personalization_set_id": built["set"]["id"], "quantity": 2},
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+
+
+async def test_update_quantity_on_a_personalised_line_is_refused(cart_client, seed):
+    headers = await _guest(cart_client)
+    built = await roster(cart_client, headers, seed.stole_base_id, list(OVERFLOWS))
+    add = await cart_client.post(
+        "/cart/items", json={"personalization_set_id": built["set"]["id"]}, headers=headers
+    )
+    item_id = add.json()["items"][0]["id"]
+
+    resp = await cart_client.patch(f"/cart/items/{item_id}", json={"quantity": 2}, headers=headers)
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == {"code": "cart.quantity_derived"}
+    # …and the line is untouched.
+    assert (await cart_client.get("/cart")).json()["items"][0]["quantity"] == 3
+
+
+async def test_quantity_follows_the_roster(cart_client, seed):
+    """The count moves after the add (a classmate submits, a name is removed) — Q5's sync."""
+    headers = await _guest(cart_client)
+    built = await roster(cart_client, headers, seed.stole_base_id, sixty_names())
+    add = await cart_client.post(
+        "/cart/items", json={"personalization_set_id": built["set"]["id"]}, headers=headers
+    )
+    assert add.json()["items"][0]["quantity"] == 60
+    priced_at_sixty = add.json()["items"][0]["line_total"]
+
+    await put_rows(cart_client, headers, built["set"]["id"], sixty_names()[:58])
+
+    resp = await cart_client.get("/cart")
+    line = resp.json()["items"][0]
+    assert line["quantity"] == 58
+    assert line["line_total"] < priced_at_sixty
+
+
+async def test_adding_the_same_roster_twice_is_still_one_line(cart_client, seed):
+    headers = await _guest(cart_client)
+    built = await roster(cart_client, headers, seed.stole_base_id, sixty_names())
+    payload = {"personalization_set_id": built["set"]["id"]}
+    await cart_client.post("/cart/items", json=payload, headers=headers)
+    resp = await cart_client.post("/cart/items", json=payload, headers=headers)
+
+    assert len(resp.json()["items"]) == 1
+    assert resp.json()["items"][0]["quantity"] == 60  # not 120
+
+
+async def test_the_master_can_still_be_bought_on_its_own(cart_client, seed):
+    """Phase-6 Q19: a design with marked fields is an ordinary design, and a separate line."""
+    headers = await _guest(cart_client)
+    built = await roster(cart_client, headers, seed.stole_base_id, sixty_names())
+    await cart_client.post(
+        "/cart/items", json={"personalization_set_id": built["set"]["id"]}, headers=headers
+    )
+    resp = await cart_client.post(
+        "/cart/items",
+        json={"design_id": built["master"]["id"], "quantity": 1},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+
+    assert len(body["items"]) == 2
+    by_type = {line["item_type"]: line for line in body["items"]}
+    assert by_type["personalized"]["quantity"] == 60  # not folded into, and not 61
+    assert by_type["design"]["quantity"] == 1
+    assert by_type["design"]["personalization_set_id"] is None
+
+
+async def test_a_roster_in_a_cart_cannot_be_emptied(cart_client, seed):
+    """The invariant is defended at the input that would break it (§13.1, T7 decision)."""
+    headers = await _guest(cart_client)
+    built = await roster(cart_client, headers, seed.stole_base_id, sixty_names())
+    await cart_client.post(
+        "/cart/items", json={"personalization_set_id": built["set"]["id"]}, headers=headers
+    )
+
+    resp = await cart_client.put(
+        f"/personalization-sets/{built['set']['id']}/rows",
+        json={"source": "inline", "rows": []},
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == {"code": "personalization.set_in_cart"}
+    # Neither the roster nor the line moved.
+    rows_resp = await cart_client.get(f"/personalization-sets/{built['set']['id']}/rows")
+    assert rows_resp.json()["row_count"] == 60
+    assert (await cart_client.get("/cart")).json()["items"][0]["quantity"] == 60
+
+
+async def test_a_roster_not_in_a_cart_may_be_emptied(cart_client, seed):
+    headers = await _guest(cart_client)
+    built = await roster(cart_client, headers, seed.stole_base_id, sixty_names())
+    resp = await cart_client.put(
+        f"/personalization-sets/{built['set']['id']}/rows",
+        json={"source": "inline", "rows": []},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["row_count"] == 0
+
+
+async def test_an_empty_roster_cannot_be_added(cart_client, seed):
+    """Its line would have to be quantity zero, which is neither a purchase nor a valid row."""
+    headers = await _guest(cart_client)
+    master = await create_master(cart_client, headers, seed.stole_base_id)
+    created = await create_set(cart_client, headers, master["id"])
+
+    resp = await cart_client.post(
+        "/cart/items", json={"personalization_set_id": created["id"]}, headers=headers
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == {"code": "personalization.set_empty"}
+    assert (await cart_client.get("/cart")).json()["items"] == []
+
+
+async def test_another_sessions_roster_is_a_404(cart_client, seed, db_session):
+    """A foreign roster is indistinguishable from a missing one (anti-enumeration)."""
+    owner_headers = await _guest(cart_client)
+    built = await roster(cart_client, owner_headers, seed.stole_base_id, sixty_names())
+
+    async with _make_second_client(db_session) as other:
+        stranger_headers = await _guest(other)
+        resp = await other.post(
+            "/cart/items",
+            json={"personalization_set_id": built["set"]["id"]},
+            headers=stranger_headers,
+        )
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"] == {"code": "personalization.set_not_found"}
+
+
+def _make_second_client(db_session: AsyncSession) -> AsyncClient:
+    """A second ASGI client on the same DB session, with its own guest session and cookie jar."""
+    fake_redis = fake_aioredis.FakeRedis(decode_responses=True)
+
+    async def _override_session() -> AsyncIterator[AsyncSession]:
+        yield db_session
+
+    async def _override_store() -> AsyncIterator[SessionStore]:
+        yield SessionStore(fake_redis)
+
+    async def _override_redis() -> AsyncIterator[object]:
+        yield fake_redis
+
+    app.dependency_overrides[get_session] = _override_session
+    app.dependency_overrides[get_session_store] = _override_store
+    app.dependency_overrides[get_redis_client] = _override_redis
+    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")

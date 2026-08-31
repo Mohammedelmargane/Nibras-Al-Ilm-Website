@@ -13,7 +13,11 @@ payment logic — it orchestrates the existing services:
 * ``services.notifications`` — the bilingual confirmation (§10/§12).
 
 The order is a set of **frozen snapshots** (§3): ``OrderItem`` carries the product/variant details
-and the itemised ``price_breakdown`` so the order never dereferences live catalogue rows. The
+and the itemised ``price_breakdown`` so the order never dereferences live catalogue rows. Phase 6
+extends that to a **class roster** (§7 items 4/5): inside this same transaction every row is
+re-measured, one ``Design`` is materialised per graduate (phase-6 Q6) and all N substituted canvases
+are frozen into ``OrderItem.design_json`` — so editing the master afterwards changes nothing about
+the placed order, and the class link stops accepting names. The
 initial ``draft → awaiting_payment`` transition writes an ``OrderEvent`` (§8). The order number is
 allocated race-free from a per-year counter (Q8). Web-agnostic — the router owns HTTP, maps these
 domain errors to ``{"code": …}`` and commits once.
@@ -21,6 +25,7 @@ domain errors to ``{"code": …}`` and commits once.
 
 from __future__ import annotations
 
+import uuid
 from datetime import UTC, datetime
 
 from redis.asyncio import Redis
@@ -28,6 +33,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.commerce import ShippingRate, ShippingRateType
+from app.models.design import Design
 from app.models.order import (
     Order,
     OrderEvent,
@@ -36,10 +42,11 @@ from app.models.order import (
     OrderStatus,
 )
 from app.models.payment import Payment
+from app.models.personalization import PersonalizationSet
 from app.schemas.checkout import CheckoutAddress, CheckoutRequest, CheckoutResponse
 from app.schemas.pricing import PriceBreakdown
 from app.services import cart as cart_service
-from app.services import pricing, shipping, stole_layout
+from app.services import personalization, pricing, shipping, stole_layout
 from app.services.catalogue import _pick
 from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.payments import PaymentContext, get_payment_provider
@@ -100,6 +107,40 @@ def _select_rate(rates: list[ShippingRate], rate_id: int) -> ShippingRate:
     return rate
 
 
+def _freeze_personalization(
+    set_id: uuid.UUID,
+    master: Design,
+    units: list[personalization.DerivedUnit],
+) -> dict:
+    """The class roster as the order will always see it: N canvases, frozen (§3, §7 item 4).
+
+    Self-contained for the same reason the panel geometry beside it is
+    (``stole_layout.freeze_style``, Phase-4 T10): production must never dereference a live row. The
+    roster can be edited, a graduate's name corrected, the master redrawn — and none of it may move
+    ink on an order already placed (Rule 3). So each unit carries its own substituted
+    ``canvas_json``, at the size the verdict solved for it (phase-6 Q10), rather than a pointer to
+    the ``Design`` row it was written to; ``design_id`` and ``entry_id`` ride along as provenance,
+    not as things to read back.
+
+    ``unit_index`` is 1-based — §7 item 6's ``order/NB-2026-0417/{index}_{name}/`` folder index,
+    which T8 zero-pads to the row count's width (phase-6 Q14) and names from ``field_values``.
+    """
+    return {
+        "set_id": str(set_id),
+        "fields": personalization.fields_in(master.canvas_json),
+        "units": [
+            {
+                "unit_index": unit.unit_index,
+                "design_id": str(unit.design.id),
+                "entry_id": str(unit.entry.id),
+                "field_values": dict(unit.entry.field_values),
+                "canvas_json": unit.canvas_json,
+            }
+            for unit in units
+        ],
+    }
+
+
 async def place_order(
     db: AsyncSession,
     redis: Redis,
@@ -113,6 +154,11 @@ async def place_order(
     cart = await cart_service.get_or_create_cart(db, owner)
     if not cart.items:
         raise cart_service.EmptyCart()
+
+    # A personalised line's quantity is its roster's row count (phase-6 Q5), and the roster can have
+    # grown or shrunk since the line was added. Derived first so the stock check, the quote, the
+    # frozen snapshot and the §10 inventory decrement all see the same number.
+    await cart_service.sync_personalization_quantities(db, cart)
 
     # Re-validate every line against fresh DB state (§13.1) — pricing does not check variant stock.
     # Design lines carry no variant; they are re-validated inside ``pricing.quote`` below (the T5
@@ -146,6 +192,23 @@ async def place_order(
             grand_total,
         )
 
+    # §7 item 4 — the N derived designs, materialised **here**, inside the transaction that freezes
+    # the order (phase-6 Q6). Before the order graph exists, because `materialise_units` flushes and
+    # a half-built `Order` must not be pushed out mid-construction. A row that fails its verdict
+    # raises `personalization.RowRejected` with that row's own code and index, and the request rolls
+    # back with no order, no design and no `entry.design_id` written (§13.1 — reject, never silently
+    # drop a graduate from the class).
+    units_by_item: dict[uuid.UUID, list[personalization.DerivedUnit]] = {}
+    rosters: list[PersonalizationSet] = []
+    for item in cart.items:
+        if item.personalization_set_id is None:
+            continue
+        roster, _, units = await personalization.materialise_units(
+            db, cart_service._design_owner_of(owner), item.personalization_set_id
+        )
+        units_by_item[item.id] = units
+        rosters.append(roster)
+
     cod = await shipping._resolve_cod(db, zone)
     is_pickup = rate.rate_type == ShippingRateType.pickup
 
@@ -177,6 +240,12 @@ async def place_order(
             # ``design_json`` snapshot is a re-editing record only (Rule 1) — never rendered here.
             design = item.design
             stole = design.stole_base
+            units = units_by_item.get(item.id)
+            personalization_snapshot = (
+                _freeze_personalization(item.personalization_set_id, design, units)
+                if units is not None
+                else None
+            )
             order.items.append(
                 OrderItem(
                     product_variant_id=None,
@@ -188,6 +257,19 @@ async def place_order(
                         "stole_name_en": stole.name_en,
                         "hex": stole.hex,
                         "method": design.method.value,
+                        # A personalised line says so in the snapshot the admin table and the
+                        # documents read (§11), without their having to open `design_json`.
+                        **(
+                            {
+                                "personalization": {
+                                    "set_id": str(item.personalization_set_id),
+                                    "fields": personalization_snapshot["fields"],
+                                    "unit_count": len(units),
+                                }
+                            }
+                            if personalization_snapshot is not None
+                            else {}
+                        ),
                     },
                     design_json={
                         "canvas_json": design.canvas_json,
@@ -200,6 +282,12 @@ async def place_order(
                         # Phase-4 T10). The snapshot is self-contained: every dimension, role and
                         # text behaviour the renderer needs, with no live row dereferenced.
                         **stole_layout.freeze_style(stole.style),
+                        # …and, on a class order, the N substituted canvases beside it (§7 item 4).
+                        **(
+                            {"personalization": personalization_snapshot}
+                            if personalization_snapshot is not None
+                            else {}
+                        ),
                     },
                     price_breakdown=line.model_dump(),
                     quantity=item.quantity,
@@ -261,6 +349,12 @@ async def place_order(
     # The coupon usage increment T4 deferred to checkout (Rule 4 — the cap is enforced in pricing).
     if cart.coupon is not None:
         cart.coupon.used_count += 1
+
+    # The class link stops accepting names (decided with the product owner, 2026-08-31). The order
+    # is frozen: a name arriving after this point would never be manufactured, and the classmate who
+    # typed it would get no signal that they were too late. The rep still sees the roster.
+    for roster in rosters:
+        roster.entries_open = False
 
     # Consume the cart so the same lines can't be checked out twice.
     for item in list(cart.items):

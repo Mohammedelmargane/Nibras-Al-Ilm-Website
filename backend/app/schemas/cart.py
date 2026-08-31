@@ -7,7 +7,12 @@ onto :class:`CartOut`) so the UI can show the customer *why* it costs what it co
 names are locale-resolved with fallback (§12); the client sends no price of its own.
 
 Phase 2 lines are **variant-based** (Q1): a request references a ``product_variant_id`` (standard
-products only, Q7). ``design_id`` lines arrive with the configurator in Phase 3.
+products only, Q7). ``design_id`` lines arrive with the configurator in Phase 3, and Phase 6 adds a
+third shape: a **personalised** line, one class roster sold N times (§7 item 5).
+
+**What a personalised line does not carry is the point** (Rule 2/3). The request names a
+``personalization_set_id`` and nothing else — not the master design (the set knows it) and not a
+quantity, which *is* the roster's row count and is derived server-side on every read (phase-6 Q5).
 """
 
 from __future__ import annotations
@@ -20,23 +25,43 @@ from app.schemas.pricing import CurrencyOut, PriceComponent
 
 
 class AddItemRequest(BaseModel):
-    """Add a line: **exactly one** of a ``variant_id`` (standard product) or a ``design_id``
-    (configured stole, Phase 3), plus a ``quantity``. Adding the same variant/design again merges
-    into the existing line (the service bumps its quantity)."""
+    """Add a line: **exactly one** of a ``variant_id`` (standard product), a ``design_id``
+    (configured stole, Phase 3) or a ``personalization_set_id`` (a class roster, Phase 6 §7 item 5).
+
+    Adding the same variant, design or set again merges into the existing line rather than opening a
+    second one — for a roster because §7 item 5 says *"a single line item"*, and for the other two
+    because the service bumps the quantity.
+
+    **``quantity`` may not be sent with a roster** (phase-6 Q5). Its quantity is the row count,
+    derived server-side; accepting the field and overwriting it would be exactly the silent
+    correction §13.1 forbids — sixty names at quantity 2 is either 120 stoles or a bug, and the
+    payload cannot say which. Detected through ``model_fields_set`` so the default still stands for
+    the two line shapes that do take one.
+    """
 
     variant_id: int | None = Field(default=None, ge=1)
     design_id: uuid.UUID | None = None
+    personalization_set_id: uuid.UUID | None = None
     quantity: int = Field(1, ge=1)
 
     @model_validator(mode="after")
     def _exactly_one_target(self) -> AddItemRequest:
-        if (self.variant_id is None) == (self.design_id is None):
-            raise ValueError("exactly one of variant_id or design_id is required")
+        targets = (self.variant_id, self.design_id, self.personalization_set_id)
+        if sum(target is not None for target in targets) != 1:
+            raise ValueError(
+                "exactly one of variant_id, design_id or personalization_set_id is required"
+            )
+        if self.personalization_set_id is not None and "quantity" in self.model_fields_set:
+            raise ValueError("quantity is derived from the personalization set's row count")
         return self
 
 
 class UpdateItemRequest(BaseModel):
-    """Set a line's quantity outright (removal is ``DELETE``, so ``quantity`` stays ``>= 1``)."""
+    """Set a line's quantity outright (removal is ``DELETE``, so ``quantity`` stays ``>= 1``).
+
+    A **personalised** line refuses this outright (``cart.quantity_derived``, phase-6 Q5): its
+    quantity is the roster's row count, and the way to change it is to change the roster.
+    """
 
     quantity: int = Field(..., ge=1)
 
@@ -54,6 +79,11 @@ class CartItemOut(BaseModel):
     ``variant_attributes``; a **design** line (Phase 3) carries ``design_id``/``stole_base_id``/
     ``method``/``thumbnail_url`` instead (the other side is ``None``). ``item_type`` says which;
     ``product_name`` is the locale-resolved product/stole name in both cases.
+
+    A **personalised** line (``item_type == "personalized"``, Phase 6) is a design line plus a
+    ``personalization_set_id``: it keeps every master-design field, because that is the stole being
+    printed, and adds the roster it is sold N times against. Its ``quantity`` is the roster's row
+    count (phase-6 Q5), which is why the cart renders it as *"60 names"* rather than as a stepper.
 
     ``unit_price``/``line_total`` are the server-computed values persisted onto the ``CartItem``
     as a display cache (never trusted — checkout re-prices, Rule 2). ``components`` sum to
@@ -78,6 +108,8 @@ class CartItemOut(BaseModel):
     stole_base_id: int | None = None
     method: str | None = None
     thumbnail_url: str | None = None
+    # Personalised lines (class rosters, Phase 6 §7) — set on top of the design fields above.
+    personalization_set_id: uuid.UUID | None = None
 
 
 class CartOut(BaseModel):

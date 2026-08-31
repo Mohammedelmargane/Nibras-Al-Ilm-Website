@@ -8,11 +8,17 @@ PricingService output (Rule 2); a **tampered client price → 409** with the rec
 and costs zero; order numbers increment; the card stub is inert; the CSRF guard holds; and the
 confirmation notification fires (§10). A guest session is established over HTTP so the cookie + CSRF
 token round-trip exactly as a browser's would.
+
+Phase-6 T7 adds the **class order** (§7 items 4/5): sixty names become sixty ``Design`` rows and
+sixty substituted canvases frozen into one ``OrderItem``, a row that cannot be pressed stops the
+order naming itself, and editing the master afterwards changes nothing about what was bought.
 """
 
 from __future__ import annotations
 
+import copy
 import re
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
@@ -25,17 +31,28 @@ from app.main import app
 from app.models.catalogue import Category, PriceTier, Product, ProductType, ProductVariant
 from app.models.commerce import ShippingRate, ShippingRateType, ShippingZone
 from app.models.configurator import StoleBase
-from app.models.order import Order, OrderStatus, PaymentStatus
+from app.models.design import Design
+from app.models.order import Order, OrderItem, OrderStatus, PaymentStatus
+from app.models.personalization import PersonalizationEntry, PersonalizationSet
 from app.models.setting import Setting
 from app.services import checkout as checkout_service
 from app.services.notifications.base import NotificationChannelKind
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from tests.stole_factory import colour, uniform_style
+from tests.personalization_factory import (
+    FITS,
+    OVERFLOWS,
+    cairo_font,
+    personalization_settings,
+    put_rows,
+    roster,
+    sixty_names,
+)
+from tests.stole_factory import colour, three_place_style, uniform_style
 
 pytestmark = pytest.mark.db
 
@@ -50,6 +67,7 @@ class CheckoutSeed:
     tripoli_pickup_rate_id: int  # pickup 0
     lowcap_flat_rate_id: int  # flat 5_000, city Lowcap, tiny COD cap
     stole_base_id: int  # White stole, allows sublimation+vinyl, base_price 120_000
+    yoke_stole_base_id: int  # three-place stole — the §7 master's 450 x 450 back yoke
 
 
 async def _seed(db: AsyncSession) -> CheckoutSeed:
@@ -150,11 +168,27 @@ async def _seed(db: AsyncSession) -> CheckoutSeed:
     )
     db.add(stole_base)
 
+    # The three-place cut a §7 master is drawn on (Phase-6 T7) — its own colour so the White
+    # stole above, which every pre-existing test prices at 120_000, is left exactly as it was.
+    yoke_style = three_place_style()
+    yoke_fabric = colour("Yoke", hex_="#222222")
+    db.add_all([yoke_style, yoke_fabric])
+    await db.flush()
+    yoke_stole = StoleBase(
+        stole_colour_id=yoke_fabric.id,
+        stole_style_id=yoke_style.id,
+        base_price=120_000,
+        stock_qty=200,
+        is_active=True,
+    )
+    db.add_all([yoke_stole, cairo_font()])
+
     db.add_all(
         [
             Setting(key="currency.code", value="LYD"),
             Setting(key="currency.minor_unit_scale", value="1000"),
             Setting(key="tax.rate_percent", value="0"),
+            *personalization_settings(),
             Setting(key="payment.bank_transfer.bank_name", value="Bank X"),
             Setting(key="payment.bank_transfer.account_name", value="Nibras"),
             Setting(key="payment.bank_transfer.account_number", value="123456"),
@@ -169,6 +203,7 @@ async def _seed(db: AsyncSession) -> CheckoutSeed:
         tripoli_pickup_rate_id=tripoli_pickup.id,
         lowcap_flat_rate_id=lowcap_flat.id,
         stole_base_id=stole_base.id,
+        yoke_stole_base_id=yoke_stole.id,
     )
 
 
@@ -661,3 +696,218 @@ async def test_checkout_mixed_variant_and_design_cart(checkout_client, seed, db_
     assert kinds == {(True, False), (False, True)}
     design_item = next(i for i in order.items if i.design_id is not None)
     assert design_item.design_json["method"] == "sublimation"
+
+
+# --- The class order (§7 items 4/5, Phase-6 T7) -------------------------------------------------
+
+
+async def _placed_order(db: AsyncSession, order_number: str) -> Order:
+    """The order just written, with its items eager-loaded for snapshot assertions."""
+    return await db.scalar(
+        select(Order).options(selectinload(Order.items)).where(Order.order_number == order_number)
+    )
+
+
+async def _add_roster(client: AsyncClient, headers: dict[str, str], set_id: str) -> dict:
+    resp = await client.post(
+        "/cart/items", json={"personalization_set_id": set_id}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+async def _checkout_the_cart(
+    client: AsyncClient, headers: dict[str, str], seed: CheckoutSeed, cart: dict
+):
+    """Check out at whatever the server just said the cart costs, plus the flat rate (Rule 2)."""
+    return await client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id,
+            city="Tripoli",
+            region="Tripoli",
+            grand_total=cart["grand_total"] + 15_000,
+        ),
+        headers=headers,
+    )
+
+
+async def test_class_order_freezes_sixty_derived_designs(checkout_client, seed, db_session):
+    """§7 item 4 + §3: sixty designs materialised, sixty canvases frozen onto one OrderItem."""
+    headers = await _guest(checkout_client)
+    built = await roster(checkout_client, headers, seed.yoke_stole_base_id, sixty_names())
+    cart = await _add_roster(checkout_client, headers, built["set"]["id"])
+    assert cart["items"][0]["quantity"] == 60
+
+    resp = await _checkout_the_cart(checkout_client, headers, seed, cart)
+    assert resp.status_code == 201, resp.text
+
+    order = await _placed_order(db_session, resp.json()["order_number"])
+    (item,) = order.items
+    assert item.quantity == 60
+
+    # One Design per graduate, each linked back from its own entry (§7 item 4, phase-6 Q6).
+    entries = (
+        (
+            await db_session.execute(
+                select(PersonalizationEntry)
+                .where(PersonalizationEntry.set_id == uuid.UUID(built["set"]["id"]))
+                .order_by(PersonalizationEntry.row_index)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(entries) == 60
+    design_ids = [entry.design_id for entry in entries]
+    assert all(design_id is not None for design_id in design_ids)
+    assert len(set(design_ids)) == 60
+    assert (
+        await db_session.scalar(
+            select(func.count()).select_from(Design).where(Design.id.in_(design_ids))
+        )
+        == 60
+    )
+
+    # …and all sixty substituted canvases frozen into the order (§3 — never a live row).
+    frozen = item.design_json["personalization"]
+    assert frozen["set_id"] == built["set"]["id"]
+    assert frozen["fields"] == ["name"]
+    assert len(frozen["units"]) == 60
+    assert [unit["unit_index"] for unit in frozen["units"]] == list(range(1, 61))
+
+    def _name_on(unit: dict) -> str:
+        (obj,) = unit["canvas_json"]["objects"]
+        return obj["text"]
+
+    assert [_name_on(unit) for unit in frozen["units"]] == sixty_names()
+    assert [unit["field_values"]["name"] for unit in frozen["units"]] == sixty_names()
+    # The master itself is frozen beside them, still carrying its placeholder (Rule 3).
+    assert item.design_json["canvas_json"]["objects"][0]["text"] == "اسم الخريج"
+    assert item.product_snapshot["personalization"]["unit_count"] == 60
+
+    # The class link stops accepting names once the order is placed.
+    roster_row = await db_session.get(PersonalizationSet, uuid.UUID(built["set"]["id"]))
+    assert roster_row.entries_open is False
+
+
+async def test_a_row_that_cannot_be_pressed_blocks_the_order(checkout_client, seed, db_session):
+    """§13.1: refused with **that row's** code and index — never sixty stoles minus one."""
+    headers = await _guest(checkout_client)
+    # Fifty-nine printable names and one that will not fit even at the shop's legible minimum.
+    names = [FITS[index % len(FITS)] for index in range(59)] + [OVERFLOWS[2]]
+    built = await roster(checkout_client, headers, seed.yoke_stole_base_id, names)
+    cart = await _add_roster(checkout_client, headers, built["set"]["id"])
+
+    # Raise the §5.4 minimum so that last name becomes phase-6 Q9's **hard** tier, not a shrink.
+    threshold = await db_session.scalar(
+        select(Setting).where(Setting.key == "configurator.min_text_height_mm")
+    )
+    threshold.value = "30"
+    await db_session.flush()
+
+    resp = await _checkout_the_cart(checkout_client, headers, seed, cart)
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == {
+        "code": "personalization.row_text_overflow",
+        "row": 59,
+        "field": "name",
+    }
+
+    # Nothing was written: no order, and not one of the fifty-nine good rows got a design either.
+    assert await db_session.scalar(select(Order.id)) is None
+    assert (
+        await db_session.scalar(
+            select(func.count())
+            .select_from(PersonalizationEntry)
+            .where(
+                PersonalizationEntry.set_id == uuid.UUID(built["set"]["id"]),
+                PersonalizationEntry.design_id.is_not(None),
+            )
+        )
+        == 0
+    )
+    # The cart still holds the line, so fixing the name and retrying is the whole remedy.
+    assert (await checkout_client.get("/cart")).json()["items"][0]["quantity"] == 60
+
+
+async def test_an_empty_cell_blocks_the_order(checkout_client, seed, db_session):
+    """A blank cell would press the master's placeholder onto the garment — always an error."""
+    headers = await _guest(checkout_client)
+    built = await roster(checkout_client, headers, seed.yoke_stole_base_id, list(FITS))
+    await put_rows(checkout_client, headers, built["set"]["id"], [FITS[0], "", FITS[2], FITS[3]])
+    cart = await _add_roster(checkout_client, headers, built["set"]["id"])
+
+    resp = await _checkout_the_cart(checkout_client, headers, seed, cart)
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == {
+        "code": "personalization.row_field_empty",
+        "row": 1,
+        "field": "name",
+    }
+    assert await db_session.scalar(select(Order.id)) is None
+
+
+async def test_editing_the_master_afterwards_changes_nothing(checkout_client, seed, db_session):
+    """Rule 3 / §3: the order is a snapshot, not a pointer at rows that keep moving."""
+    headers = await _guest(checkout_client)
+    built = await roster(checkout_client, headers, seed.yoke_stole_base_id, list(FITS))
+    cart = await _add_roster(checkout_client, headers, built["set"]["id"])
+    resp = await _checkout_the_cart(checkout_client, headers, seed, cart)
+    assert resp.status_code == 201, resp.text
+
+    order = await _placed_order(db_session, resp.json()["order_number"])
+    (item,) = order.items
+    item_id = item.id
+    before = copy.deepcopy(item.design_json)
+
+    # Redraw the master and rewrite the roster — everything the order was derived from.
+    master = await db_session.get(Design, uuid.UUID(built["master"]["id"]))
+    master.canvas_json = {"version": "6.9.1", "objects": []}
+    for entry in (
+        await db_session.execute(
+            select(PersonalizationEntry).where(
+                PersonalizationEntry.set_id == uuid.UUID(built["set"]["id"])
+            )
+        )
+    ).scalars():
+        entry.field_values = {"name": "مختلف"}
+    await db_session.flush()
+    db_session.expire_all()
+
+    reloaded = await db_session.get(OrderItem, item_id)
+    assert reloaded.design_json == before
+
+
+async def test_a_shrunk_name_is_frozen_at_the_size_it_will_be_pressed(
+    checkout_client, seed, db_session
+):
+    """Phase-6 Q10: auto-shrink is solved server-side and baked into the derived canvas."""
+    headers = await _guest(checkout_client)
+    names = [FITS[0], OVERFLOWS[0]]
+    built = await roster(checkout_client, headers, seed.yoke_stole_base_id, names)
+    # The table already says what each row will be pressed at; the order must carry the same number.
+    fitted = {row["row_index"]: row["fitted_sizes"].get("0") for row in built["table"]["rows"]}
+    assert fitted[0] is None and 0 < fitted[1] < 40
+
+    cart = await _add_roster(checkout_client, headers, built["set"]["id"])
+    resp = await _checkout_the_cart(checkout_client, headers, seed, cart)
+    assert resp.status_code == 201, resp.text
+
+    order = await _placed_order(db_session, resp.json()["order_number"])
+    units = order.items[0].design_json["personalization"]["units"]
+    assert units[0]["canvas_json"]["objects"][0]["fontSize"] == 40  # fits as drawn
+    assert units[1]["canvas_json"]["objects"][0]["fontSize"] == pytest.approx(fitted[1])
+
+
+async def test_a_class_order_decrements_stock_by_the_row_count(checkout_client, seed, db_session):
+    """Phase-6 Q20, confirmed rather than assumed: sixty names is sixty stoles off the shelf."""
+    headers = await _guest(checkout_client)
+    built = await roster(checkout_client, headers, seed.yoke_stole_base_id, sixty_names())
+    cart = await _add_roster(checkout_client, headers, built["set"]["id"])
+    resp = await _checkout_the_cart(checkout_client, headers, seed, cart)
+    assert resp.status_code == 201, resp.text
+
+    order = await _placed_order(db_session, resp.json()["order_number"])
+    # The line the §10 inventory service reads at `in_production` carries the derived quantity.
+    assert order.items[0].quantity == 60

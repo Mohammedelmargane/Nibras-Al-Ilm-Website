@@ -60,6 +60,8 @@ router = APIRouter(
 _ERROR_STATUS = {
     personalization_service.SET_NOT_FOUND: status.HTTP_404_NOT_FOUND,
 }
+# Everything else — including `personalization.set_in_cart`, the refusal to empty a table a
+# cart line is sold against (T7) — is a 422: the request is well-formed and the rules say no.
 
 # Import refusals that are about *size* rather than about content — the one family that is not a
 # 422, because "too big" is exactly what 413 means and a client can act on the difference.

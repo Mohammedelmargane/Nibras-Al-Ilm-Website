@@ -8,7 +8,9 @@ counter increment and the cart consumption. A mapped error commits nothing (the 
 session rolls back at close), so a rejected checkout leaves no partial order.
 
 The §4 price-conflict is a **409** carrying the freshly recomputed breakdown so the client can
-re-confirm (Rule 2 — the client's displayed total is never trusted).
+re-confirm (Rule 2 — the client's displayed total is never trusted). A **class order** adds one more
+refusal shape (§7 item 3): a row that cannot be pressed stops the order with that row's own code and
+its index in the table, so the representative knows which name to fix.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from app.db.session import get_session
 from app.schemas.checkout import CheckoutRequest, CheckoutResponse, PriceChangedResponse
 from app.services import cart as cart_service
 from app.services import checkout as checkout_service
-from app.services import design_validation, pricing, shipping
+from app.services import design_validation, personalization, pricing, shipping
 from app.services.cart import CartOwner
 from app.services.payments import CardGatewayNotConfigured, OrderCapExceeded
 
@@ -55,6 +57,25 @@ async def create_order(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "checkout.item_not_purchasable"},
+        ) from exc
+    except personalization.RowRejected as exc:
+        # §7 item 3 at the order boundary: one row of the class table stops the order, and the
+        # refusal says **which** row and why (§13.1 — reject, never silently drop a graduate). The
+        # located shape `api/personalization` already uses for an import refusal.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code, "row": exc.row_index, "field": exc.field},
+        ) from exc
+    except personalization.SetNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": exc.code},
+        ) from exc
+    except personalization.PersonalizationError as exc:
+        # A roster emptied between the cart and the checkout (`personalization.set_empty`).
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
         ) from exc
     except design_validation.DesignValidationError as exc:
         # A configured design that no longer validates at checkout (Rule 3, §13.1) — surface the
