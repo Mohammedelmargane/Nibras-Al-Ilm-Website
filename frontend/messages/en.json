@@ -493,7 +493,7 @@
       "title": "Vinyl colours",
       "counter": "Colours used: {count}",
       "counterNote": "Each colour adds a press pass.",
-      "max": "Maximum {max} colours reached.",
+      "max": "Maximum {max} colours reached. Remove a colour from the design to use a different one.",
       "outOfStock": "Out of stock"
     },
     "pricePanel": {
@@ -622,7 +622,39 @@
       "design_field_key_invalid": "A personalised field's name can only use lowercase English letters, digits and underscores.",
       "design_field_on_non_text": "Only text can be a personalised field. Unmark the image or the clip art.",
       "design_field_per_char_styles": "A personalised field must be styled as a whole. Re-apply the font and colour to the whole box.",
-      "design_too_many_fields": "That is more personalised fields than this design can have. Unmark one and try again."
+      "design_too_many_fields": "That is more personalised fields than this design can have. Unmark one and try again.",
+      "design_not_found": "That design couldn't be found. It may have been removed.",
+      "design_thumbnail_too_large": "The design preview was too large to save. Please try again.",
+      "design_thumbnail_unsupported_type": "The design preview couldn't be saved. Please try again."
     }
+  },
+  "DesignErrors": {
+    "design_method_not_allowed": "That print method isn't available for this stole.",
+    "design_stole_not_found": "That stole no longer exists. Please choose another.",
+    "design_stole_inactive": "That stole is no longer available. Please choose another.",
+    "design_object_out_of_bounds": "Part of the design is outside the print area.",
+    "design_text_too_small": "Some text is too small to press.",
+    "design_vinyl_stroke_too_thin": "Some outlines are too thin to cut in vinyl.",
+    "design_too_many_colors": "This design uses more colours than are allowed. Remove a colour and try again.",
+    "design_vinyl_color_not_found": "One of the colours isn't a stocked vinyl colour. Choose another and try again.",
+    "design_vinyl_color_out_of_stock": "One of the vinyl colours is out of stock. Choose another and try again.",
+    "design_font_not_found": "That font no longer exists. Please choose another.",
+    "design_font_unavailable": "That font is no longer available. Please choose another.",
+    "design_clip_art_not_found": "That clip art no longer exists. Please choose another.",
+    "design_clip_art_inactive": "One of the clip-art marks is no longer available.",
+    "design_image_not_allowed_for_vinyl": "Images can only be printed with sublimation.",
+    "design_image_asset_not_found": "That image isn't available in this session. Please upload it again.",
+    "design_image_resolution_too_low": "One of the images is too low-resolution at that size.",
+    "design_arabic_per_char_styles": "Arabic text must be styled as a whole. Re-apply the font and colour to the whole box.",
+    "design_arabic_char_spacing": "Arabic text can't use letter spacing. Set it back to zero and try again.",
+    "design_arabic_justify": "Arabic text can't be justified. Choose another alignment and try again.",
+    "design_arabic_curved": "Arabic text can't be curved. Straighten it and try again.",
+    "design_field_on_non_text": "Only text can be a personalised field.",
+    "design_field_key_invalid": "A personalised field's name can only use lowercase English letters, digits and underscores.",
+    "design_field_per_char_styles": "A personalised field must be styled as a whole.",
+    "design_too_many_fields": "This design has more personalised fields than allowed.",
+    "design_unsupported_object": "This design contains something that can't be printed. Please remove it and try again.",
+    "design_unsupported_property": "This design uses a setting that can't be printed. Please review it and try again.",
+    "design_unrenderable": "This design can't be prepared for print. Please review it and try again."
   }
 }

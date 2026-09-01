@@ -1443,6 +1443,9 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         pushActiveText();
         scheduleSync();
       },
+      // The live colour count the §5.1 cap is decided against — the same derivation `scheduleSync`
+      // pushes to the store, read at the moment of the gesture instead of one debounce later.
+      usedColors: () => deriveUsedColors(canvas),
       setCurve: (curvature) => {
         const active = canvas.getActiveObject();
         if (!(active instanceof Textbox)) return;

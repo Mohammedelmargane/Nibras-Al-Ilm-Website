@@ -22,11 +22,14 @@ CSRF header** opened the link, saw the field list and the stole but no roster, a
 (one `ok`, one shrunk to 20.7 mm), and was refused — with a distinct code each time — an unknown
 field, an empty submission, a value over the cell cap, an unknown token, a 31st request in the
 minute, and a link that checkout had closed.
-Since T10, one **audit fix** landed outside the task sequence (2026-09-01): a §13.5 audit found the
-whole local storage root mounted at `/media`, which made every order's production artefacts fetchable
-by order number with no session. `/media` now serves only `core.storage.PUBLIC_STORAGE_PREFIXES`, and
-production files are read through the admin role check or the §8 proof token. See the entry at the
-top of "Completed tasks".
+Since T10, two **audit fixes** landed outside the task sequence (both 2026-09-01), from the same
+spec audit. **§13.5:** the whole local storage root was mounted at `/media`, which made every order's
+production artefacts fetchable by order number with no session; `/media` now serves only
+`core.storage.PUBLIC_STORAGE_PREFIXES`, and production files are read through the admin role check or
+the §8 proof token. **§5.1 + §13.1:** the vinyl colour cap warned instead of blocking, and 15 of the
+27 `design.*` refusals reached the customer as "Something went wrong"; the palette now blocks a
+would-be fifth colour against the live canvas, and a shared `DesignErrors` bag gives every validator
+code a message in both locales. See the two entries at the top of "Completed tasks".
 **Next: T11 (Phase 6)** — Playwright harness + the existing happy paths (§14; no dependencies,
 needs Q17 — adopted). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
@@ -44,6 +47,66 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **Audit fix — the §5.1 colour cap is enforced, and design errors reach the customer by name**
+  (2026-09-01). Three findings from the same audit, closed together because they are the same
+  failure seen twice: the editor knew a rule and did not apply it, and the server applied a rule the
+  editor could not explain.
+  - **The vinyl colour cap now blocks, as §5.1 says it must.** *"Enforce a configurable maximum
+    distinct vinyl colours per design (default 4). **Block** adding a fifth with an explanatory
+    message."* The editor rendered the message at `usedCount >= max` and left the apply-colour button
+    and `recolourActive` unconditional, so a fifth colour painted freely and the only refusal was
+    `design.too_many_colors`, arriving asynchronously on the next debounced quote — a customer could
+    build a whole design past the cap before anything said no. Phase 3 was marked complete with this
+    open.
+  - **`VinylPalette` is the enforcement point because it is the only door.** There is no hex picker
+    for vinyl (§5.1 hides it), so every fill and every §5.7 stroke a vinyl design can carry is an
+    `activeColor` some swatch put in the store — `TextTool`, `ClipArtPicker` and `recolourActive` all
+    read it and none can invent one. A swatch that would introduce an (n+1)-th colour renders
+    `disabled` with the cap message as its title; a swatch already in the design is **never** blocked,
+    because repainting in a colour the design carries changes no count and blocking it would strand a
+    customer at the cap with no way to rearrange what they have.
+  - **The gesture is decided on the live canvas, the grid on the store.** New
+    `CanvasController.usedColors()` runs `deriveUsedColors` against Fabric *now*; the store's copy is
+    pushed by the debounced canvas → store sync and is up to one interval behind. That is fine for
+    rendering a counter and wrong for allowing a gesture — two quick paints inside one interval would
+    both see the same stale count and both be permitted. So the grid renders from the store (which is
+    what re-renders the component) and `setActiveColor` re-checks against the controller.
+  - **`isColorBlockedByCap` is a pure rule with its own tests** (`lib/canvas/color-cap.ts`), counting
+    the way `deriveUsedColors` and `services/design_validation._check_vinyl_colors` count: distinct
+    lowercase fills **and painted strokes**, whole-design. A non-positive `max` blocks nothing — that
+    is the config query still in flight, and refusing colours because a query has not answered would
+    be a worse failure than allowing one the server will reject by name. The cap is the
+    `configurator.max_vinyl_colors` Setting through the config query, never a constant (Rule 4), and
+    the server stays the authority; this makes the editor agree with it instead of discovering it a
+    quote later. The `vinyl.max` message was reworded to explain the *block*, not just report the
+    count.
+  - **A shared `DesignErrors` bag ends the `generic` fallthrough.** `services/design_validation` can
+    raise **27** `design.*` codes; `Configurator.errors` covered 12 and `Cart.errors` covered
+    **none**, so `useApiErrorMessage` fell through to *"Something went wrong. Please try again."* for
+    an out-of-stock vinyl colour, a retired stole, a fifth colour, every §5.8 Arabic refusal and an
+    unrenderable design. §13.1 requires the server to *"reject with a specific error"* and the last
+    step was throwing that specificity away. All 27 now live in one top-level bag in **both** locales.
+  - **`useApiErrorMessage` resolves in three steps, not one:** the surface's own bag, then
+    `DesignErrors`, then `<namespace>.generic`. A surface keeps its better wording by winning step 1
+    — the editor says *"Move it inside and try again"*, which the cart cannot say because there is
+    nothing to move there — and inherits the rest. One shared bag rather than the same 27 strings
+    copied into two, and nothing to keep in step. `Cart.errors` needed no new keys: `CartView` and
+    `AddToCartControl` now name every design failure a cart re-price (`services/cart.py`) can hit.
+  - **Three editor-only codes went in too** — `design.not_found`, `design.thumbnail_too_large`,
+    `design.thumbnail_unsupported_type` from `api/designs.py`. They are not validator codes and can
+    only happen in the editor, so they went into `Configurator.errors` rather than the shared bag,
+    but they were the same defect and it would have been odd to leave them.
+  - **`tests/test_message_parity.py` is the forcing function.** The codes are Python constants and
+    the messages are frontend JSON, so like `test_capability_parity` the invariant belongs to neither
+    module and is asserted against both at once: every `design.*` constant enumerated **off the
+    module** has a message in `ar` and `en`, no stale key survives a deleted code, the two locales
+    carry the same set, and none is blank. A new validator code fails this file until both locales
+    can say what it means.
+  - Verified: `make lint` green, `make test` **1029** backend + **240** frontend green. **Not yet
+    verified live** — the palette wiring has no automated coverage, because component tests do not
+    exist in this repo and the Playwright harness is Phase-6 T11, still unbuilt. The pure rule, the
+    message parity and the types are covered; a browser run over the editor is outstanding and should
+    fold into T11.
 - **Audit fix — production files are no longer publicly reachable** (2026-09-01). A spec audit
   against §13.5 found the **highest-severity finding so far**: the API mounted the *whole* local
   storage root at `/media`, and `services/production.generate_for_order` writes every artefact under

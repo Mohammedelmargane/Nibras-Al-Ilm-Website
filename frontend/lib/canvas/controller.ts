@@ -48,6 +48,14 @@ export interface CanvasController {
   // Recolour the active (non-scaffold) object — the §5.7 clip-art recolour. Applies the picker's
   // selected colour, which the vinyl palette / hex picker already constrain per method.
   recolourActive(fill: string): void;
+  // The distinct colours **on the canvas right now** — `deriveUsedColors` against the live objects.
+  //
+  // The store carries the same list, but debounced: it is pushed by the canvas → store sync and is
+  // therefore up to one debounce interval behind. That is fine for rendering a counter and wrong
+  // for deciding whether a gesture is allowed — two quick paints inside one interval would both see
+  // the same stale count and both be permitted. The §5.1 cap is enforced against this, and the
+  // store's copy drives only what the palette *displays*.
+  usedColors(): string[];
   // Set the §5.7 curve on the active text object: a signed percentage in ±`MAX_CURVATURE`, 0 being
   // straight. Deliberately not part of `TextProps` — the tool sets a *number* and the canvas
   // derives the arc `Path` Fabric draws along from it plus the box's current width
