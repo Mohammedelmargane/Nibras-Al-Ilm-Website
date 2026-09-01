@@ -1,8 +1,12 @@
 """The §7 class-roster routes — create a set, fill its table, read its verdicts (SPEC §7, §13).
 
-Session-scoped exactly like ``/designs``, because a set *is* a design's roster: it belongs to a
-registered user or a guest session, the router is CSRF-guarded, and a set this session does not own
-answers the same generic ``404`` as a missing one (anti-enumeration, matching designs and assets).
+**Two routers, two audiences.** ``router`` is the representative's: session-scoped exactly like
+``/designs``, because a set *is* a design's roster: it belongs to a registered user or a guest
+session, the router is CSRF-guarded, and a set this session does not own answers the same generic
+``404`` as a missing one (anti-enumeration, matching designs and assets). ``public_router``
+(Phase-6 T9, at the bottom of this module) is the **class link** — session-free, CSRF-free, opened
+by the set's own share token, and holding a much narrower view of the same roster.
+
 The business logic lives in ``services/personalization``; this layer resolves the owner, bounds the
 upload, rate-limits (§13.4) and maps domain refusals to machine ``{"code": …}`` keys.
 
@@ -36,6 +40,9 @@ from app.db.session import get_session
 from app.models.design import Design
 from app.models.personalization import EntrySource, PersonalizationEntry, PersonalizationSet
 from app.schemas.personalization import (
+    ClassEntryOut,
+    ClassEntrySubmitRequest,
+    ClassLinkOut,
     ImportPreviewOut,
     PersonalizationRowOut,
     PersonalizationRowsOut,
@@ -44,7 +51,7 @@ from app.schemas.personalization import (
     RowIssueOut,
     RowsReplaceRequest,
 )
-from app.services import design_validation
+from app.services import design_validation, personalization_rows
 from app.services import personalization as personalization_service
 from app.services.design import DesignOwner
 from app.services.personalization import SetRows
@@ -66,6 +73,15 @@ _ERROR_STATUS = {
 # Import refusals that are about *size* rather than about content — the one family that is not a
 # 422, because "too big" is exactly what 413 means and a client can act on the difference.
 _IMPORT_TOO_LARGE = "too_large"
+
+# The same mapping for the public class link (T9), which needs one status the owner's routes do
+# not: a set that has stopped accepting names is a **409**, because the link is real, the request
+# is well-formed, and what refuses it is the roster's state — the status `proof` gives an
+# already-approved proof. A 422 would tell the classmate to correct something they cannot.
+_CLASS_LINK_ERROR_STATUS = {
+    personalization_service.SET_NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    personalization_service.ENTRIES_CLOSED: status.HTTP_409_CONFLICT,
+}
 
 
 async def get_set_owner(
@@ -146,6 +162,27 @@ def _set_out(
     )
 
 
+def _issues_out(verdict: personalization_rows.RowVerdict) -> list[RowIssueOut]:
+    """Everything the server has to say about one row, on the wire.
+
+    Shared by the representative's table and the class link's single-row response (T9): the two
+    audiences see different *rows*, but a name that will not fit is the same finding described the
+    same way, and duplicating the mapping is how the two would drift apart.
+    """
+    return [
+        RowIssueOut(
+            code=issue.code,
+            severity=issue.severity,
+            field=issue.field,
+            object_index=issue.object_index,
+            characters=list(issue.characters),
+            fitted_size_mm=issue.fitted_size_mm,
+            required_size_mm=issue.required_size_mm,
+        )
+        for issue in verdict.issues
+    ]
+
+
 def _row_out(
     table: SetRows, index: int, entry: PersonalizationEntry | None = None
 ) -> PersonalizationRowOut:
@@ -157,18 +194,7 @@ def _row_out(
         source=entry.source.value if entry is not None else None,
         status=verdict.status,
         blocks_checkout=verdict.blocks_checkout,
-        issues=[
-            RowIssueOut(
-                code=issue.code,
-                severity=issue.severity,
-                field=issue.field,
-                object_index=issue.object_index,
-                characters=list(issue.characters),
-                fitted_size_mm=issue.fitted_size_mm,
-                required_size_mm=issue.required_size_mm,
-            )
-            for issue in verdict.issues
-        ],
+        issues=_issues_out(verdict),
         fitted_sizes=dict(verdict.fitted_sizes),
         design_id=entry.design_id if entry is not None else None,
     )
@@ -335,3 +361,144 @@ async def import_rows(
         flagged_count=table.flagged_count,
         blocks_checkout=table.blocks_checkout,
     )
+
+
+# --- The class link: self-service name entry (Phase-6 T9) --------------------------------------
+
+public_router = APIRouter(prefix="/class", tags=["personalization"])
+"""§7's "shareable design link" — a **separate router**, and that is the whole design.
+
+The router above carries ``Depends(require_csrf)`` and resolves an owner on every route. Neither
+applies here: the set's ``share_token`` is the entire credential (phase-6 Q11), there is no session,
+no account and no CSRF token (§13.8), exactly like ``app/api/proof.py``'s tokenised §8 link. Making
+that a second router rather than a per-route exemption means the CSRF guard cannot be lost from the
+representative's routes by editing this one, and a route added to the wrong one is visibly in the
+wrong block.
+
+Because the token is the only credential, two properties matter, both borrowed from ``proof``:
+
+* **Uniform 404.** Unknown and malformed tokens answer the same ``personalization.set_not_found``;
+  distinguishing them would be an oracle to guess against.
+* **Rate limited per IP** (§13.4 names this form explicitly), in its **own** bucket — a classmate
+  and the representative must not be able to exhaust each other's budget.
+
+Everything a classmate may see is decided in the service layer by the shape of
+:class:`~app.services.personalization.ClassLink`, not by this router remembering to omit things.
+"""
+
+
+async def _enforce_class_link_rate_limit(request: Request, redis: Redis) -> None:
+    """Fixed-window rate limit by client IP for the public form (§13.4).
+
+    Its own key namespace, sized by its own settings: a graduating class typically arrives through
+    one campus NAT, so this budget is shared by dozens of people who each cost two hits (load the
+    form, submit it), while the representative's budget is one person driving a table. A shared
+    counter would let either side deny the other.
+
+    Covers the ``GET`` as well as the ``POST``: the submission shapes a name through harfbuzz
+    against a freshly built scene, and the read resolves the master, so neither is free.
+    """
+    client_ip = request.client.host if request.client else "unknown"
+    limiter = RateLimiter(redis)
+    allowed = await limiter.hit(
+        f"ratelimit:class-link:{client_ip}",
+        limit=settings.class_link_rate_limit_max,
+        window_seconds=settings.class_link_rate_limit_window_seconds,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": personalization_service.RATE_LIMITED},
+        )
+
+
+def _class_link_error(exc: personalization_service.PersonalizationError) -> HTTPException:
+    """A refusal a **classmate** reads, so it says which of three different things went wrong.
+
+    ``404`` the link does not exist; ``409`` it exists and has stopped accepting names (the order is
+    placed — a state conflict, the status ``proof`` gives an already-approved proof); ``422`` the
+    submission itself is wrong. The three are genuinely different situations for the person holding
+    the link, and only the last one is worth them retyping anything.
+
+    A :class:`~app.services.personalization.EntryRejected` carries the whole verdict, and it rides
+    along in the detail: the blocking code alone would tell someone their name cannot be printed
+    without telling them it is *too long* and by how much. Same shape as :func:`_import_error`
+    attaching ``row`` and ``column``.
+    """
+    detail: dict[str, object] = {"code": exc.code}
+    if isinstance(exc, personalization_service.EntryRejected):
+        detail["issues"] = [issue.model_dump() for issue in _issues_out(exc.verdict)]
+    return HTTPException(
+        status_code=_CLASS_LINK_ERROR_STATUS.get(exc.code, status.HTTP_422_UNPROCESSABLE_CONTENT),
+        detail=detail,
+    )
+
+
+@public_router.get("/{share_token}")
+async def read_class_link(
+    share_token: str,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> ClassLinkOut:
+    """What the class link opens on: the fields to fill in, and which stole they go on (§7).
+
+    Not the roster (phase-6 Q12) — see :class:`~app.schemas.personalization.ClassLinkOut` for what
+    is absent and why. A closed link still answers ``200`` with ``entries_open: false``, so the page
+    can say "this class has already ordered" rather than showing a broken link.
+    """
+    await _enforce_class_link_rate_limit(request, redis)
+    try:
+        link = await personalization_service.class_link(db, share_token)
+    except personalization_service.PersonalizationError as exc:
+        raise _class_link_error(exc) from exc
+    return ClassLinkOut(
+        fields=list(link.fields),
+        stole_name_ar=link.stole_name_ar,
+        stole_name_en=link.stole_name_en,
+        thumbnail_url=link.thumbnail_url,
+        entries_open=link.entries_open,
+    )
+
+
+@public_router.post("/{share_token}/entries", status_code=status.HTTP_201_CREATED)
+async def submit_class_entry(
+    share_token: str,
+    payload: ClassEntrySubmitRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> ClassEntryOut:
+    """One graduate types their own name in, and it appends to the roster (§7 supporting).
+
+    The response is **this person's row and nothing else** (Q12), and it is measured, not echoed:
+    the fit comes from shaping the name against the master's own panel geometry, so a name that
+    will be pressed smaller than the design draws it says so here — while the person still has
+    their one chance to shorten it (Q13).
+
+    The master's design payload is never touched by this request. A classmate sends *values*; the
+    canvas is derived server-side at checkout (Rule 3, Q6).
+    """
+    await _enforce_class_link_rate_limit(request, redis)
+    try:
+        entry, verdict = await personalization_service.submit_entry(db, share_token, payload.values)
+    except personalization_service.PersonalizationError as exc:
+        raise _class_link_error(exc) from exc
+    except design_validation.DesignValidationError as exc:
+        # The master itself no longer resolves — a font retired, a stole deactivated. Nothing the
+        # classmate can act on, but its own `design.*` code so the representative can.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail={"code": exc.code}
+        ) from exc
+    # The **stored** row, not the submitted payload: a field the person left out is stored as `""`
+    # and reported as their own `row_field_empty`, so echoing what they sent would show them a row
+    # the roster does not hold.
+    out = ClassEntryOut(
+        values=dict(entry.field_values),
+        status=verdict.status,
+        blocks_checkout=verdict.blocks_checkout,
+        issues=_issues_out(verdict),
+        fitted_sizes=dict(verdict.fitted_sizes),
+    )
+    await db.commit()
+    return out

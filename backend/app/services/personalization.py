@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import tabular
 from app.core.fabric import canvas_objects, is_text, personalization_field
 from app.models.cart import CartItem
+from app.models.configurator import StoleBase
 from app.models.design import Design
 from app.models.personalization import EntrySource, PersonalizationEntry, PersonalizationSet
 from app.models.setting import Setting
@@ -61,6 +62,11 @@ SET_EMPTY = "personalization.set_empty"
 # Emptying a roster that a cart line still references — refused rather than allowed to produce that
 # same impossible line (Phase-6 T7; see :class:`SetInCart`).
 SET_IN_CART = "personalization.set_in_cart"
+# The class link has stopped accepting names (Phase-6 T9). Set at checkout — the order is frozen,
+# so a name arriving after it would never be manufactured (`services.checkout`) — and it is a
+# refusal the *classmate* reads, which is why it is its own code and not a 404: "you are too late"
+# and "that link never existed" are different things to be told.
+ENTRIES_CLOSED = "personalization.entries_closed"
 
 # The prefix an import refusal is reported under: `TableRejected.code` is the *cause*
 # (`unknown_column`, `not_tabular`, …) and this makes it a namespaced key the client localizes,
@@ -626,6 +632,182 @@ async def max_import_bytes(db: AsyncSession) -> int:
     return await _setting_int(
         db, tabular.MAX_IMPORT_BYTES_SETTING, tabular.DEFAULT_MAX_IMPORT_BYTES
     )
+
+
+# --- The class link: self-service name entry (Phase-6 T9) --------------------------------------
+#
+# §7's "shareable design link": the representative sends one URL to the class and each graduate
+# types their own name into it. Everything below is reached with **no session, no account and no
+# CSRF token** (§13.8) — the set's own `share_token` is the entire credential (phase-6 Q11) — which
+# makes it the widest untrusted input surface in the project and the reason every bound above is
+# re-checked here rather than assumed to have been checked by the table UI (Rule 3).
+
+
+class EntryRejected(PersonalizationError):
+    """A classmate's own submission is unprintable, and this says why (§13.1, phase-6 Q9 tier 2).
+
+    Raised instead of storing the row — the decision taken with the product owner, 2026-09-01.
+    The representative's table stores a blocking row and lets checkout refuse it (T7's
+    :class:`RowRejected`), because the representative can *see* it and fix it. A classmate cannot:
+    Q13 makes their submission one-shot with no edit credential, so a stored blocking row would be
+    one only the representative can repair, that the person who typed it is never told about, and
+    that silently blocks the whole class's checkout. Refusing hands the one chance back to the only
+    person holding the correct spelling.
+
+    ``code`` is the row's **own** verdict code — ``row_field_empty``,
+    ``row_unsupported_characters``, ``row_text_overflow`` — never a generic "bad row", and the
+    whole verdict rides along so the form can show the person what to change.
+
+    A **warning** is not a rejection: a name that fits by shrinking but stays at or above
+    ``configurator.min_text_height_mm`` is printable, so it is stored and reported (Q9 tier 1).
+    """
+
+    def __init__(self, verdict: personalization_rows.RowVerdict) -> None:
+        blocking = next(issue for issue in verdict.issues if issue.severity == "error")
+        super().__init__(blocking.code, detail=f"{blocking.field}: {blocking.severity}")
+        self.verdict = verdict
+
+
+@dataclass(frozen=True)
+class ClassLink:
+    """Everything a classmate holding the link may see — and structurally nothing else (Q12).
+
+    A class list is personal data and the link is unauthenticated and freely forwardable, so a
+    classmate is shown what they need to fill the form in and **no other graduate's row**. That is
+    enforced by this type rather than by the router remembering to omit things: the route is handed
+    a value object that has no rows in it, so there is no roster for a future edit to leak.
+
+    Absent on purpose: the row count (it discloses the size of the class), the set's id, the master
+    design's id and its ``share_token`` — a design token opens the *editor* on the whole design,
+    which is a different capability with a different audience (Q11).
+    """
+
+    fields: tuple[str, ...]
+    stole_name_ar: str
+    stole_name_en: str
+    thumbnail_url: str | None
+    entries_open: bool
+
+
+async def class_link(db: AsyncSession, share_token: str) -> ClassLink:
+    """What the class link opens on: the fields to fill in, and which stole they go on (§7).
+
+    ``entries_open`` is reported rather than refused, because a classmate who arrives after the
+    order was placed needs to be *told* that — a 404 would read as a broken link and send them to
+    the representative. The submission is where a closed link is refused.
+    """
+    personalization_set, master = await _set_by_token(db, share_token)
+    stole = await db.get(StoleBase, master.stole_base_id)
+    if stole is None:  # pragma: no cover - RESTRICT on Design.stole_base_id makes this unreachable
+        raise SetNotFound(share_token)
+    return ClassLink(
+        fields=tuple(fields_in(master.canvas_json)),
+        stole_name_ar=stole.name_ar,
+        stole_name_en=stole.name_en,
+        thumbnail_url=master.thumbnail_url,
+        entries_open=personalization_set.entries_open,
+    )
+
+
+async def submit_entry(
+    db: AsyncSession, share_token: str, values: Mapping[str, str]
+) -> tuple[PersonalizationEntry, personalization_rows.RowVerdict]:
+    """Append one graduate's own row to the roster, or refuse it (§7 supporting, §13.1, Rule 3).
+
+    **Append, never replace.** :func:`replace_rows` stays the representative's one write path; a
+    classmate adds a single row at the end and touches nothing already in the table — including
+    another classmate's row, which they cannot even read.
+
+    Every bound the representative's table passes is re-checked here, because this is a different
+    entry point for the same data and "the form only sends what it should" is not a defence
+    (Rule 3): the roster cap (``personalization.max_rows``, Rule 4), the master's field keys, the
+    per-cell length cap, and the fit — measured by shaping the name with harfbuzz against the
+    master's own panel geometry, never from anything the client sends (§5.8-5).
+
+    Duplicates are allowed and there is no edit or delete (phase-6 Q13): a per-entry credential is
+    a second token system for a case the representative fixes in seconds from their own table.
+    """
+    personalization_set, master = await _set_by_token(db, share_token, for_update=True)
+
+    if not personalization_set.entries_open:
+        raise PersonalizationError(ENTRIES_CLOSED, detail=str(personalization_set.id))
+
+    max_rows = await _setting_int(db, tabular.MAX_ROWS_SETTING, tabular.DEFAULT_MAX_ROWS)
+    filled = await row_count(db, personalization_set.id)
+    if filled >= max_rows:
+        raise PersonalizationError(TOO_MANY_ROWS, detail=f"{filled} rows already fills {max_rows}")
+
+    max_cell = await _setting_int(
+        db, tabular.MAX_CELL_LENGTH_SETTING, tabular.DEFAULT_MAX_CELL_LENGTH
+    )
+    row = _normalised_row(values, fields_in(master.canvas_json), max_cell, filled)
+
+    table = await verdicts_for(db, master, [row], owner=_master_owner(master))
+    verdict = table.verdicts[0]
+    if verdict.blocks_checkout:
+        raise EntryRejected(verdict)
+
+    entry = PersonalizationEntry(
+        set_id=personalization_set.id,
+        row_index=await _next_row_index(db, personalization_set.id),
+        field_values=row,
+        source=EntrySource.self_service,
+    )
+    db.add(entry)
+    await db.flush()
+    return entry, verdict
+
+
+async def _set_by_token(
+    db: AsyncSession, share_token: str, *, for_update: bool = False
+) -> tuple[PersonalizationSet, Design]:
+    """Resolve a set by its class-link token, or raise :class:`SetNotFound`.
+
+    Unknown and malformed tokens are the same 404: the token is the only credential, so a response
+    that distinguished "no such set" from "not a token shape" would be an oracle to guess against —
+    the uniform-404 posture :mod:`app.api.proof` takes for the same reason.
+
+    ``for_update`` locks the set row for the transaction, and the submission path uses it. A class
+    link is a URL sixty people hold at once, ``row_index`` is derived from the rows already there,
+    and ``uq_personalization_entry_set_row`` would turn two simultaneous submissions into a 500 for
+    whoever lost. The read path takes no lock.
+    """
+    statement = select(PersonalizationSet).where(PersonalizationSet.share_token == share_token)
+    if for_update:
+        statement = statement.with_for_update()
+    personalization_set = await db.scalar(statement)
+    if personalization_set is None:
+        raise SetNotFound(share_token)
+    master = await db.get(Design, personalization_set.master_design_id)
+    if master is None:  # pragma: no cover - RESTRICT on the FK makes this unreachable
+        raise SetNotFound(share_token)
+    return personalization_set, master
+
+
+def _master_owner(master: Design) -> DesignOwner:
+    """Who a publicly submitted row is measured *as* — the master's owner, never the submitter.
+
+    A classmate owns nothing, and the only thing the owner decides in a measurement is which
+    customer images §5.7 will resolve (:func:`app.services.design_validation.resolve_geometry`).
+    Those images are the representative's, on the representative's master, so the master's own
+    owner is the one identity under which the master has ever been measurable.
+    """
+    return DesignOwner(user_id=master.user_id, session_id=master.session_id)
+
+
+async def _next_row_index(db: AsyncSession, set_id: uuid.UUID) -> int:
+    """The index a new row takes: one past the highest in the table, or 0 for the first.
+
+    Derived from ``MAX(row_index)`` rather than from the row count so it stays correct whatever a
+    table has been through; :func:`replace_rows` reindexes from zero, which keeps the two the same
+    number in practice. Callers hold the set's row lock (:func:`_set_by_token`).
+    """
+    highest = await db.scalar(
+        select(func.max(PersonalizationEntry.row_index)).where(
+            PersonalizationEntry.set_id == set_id
+        )
+    )
+    return 0 if highest is None else int(highest) + 1
 
 
 async def _setting_int(db: AsyncSession, key: str, default: int) -> int:

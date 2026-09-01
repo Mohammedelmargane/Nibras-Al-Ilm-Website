@@ -85,6 +85,18 @@ class Settings(BaseSettings):
     personalization_rate_limit_max: int = 20
     personalization_rate_limit_window_seconds: int = 60
 
+    # Fixed-window rate limit for the §7 **class link** — the public, unauthenticated name-entry
+    # form §13.4 names explicitly (per client IP). Its own bucket, not the roster's: the two have
+    # different audiences, and a classmate exhausting the representative's budget (or the reverse)
+    # would be a denial of service bought with a shared counter.
+    #
+    # 30/min because a graduating class typically shares one campus or café NAT: a classmate costs
+    # two hits (load the form, submit it), so this is ~15 people a minute from a single address —
+    # comfortably above a real class trickling in, and far below what would make the POST's
+    # harfbuzz pass worth abusing.
+    class_link_rate_limit_max: int = 30
+    class_link_rate_limit_window_seconds: int = 60
+
     # The §8 proof endpoints are unauthenticated capability-by-token, so they are the one surface a
     # token could be guessed at; rate-limited per IP like the guest order lookup (§13.8).
     proof_rate_limit_max: int = 20

@@ -102,6 +102,9 @@ app.include_router(cart.router)
 app.include_router(designs.router)
 app.include_router(assets.router)
 app.include_router(personalization.router)
+# The public §7 class link (Phase-6 T9) — a second router out of the same module, session-free
+# and CSRF-free by construction (§13.8), like `proof.router`.
+app.include_router(personalization.public_router)
 app.include_router(shipping.router)
 app.include_router(checkout.router)
 app.include_router(orders.router)

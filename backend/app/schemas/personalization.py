@@ -1,15 +1,20 @@
-"""The §7 class-roster wire contract for the ``/personalization-sets`` routes (SPEC §7, §13).
+"""The §7 class-roster wire contract — the ``/personalization-sets`` and ``/class`` routes.
 
-A set is one master design plus a table of graduates. Three shapes carry the whole surface:
+SPEC §7, §13.
+
+A set is one master design plus a table of graduates. Four shapes carry the whole surface:
 
 * **the set** — what it derives from, its class link, and how many rows it holds;
 * **the table** — one row per graduate, each with the verdict §7 item 3 requires: does the name
   fit, can the font draw it, is the cell empty, and at what size it will actually be pressed;
 * **the import preview** — the same table, parsed out of an uploaded file and **not yet saved**
-  (phase-6 Q16), so the representative reviews the warnings before committing.
+  (phase-6 Q16), so the representative reviews the warnings before committing;
+* **the class link** (Phase-6 T9) — the same roster seen from the other side, by a classmate who
+  holds only the share token: one field list in, one row out, and no table at all.
 
 The preview and the committed table deliberately share :class:`PersonalizationRowOut`, so the
-class table (T12) renders one component for both.
+class table (T12) renders one component for both. The class link deliberately does **not** share
+it — see :class:`ClassEntryOut`.
 
 **Rule 3 lives in what is absent here.** No row carries substituted text, a font size the client
 chose, or a price. A row is *values*; the canvas that reaches a print file is built server-side by
@@ -175,3 +180,68 @@ class ImportPreviewOut(BaseModel):
     row_count: int
     flagged_count: int
     blocks_checkout: bool
+
+
+# --- The class link: what a classmate sends and sees (Phase-6 T9) -------------------------------
+#
+# The §7 "shareable design link". Everything below crosses a **public, unauthenticated** boundary
+# (§13.8) reached with the set's own `share_token` and nothing else (phase-6 Q11), which makes the
+# absences here load-bearing rather than incidental.
+
+
+class ClassLinkOut(BaseModel):
+    """What the class link opens on — and structurally nothing else (phase-6 Q12).
+
+    A class list is personal data and the link is unauthenticated and freely forwardable, so a
+    classmate is shown what they need to fill the form in: which fields to type, which stole the
+    names go on, and what it looks like.
+
+    **Absent on purpose**, each one a disclosure rather than an oversight: the rows, the row count
+    (it tells a stranger how large the class is, and how many have already answered), the set's id,
+    and the master design's id and ``share_token`` — a *design* token opens the editor on the whole
+    design, which is a different capability with a different audience (Q11).
+
+    ``entries_open`` is reported rather than turned into a 404, because a classmate who arrives
+    after the order was placed needs to be told *that* — a 404 reads as a broken link and sends
+    them back to the representative for a link that was never broken.
+    """
+
+    fields: list[str]
+    stole_name_ar: str
+    stole_name_en: str
+    thumbnail_url: str | None = None
+    entries_open: bool
+
+
+class ClassEntrySubmitRequest(BaseModel):
+    """One graduate typing their own name in (§7 supporting).
+
+    The **entire** payload: no set id (the token resolves it), no row index (append-only, phase-6
+    Q13), no font size and no substituted text — the canvas that reaches a print file is built
+    server-side from the master plus these values (Rule 3). A key the master does not declare is
+    refused with ``personalization.unknown_field`` rather than dropped, exactly as in the
+    representative's own table.
+    """
+
+    values: dict[str, CellValue] = Field(default_factory=dict)
+
+
+class ClassEntryOut(BaseModel):
+    """The submitter's **own** row and the server's verdict on it — never anyone else's (Q12).
+
+    Deliberately not :class:`PersonalizationRowOut`, and ``row_index`` is the reason: a row's place
+    in the table is a running count of how many classmates have already submitted, which is the
+    same disclosure :class:`ClassLinkOut` omits ``row_count`` to avoid. ``design_id`` and ``source``
+    go with it — one is null until checkout and the other is always ``self_service`` here, so
+    neither tells the person anything they did not just do.
+
+    ``status`` and ``fitted_sizes`` are the useful half: phase-6 Q9's first tier is a name that
+    fits only by shrinking, and this is where the person is told their name will be pressed smaller
+    than the design draws it — while it is still their one chance to shorten it (Q13).
+    """
+
+    values: dict[str, str]
+    status: Literal["ok", "warning", "error"]
+    blocks_checkout: bool
+    issues: list[RowIssueOut] = Field(default_factory=list)
+    fitted_sizes: dict[int, float] = Field(default_factory=dict)

@@ -2,20 +2,22 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**8 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**9 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T8 (Phase 6) — nested production output + the master index PDF**
-(2026-08-31) — `make lint` green, `make test` **997** backend + **215** frontend green, and §7
-item 6 run live on `nibras_scratch` to `NB-2026-0002`: **sixty graduate folders** opened out of the
-downloaded ZIP, each carrying that unit's cut file at 250 × 1600 mm, plus one proof, one job sheet
-and one `master_index.pdf`.
-**Next: T9 (Phase 6)** — the class link: self-service name entry (deps T5 — built; needs Q11, Q12,
-Q13). Do not begin unprompted.
+Last completed task: **T9 (Phase 6) — the class link: self-service name entry**
+(2026-09-01) — `make lint` green, `make test` **1012** backend + **215** frontend green, and the
+whole public surface run live on `nibras_scratch`: a shell holding **no cookie jar and sending no
+CSRF header** opened the link, saw the field list and the stole but no roster, appended two rows
+(one `ok`, one shrunk to 20.7 mm), and was refused — with a distinct code each time — an unknown
+field, an empty submission, a value over the cell cap, an unknown token, a 31st request in the
+minute, and a link that checkout had closed.
+**Next: T10 (Phase 6)** — editor: marking a text object as a personalised field (deps T1 — built).
+Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -31,6 +33,64 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **T9 (Phase 6) — the class link: self-service name entry** (2026-09-01). §7's "shareable design
+  link": the representative sends one URL to the class and each graduate types their own name into
+  it. `PersonalizationSet.share_token` had existed since T5 and `entries_open` had been closed by
+  checkout since T7, and **nothing read either** — there was no route the token opened. Backend
+  only; the page is T14.
+  - **A second router in `api/personalization.py`, not a per-route exemption.** `public_router`
+    (`GET /class/{share_token}`, `POST /class/{share_token}/entries`) carries no
+    `require_csrf` and resolves no owner, because the token *is* the capability (§13.8) — the shape
+    `api/proof.py` has taken for the §8 proof link since Phase 4. Making it a separate router object
+    means the representative's CSRF guard cannot be lost by editing this one, and a route added to
+    the wrong block is visibly in the wrong block.
+  - **What a classmate may see is decided by a type, not by a router remembering to omit things**
+    (Q12). `services.personalization.ClassLink` is a frozen dataclass with no rows in it, and
+    `ClassLinkOut` is its projection: the field list, the stole's two names, the master thumbnail,
+    `entries_open`. **Absent on purpose**, each one a disclosure: the rows, the **row count** (it
+    tells a stranger how large the class is and how many have already answered), the set id, and the
+    master's id and `share_token`. A submission answers with `ClassEntryOut`, which is deliberately
+    **not** `PersonalizationRowOut` — `row_index` is a running count of the class, so it goes, and
+    `design_id`/`source` go with it. The test asserts the privacy claim against the response
+    **bytes** and pins both key sets exactly, so re-adding a field has to be deliberate.
+  - **A blocking row is refused rather than stored — the one place the class link deliberately
+    differs from the representative's table** (decided with the product owner, 2026-09-01). The
+    table stores a blocking row and lets checkout refuse it (T7's `RowRejected`), because the
+    representative can see it and fix it. A classmate cannot: Q13 makes their submission one-shot
+    with no edit credential, so a stored blocking row would be one only the representative can
+    repair, that the person who typed it is never told about, and that silently blocks the whole
+    class's checkout. `EntryRejected` hands the one chance back to the only person holding the
+    correct spelling, and carries the **whole verdict** in the 422 detail so the form can say *what*
+    to change. Q9's first tier is unaffected: a name that fits by shrinking is stored, and the
+    fitted size comes back to the person while they can still shorten it.
+  - **Every bound is re-checked at this door** (Rule 3). It is a different entry point for the same
+    data, and "the form only sends what it should" is not a defence: the row cap
+    (`personalization.max_rows`), the master's field-key allowlist, the per-cell cap
+    (`personalization.max_cell_length`, refused and never truncated), and the fit — shaped with
+    harfbuzz against the master's own panel geometry, never from a client width (§5.8-5). A
+    classmate sends **values**; the canvas is derived server-side at checkout (Q6), so a sixty-first
+    design cannot be injected and no text can reach a print file that did not come from a validated
+    row.
+  - **Its own rate-limit bucket** (`ratelimit:class-link:{ip}`, `CLASS_LINK_RATE_LIMIT_MAX=30`/min).
+    §13.4 names this form explicitly. Separate from the roster's because the two audiences have
+    different shapes — a class arriving through one campus NAT versus one person driving a table —
+    and a shared counter would let either deny the other. 30/min is ~15 classmates a minute from a
+    single address (each costs a load and a submit). Both directions are tested.
+  - **Three refusals, three statuses**, because they are three different situations for the person
+    holding the link: `404` it does not exist (unknown *and* malformed alike — the token is the only
+    credential, so a distinguishable answer is an oracle), `409 personalization.entries_closed` it
+    exists and checkout has closed it, `422` the submission itself is wrong. A closed link still
+    answers `200` on the `GET` with `entries_open: false`, so the page can say "this class has
+    already ordered" instead of showing a broken link.
+  - **The set's token is not the master's** (Q11), asserted in both directions: the design token
+    still resumes the design and 404s at the class link, and the two values differ. A design token
+    opens the *editor* on the whole design; this one opens a name form.
+  - **`_issues_out` factored out of `_row_out`** so the representative's table and the classmate's
+    single row describe a bad name the same way rather than drifting apart.
+  - `tests/test_personalization_public.py` (15 tests) is built on `tests/personalization_factory`,
+    so every fit number is the same back-yoke measurement T5 and T7 assert against. Two clients over
+    one app and **one** fakeredis: `rep` holds a guest session, `visitor` never calls `/auth/guest`
+    — both look like the same client IP, which is what makes the bucket-separation claim real.
 - **T8 (Phase 6) — nested production output + the master index PDF** (2026-08-31). T7 froze N
   substituted canvases into `OrderItem.design_json` and **nothing read them**: `_render_item`
   rendered one artefact set per order item, so a sixty-name class order manufactured one stole's
