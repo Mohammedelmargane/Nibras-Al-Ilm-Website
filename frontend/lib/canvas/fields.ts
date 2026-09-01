@@ -49,3 +49,39 @@ export function personalizationField(obj: Record<string, unknown>): string | nul
   if (typeof value !== "string") return "";
   return value.trim();
 }
+
+// A canvas object as this module reads it: the scaffold flag, and nothing else. The claim itself is
+// deliberately **not** in the type — `PERSONALIZATION_FIELD_KEY` is the one home for that property
+// name, and naming it a second time here is exactly the drift this file exists to prevent, so the
+// object is widened at the read below instead. Otherwise the same shape
+// `lib/canvas/used-colors.ts` derives from: both are a fact the canvas owns, pulled out as a pure
+// function so the canvas → store sync can push it without Fabric leaving the canvas layer (Rule 6).
+export interface FieldObjectLike {
+  excludeFromExport?: boolean;
+}
+
+export interface CanvasLike {
+  getObjects(): FieldObjectLike[];
+}
+
+// The distinct field keys a design declares, in canvas order.
+//
+// The **twin of `app.services.personalization.fields_in`, with one deliberate difference**: this one
+// drops a claim the key syntax refuses, and that one returns every key as claimed. The difference is
+// what each list is for. `fields_in` answers "what does this master declare", so it must not hide a
+// malformed key from a validator that is about to reject it; this answers "which fields can the
+// customer put on another panel with one click", and a key the server will refuse is not one to
+// offer. Neither list is a verdict — `validate_design` is, on every quote (Rule 3).
+//
+// Scene scaffolding (`excludeFromExport`, the stole and the dashed print-area rects) carries no
+// claim and is skipped for the same reason `deriveUsedColors` skips it: it is not design content.
+export function deriveFieldKeys(canvas: CanvasLike): string[] {
+  const keys: string[] = [];
+  for (const object of canvas.getObjects()) {
+    if (object.excludeFromExport) continue;
+    const key = personalizationField(object as Record<string, unknown>);
+    if (key === null || !isFieldKey(key)) continue;
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return keys;
+}

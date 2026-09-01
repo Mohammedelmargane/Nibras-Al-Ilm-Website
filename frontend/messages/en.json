@@ -574,7 +574,15 @@
       "curveHint": "Bend the line into an arch or a dip. Latin text only.",
       "straighten": "Straighten",
       "curveDisabledArabic": "Curved text is not available for Arabic text. — النص المنحني غير متاح للنص العربي.",
-      "delete": "Delete"
+      "delete": "Delete",
+      "field": "Personalised field",
+      "fieldHint": "A marked box is filled in with each graduate's own name from the class list. What you type in it is only a sample.",
+      "fieldNone": "This text is not personalised.",
+      "fieldReuse": "Use a field already in this design",
+      "fieldNew": "Name a new field",
+      "fieldKeyHint": "Lowercase English letters, digits and underscores — one short word. It becomes the column heading on the class list.",
+      "markField": "Mark",
+      "unmarkField": "Unmark"
     },
     "history": {
       "title": "History",
@@ -609,7 +617,11 @@
       "design_image_asset_not_found": "That image isn't available in this session. Please upload it again.",
       "design_image_resolution_too_low": "Your image is too low-resolution at that size. Make it smaller, or upload a larger file.",
       "cart_design_unavailable": "This design isn't available. Please save it again.",
-      "design_template_not_found": "That ready-made design is no longer available. Pick another."
+      "design_template_not_found": "That ready-made design is no longer available. Pick another.",
+      "design_field_key_invalid": "A personalised field's name can only use lowercase English letters, digits and underscores.",
+      "design_field_on_non_text": "Only text can be a personalised field. Unmark the image or the clip art.",
+      "design_field_per_char_styles": "A personalised field must be styled as a whole. Re-apply the font and colour to the whole box.",
+      "design_too_many_fields": "That is more personalised fields than this design can have. Unmark one and try again."
     }
   }
 }

@@ -24,6 +24,9 @@ export interface ActiveText {
   // The §5.7 curve as a signed percentage (0 = straight), so the tool's slider reflects the live
   // object. The arc itself lives on the Fabric object as a `Path`; only the number reaches here.
   curvature: number;
+  // The §7 personalisation field this object stands in for, or null when it is ordinary text. The
+  // key, never a substituted name — the server writes the name in from a validated row (Rule 3).
+  personalizationField: string | null;
 }
 
 // The selected customer image, pushed one-way by the canvas alongside `activeText`. The ImageTool
@@ -74,6 +77,12 @@ export interface ConfiguratorState {
   pendingResumeLayout: Panel[] | null;
   // Distinct object fills derived from the canvas, kept for the §5.1 vinyl-colour rule checks.
   usedColors: string[];
+  // Distinct §7 field keys derived from the canvas, the same way and on the same push as
+  // `usedColors`. The text tool offers them for reuse, so one gesture puts the graduate's name on
+  // the second side panel under the key it already has (phase-6 Q1). A convenience over the
+  // customer's own design — the master's field list that the class table and the order are built
+  // from is read server-side from the saved canvas, never from this (Rule 3).
+  fieldKeys: string[];
   // The colour the picker selected — what T10's text tool will paint with. Not a design object yet.
   activeColor: string | null;
   // The angle (degrees) new text is created at, or **null for "whatever this panel implies"**.
@@ -128,9 +137,9 @@ export interface ConfiguratorActions {
   // Returns the staged design *and* the layout it was drawn against, so the canvas knows
   // whether it is resuming a design of its own or carrying one across a style change.
   consumePendingResume: () => { canvasJson: unknown; layout: Panel[] | null } | null;
-  // The one-way canvas → store sync (§5.3): the derived colours + the serialized snapshot, marking
-  // the design dirty and bumping the revision so the live quote re-fetches.
-  syncDesign: (usedColors: string[], canvasJson: unknown) => void;
+  // The one-way canvas → store sync (§5.3): the derived colours and field keys + the serialized
+  // snapshot, marking the design dirty and bumping the revision so the live quote re-fetches.
+  syncDesign: (usedColors: string[], fieldKeys: string[], canvasJson: unknown) => void;
   setDirty: (dirty: boolean) => void;
   setQuote: (quote: DesignQuote | null) => void;
   // Undo/redo availability, pushed by the canvas after every capture/restore (§5.3, canvas → store
@@ -153,6 +162,7 @@ const initialState: ConfiguratorState = {
   pendingResumeJson: null,
   pendingResumeLayout: null,
   usedColors: [],
+  fieldKeys: [],
   activeColor: null,
   textAngle: null,
   canvasJson: null,
@@ -208,9 +218,10 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
     set({ pendingResumeJson: null, pendingResumeLayout: null });
     return { canvasJson: pendingResumeJson, layout: pendingResumeLayout };
   },
-  syncDesign: (usedColors, canvasJson) =>
+  syncDesign: (usedColors, fieldKeys, canvasJson) =>
     set((state) => ({
       usedColors,
+      fieldKeys,
       canvasJson,
       isDirty: true,
       designRevision: state.designRevision + 1,

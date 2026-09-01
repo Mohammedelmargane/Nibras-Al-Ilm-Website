@@ -10,9 +10,12 @@ import { describe, expect, it } from "vitest";
 import {
   FIELD_KEY_PATTERN,
   PERSONALIZATION_FIELD_KEY,
+  deriveFieldKeys,
   isFieldKey,
   personalizationField,
 } from "./fields";
+import { panelLayout, type PanelSpec, type StyleLayout } from "./panels";
+import { migrateDesign, type DesignObject } from "./style-switch";
 
 describe("isFieldKey", () => {
   it.each(["name", "n", "dept_2", "graduation_year", "a".repeat(32)])("accepts %o", (key) => {
@@ -75,5 +78,89 @@ describe("personalizationField", () => {
   it("does not stringify a boolean into a key that happens to be valid", () => {
     expect(personalizationField({ [PERSONALIZATION_FIELD_KEY]: true })).toBe("");
     expect(isFieldKey("true")).toBe(true); // which is exactly why coercion was the wrong call
+  });
+});
+
+describe("deriveFieldKeys", () => {
+  const canvas = (objects: Record<string, unknown>[]) => ({ getObjects: () => objects });
+  const marked = (key: unknown, extra: Record<string, unknown> = {}) => ({
+    type: "Textbox",
+    [PERSONALIZATION_FIELD_KEY]: key,
+    ...extra,
+  });
+
+  it("is empty for a design with no fields — every design the platform has taken so far", () => {
+    expect(deriveFieldKeys(canvas([{ type: "Textbox", text: "مبروك" }, { type: "Path" }]))).toEqual(
+      [],
+    );
+  });
+
+  it("returns the keys in canvas order", () => {
+    expect(deriveFieldKeys(canvas([marked("name"), marked("department")]))).toEqual([
+      "name",
+      "department",
+    ]);
+  });
+
+  // Q1: a key names a *field*, not an object. A stole hangs as two side panels and the graduate's
+  // name belongs on both, so the same key on two objects is one column in the class table — which
+  // is exactly what the toolbar's reuse chips have to offer.
+  it("collapses two objects sharing one key into a single field", () => {
+    const keys = deriveFieldKeys(canvas([marked("name"), marked("year"), marked("name")]));
+
+    expect(keys).toEqual(["name", "year"]);
+  });
+
+  it("skips scene scaffolding, which is not design content", () => {
+    const stole = marked("name", { excludeFromExport: true });
+
+    expect(deriveFieldKeys(canvas([stole, marked("year")]))).toEqual(["year"]);
+  });
+
+  // The deliberate divergence from `fields_in`: this list is what the toolbar offers for reuse, so
+  // a key the server would refuse has no business being on a chip. The validator still sees the
+  // claim and still rejects it — dropping it here hides nothing (Rule 3).
+  it.each([["Name"], [""], ["1st"], ["a".repeat(33)], [42], [true]])(
+    "drops the unusable claim %o rather than offering it",
+    (key) => {
+      expect(deriveFieldKeys(canvas([marked(key), marked("name")]))).toEqual(["name"]);
+    },
+  );
+});
+
+// The mark is a plain serialized property, so the paths that carry a design somewhere else carry it
+// too. A style change is the one that could plausibly drop it: it rebuilds every kept object rather
+// than moving it, so the master's fields would be silently lost on a cut change — and the customer
+// would find out sixty names later.
+describe("a marked field through a style change", () => {
+  const side = (role: PanelSpec["role"]): PanelSpec => ({
+    role,
+    widthMm: 250,
+    heightMm: 1600,
+    orientation: "ALONG_LENGTH",
+    linePolicy: "SINGLE_LINE_AUTOFIT",
+    defaultAlign: "start",
+  });
+  const layout = (panels: PanelSpec[]) =>
+    panelLayout({ panels, gapMm: 40, crossAlign: "TOP" } as StyleLayout);
+
+  it("survives the migration", () => {
+    const object: DesignObject = {
+      type: "Textbox",
+      text: "سارة",
+      left: 10,
+      top: 100,
+      panelRole: "LEFT",
+      [PERSONALIZATION_FIELD_KEY]: "name",
+    };
+
+    const { kept } = migrateDesign(
+      [object],
+      layout([side("LEFT"), side("RIGHT")]),
+      layout([side("LEFT"), side("RIGHT"), side("BAND")]),
+    );
+
+    expect(kept).toHaveLength(1);
+    expect(personalizationField(kept[0])).toBe("name");
   });
 });

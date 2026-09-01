@@ -2,22 +2,28 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**9 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**10 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T9 (Phase 6) — the class link: self-service name entry**
+Last completed task: **T10 (Phase 6) — editor: marking a text object as a personalised field**
+(2026-09-01) — `make lint` green, `make test` **1012** backend + **233** frontend green, and the
+control run live on `nibras_scratch` in a headless Chromium against the **request bytes**: a marked
+box reaches the server as `personalizationField`, the reuse chip puts one key on both side panels,
+an unmark deletes the property rather than blanking it, undo/redo and a `?design=` resume both keep
+the mark, and a sixth distinct key trips `design.too_many_fields` with its own localized message.
+Previous task: **T9 (Phase 6) — the class link: self-service name entry**
 (2026-09-01) — `make lint` green, `make test` **1012** backend + **215** frontend green, and the
 whole public surface run live on `nibras_scratch`: a shell holding **no cookie jar and sending no
 CSRF header** opened the link, saw the field list and the stole but no roster, appended two rows
 (one `ok`, one shrunk to 20.7 mm), and was refused — with a distinct code each time — an unknown
 field, an empty submission, a value over the cell cap, an unknown token, a 31st request in the
 minute, and a link that checkout had closed.
-**Next: T10 (Phase 6)** — editor: marking a text object as a personalised field (deps T1 — built).
-Do not begin unprompted.
+**Next: T11 (Phase 6)** — Playwright harness + the existing happy paths (§14; no dependencies,
+needs Q17 — adopted). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -33,6 +39,70 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **T10 (Phase 6) — editor: marking a text object as a personalised field** (2026-09-01). §7 item 1
+  is where the whole phase starts — *"the customer designs one master design with one or more fields
+  marked as personalised"* — and until now **nothing in the editor could create the mark**. T1 put
+  the reader in both tiers and taught the validator four refusals; T3 measured rows against it; T5,
+  T7 and T8 read, materialised and filed the fields. Every master any of them was tested against was
+  a canvas-JSON fixture with `personalizationField` written in by hand. This is the customer's one
+  gesture. Frontend only; the class table is T12.
+  - **The mark is one entry in `CUSTOM_PROPS`, and that is the whole persistence story.**
+    `StoleCanvas` serialises `canvas.toObject(CUSTOM_PROPS)` **once** per debounced sync and hands
+    the same bytes to the store's quote payload, the §5.3 history stack and (through
+    `DesignActions`) the save — so adding `PERSONALIZATION_FIELD_KEY` to that one list is what makes
+    a marked field survive the quote, undo/redo, a resume and a style switch. There is no second
+    path to keep in step, which is exactly why leaving it out would have lost the mark silently on
+    the first undo.
+  - **Unmarking deletes the property, it does not blank it.** An empty string is still a *claim* to
+    both readers (`personalization_field` deliberately does not drop one — T1), so a blanked object
+    would reach the validator as `design.field_key_invalid` on a design the customer believes is
+    plain text. Asserted live against the request bytes: after an unmark, one of the two objects
+    carries no `personalizationField` key at all.
+  - **`deriveFieldKeys` is the twin of `fields_in` with one deliberate difference**
+    (`lib/canvas/fields.ts`): it drops a claim the key syntax refuses, and `fields_in` returns every
+    key as claimed. The two lists answer different questions — "what does this master declare",
+    which must not hide a malformed key from the validator about to reject it, versus "which fields
+    can be put on another panel with one click", where a key the server will refuse has no business
+    being on a button. Neither is a verdict; `validate_design` is, on every quote (Rule 3).
+  - **Reuse chips, not a key list** (Q1 made reachable). The keys already on the design are pushed
+    canvas → store beside `usedColors` and offered as buttons, so the graduate's name lands on the
+    second side panel under the key it already has instead of under a typo. **No field-key enum in
+    TypeScript and no `if (key === "name")`** (Rule 4) — the chips come from the customer's own
+    design, and the cap on how many fields a master may have stays the server's
+    `personalization.max_fields` row.
+  - **Rule 6 held the same way the Phase-3 and Phase-5 controls hold it.** The control writes through
+    `CanvasController.setPersonalizationField` from a click handler; the store learns of the mark
+    only on the canvas's own push. `TextTool` still contains **no `useEffect`** (grep run and
+    recorded). The canvas re-checks `isFieldKey` and the object type for itself rather than trusting
+    the disabled button, the way `setCurve` re-checks §5.8-4 (Rule 3).
+  - **The badge is drawn, never added** (`lib/canvas/field-badge.ts` + an `after:render` handler). A
+    marked box looks exactly like ordinary text, so a dashed frame and a key chip say which one the
+    class list overwrites. A Fabric badge object would have been four more things to get right —
+    repositioning on every drag, `excludeFromExport`, `deriveUsedColors`, the scene restack — each a
+    way for editor chrome to reach a design. The handler runs **only on the live lower context**:
+    Fabric fires `after:render` for the selection overlay *and* for the off-screen element
+    `toDataURL()` renders into, so `ctx !== canvas.getContext()` is what keeps the badges out of the
+    saved thumbnail (Rule 1). The chip is fixed screen pixels over a `boxOf` frame — the same
+    rotation-aware ink extent the §5.4 clamp holds inside the platen — and its placement (flip below
+    the top edge, clamp into the element) is pure and unit-tested, because a badge for an object at
+    the top of a panel is the common case, not a corner.
+  - **The four T1 validator codes got their strings.** `design_field_key_invalid`,
+    `design_field_on_non_text`, `design_field_per_char_styles` and `design_too_many_fields` in both
+    locales, so the live quote's `PricePanel` says what is wrong instead of falling back to
+    `generic`.
+  - **Verified live on `nibras_scratch`** (`make scratch-reset` + `make dev-api-scratch` + a headless
+    Chromium driving `/ar/configure` and `/en/configure`), asserting the **request bytes** rather
+    than the toolbar: marking writes `["name"]` into the quote payload; the reuse chip makes it
+    `["name","name"]` on two objects (Q1); `Name`, `name 2`, `2name` and `الاسم` each leave the
+    button disabled while `dept_2` enables it; an unmark leaves one object with no claim; undo →
+    `["name",null]`, redo → `["name","name"]`; the save payload carries both keys and a fresh
+    `?design=` resume comes back with them; a design with fields quotes **200**; and the **sixth**
+    distinct key trips the seeded `personalization.max_fields` of 5 and the price panel shows
+    *"That is more personalised fields than this design can have"* rather than a generic error. The
+    control renders in both locales, RTL-mirrored with logical properties, with the key itself
+    `dir="ltr"` because it is an identifier and not prose.
+  - `make lint` green, `make test` **1012** backend + **233** frontend green (+18: `deriveFieldKeys`
+    and its style-switch survival test, plus the badge placement maths).
 - **T9 (Phase 6) — the class link: self-service name entry** (2026-09-01). §7's "shareable design
   link": the representative sends one URL to the class and each graduate types their own name into
   it. `PersonalizationSet.share_token` had existed since T5 and `entries_open` had been closed by
@@ -5697,6 +5767,15 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **The editor does not warn before the personalised-field cap; it reports afterwards** (Phase 6,
+  T10, 2026-09-01). `personalization.max_fields` is a `Setting` and is **not** on
+  `GET /configurator/config`, so `TextTool` offers no client-side cap: a design over it is refused by
+  the live quote with `design.too_many_fields`, which now has its own localized message. Deliberate,
+  not an oversight — the vinyl-colour cap is exposed for its palette (`max_vinyl_colors`) and a field
+  cap could be exposed the same way, but the feedback here is immediate (the quote re-runs on every
+  debounced edit), the cap is 5 against §7's "typically a name field, sometimes a department or
+  year", and hardcoding a number in TypeScript to pre-empt it would be the Rule-4 violation the
+  phase plan names by name. Revisit if the shop asks for a pre-emptive warning.
 - **§14's Playwright coverage does not exist** (found at Phase-5 T15, 2026-08-29). §14 lists
   *"Playwright for the checkout and configurator happy paths"* among the non-negotiable tests, and
   the repo has **no Playwright harness at all** — not a dev dependency, no `e2e/` directory, nothing

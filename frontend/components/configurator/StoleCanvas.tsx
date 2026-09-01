@@ -16,6 +16,13 @@ import {
 } from "fabric";
 
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
+import {
+  PERSONALIZATION_FIELD_KEY,
+  deriveFieldKeys,
+  isFieldKey,
+  personalizationField,
+} from "../../lib/canvas/fields";
+import { BADGE_FONT_PX, badgeLayout } from "../../lib/canvas/field-badge";
 import { clampDelta, rotatedBounds, rotatedBoundsAbout, type Box } from "../../lib/canvas/bounds";
 import { arcPathD, curvedInkBox, isCurved, type PlacedGrapheme } from "../../lib/canvas/curve";
 import {
@@ -134,6 +141,14 @@ const SYNC_DEBOUNCE_MS = 300;
 // size that looks like stole lettering rather than a caption. The user can still scale it freely.
 const DEFAULT_FONT_SIZE_MM = 50;
 const PRINT_GUIDE_STROKE = "#64748b";
+// The §7 personalisation-field badge: a dashed frame and a key chip drawn over a marked text object
+// (phase-6 T10). Editor chrome — nothing a shop would ever want to configure, which is why these are
+// constants and not `Setting` rows (Rule 4). The hue is deliberately not one the print guides or the
+// §5.4 warning flash use, so "this box is filled in per graduate" cannot be read as "this box is out
+// of bounds".
+const FIELD_BADGE_FILL = "#4f46e5";
+const FIELD_BADGE_LABEL = "#ffffff";
+const FIELD_BADGE_DASH = [4, 3];
 // The custom Fabric property carrying a clip-art object's `ClipArt` row reference (phase-5 Q3).
 // `canvas.toJSON()` drops unknown props, so the sync serialises with `toObject([CLIP_ART_ID_KEY])`
 // to carry it to the server, where the validator/renderer re-resolve the geometry from the row.
@@ -161,7 +176,21 @@ const CURVATURE_KEY = "curvature";
 // customer cannot point a print file at an address of their choosing (Rule 3).
 const ASSET_ID_KEY = "assetId";
 // The custom props `toObject()` must carry — Fabric drops anything it does not know about.
-const CUSTOM_PROPS = [CLIP_ART_ID_KEY, AUTO_FIT_KEY, PANEL_ROLE_KEY, CURVATURE_KEY, ASSET_ID_KEY];
+//
+// `PERSONALIZATION_FIELD_KEY` (§7, phase-6 Q1) rides here for the same reason as the rest, and its
+// presence in this one list is what makes a marked field survive **every** path a design takes: the
+// snapshot below is serialized once and handed to the store's quote payload, to the §5.3 history
+// stack and — through `DesignActions` — to the save. Undo, resume, a style switch and the server's
+// view of the master are all the same bytes. Leaving it out would lose the mark silently on the
+// first undo, which is the failure mode this list exists to prevent.
+const CUSTOM_PROPS = [
+  CLIP_ART_ID_KEY,
+  AUTO_FIT_KEY,
+  PANEL_ROLE_KEY,
+  CURVATURE_KEY,
+  ASSET_ID_KEY,
+  PERSONALIZATION_FIELD_KEY,
+];
 // The middle top/bottom handles are the only controls that distort: fabric@6.9.1 gives them
 // `scalingYOrSkewingX` (vertical-only scale), while corners are `scalingEqually` (and
 // `Canvas.uniformScaling` defaults to true) and a Textbox's ml/mr are overridden to `changeWidth`,
@@ -597,7 +626,7 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         // the §5.3 history. They want the same bytes on the same cadence, and this is the debounce
         // §5.3 asks undo to coalesce — a burst of typing is one entry, not one per keystroke.
         const snapshot = canvas.toObject(CUSTOM_PROPS);
-        store.getState().syncDesign(deriveUsedColors(canvas), snapshot);
+        store.getState().syncDesign(deriveUsedColors(canvas), deriveFieldKeys(canvas), snapshot);
         // Swallowed when this sync is the tail of a restore, and when the design has not actually
         // changed (the §5.6 preview assets add themselves on their own schedule, and every add
         // syncs) — both live in `lib/canvas/history`.
@@ -744,6 +773,7 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
           strokeWidth: active.strokeWidth ?? 0,
           angle: active.angle ?? 0,
           curvature: curvatureOf(active),
+          personalizationField: fieldKeyOf(active),
         });
         store.getState().setActiveClipArt(null);
       } else {
@@ -778,6 +808,16 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
       );
       const lineCount = Math.max(1, textbox.textLines?.length ?? 1);
       return Math.max(textbox.height ?? 0, (metrics.ascent + metrics.descent) * lineCount);
+    };
+
+    // The §7 field an object stands in for, or null for ordinary text (phase-6 Q1). Read through the
+    // shared twin `lib/canvas/fields` — the same module `app/core/fabric.py` is pinned against — so
+    // the editor cannot reach a different conclusion from the validator about what is a field.
+    // A claim the key syntax refuses reads as *not a field* here: it is a design the server will
+    // reject, and drawing a badge on it would tell the customer it is ready to personalise.
+    const fieldKeyOf = (object: FabricObject): string | null => {
+      const key = personalizationField(object as unknown as Record<string, unknown>);
+      return key !== null && isFieldKey(key) ? key : null;
     };
 
     // A text object's `curvature` — the §5.7 curve as a signed percentage, 0 when straight.
@@ -961,6 +1001,55 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
       scheduleSync();
     };
 
+    // The badge that makes a marked field visible (§7 item 1). A personalised box looks exactly like
+    // ordinary text — same glyphs, same colour — so without this the customer has no way to tell the
+    // box the class list overwrites from the box that prints as typed.
+    //
+    // **Drawn at render time, never added to the canvas.** A Fabric badge object would be one more
+    // thing to keep positioned under every drag, to mark `excludeFromExport`, to hide from
+    // `deriveUsedColors` and to skip in the scene restack — four separate ways for editor chrome to
+    // leak into a design (Rule 1). This owns no object and so cannot leak one.
+    //
+    // **Only on the live lower context.** Fabric fires `after:render` for the selection overlay and
+    // again for the off-screen element `toDataURL()` renders into, so without the guard the saved
+    // thumbnail would show badges that are not part of the design (Rule 1 again — a thumbnail is a
+    // preview of the design, not of the editor).
+    //
+    // The frame is `boxOf`, so it is the same rotation-aware ink extent the §5.4 clamp holds inside
+    // the platen: what the badge outlines is what the print area has to fit.
+    const drawFieldBadges = ({ ctx }: { ctx: CanvasRenderingContext2D }) => {
+      if (ctx !== canvas.getContext()) return;
+      const marked = canvas.getObjects().filter((object) => fieldKeyOf(object) !== null);
+      if (marked.length === 0) return;
+
+      const viewport = { width: canvas.getWidth(), height: canvas.getHeight() };
+      ctx.save();
+      // A field key is lowercase ASCII by construction (`FIELD_KEY_PATTERN`), so the chip needs no
+      // Arabic shaping and none of the §5.8 machinery the design text goes through.
+      ctx.font = `${BADGE_FONT_PX}px sans-serif`;
+      ctx.textBaseline = "middle";
+      for (const object of marked) {
+        const key = fieldKeyOf(object) as string;
+        const { outline, chip, label } = badgeLayout(
+          boxOf(object),
+          canvas.viewportTransform,
+          viewport,
+          ctx.measureText(key).width,
+        );
+        ctx.strokeStyle = FIELD_BADGE_FILL;
+        ctx.lineWidth = 1;
+        ctx.setLineDash(FIELD_BADGE_DASH);
+        ctx.strokeRect(outline.x, outline.y, outline.width, outline.height);
+        ctx.setLineDash([]);
+        ctx.fillStyle = FIELD_BADGE_FILL;
+        ctx.fillRect(chip.x, chip.y, chip.width, chip.height);
+        ctx.fillStyle = FIELD_BADGE_LABEL;
+        ctx.fillText(key, label.x, label.y);
+      }
+      ctx.restore();
+    };
+
+    canvas.on("after:render", drawFieldBadges);
     canvas.on("object:added", onObjectAdded);
     canvas.on("object:removed", scheduleSync);
     canvas.on("object:modified", onModified);
@@ -1366,6 +1455,28 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         // snap-back a drag gets applies here — the curve is the gesture most able to push ink off
         // the platen without the object appearing to move at all.
         if (constrain(active)) flashWarning();
+        canvas.requestRenderAll();
+        pushActiveText();
+        scheduleSync();
+      },
+      setPersonalizationField: (key) => {
+        const active = canvas.getActiveObject();
+        // §7 item 1 marks *text*. A clip-art mark or a photograph has nowhere for a name to go, and
+        // the validator refuses the combination outright (`design.field_on_non_text`).
+        if (!(active instanceof Textbox)) return;
+        // The tool disables its button for a key the syntax refuses; this is the canvas refusing it
+        // as well, for the same reason `setCurve` re-checks §5.8-4 for itself — the toolbar is a
+        // convenience, and the thing that owns the design does not take its word (Rule 3).
+        if (key !== null && !isFieldKey(key)) return;
+        const claim = active as unknown as Record<string, unknown>;
+        if (key === null) {
+          // **Deleted, not blanked.** An unmarked object has to serialize exactly like one that was
+          // never marked; an empty string is still a *claim* to both readers, and would reach the
+          // validator as `design.field_key_invalid` on a design the customer thinks is plain text.
+          delete claim[PERSONALIZATION_FIELD_KEY];
+        } else {
+          claim[PERSONALIZATION_FIELD_KEY] = key;
+        }
         canvas.requestRenderAll();
         pushActiveText();
         scheduleSync();

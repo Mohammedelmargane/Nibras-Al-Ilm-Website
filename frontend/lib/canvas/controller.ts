@@ -55,6 +55,15 @@ export interface CanvasController {
   // disables it for Arabic in the tool, and the canvas straightens a box the moment Arabic is typed
   // into it.
   setCurve(curvature: number): void;
+  // Mark the active text object as the §7 personalisation field `key`, or clear the mark with
+  // `null`. Deliberately not part of `TextProps` for the same reason `setCurve` is not: the tool
+  // sets a **key**, and what that key means on the canvas — which property carries it, how a marked
+  // box is drawn, what happens to it on a save or an undo — is the canvas layer's business.
+  //
+  // The canvas carries the key and never the substituted name: the server writes each graduate's
+  // name in from a validated row at checkout, so no text a customer authored here can reach a
+  // print file (Rule 3). Same shape as `clipArtId` and `curvature` — a reference, not content.
+  setPersonalizationField(key: string | null): void;
   // Rotate the active (non-scaffold) object to an absolute angle in degrees. Rotation belongs to
   // every object type, not just text, so it is deliberately not part of `TextProps`. The canvas
   // rotates about the object's own `left`/`top` pivot — the same pivot `render/scene._placement`

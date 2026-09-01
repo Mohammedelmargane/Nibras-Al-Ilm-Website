@@ -1,11 +1,13 @@
 "use client";
 
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
 
 import { fontsQuery } from "../../lib/api/queries";
 import { isArabic } from "../../lib/arabic";
 import { MAX_CURVATURE } from "../../lib/canvas/curve";
+import { isFieldKey } from "../../lib/canvas/fields";
 import { useConfiguratorStore } from "../../lib/store/configurator";
 import { useCanvasController } from "./CanvasControllerContext";
 
@@ -41,6 +43,13 @@ export function TextTool() {
   const activeColor = useConfiguratorStore((state) => state.activeColor);
   const textAngle = useConfiguratorStore((state) => state.textAngle);
   const setTextAngle = useConfiguratorStore((state) => state.setTextAngle);
+  // The §7 field keys already on this design, pushed one-way by the canvas like `usedColors`. They
+  // are offered for reuse, which is how the graduate's name lands on the second side panel under the
+  // key it already has instead of under a typo (phase-6 Q1).
+  const fieldKeys = useConfiguratorStore((state) => state.fieldKeys);
+  // The key being typed for a *new* field. Tool-local: it is not part of the design until the
+  // customer marks something with it, so it never goes near the store or the canvas.
+  const [newFieldKey, setNewFieldKey] = useState("");
 
   const arabic = activeText ? isArabic(activeText.text) : false;
   // Fabric paints an outline only when both a colour and a width are set — the same pair the
@@ -61,6 +70,21 @@ export function TextTool() {
   // object will be created at. `textAngle` is null only in the moment before the canvas has pushed
   // the first panel's own default out — there is no canvas to rotate anything on yet either.
   const currentAngle = activeText ? activeText.angle : (textAngle ?? 0);
+
+  // A key the canvas will accept, checked with the same predicate the validator's Python twin runs
+  // (`lib/canvas/fields`). The button is disabled until it passes — but the canvas re-checks it and
+  // the server re-checks it again, because a disabled button is an affordance, not a defence
+  // (Rule 3).
+  const typedKey = newFieldKey.trim();
+  const typedKeyUsable = isFieldKey(typedKey);
+  // A field can only be *reused* from somewhere else in the design; offering this object its own key
+  // would be a button that does nothing.
+  const reusableKeys = fieldKeys.filter((key) => key !== activeText?.personalizationField);
+
+  const markField = (key: string | null) => {
+    controllerRef.current?.setPersonalizationField(key);
+    setNewFieldKey("");
+  };
 
   const addText = () => {
     const fontFamily = fonts.data?.[0]?.family_name ?? "Cairo";
@@ -345,6 +369,86 @@ export function TextTool() {
                 )}
               </>
             )}
+          </div>
+
+          {/* §7 item 1 — the master design's personalised fields. The customer marks a text object
+              with a **key**; the class list supplies the value per graduate and the *server* does the
+              substitution at checkout, so what is typed into the box here is only a sample and no
+              text a client authored can reach a print file (Rule 3). Two objects may carry one key
+              and are filled in together — a stole hangs as two side panels and the name usually
+              belongs on both (phase-6 Q1), which is what the reuse buttons are for.
+
+              There is no list of key names in this file and no test for a particular one (Rule 4):
+              the offered keys come from the customer's own design, and the cap on how many a design
+              may have is a `Setting` the server enforces — a design over it comes back from the live
+              quote as `design.too_many_fields`. */}
+          <div className="space-y-2 border-t pt-3">
+            <span className="block text-xs text-neutral-600">{t("field")}</span>
+            <p className="text-xs text-neutral-500">{t("fieldHint")}</p>
+
+            {activeText.personalizationField === null ? (
+              <p className="text-xs text-neutral-500">{t("fieldNone")}</p>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                {/* The key is lowercase ASCII by construction, so it is shown `dir="ltr"` in both
+                    locales: it is an identifier, not prose, and an Arabic page would otherwise
+                    reorder a key like `dept_2` on screen. The toolbar around it still mirrors. */}
+                <span
+                  dir="ltr"
+                  className="rounded bg-indigo-600 px-2 py-0.5 text-xs text-white"
+                >
+                  {activeText.personalizationField}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => markField(null)}
+                  className="rounded border px-2 py-1 text-xs"
+                >
+                  {t("unmarkField")}
+                </button>
+              </div>
+            )}
+
+            {reusableKeys.length > 0 && (
+              <div>
+                <span className="mb-1 block text-xs text-neutral-600">{t("fieldReuse")}</span>
+                <div className="flex flex-wrap gap-1">
+                  {reusableKeys.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      dir="ltr"
+                      onClick={() => markField(key)}
+                      className="rounded border border-neutral-300 px-2 py-1 text-xs"
+                    >
+                      {key}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <label className="block text-sm">
+              <span className="mb-1 block text-xs text-neutral-600">{t("fieldNew")}</span>
+              <span className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={newFieldKey}
+                  onChange={(event) => setNewFieldKey(event.target.value)}
+                  className="w-40 rounded border px-2 py-1 text-sm"
+                />
+                <button
+                  type="button"
+                  disabled={!typedKeyUsable}
+                  onClick={() => markField(typedKey)}
+                  className="rounded border px-2 py-1 text-sm disabled:opacity-50"
+                >
+                  {t("markField")}
+                </button>
+              </span>
+            </label>
+            <p className="text-xs text-neutral-500">{t("fieldKeyHint")}</p>
           </div>
 
           <button
