@@ -2,14 +2,16 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { AdminOrderDetail } from "../../../lib/api/admin-orders";
 import {
   PRODUCTION_FILE_KINDS,
+  downloadProductionFile,
   downloadProductionZip,
   enqueueProductionFiles,
   isJobPending,
+  productionFileObjectUrl,
   type ProductionFile,
 } from "../../../lib/api/production";
 import { adminProductionFilesQuery } from "../../../lib/api/queries";
@@ -29,7 +31,9 @@ import type { Locale } from "../../../i18n/routing";
 // on the queue. Both paths resolve to the same message, so the button and the server never disagree.
 //
 // Every artefact is a **server-rendered** file at true physical dimensions (Rule 1) — the panel
-// links to `file_url` and never draws a preview of its own. Kind labels come from message files
+// shows what the press will cut and never draws a preview of its own. §13.5 keeps those files off
+// any public address, so nothing here is an `<a href>` to storage: each one is fetched with the
+// staff session and handed to the browser as an object URL. Kind labels come from message files
 // keyed on the machine value; the vinyl swatch is the DB's own hex (Rule 4). Logical Tailwind only.
 export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
   const t = useTranslations("AdminOrders.production");
@@ -56,6 +60,9 @@ export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
   });
 
   const zipMutation = useMutation({ mutationFn: () => downloadProductionZip(order.order_number) });
+  const fileMutation = useMutation({
+    mutationFn: (fileId: number) => downloadProductionFile(order.order_number, fileId),
+  });
 
   const gateOpen = order.proof_approved_at !== null;
   const jobStatus = files.data?.job_status ?? null;
@@ -74,6 +81,38 @@ export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
     };
     return rank(a) - rank(b) || a.id - b.id;
   });
+
+  // The proof preview, fetched with credentials into an object URL. Keyed on the proof row's id so
+  // a re-proof swaps the preview, and revoked on the way out — the file list polls while a job
+  // runs, and a preview that never revoked would leak a PDF per poll.
+  const proofId = proof?.id ?? null;
+  const [proofPreview, setProofPreview] = useState<string | null>(null);
+  useEffect(() => {
+    if (proofId === null) {
+      setProofPreview(null);
+      return;
+    }
+    let url: string | null = null;
+    let cancelled = false;
+    void productionFileObjectUrl(order.order_number, proofId).then(
+      (objectUrl) => {
+        if (cancelled) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        url = objectUrl;
+        setProofPreview(objectUrl);
+      },
+      // A failed preview is not an error banner: the download button below is the reliable route
+      // to the same bytes, and it reports its own failure through the shared message path.
+      () => setProofPreview(null),
+    );
+    return () => {
+      cancelled = true;
+      if (url !== null) URL.revokeObjectURL(url);
+      setProofPreview(null);
+    };
+  }, [order.order_number, proofId]);
 
   const kindLabel = (kind: string): string => (t.has(`kind.${kind}`) ? t(`kind.${kind}`) : kind);
   const jobLabel = (value: string): string => (t.has(`job.${value}`) ? t(`job.${value}`) : value);
@@ -100,22 +139,30 @@ export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
         )}
       </div>
 
-      {/* The rendered proof (§11). The link is the reliable route to the file; the embed below is
-          a convenience — mobile browsers handle inline PDFs unevenly. */}
+      {/* The rendered proof (§11). The download is the reliable route to the file; the embed below
+          is a convenience — mobile browsers handle inline PDFs unevenly, and the object URL only
+          exists once the fetch has landed. */}
       <div className="space-y-2">
         <h3 className="font-medium">{t("proofTitle")}</h3>
         {proof === null ? (
           <p className="text-sm text-gray-600">{t("proofPending")}</p>
         ) : (
           <>
-            <a href={proof.file_url} target="_blank" rel="noreferrer" className="underline">
+            <button
+              type="button"
+              onClick={() => fileMutation.mutate(proof.id)}
+              disabled={fileMutation.isPending}
+              className="underline disabled:opacity-40"
+            >
               {t("openProof")}
-            </a>
-            <iframe
-              src={proof.file_url}
-              title={t("proofTitle")}
-              className="h-96 w-full rounded border"
-            />
+            </button>
+            {proofPreview !== null && (
+              <iframe
+                src={proofPreview}
+                title={t("proofTitle")}
+                className="h-96 w-full rounded border"
+              />
+            )}
           </>
         )}
       </div>
@@ -175,17 +222,22 @@ export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
                     </span>
                   )}
                   <span className="text-gray-600">{dateTime(row.generated_at)}</span>
-                  <a
-                    href={row.file_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="ms-auto underline"
+                  <button
+                    type="button"
+                    onClick={() => fileMutation.mutate(row.id)}
+                    disabled={fileMutation.isPending}
+                    className="ms-auto underline disabled:opacity-40"
                   >
                     {t("openFile")}
-                  </a>
+                  </button>
                 </li>
               ))}
             </ul>
+            {fileMutation.isError && (
+              <p className="text-red-600" role="alert">
+                {errorMessage(fileMutation.error)}
+              </p>
+            )}
             {zipMutation.isError && (
               <p className="text-red-600" role="alert">
                 {errorMessage(zipMutation.error)}

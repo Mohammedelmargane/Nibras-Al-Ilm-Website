@@ -24,9 +24,10 @@ fields, and §11's per-unit admin view queries by them.
 Internal, staff-facing rows always reached through the parent ``order_item`` → integer PK, like
 ``OrderEvent`` (CONVENTIONS §3; the customer reaches the proof via ``Order.proof_token``, never a
 ``ProductionFile.id``). ``file_url`` is a **stored URL, never base64** (§13.3), like
-``Design.thumbnail_url``. A production file is immutable once written (regeneration creates new
-rows, cleared by the T10 job), so it carries the single ``generated_at`` timestamp SPEC §3 names
-rather than the created/updated pair.
+``Design.thumbnail_url`` — but unlike that one it never leaves the server, because §13.5 keeps
+production files off any public address. A production file is immutable once written (regeneration
+creates new rows, cleared by the T10 job), so it carries the single ``generated_at`` timestamp
+SPEC §3 names rather than the created/updated pair.
 """
 
 from __future__ import annotations
@@ -92,10 +93,14 @@ class ProductionFile(IntPKMixin, Base):
     # on an order-level document and on a unit whose name sanitised to nothing, where the folder is
     # the zero-padded index alone.
     unit_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # A stored URL, never base64 (§13.3), like Design.thumbnail_url.
+    # The backend's own address for the object, never base64 (§13.3). **Server-side only.** §13.5
+    # forbids production files from being publicly reachable, so this is never returned by an API
+    # and, under the local backend, is not a URL anything serves — `app.main` mounts only the
+    # public prefixes. It is the record of where the object went; access goes through
+    # `/admin/orders/{order_number}/production-files/{id}` or `/proof/{token}/file`.
     file_url: Mapped[str] = mapped_column(String(1024), nullable=False)
-    # The StorageBackend key the artefact lives under — the internal handle the §6 ZIP download
-    # reads back and regeneration deletes. `file_url` is the public address and cannot be reversed
+    # The StorageBackend key the artefact lives under — the internal handle the §6 ZIP download and
+    # both single-file routes read back, and regeneration deletes. `file_url` cannot be reversed
     # into an object once storage is S3 (signed URLs), so the key is recorded alongside it.
     storage_key: Mapped[str] = mapped_column(String(1024), nullable=False)
     # The one timestamp §3 names; a rendered artefact is immutable once written.

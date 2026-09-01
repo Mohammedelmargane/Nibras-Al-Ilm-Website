@@ -17,6 +17,37 @@ from pathlib import Path
 
 from app.core.config import settings
 
+# The key prefixes the local backend serves over HTTP, and the only ones ``app.main`` mounts.
+#
+# **``production`` is deliberately absent.** §13.5: "Production files are never publicly reachable."
+# Sublimation transfers, per-colour cut files, weeding guides, job sheets and the customer proof all
+# live under ``production/{order_number}/…`` — and an order number is not a secret, it is sequential
+# and printed on the customer's own confirmation. Those artefacts reach a browser only through a
+# route that checks something: the admin download endpoints (session + role), or the customer's
+# tokenised proof link.
+#
+# The prefixes that *are* listed still owe §13.5's signed, expiring URLs and §13.6's separate
+# domain — Phase-7 hardening, recorded in BUILD_STATE. This list narrows the mount to the
+# uploaded-content case that deviation actually covers; it does not discharge it.
+PUBLIC_STORAGE_PREFIXES: tuple[str, ...] = (
+    "assets",  # customer image uploads — Fabric fetches these to draw the bitmap (§5.7)
+    "designs",  # design thumbnails, shown in the cart and the resume list
+    "fonts",  # admin-uploaded font files the editor loads
+    "products",  # catalogue images
+    "receipts",  # bank-transfer receipts
+)
+
+
+def is_public_key(key: str) -> bool:
+    """Whether ``key`` sits under a prefix the local backend serves over HTTP.
+
+    The one place that answers "could a browser fetch this with no credentials?" — read by the
+    mount in ``app.main`` and asserted directly by the tests, so no future prefix becomes reachable
+    without this list saying so.
+    """
+    head, _, rest = key.lstrip("/").partition("/")
+    return bool(rest) and head in PUBLIC_STORAGE_PREFIXES
+
 
 class StorageBackend(ABC):
     """Interface every storage implementation satisfies."""

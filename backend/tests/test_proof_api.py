@@ -15,7 +15,7 @@ from io import BytesIO
 import pytest
 from app.api.deps import get_redis_client, get_session_store
 from app.core.session import SessionStore
-from app.core.storage import LocalStorageBackend
+from app.core.storage import LocalStorageBackend, is_public_key
 from app.db.session import get_session
 from app.main import app
 from app.models.order import OrderItem, OrderStatus
@@ -34,8 +34,16 @@ pytestmark = pytest.mark.db
 
 
 @pytest.fixture
-def storage(tmp_path) -> LocalStorageBackend:
-    return LocalStorageBackend(str(tmp_path / "media"), "http://testserver/media")
+def storage(tmp_path, monkeypatch) -> LocalStorageBackend:
+    """The temp root the proof is rendered into — and the one ``/proof/{token}/file`` reads back.
+
+    The route resolves its own backend rather than taking one as an argument (nothing in a
+    no-login request could supply it), so the endpoint is pointed at the same root the fixture
+    writes to.
+    """
+    backend = LocalStorageBackend(str(tmp_path / "media"), "http://testserver/media")
+    monkeypatch.setattr("app.api.proof.get_storage", lambda: backend)
+    return backend
 
 
 @pytest.fixture(autouse=True)
@@ -116,7 +124,10 @@ async def test_the_customer_approves_with_no_session_and_no_csrf(
     assert read.status_code == 200, read.text
     assert read.json()["order_number"] == order.order_number
     assert read.json()["is_pending"] is True
-    assert read.json()["proof_url"].endswith(".pdf")
+    # §13.5: the address is the tokenised route, never the `production/` storage key behind it.
+    proof_url = read.json()["proof_url"]
+    assert proof_url.endswith(f"/proof/{token}/file")
+    assert "/media/" not in proof_url
 
     resp = await client.post(f"/proof/{token}/approve")
 
@@ -126,6 +137,53 @@ async def test_the_customer_approves_with_no_session_and_no_csrf(
     await db_session.refresh(order)
     assert order.proof_approved_at is not None  # the gate T10 checks is now open
     assert notifications[-1]["template"] == "proof_approved"
+
+
+async def test_the_proof_pdf_is_served_by_the_token_and_by_nothing_else(
+    client, db_session: AsyncSession, storage
+) -> None:
+    """§13.5: a proof lives under ``production/``, so the token is the only way to read it."""
+    order = await _sent_order(db_session, storage)
+    token = order.proof_token
+
+    resp = await client.get(f"/proof/{token}/file")
+
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("application/pdf")
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert order.order_number in resp.headers["content-disposition"]
+    assert resp.content.startswith(b"%PDF")
+
+    # The bytes are the stored artefact, read back through the key that never leaves the server.
+    row = await db_session.scalar(
+        select(ProductionFile).where(ProductionFile.kind == ProductionFileKind.proof)
+    )
+    assert row is not None
+    assert row.storage_key.startswith("production/")
+    assert resp.content == storage.read(row.storage_key)
+
+    # And the mount does not serve that prefix, so the storage address is not a second door.
+    assert not is_public_key(row.storage_key)
+
+
+async def test_the_proof_file_is_the_same_flat_404_without_a_valid_token(
+    client, db_session: AsyncSession, storage
+) -> None:
+    """The file route is an oracle risk like the others: one answer for every failure."""
+    order = await _sent_order(db_session, storage)
+
+    for token in ("not-a-real-token", "x" * 43):
+        resp = await client.get(f"/proof/{token}/file")
+        assert resp.status_code == 404, (token, resp.text)
+        assert resp.json()["detail"]["code"] == "proof.not_found"
+
+    # A superseded token stops serving the file the moment a re-proof mints a new one.
+    stale = order.proof_token
+    await service.send_proof(db_session, order, actor="admin", storage=storage)
+    await db_session.flush()
+    resp = await client.get(f"/proof/{stale}/file")
+    assert resp.status_code == 404
+    assert resp.json()["detail"]["code"] == "proof.not_found"
 
 
 async def test_an_unknown_or_cleared_token_is_a_flat_404(

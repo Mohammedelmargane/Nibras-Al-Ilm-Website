@@ -443,6 +443,7 @@
       "production_no_configured_items": "لا يحتوي هذا الطلب على تصميم قابل للتصنيع.",
       "production_render_failed": "تعذّر إنتاج ملفات هذا التصميم. يرجى مراجعة التصميم.",
       "production_no_files": "لا توجد ملفات للتنزيل بعد.",
+      "production_file_not_found": "هذا الملف لم يعد متاحًا. حاول توليد ملفات الإنتاج مرة أخرى.",
       "production_order_not_found": "الطلب غير موجود."
     }
   },

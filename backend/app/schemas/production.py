@@ -23,12 +23,18 @@ class ProductionJobOut(BaseModel):
 
 
 class ProductionFileOut(BaseModel):
-    """One stored artefact. ``storage_key`` stays server-side; the client gets the URL (§13.3)."""
+    """One stored artefact — described, never addressed.
+
+    Carries no URL at all. §13.5 puts production files out of public reach, so the bytes come from
+    ``GET /admin/orders/{order_number}/production-files/{id}`` behind the admin role check, and the
+    ``id`` is the whole handle. ``storage_key`` and ``file_url`` both stay server-side: the first
+    was always internal (§13.3), and the second is the storage address, which is exactly what must
+    not be handed to a browser.
+    """
 
     id: int
     kind: str
     color_hex: str | None = None
-    file_url: str
     generated_at: datetime
 
 

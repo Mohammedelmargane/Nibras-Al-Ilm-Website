@@ -17,7 +17,7 @@ from app.api.deps import get_redis_client, get_session_store
 from app.core.config import settings
 from app.core.security import hash_password
 from app.core.session import SessionStore
-from app.core.storage import LocalStorageBackend
+from app.core.storage import LocalStorageBackend, is_public_key
 from app.db.session import get_session
 from app.main import app
 from app.models.order import Order
@@ -188,9 +188,66 @@ async def test_the_file_list_reports_what_was_generated(client, db_session, stor
     assert ProductionFileKind.vinyl_cut.value in kinds
     assert ProductionFileKind.proof.value in kinds
     assert ProductionFileKind.job_sheet.value in kinds
-    # §13.3: the client gets a URL; the storage key stays server-side.
-    assert all(file["file_url"].startswith("http") for file in body["files"])
+    # §13.5: the listing describes the artefacts and addresses none of them. Neither the storage
+    # key (§13.3, always internal) nor the storage URL leaves the server — the id is the handle.
     assert all("storage_key" not in file for file in body["files"])
+    assert all("file_url" not in file for file in body["files"])
+    assert all(isinstance(file["id"], int) for file in body["files"])
+
+
+async def test_one_artefact_downloads_through_the_role_check_and_nowhere_else(
+    client, db_session, storage
+) -> None:
+    """§13.5: production files are never publicly reachable — this route is the staff-side door."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl")
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    row = next(file for file in created if file.kind is ProductionFileKind.proof)
+
+    # Without a session it is a 401, exactly like generation.
+    anonymous = await client.get(f"/admin/orders/{order.order_number}/production-files/{row.id}")
+    assert anonymous.status_code == 401, anonymous.text
+
+    headers = await _login(db_session, client)
+    resp = await client.get(
+        f"/admin/orders/{order.order_number}/production-files/{row.id}", headers=headers
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.content == storage.read(row.storage_key)
+    assert resp.headers["content-type"].startswith("application/pdf")
+    # §13.6: an attachment, and the browser is pinned to the type we declare — half of these are
+    # SVG cut files, which would otherwise render as a document.
+    assert resp.headers["content-disposition"].startswith("attachment")
+    assert resp.headers["x-content-type-options"] == "nosniff"
+
+    # The storage prefix these live under is not one the app serves (app.main's mount).
+    assert not is_public_key(row.storage_key)
+
+
+async def test_an_artefact_cannot_be_reached_through_another_order(
+    client, db_session, storage
+) -> None:
+    """The id is scoped to the order in the path, so guessing one cannot cross an order boundary."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl")
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+    other = await _seed_order(db_session, method="vinyl")
+    headers = await _login(db_session, client)
+
+    resp = await client.get(
+        f"/admin/orders/{other.order_number}/production-files/{created[0].id}", headers=headers
+    )
+
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"]["code"] == "production.file_not_found"
+
+    # An id that belongs to no order at all answers identically.
+    missing = await client.get(
+        f"/admin/orders/{order.order_number}/production-files/999999", headers=headers
+    )
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["code"] == "production.file_not_found"
 
 
 async def test_the_zip_carries_every_artefact_and_they_measure_correctly(

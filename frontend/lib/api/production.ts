@@ -7,9 +7,12 @@ import { CSRF_HEADER } from "./auth";
 // of the §6 manufacturing pipeline: enqueue generation, poll the job, list the stored artefacts,
 // download them as one ZIP (§11 "one-click production file generation and ZIP download").
 //
-// Every artefact reaches the client as a **URL** (`file_url`), never bytes (§13.3): these files are
-// rendered server-side at true physical dimensions and are the print contract (Rule 1), so the
-// browser links to them and never reconstructs one.
+// **No artefact carries an address.** §13.5: "Production files are never publicly reachable." A row
+// arrives described (kind, colour, timestamp) and identified (`id`), and the bytes come from
+// `/admin/orders/{order}/production-files/{id}` behind the staff role check. So every file here is
+// fetched with credentials and handed to the browser as an object URL — never linked to directly.
+// They are still server-rendered at true physical dimensions and are the print contract (Rule 1);
+// the client displays them and never reconstructs one.
 
 // The five ProductionFileKind values. A structural enum mirror like admin-orders.ts ORDER_STATUSES
 // — Rule 4 governs colours/methods/prices, not the fixed artefact taxonomy §6 defines. Used only to
@@ -35,11 +38,11 @@ export const productionJobSchema = z.object({
 });
 
 export const productionFileSchema = z.object({
+  // The whole handle: useless without a staff session, which is the point (§13.5).
   id: z.number().int(),
   kind: z.string(),
   // Set only on the per-colour vinyl cut files (§6 — one SVG per distinct colour).
   color_hex: z.string().nullable(),
-  file_url: z.string(),
   generated_at: z.string(),
 });
 
@@ -86,39 +89,77 @@ export function listProductionFiles(
   );
 }
 
-// Pull the filename out of `Content-Disposition`, falling back to the order number. Not
+// Pull the filename out of `Content-Disposition`, falling back to what the caller suggests. Not
 // user-facing copy (it is a file name the backend chose), so it is not a message-file string.
-function filenameFrom(disposition: string | null, orderNumber: string): string {
+function filenameFrom(disposition: string | null, fallback: string): string {
   const match = disposition?.match(/filename="?([^";]+)"?/);
-  return match ? match[1] : `${orderNumber}-production.zip`;
+  return match ? match[1] : fallback;
 }
 
-// Download every artefact as one ZIP (§6, §11). Deliberately **not** a plain `<a href>` to the
-// endpoint: `apiFetch` only speaks JSON, and a bare link would render the backend's 404
-// `production.no_files` as a raw JSON page instead of a localized message. Fetching it here keeps
-// the failure on the ApiError path with every other call, and the blob is same-origin so the
-// `download` attribute is honoured even though the API is not.
-export async function downloadProductionZip(orderNumber: string): Promise<void> {
-  const response = await fetch(
-    `${API_BASE_URL}/admin/orders/${encodeURIComponent(orderNumber)}/production-files.zip`,
-    { credentials: "include" },
-  );
-
+// Fetch one production artefact with the staff session attached. The shared half of every call
+// below: production files have no public address (§13.5), so the browser cannot reach one with a
+// bare `<a href>` — and would not want to, because `apiFetch` only speaks JSON and a link would
+// render the backend's 404 as a raw JSON page instead of a localized message. Failures stay on the
+// ApiError path with every other call.
+async function fetchArtefact(path: string): Promise<Response> {
+  const response = await fetch(`${API_BASE_URL}${path}`, { credentials: "include" });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new ApiError(response.status, extractCode(body));
   }
+  return response;
+}
 
-  const blob = await response.blob();
+// Hand a fetched blob to the browser as a download. The object URL is same-origin, so the
+// `download` attribute is honoured even though the API is not.
+function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   try {
     const link = document.createElement("a");
     link.href = url;
-    link.download = filenameFrom(response.headers.get("Content-Disposition"), orderNumber);
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+// Download every artefact as one ZIP (§6, §11).
+export async function downloadProductionZip(orderNumber: string): Promise<void> {
+  const response = await fetchArtefact(
+    `/admin/orders/${encodeURIComponent(orderNumber)}/production-files.zip`,
+  );
+  saveBlob(
+    await response.blob(),
+    filenameFrom(response.headers.get("Content-Disposition"), `${orderNumber}-production.zip`),
+  );
+}
+
+// Download one artefact (§11 "open file"). The backend names it after its ZIP member path, so a
+// saved file still says which order, item and graduate it belongs to.
+export async function downloadProductionFile(
+  orderNumber: string,
+  fileId: number,
+): Promise<void> {
+  const response = await fetchArtefact(
+    `/admin/orders/${encodeURIComponent(orderNumber)}/production-files/${fileId}`,
+  );
+  saveBlob(
+    await response.blob(),
+    filenameFrom(response.headers.get("Content-Disposition"), `${orderNumber}-${fileId}`),
+  );
+}
+
+// An object URL for one artefact, for the panel's inline proof preview. The caller **must**
+// `URL.revokeObjectURL` it when the preview goes away, or every poll of the file list leaks a PDF.
+export async function productionFileObjectUrl(
+  orderNumber: string,
+  fileId: number,
+): Promise<string> {
+  const response = await fetchArtefact(
+    `/admin/orders/${encodeURIComponent(orderNumber)}/production-files/${fileId}`,
+  );
+  return URL.createObjectURL(await response.blob());
 }

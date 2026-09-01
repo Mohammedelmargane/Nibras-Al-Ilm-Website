@@ -22,6 +22,11 @@ CSRF header** opened the link, saw the field list and the stole but no roster, a
 (one `ok`, one shrunk to 20.7 mm), and was refused — with a distinct code each time — an unknown
 field, an empty submission, a value over the cell cap, an unknown token, a 31st request in the
 minute, and a link that checkout had closed.
+Since T10, one **audit fix** landed outside the task sequence (2026-09-01): a §13.5 audit found the
+whole local storage root mounted at `/media`, which made every order's production artefacts fetchable
+by order number with no session. `/media` now serves only `core.storage.PUBLIC_STORAGE_PREFIXES`, and
+production files are read through the admin role check or the §8 proof token. See the entry at the
+top of "Completed tasks".
 **Next: T11 (Phase 6)** — Playwright harness + the existing happy paths (§14; no dependencies,
 needs Q17 — adopted). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
@@ -39,6 +44,56 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **Audit fix — production files are no longer publicly reachable** (2026-09-01). A spec audit
+  against §13.5 found the **highest-severity finding so far**: the API mounted the *whole* local
+  storage root at `/media`, and `services/production.generate_for_order` writes every artefact under
+  `production/{order_number}/{index}/…`. So `GET /media/production/NB-2026-0001/1/transfer.pdf`
+  returned an order's sublimation transfers, per-colour cut files, weeding guides and job sheets
+  **with no session at all** — and `_next_order_number` makes order numbers sequential, printed on
+  the customer's own confirmation, so nothing had to be guessed. `core/storage.get_storage` raises
+  for any backend but `local`, so no deployable configuration avoided it. §13.5 is categorical:
+  *"Production files are never publicly reachable."*
+  - **The mount is now one route per public prefix, never the root.** `PUBLIC_STORAGE_PREFIXES` in
+    `core/storage.py` lists the five prefixes a browser may fetch — `assets`, `designs`, `fonts`,
+    `products`, `receipts` — beside the code that writes those keys, and `app.main._mount_local_storage`
+    mounts each one separately. An unlisted prefix has **no route**, rather than a route that checks
+    and refuses: a 404 from a missing mount cannot later be broken by editing the check. `production`
+    is not on the list, and `is_public_key()` is the one function that answers "could a browser fetch
+    this?" — asserted directly in the tests so nothing joins the list unnoticed.
+  - **Two guarded doors replace the open one.** Staff read an artefact through
+    `GET /admin/orders/{order_number}/production-files/{id}`, behind the router's existing
+    `require_role(admin | production_staff)`; the file is looked up **within the named order**, so a
+    guessed id cannot cross an order boundary, and a mismatch answers the same
+    `production.file_not_found` as a missing row. The customer reads their proof through
+    `GET /proof/{token}/file` — the same §8 capability token, the same per-IP rate limit and the same
+    **uniform 404** as the three routes beside it, because a distinct answer would make the file
+    route the token oracle the others refuse to be.
+  - **`ProductionFileOut` carries no address at all.** Not a changed URL — no URL. A row arrives
+    described (kind, colour hex, timestamp) and identified (`id`), and the id is useless without a
+    staff session. Handing back `file_url` was what made the storage address the real access control;
+    the column stays as the server-side record of where the object went, and is now documented as
+    never leaving the process.
+  - **The admin panel fetches instead of linking.** `ProductionPanel` had `<a href={file_url}>` and
+    `<iframe src={file_url}>`; both now go through `fetchArtefact` with `credentials: "include"` and
+    an object URL, which is the pattern the ZIP download already used and argued for (a bare link
+    renders the backend's 404 as raw JSON instead of a localized message). The proof preview revokes
+    its object URL on unmount and on a re-proof — the file list polls while a job runs, and a preview
+    that never revoked would leak a PDF per poll. `production.file_not_found` got its own key in
+    **both** locales rather than falling through to `generic`.
+  - **Responses are `attachment` + `nosniff` on the staff side** (§13.6) — half these artefacts are
+    SVG cut files, which a browser would otherwise render as a document. The customer's proof is
+    `inline`, because embedding it *is* the approval page; it is a PDF this codebase rendered, not
+    user-uploaded bytes, so `nosniff` is the control in play there.
+  - **What this does not close.** The five public prefixes still owe §13.5's signed, expiring URLs
+    and §13.6's separate domain — Phase-7 hardening, and the deviation recorded for them stands. This
+    narrows the mount to the uploaded-content case that deviation actually covers.
+  - Verified: `make lint` green (ruff + eslint + `tsc --noEmit`), `make test` **1021** backend +
+    **233** frontend green. New `tests/test_media_mount.py` holds the shape — `production` is not a
+    public prefix, `/media` itself is not mounted, the same probe file is served under a public
+    prefix and 404s under `production/`, and a `../` walk out of a public prefix is refused. New
+    cases in `test_admin_production_api.py` (401 without a session, bytes match storage, attachment +
+    nosniff, an id from another order is a 404) and `test_proof_api.py` (the token serves the PDF,
+    the storage key is not public, and an unknown or superseded token is the same flat 404).
 - **T10 (Phase 6) — editor: marking a text object as a personalised field** (2026-09-01). §7 item 1
   is where the whole phase starts — *"the customer designs one master design with one or more fields
   marked as personalised"* — and until now **nothing in the editor could create the mark**. T1 put
@@ -5965,6 +6020,13 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   the existing CORS middleware covers it — which is what lets the canvas load the bitmap
   `crossOrigin="anonymous"` and stay untainted (a tainted canvas cannot produce the design
   thumbnail). Development affordance; the §13.5/§13.6 obligations are unchanged and still open.
+  **NARROWED 2026-09-01 (audit fix).** The mount served the storage *root*, which included
+  `production/` — so §13.5's "Production files are never publicly reachable" was being violated
+  outright, not deferred. `app.main` now mounts one route per entry in
+  `core.storage.PUBLIC_STORAGE_PREFIXES` (`assets`, `designs`, `fonts`, `products`, `receipts`), and
+  production artefacts are served only by `/admin/orders/{order_number}/production-files/{id}` and
+  `/proof/{token}/file`. The deviation above stands for what remains: those five prefixes are still
+  plain URLs and still owe signed, expiring links and a separate domain in Phase 7.
 - **`UploadedAsset` has a guest owner (`session_id`) and a `storage_key`, beyond §3's column list**
   (Phase 5, T9 — `models/asset.py`, migration `b4d6f8a1c3e5`; the ownership half decided with the
   product owner 2026-08-29). §3 lists `UploadedAsset` as *id, user_id, original_filename,

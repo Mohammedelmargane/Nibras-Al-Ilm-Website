@@ -17,10 +17,11 @@ Orders are addressed by ``order_number`` — the human identifier the rest of th
 from __future__ import annotations
 
 import io
+import mimetypes
 import zipfile
 from collections.abc import Iterator
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,6 +51,7 @@ router = APIRouter(
 )
 
 NO_FILES = "production.no_files"
+FILE_NOT_FOUND = "production.file_not_found"
 
 _ERROR_STATUS: dict[type[service.ProductionError], int] = {
     service.OrderNotFound: status.HTTP_404_NOT_FOUND,
@@ -170,6 +172,10 @@ async def list_files(
 
     The client passes back the ``job_id`` it received from the POST; the server keeps no job
     bookkeeping of its own, so an id it has never seen simply reports ``None``.
+
+    **No address is returned** — §13.5. A row carries its ``id``, and the bytes come from
+    :func:`download_file` under this same router's role check. Handing back a URL is what made the
+    storage address the real access control; the id is useless without a staff session.
     """
     order = await _load_or_404(db, order_number)
     rows = [file for item in order.items for file in item.production_files]
@@ -181,7 +187,6 @@ async def list_files(
                 id=row.id,
                 kind=row.kind.value,
                 color_hex=row.color_hex,
-                file_url=row.file_url,
                 generated_at=row.generated_at,
             )
             for row in rows
@@ -216,5 +221,56 @@ async def download_zip(
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="{order.order_number}-production.zip"'
+        },
+    )
+
+
+@router.get("/{order_number}/production-files/{file_id}")
+async def download_file(
+    order_number: str,
+    file_id: int,
+    db: AsyncSession = Depends(get_session),
+) -> Response:
+    """Stream one stored artefact to staff (§11, §13.5).
+
+    The single-file counterpart to the ZIP, and the **only** way a production artefact reaches a
+    browser on the staff side. §13.5: "Production files are never publicly reachable" — these live
+    under the ``production/`` prefix, which ``app.main`` does not serve, so the bytes are read back
+    through the storage backend behind this router's ``require_role(admin | production_staff)``.
+
+    The file is looked up *within the named order* rather than by id alone, so a guessed id cannot
+    reach across to another order's artefacts; a mismatch answers the same 404 as a missing row.
+
+    Sent as an **attachment** with ``nosniff`` (§13.6). Half of these are SVG cut files, which a
+    browser would otherwise render as a document; the admin panel fetches this endpoint and builds
+    its own object URL for the proof preview, so nothing here depends on inline rendering.
+    """
+    order = await _load_or_404(db, order_number)
+    row = next(
+        (file for item in order.items for file in item.production_files if file.id == file_id),
+        None,
+    )
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"code": FILE_NOT_FOUND})
+
+    try:
+        data = get_storage().read(row.storage_key)
+    except (OSError, ValueError) as exc:
+        # The row outlived its bytes (pruned object, unresolvable key). Same answer as a missing
+        # row: staff see "this file is not there", not a stack trace naming a storage path.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail={"code": FILE_NOT_FOUND}
+        ) from exc
+
+    # The ZIP's member path, flattened — so a saved file still says which order, item and graduate
+    # it belongs to instead of sixty downloads all called `transfer.pdf`.
+    rows = [file for item in order.items for file in item.production_files]
+    filename = _member_name(row, width=_folder_width(rows)).replace("/", "_")
+    return Response(
+        content=data,
+        media_type=mimetypes.guess_type(row.storage_key)[0] or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
         },
     )

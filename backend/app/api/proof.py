@@ -17,7 +17,10 @@ gate real: staff cannot click past it (see ``services/admin_orders._CONFIGURED_T
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+import mimetypes
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_redis_client
 from app.core.config import settings
 from app.core.ratelimit import RateLimiter
+from app.core.storage import get_storage
 from app.db.session import get_session
 from app.models.order import Order
 from app.models.production import ProductionFile, ProductionFileKind
@@ -60,11 +64,12 @@ def _http_error(exc: service.ProofError) -> HTTPException:
     return HTTPException(status_code=code, detail={"code": exc.code})
 
 
-async def _proof_url(db: AsyncSession, order: Order) -> str | None:
+async def _proof_row(db: AsyncSession, order: Order) -> ProductionFile | None:
+    """The order's most recent proof artefact, or ``None`` while a re-proof is still in flight."""
     item_ids = [item.id for item in order.items if item.design_id is not None]
     if not item_ids:
         return None
-    row = await db.scalar(
+    return await db.scalar(
         select(ProductionFile)
         .where(
             ProductionFile.order_item_id.in_(item_ids),
@@ -72,16 +77,27 @@ async def _proof_url(db: AsyncSession, order: Order) -> str | None:
         )
         .order_by(ProductionFile.generated_at.desc())
     )
-    return row.file_url if row is not None else None
 
 
-async def _out(db: AsyncSession, order: Order) -> ProofOut:
+def _proof_file_url(token: str) -> str:
+    """The address of :func:`read_proof_file` — the *only* way this PDF reaches the customer.
+
+    Not ``ProductionFile.file_url``. That is the storage address, and a proof lives under the
+    ``production/`` prefix, which §13.5 forbids from being publicly reachable and which
+    ``app.main`` therefore does not serve. The customer gets a route behind the same capability
+    token as the rest of this router, so reading the proof needs the link — not an order number.
+    """
+    base = settings.next_public_api_base_url.rstrip("/")
+    return f"{base}/proof/{quote(token, safe='')}/file"
+
+
+async def _out(db: AsyncSession, order: Order, token: str) -> ProofOut:
     item = next((item for item in order.items if item.design_id is not None), None)
     snapshot = (item.product_snapshot or {}) if item is not None else {}
     return ProofOut(
         order_number=order.order_number,
         status=order.status.value,
-        proof_url=await _proof_url(db, order),
+        proof_url=(_proof_file_url(token) if await _proof_row(db, order) is not None else None),
         proof_sent_at=order.proof_sent_at,
         proof_approved_at=order.proof_approved_at,
         is_pending=order.status.value == "proof_sent",
@@ -106,7 +122,7 @@ async def read_proof(
         order = await service.load_by_token(db, token)
     except service.ProofError as exc:
         raise _http_error(exc) from exc
-    return await _out(db, order)
+    return await _out(db, order, token)
 
 
 @router.post("/{token}/approve")
@@ -124,7 +140,7 @@ async def approve_proof(
         raise _http_error(exc) from exc
     # Build the response while the graph is still loaded, then commit: a refresh after commit would
     # expire the relationships and lazy-load them outside the async context.
-    out = await _out(db, order)
+    out = await _out(db, order, token)
     await db.commit()
     return out
 
@@ -143,6 +159,57 @@ async def reject_proof(
         order = await service.reject(db, token, note=payload.note if payload else None)
     except service.ProofError as exc:
         raise _http_error(exc) from exc
-    out = await _out(db, order)
+    out = await _out(db, order, token)
     await db.commit()
     return out
+
+
+@router.get("/{token}/file")
+async def read_proof_file(
+    token: str,
+    request: Request,
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> Response:
+    """Stream the rendered proof PDF to the token holder (§8, §13.5).
+
+    The customer has no account, so the token is the credential here exactly as it is for the three
+    routes above — and for the same reason: §8's link "requires no login". What changed is where the
+    bytes come from. The proof is a ``ProductionFile`` under the ``production/`` prefix, which §13.5
+    puts out of public reach, so it is read back through the storage backend and returned here
+    rather than linked to at its storage address.
+
+    Same two protections as the rest of the router: rate limited per IP, and a **uniform 404** for
+    an unknown, superseded or cleared token — a distinct answer would make this an oracle. A valid
+    token whose proof is missing answers the same way, so the endpoint cannot report on an order it
+    has not been given the link to.
+
+    Served ``inline``: the approval page embeds it, which is the whole point of the page. It is a
+    PDF this codebase rendered, not user-uploaded bytes, so §13.6's attachment rule is not the
+    control in play — ``nosniff`` is, pinning the browser to the type we declare.
+    """
+    await _enforce_rate_limit(request, redis)
+    try:
+        order = await service.load_by_token(db, token)
+    except service.ProofError as exc:
+        raise _http_error(exc) from exc
+
+    row = await _proof_row(db, order)
+    if row is None:
+        raise _http_error(service.ProofNotFound())
+    try:
+        data = get_storage().read(row.storage_key)
+    except (OSError, ValueError) as exc:
+        # Row without bytes: the storage object was pruned, or the key does not resolve. The
+        # customer gets the router's one answer rather than a 500 naming a storage path.
+        raise _http_error(service.ProofNotFound()) from exc
+
+    filename = f"{order.order_number}-proof.pdf"
+    return Response(
+        content=data,
+        media_type=mimetypes.guess_type(row.storage_key)[0] or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'inline; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

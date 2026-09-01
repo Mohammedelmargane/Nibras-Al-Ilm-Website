@@ -37,6 +37,7 @@ from app.api.admin import production as admin_production
 from app.api.admin import products as admin_products
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
+from app.core.storage import PUBLIC_STORAGE_PREFIXES
 
 
 @asynccontextmanager
@@ -63,7 +64,7 @@ app.add_middleware(
 
 
 def _mount_local_storage() -> None:
-    """Serve the local storage root, so uploaded files are reachable by a browser.
+    """Serve the *public* prefixes of the local storage root, so uploads reach a browser.
 
     Only for the **local** backend. ``STORAGE_LOCAL_BASE_URL`` has always named a path this app
     never served (``http://localhost:8000/media``), which was invisible while nothing needed to
@@ -71,14 +72,26 @@ def _mount_local_storage() -> None:
     an asset's URL to Fabric, which fetches it to draw the bitmap on the canvas, so an unserved
     path means the editor cannot place an image at all (Phase-5 T10).
 
-    The CORS middleware above covers this mount, which is what lets the canvas load the bitmap
+    The CORS middleware above covers these mounts, which is what lets the canvas load the bitmap
     ``crossOrigin="anonymous"`` and stay untainted — a tainted canvas cannot produce the design
     thumbnail.
 
-    **This is not the production answer.** §13.5 requires signed, expiring URLs for uploaded assets
-    and §13.6 that user content be served from a separate domain or as an attachment; both are
-    Phase-7 work, and an S3-backed deployment serves these objects itself. Mounting only for the
-    local backend keeps that boundary visible rather than quietly making the API a file server.
+    **One mount per public prefix, never the root.** Mounting the root served every key the app
+    has ever written, including ``production/{order_number}/…`` — so an order number, which is
+    sequential and printed on the customer's own confirmation, was enough to fetch that order's
+    sublimation transfers, cut files and job sheets with no session at all. §13.5 is categorical:
+    "Production files are never publicly reachable." The allowlist lives in ``core.storage``
+    (:data:`PUBLIC_STORAGE_PREFIXES`) beside the code that writes the keys, and a prefix that is
+    not on it simply has no route — not a route that checks and refuses, which is one edit away
+    from checking the wrong thing. Production artefacts are served instead by
+    ``/admin/orders/{order_number}/production-files/{id}`` (session + role) and, for the customer's
+    own proof, by ``/proof/{token}/file`` (the §8 capability token).
+
+    **This is still not the production answer** for what remains. §13.5 requires signed, expiring
+    URLs for uploaded assets and §13.6 that user content be served from a separate domain or as an
+    attachment; both are Phase-7 work, and an S3-backed deployment serves these objects itself.
+    Mounting only for the local backend keeps that boundary visible rather than quietly making the
+    API a file server.
     """
     if settings.storage_backend.lower() != "local":
         return
@@ -86,8 +99,16 @@ def _mount_local_storage() -> None:
     if not mount_path:
         return
     root = Path(settings.storage_local_root)
-    root.mkdir(parents=True, exist_ok=True)
-    app.mount(mount_path, StaticFiles(directory=root), name="media")
+    for prefix in PUBLIC_STORAGE_PREFIXES:
+        directory = root / prefix
+        # StaticFiles checks the directory at construction, and these are created lazily by the
+        # first upload of each kind — so make them now rather than fail to boot on a clean checkout.
+        directory.mkdir(parents=True, exist_ok=True)
+        app.mount(
+            f"{mount_path}/{prefix}",
+            StaticFiles(directory=directory),
+            name=f"media-{prefix}",
+        )
 
 
 _mount_local_storage()

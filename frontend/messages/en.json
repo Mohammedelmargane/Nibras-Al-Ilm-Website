@@ -443,6 +443,7 @@
       "production_no_configured_items": "This order has no configured design to manufacture.",
       "production_render_failed": "The files for this design could not be rendered. Please review the design.",
       "production_no_files": "There are no files to download yet.",
+      "production_file_not_found": "This file is no longer available. Try generating the production files again.",
       "production_order_not_found": "Order not found."
     }
   },
