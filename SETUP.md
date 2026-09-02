@@ -34,6 +34,19 @@ sudo apt-get install -y build-essential pkg-config \
 
 On macOS: `brew install cairo pango jpeg giflib librsvg pkg-config`.
 
+**A Chromium for the browser tests.** `make test-e2e` runs the SPEC §14 Playwright specs, which need
+a browser Playwright manages itself — not the Chrome you already have. `make install-web` brings in
+`@playwright/test`; download the matching browser once, after that:
+
+```bash
+cd frontend && npx playwright install --with-deps chromium
+```
+
+It lands in `~/.cache/ms-playwright`, not in `node_modules`, so it survives a `make clean` and is
+shared by every checkout on the machine. `--with-deps` installs the shared libraries headless
+Chromium needs and will ask for sudo; drop it if you already have them. Skip this only if you never
+run `make test-e2e` — nothing else in the project uses a browser.
+
 ## 2. Create the database and role
 
 Postgres role `nibras` and database `nibras_dev` (matches `DATABASE_URL` in `backend/.env.example`):
@@ -129,13 +142,33 @@ make dev-api-scratch   # same host/port as dev-api — stop dev-api first
 make lint      # ruff (backend) + eslint and tsc --noEmit (frontend)
 make test      # pytest (backend, incl. the DB tests) + vitest (frontend pure modules)
 make build     # next build + the SPEC §14 /configure bundle budget
+make test-e2e  # the §14 Playwright browser specs — deliberately not part of `make test`
 ```
+
+`make test` is the fast, hermetic gate: no browser, no server, nothing to set up beyond the test
+database, so a hook can run it on every edit. `make test-e2e` is the opposite kind of check — it
+drives a real browser through the checkout and configurator happy paths, so it needs the whole
+system up. It builds that system itself rather than trusting what you have open:
+
+1. `make build-web` — a **fresh** production build. `NEXT_PUBLIC_API_BASE_URL` and every component
+   are inlined at build time, so a run against a stale `.next` would be grading yesterday's code.
+2. `make scratch-reset` — a clean, seeded `nibras_scratch`. These specs place real orders, and
+   CONVENTIONS §3 keeps data-mutating runs off `nibras_dev`.
+3. It then starts the API against that database itself, and stops it again on the way out.
+
+So **stop `make dev-api` first**: the target refuses to run while anything holds port 8000, because
+both API targets bind the same port and it cannot tell which database is behind one it did not
+start itself. Postgres and Redis must be running; a worker is not needed — these paths place an
+order, they never render a production artefact.
+
+A failing run leaves a screenshot and a trace under `frontend/test-results/`; open one with
+`cd frontend && npx playwright show-trace test-results/<dir>/trace.zip`.
 
 ## Make targets
 
 Run `make help` for the full list: `install`, `dev-api`, `dev-web`, `migrate`, `seed`,
-`build`, `test`, `lint`, `format`, `clean` (plus `dev-api-scratch` / `scratch-reset` for
-acceptance walkthroughs).
+`build`, `test`, `test-e2e`, `lint`, `format`, `clean` (plus `dev-api-scratch` /
+`scratch-reset` for acceptance walkthroughs).
 
 > **Phase note:** Phases 1–5 are complete — every target above is functional, and each phase's
 > SPEC §15 acceptance walkthrough has been run live and passes. Phase 5's was run on a phone-sized

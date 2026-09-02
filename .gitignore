@@ -17,6 +17,12 @@ out/
 next-env.d.ts
 *.tsbuildinfo
 
+# Playwright (browser harness output; the specs themselves are tracked)
+playwright-report/
+test-results/
+blob-report/
+.playwright/
+
 # Env & secrets
 .env
 .env.local

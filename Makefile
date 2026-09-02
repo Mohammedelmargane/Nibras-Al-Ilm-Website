@@ -22,7 +22,7 @@ SCRATCH_DB_NAME ?= nibras_scratch
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
         dev-worker dev-worker-scratch \
         proof-reminders lighthouse-configure \
-        scratch-reset build build-web test test-api test-web test-fast lint lint-api lint-web \
+        scratch-reset build build-web test test-api test-web test-fast test-e2e lint lint-api lint-web \
         lint-changed format clean
 
 help: ## Show this help
@@ -146,6 +146,51 @@ test-web: ## Run the frontend unit tests (pure modules; no browser needed)
 
 test-fast: ## Run only the DB-free unit tests (no Postgres required)
 	cd $(BACKEND_DIR) && .venv/bin/python -m pytest -m "not db"
+
+# The SPEC §14 browser harness (phase-6 T11; Q17 keeps it out of `make test`, which stays the fast
+# hermetic gate). This target owns the whole world the specs need, for two reasons that are not
+# stylistic:
+#
+#  * it rebuilds the frontend, because `NEXT_PUBLIC_API_BASE_URL` and every component are inlined
+#    at build time. A harness run against a stale `.next` would report yesterday's frontend as
+#    green — which would defeat the one thing these specs exist to catch. `build-web` is invoked
+#    from the recipe rather than named as a prerequisite so the port check below can refuse the
+#    run *before* spending a minute on a build it is going to throw away.
+#  * it starts the API itself, bound to $(SCRATCH_DB_NAME), because the specs place real orders and
+#    CONVENTIONS §3 keeps data-mutating runs off `nibras_dev`. Both API targets bind the same
+#    host/port, so a harness that trusted whatever was listening could not tell the two apart —
+#    refusing a busy port is what turns that convention into a guarantee.
+#
+# No worker is needed: these paths place an order, they never render a production artefact.
+# Playwright serves the build on :3000 itself (see frontend/playwright.config.ts).
+test-e2e: ## Playwright checkout + configurator specs (§14); resets the scratch DB and runs its own API
+	@if python3 -c "import socket, sys; sys.exit(0 if socket.socket().connect_ex(('$(API_HOST)', $(API_PORT))) == 0 else 1)"; then \
+	  echo "make test-e2e: something is already listening on $(API_HOST):$(API_PORT)." >&2; \
+	  echo "  These specs place orders, so they must run against $(SCRATCH_DB_NAME) (CONVENTIONS §3)," >&2; \
+	  echo "  and this target starts that API itself. Stop 'make dev-api' and run it again." >&2; \
+	  exit 2; \
+	fi
+	@$(MAKE) --no-print-directory build-web
+	@$(MAKE) --no-print-directory scratch-reset
+	@cd $(BACKEND_DIR); \
+	  base="$$(sed -n 's/^DATABASE_URL=//p' .env 2>/dev/null | head -n1)"; \
+	  url="$${SCRATCH_DATABASE_URL:-$$(printf '%s' "$$base" | sed 's|/[^/]*$$|/$(SCRATCH_DB_NAME)|')}"; \
+	  if [ -z "$$url" ]; then \
+	    echo "make test-e2e: no DATABASE_URL in backend/.env and no SCRATCH_DATABASE_URL set" >&2; exit 2; \
+	  fi; \
+	  echo "test-e2e: API on $$url"; \
+	  ( DATABASE_URL="$$url" .venv/bin/uvicorn app.main:app \
+	      --host $(API_HOST) --port $(API_PORT) --log-level warning ) & \
+	  api=$$!; \
+	  trap 'kill $$api 2>/dev/null; wait $$api 2>/dev/null' EXIT INT TERM; \
+	  for _ in $$(seq 1 60); do \
+	    curl -sf "http://$(API_HOST):$(API_PORT)/health" >/dev/null && break; \
+	    sleep 1; \
+	  done; \
+	  if ! curl -sf "http://$(API_HOST):$(API_PORT)/health" >/dev/null; then \
+	    echo "make test-e2e: the API never came up healthy on $(API_HOST):$(API_PORT)" >&2; exit 1; \
+	  fi; \
+	  cd ../$(FRONTEND_DIR) && npm run test:e2e
 
 lint: lint-api lint-web ## Lint backend + frontend
 

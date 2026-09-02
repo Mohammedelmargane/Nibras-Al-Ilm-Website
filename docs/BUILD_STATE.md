@@ -2,20 +2,27 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**10 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**11 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T10 (Phase 6) — editor: marking a text object as a personalised field**
+Last completed task: **T11 (Phase 6) — Playwright harness + the existing happy paths**
+(2026-09-02) — §14's Playwright clause, which had never existed, now covers the checkout and
+configurator happy paths in a real browser. `make lint` green, `make test` **1031** backend +
+**240** frontend green and unchanged (the specs are not collected by vitest — Q17), and the new
+`make test-e2e` green at 2 desktop + 1 mobile. Recorded with it: **reverting the Phase-5 T15 fix in
+`frontend/lib/api/cart.ts` fails the configurator spec at add-to-cart while the checkout spec still
+passes** — the asymmetry that let that defect live through two phases.
+Previous task: **T10 (Phase 6) — editor: marking a text object as a personalised field**
 (2026-09-01) — `make lint` green, `make test` **1012** backend + **233** frontend green, and the
 control run live on `nibras_scratch` in a headless Chromium against the **request bytes**: a marked
 box reaches the server as `personalizationField`, the reuse chip puts one key on both side panels,
 an unmark deletes the property rather than blanking it, undo/redo and a `?design=` resume both keep
 the mark, and a sixth distinct key trips `design.too_many_fields` with its own localized message.
-Previous task: **T9 (Phase 6) — the class link: self-service name entry**
+Earlier: **T9 (Phase 6) — the class link: self-service name entry**
 (2026-09-01) — `make lint` green, `make test` **1012** backend + **215** frontend green, and the
 whole public surface run live on `nibras_scratch`: a shell holding **no cookie jar and sending no
 CSRF header** opened the link, saw the field list and the stole but no roster, appended two rows
@@ -37,8 +44,8 @@ three remaining findings are product decisions rather than defects and are recor
 `weight_based` shipping), and its one informational note (the `StoleCanvas` backdrop effect) was
 confirmed as the documented Rule-6 exception it already was. See the entries at the top of
 "Completed tasks".
-**Next: T11 (Phase 6)** — Playwright harness + the existing happy paths (§14; no dependencies,
-needs Q17 — adopted). Do not begin unprompted.
+**Next: T12 (Phase 6)** — the class table: inline entry, import, per-row warnings (deps T5, T10;
+needs Q16 — adopted). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -49,11 +56,96 @@ corrected. **Two live defects the verification pass found and fixed** — see th
 **16 tasks**, and **§4 Q1–Q20 adopted at their recommended answers by the product owner** — see
 "Phase 6 decisions" below. Two things the phase inherits as debt it must clear, because §7 item 5
 stood on them: **§4's `apply_quantity_tier` had never existed for a configured stole** and
-**`personalization_fee` had never existed** — **both cleared in T6** (2026-08-31). Two launch gates stay open and are not this phase's to close:
-the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §14's **Playwright**
-coverage, which this phase does close.
+**`personalization_fee` had never existed** — **both cleared in T6** (2026-08-31).
+**§14's Playwright gate is closed as of T11** (2026-09-02). One launch gate stays open and is not
+this phase's to close: the ADR-001 **Safari desktop + iOS** shaping check.
 
 ## Completed tasks
+- **T11 (Phase 6) — Playwright harness + the existing happy paths** (2026-09-02). Closes
+  `docs/phases/phase-6.md` §1 finding 4 and the second of §14's two "non-negotiable" testing
+  clauses: *"Playwright for the checkout and configurator happy paths"*, which had never existed.
+  Built **before** the phase's own frontend so T12–T14 can each add a spec, and so T16 can re-run
+  the §15 acceptance with it instead of writing another throwaway script — the mistake the Phase-5
+  T15 entry recorded. Adopted at Q17: the harness lands in Phase 6, and it stays **out of**
+  `make test`. Frontend + Makefile + SETUP only; no product code changed.
+  - **The proof it is worth its maintenance, run once for the record.** Reverting the Phase-5 T15
+    fix in `frontend/lib/api/cart.ts` — the five variant fields back to required — and re-running
+    `make test-e2e` fails `configurator.spec.ts` at *"the resumed design goes into the cart"*: the
+    success line never appears and the panel shows **"حدث خطأ ما. حاول مرة أخرى."** to a customer
+    whose design the server had in fact accepted. `checkout.spec.ts` passes in the same run, because
+    a variant line still parses. **That asymmetry is the whole story of the defect**: every
+    hermetic test the project had, and every path a developer exercises by habit, is the variant
+    path. The fix was restored and the run is green again — `3 passed`, 6.4 s of browser time.
+  - **`make test-e2e` owns the world the specs need; it does not trust the one you have open.** It
+    refuses while anything holds port 8000, then rebuilds the frontend, then resets `nibras_scratch`,
+    then starts the API against it and stops it again on the way out. Neither of the first two is
+    tidiness. `NEXT_PUBLIC_API_BASE_URL` and every component are **inlined at `next build`**, so a
+    run against a stale `.next` grades yesterday's code — which would have quietly reported the
+    revert above as green, on the one check that justifies the harness. And `make dev-api` and
+    `make dev-api-scratch` bind the same host and port, so a harness that trusted whatever was
+    listening could not tell `nibras_dev` from `nibras_scratch` — and these specs place real orders
+    (CONVENTIONS §3). Refusing a busy port is what turns that convention into a guarantee. The port
+    check runs **before** the build, so the refusal costs nothing. No worker is needed: these paths
+    place an order, they never render a production artefact.
+  - **The specs name message keys, never copy, and never a colour, style or method.** Selector text
+    resolves through `e2e/fixtures/messages.ts` against the same `messages/{ar,en}.json` next-intl
+    loads, so a re-wording moves both together and a typo fails at the first call rather than
+    becoming a selector that never matches. Selections are positional — the first style, the first
+    **enabled** colour, whichever method the rule engine pressed — which is Rule 4 and also the only
+    honest way to test §15's *"adding a new stole colour to the database changes the UI with no code
+    deployment"*: a spec that clicked a named swatch would need editing every time the shop edited
+    its inventory. Panels are addressed by the `aria-labelledby` anchors they already carry.
+  - **Both specs run in `ar`.** This is an Arabic-first product, so the primary locale is the one
+    the happy path has to hold in: `dir="rtl"` is asserted on both entry pages, the checkout form is
+    filled in Arabic, and the text typed on the canvas is joined Arabic script.
+  - **Identifiers come from the response bytes, assertions from the page.** `waitForApiJson` (matched
+    on **pathname**, so the harness does not care whether the build spells the API host `localhost`
+    or `127.0.0.1`) lifts the design id out of `POST /designs` and the order number out of
+    `POST /checkout`. Scraping either from localized prose would have made the specs depend on
+    wording, and the saved-design assertion is then about **what the server stored**, not about what
+    the canvas happens to be drawing.
+  - **`configurator.spec.ts` — the §15 Phase-3 acceptance in a browser.** Pick a style and a colour;
+    the canvas mounts and exactly one method button is `aria-pressed` with no click (§5.1); pick a
+    printable colour; type **«دفعة النور»** on the canvas; the debounced canvas→store sync bumps
+    `designRevision` and the re-quote request is what the spec waits on, rather than sleeping through
+    the 300 ms debounce; the price panel shows the server's total with no alert; save, and the
+    Arabic is in the stored `canvas_json`; resume by `?design=`, and it is still there when read back
+    on this session's own cookies; add to cart from the resumed page; the cart lists the line with
+    its method subtitle and a total, and `main` holds no alert.
+  - **The colour step is not scenery.** The first draft added text straight after picking a stole
+    and the quote came back **422** — the text tool's default fill is not a stocked vinyl colour, so
+    the design was unpriceable. That is the product behaving correctly; the spec was wrong. It now
+    picks a colour first, as a customer does, and it does so without naming a method: it waits for
+    whichever colour tool the rule engine put on screen — the vinyl palette's stocked swatches or
+    sublimation's free hex picker — and clicks the swatch if that is the one.
+  - **`checkout.spec.ts` — the §15 Phase-2 acceptance in a browser.** Product page → quantity 2 →
+    cart → checkout → a real Tripoli address resolving real shipping options → place order → the
+    order number and the §10 bank-transfer details. Then §13.8, both halves: the order number with a
+    **wrong** phone is refused with `orders_not_found`, and only number **plus** phone opens the
+    order. No money value is ever asserted (Rule 2) — pytest owns whether the arithmetic is right;
+    what a browser can prove is that the figure the server sent is the figure on screen.
+  - **A mobile lane, live from today.** §14 is explicit that a large share of customers design on a
+    phone, and below `md` the toolbar is a *different component* — a fixed bottom sheet with a
+    collapse handle that nothing running at 1280 px ever touches. Two Playwright projects split by
+    tag (`grep` / `grepInvert` on `@mobile`): `desktop` at 1280 × 800 and `mobile` at 393 × 727 with
+    touch. One `@mobile` spec asserts the sheet opens expanded and folds away. T12 and T14 both name
+    a 393 px viewport in their verify clauses; the lane is there for them.
+  - **Two harness bugs found and fixed while writing it, both worth recording.** Next's route
+    announcer is a permanent `role="alert"` outside `<main>`, so an unscoped "no alert" assertion can
+    never reach zero on any page in this app — every such assertion is now scoped to `main` or to a
+    panel. And `getByText` on the order-status *label* was ambiguous with the §8 timeline's own
+    heading; it now matches the composed `label: value` chip.
+  - **Files:** new `frontend/playwright.config.ts`, `frontend/e2e/{checkout,configurator}.spec.ts`,
+    `frontend/e2e/fixtures/{global-setup,messages,api,checkout-data}.ts`;
+    `frontend/package.json` (`@playwright/test` pinned to 1.62.1, `test:e2e` / `test:e2e:ui`);
+    `Makefile` (`test-e2e`); `SETUP.md` (§1 the browser prerequisite, §7 what the target does and why
+    `make dev-api` must be stopped); `.gitignore` (report/trace output).
+  - **Gates:** `make lint` green (eslint + `tsc --noEmit` now cover `e2e/` and the config — they are
+    `.ts` under the existing `include`, deliberately not excluded). `make test` **1031** backend +
+    **240** frontend green and **unchanged** — vitest's `include` is `lib/**/*.test.ts`, so no
+    `e2e/*.spec.ts` is collected, which is Q17's "not in `make test`" made structural rather than
+    promised. `make test-e2e` green: 2 desktop + 1 mobile. The busy-port refusal was exercised
+    deliberately (exit 2, no build run) and the API is confirmed torn down after a normal run.
 - **Audit fix — two silent defaults and a lint rule that only looked in one place** (2026-09-02).
   The 2026-09-01 spec audit's three remaining *code* findings, all Low, all the same shape: a rule
   the codebase enforces everywhere else, not enforced here.
@@ -6077,7 +6169,12 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   debounced edit), the cap is 5 against §7's "typically a name field, sometimes a department or
   year", and hardcoding a number in TypeScript to pre-empt it would be the Rule-4 violation the
   phase plan names by name. Revisit if the shop asks for a pre-emptive warning.
-- **§14's Playwright coverage does not exist** (found at Phase-5 T15, 2026-08-29). §14 lists
+- **~~§14's Playwright coverage does not exist~~ — CLOSED by Phase-6 T11 (2026-09-02).** The
+  harness exists: `frontend/playwright.config.ts`, `frontend/e2e/` and `make test-e2e`, covering both
+  happy paths in `ar` on a desktop lane and a 393 px mobile lane, with the revert proof recorded in
+  the T11 entry. Kept here with its original text because the *reason* it was a gap is still the
+  argument for keeping every later browser claim in the harness rather than in a throwaway script.
+  The original entry, for the record — (found at Phase-5 T15, 2026-08-29). §14 lists
   *"Playwright for the checkout and configurator happy paths"* among the non-negotiable tests, and
   the repo has **no Playwright harness at all** — not a dev dependency, no `e2e/` directory, nothing
   in `make test`. This is not academic: the T15 acceptance run found that adding a configured stole
@@ -6092,10 +6189,13 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   `make test`, which stays the fast hermetic gate. T11's own verification is that reverting the
   `lib/api/cart.ts` fix makes the configurator spec fail.
 - **Nothing verifies the frontend↔backend wire contract** (same root cause as above, worth naming
-  separately). The Zod mirrors in `frontend/lib/api/*.ts` are hand-maintained copies of the Pydantic
-  schemas, and when one side gains a nullable field the other is not told. The cart defect was
-  exactly this. A contract test generated from the exposed OpenAPI schema would catch the whole class
-  at once; today only a browser walkthrough does.
+  separately; **still open** after T11). The Zod mirrors in `frontend/lib/api/*.ts` are
+  hand-maintained copies of the Pydantic schemas, and when one side gains a nullable field the other
+  is not told. The cart defect was exactly this. T11's browser specs now catch that defect class
+  **end to end for the paths they exercise** — and only for those paths; a mirror that drifts on a
+  route no spec walks is still silent. A contract test generated from the exposed OpenAPI schema
+  would catch the whole class at once. **ASSIGNED to Phase 7** hardening (phase-6 §5), where the
+  OpenAPI surface has stopped moving — deliberately not Phase 6, which is still adding routes.
 - **A guest's uploaded assets are never reclaimed** (Phase 5, T9). `uploaded_asset.session_id` gives
   a guest ownership of their image, but nothing sweeps the rows (or the stored bytes) when the
   session lapses without a design or an order. Harmless while volume is small and bounded by the
