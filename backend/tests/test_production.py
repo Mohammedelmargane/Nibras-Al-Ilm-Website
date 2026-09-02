@@ -993,6 +993,33 @@ async def test_a_missing_asset_row_fails_the_render_loudly(
     assert "no UploadedAsset row" in failed.value.detail
 
 
+@pytest.mark.parametrize("missing", ["hex", "method"])
+async def test_a_snapshot_missing_an_output_fact_fails_loudly(
+    db_session: AsyncSession, storage: LocalStorageBackend, missing: str
+) -> None:
+    """The two frozen facts that drive output, not just label it, have no default (§13.1).
+
+    A fallback hex would print a **white** stole swatch on the proof and the job sheet, and a
+    fallback method would drop the vinyl press order from the sheet the operator works to — both
+    silently, both wrong, both after the customer has paid. Same rule as the missing font and the
+    unreadable asset above. Checkout writes both for every configured line, so reaching this is a
+    corrupt row.
+    """
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session)
+    item = next(one for one in order.items if one.design_id is not None)
+    snapshot = dict(item.product_snapshot)
+    del snapshot[missing]
+    item.product_snapshot = snapshot
+    await db_session.flush()
+
+    with pytest.raises(service.RenderFailed) as failed:
+        await service.generate_for_order(db_session, order.id, storage=storage)
+    assert missing in failed.value.detail
+
+    assert await _files(db_session, order) == []
+
+
 # --- Nested per-graduate output + the master index (§7 item 6, Phase-6 T8) ------------
 
 

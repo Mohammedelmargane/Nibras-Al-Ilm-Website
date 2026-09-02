@@ -310,15 +310,32 @@ async def _document_font(db: AsyncSession, *, fonts_dir: str | Path | None) -> R
 
 
 def _order_facts(order: Order, item: OrderItem) -> OrderFacts:
-    """The document fields, from the **frozen** snapshot — never a live catalogue row (Rule 3)."""
+    """The document fields, from the **frozen** snapshot — never a live catalogue row (Rule 3).
+
+    The two facts that drive *output* rather than label it — the stole colour and the print
+    method — have no default. Checkout writes both for every configured line
+    (:func:`~app.services.checkout.place_order`), so a snapshot missing one is a corrupt row, and
+    the loud failure is the point (§13.1): a fallback hex would print a white swatch on the proof
+    and the job sheet, and a fallback method would silently drop the vinyl press order from the
+    sheet the operator works to. Same rule as the missing font and unreadable asset above. The two
+    *names* keep their empty-string fallback — a blank caption is a blemish, not a wrong
+    instruction.
+    """
     snapshot = item.product_snapshot or {}
+
+    def required(key: str) -> str:
+        value = str(snapshot.get(key) or "")
+        if not value:
+            raise RenderFailed(f"frozen product_snapshot of item {item.id} is missing {key!r}")
+        return value
+
     return OrderFacts(
         order_number=order.order_number,
         customer_name=order.customer_name,
         stole_name_ar=str(snapshot.get("stole_name_ar", "")),
         stole_name_en=str(snapshot.get("stole_name_en", "")),
-        stole_hex=str(snapshot.get("hex", "#ffffff")),
-        method=str(snapshot.get("method", "")),
+        stole_hex=required("hex"),
+        method=required("method"),
         quantity=item.quantity,
     )
 

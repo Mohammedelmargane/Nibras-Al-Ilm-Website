@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import cairosvg
 
+from app.models.configurator import PrintMethod
 from app.services.render.document import (
     A4_HEIGHT_MM,
     A4_WIDTH_MM,
@@ -115,7 +116,7 @@ def build_job_sheet_scene(
     )
 
     colors = scene.colors()
-    if facts.method == "vinyl" and colors:
+    if facts.method == PrintMethod.vinyl.value and colors:
         for index, color in enumerate(colors):
             row_top = layers_baseline + 3.0 + index * ROW_MM
             paths.append(rect(MARGIN_MM, row_top, SWATCH_MM, SWATCH_MM, color))

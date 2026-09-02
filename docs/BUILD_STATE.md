@@ -22,14 +22,21 @@ CSRF header** opened the link, saw the field list and the stole but no roster, a
 (one `ok`, one shrunk to 20.7 mm), and was refused — with a distinct code each time — an unknown
 field, an empty submission, a value over the cell cap, an unknown token, a 31st request in the
 minute, and a link that checkout had closed.
-Since T10, two **audit fixes** landed outside the task sequence (both 2026-09-01), from the same
-spec audit. **§13.5:** the whole local storage root was mounted at `/media`, which made every order's
-production artefacts fetchable by order number with no session; `/media` now serves only
+Since T10, three **audit fixes** landed outside the task sequence, from the same 2026-09-01 spec
+audit. **§13.5** (2026-09-01): the whole local storage root was mounted at `/media`, which made every
+order's production artefacts fetchable by order number with no session; `/media` now serves only
 `core.storage.PUBLIC_STORAGE_PREFIXES`, and production files are read through the admin role check or
-the §8 proof token. **§5.1 + §13.1:** the vinyl colour cap warned instead of blocking, and 15 of the
-27 `design.*` refusals reached the customer as "Something went wrong"; the palette now blocks a
-would-be fifth colour against the live canvas, and a shared `DesignErrors` bag gives every validator
-code a message in both locales. See the two entries at the top of "Completed tasks".
+the §8 proof token. **§5.1 + §13.1** (2026-09-01): the vinyl colour cap warned instead of blocking,
+and 15 of the 27 `design.*` refusals reached the customer as "Something went wrong"; the palette now
+blocks a would-be fifth colour against the live canvas, and a shared `DesignErrors` bag gives every
+validator code a message in both locales. **Rule 4 + Rule 5 + §13.1** (2026-09-02): the audit's
+remaining code findings — a bare `"vinyl"` literal, a silent `"#ffffff"` stole default, and a
+Rule-5 lint rule that only looked inside `className`. **The audit is now fully dispositioned:** its
+three remaining findings are product decisions rather than defects and are recorded under
+"Known gaps / deferred" (§11's configurator admin UI, §11's undefined `viewer` scope, §10's
+`weight_based` shipping), and its one informational note (the `StoleCanvas` backdrop effect) was
+confirmed as the documented Rule-6 exception it already was. See the entries at the top of
+"Completed tasks".
 **Next: T11 (Phase 6)** — Playwright harness + the existing happy paths (§14; no dependencies,
 needs Q17 — adopted). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
@@ -47,6 +54,43 @@ the ADR-001 **Safari desktop + iOS** shaping check, and — until **T11** — §
 coverage, which this phase does close.
 
 ## Completed tasks
+- **Audit fix — two silent defaults and a lint rule that only looked in one place** (2026-09-02).
+  The 2026-09-01 spec audit's three remaining *code* findings, all Low, all the same shape: a rule
+  the codebase enforces everywhere else, not enforced here.
+  - **`jobsheet.py` compared the print method to a bare `"vinyl"` string** (Rule 4,
+    CONVENTIONS §1.4). Every other method comparison in the tree reads `PrintMethod.vinyl.value`
+    (`production.py`, `inventory.py`, `design_validation.py`). Not a bug today — the enum's value
+    *is* `"vinyl"` — but it is the exact literal Rule 4 names as a review blocker, and the line it
+    guards is the one that decides whether the operator's press order gets printed at all. Now
+    `facts.method == PrintMethod.vinyl.value`.
+  - **A frozen snapshot missing its stole hex printed a white stole instead of failing** (§13.1).
+    `_order_facts` defaulted `hex` to `"#ffffff"` and `method` to `""` — twenty lines below two
+    deliberate `RenderFailed`s for a missing font and an unreadable asset. The asymmetry was the
+    finding: a white swatch on the proof and the job sheet is a *wrong instruction* handed to the
+    shop floor, and an empty method silently drops the vinyl layer list from the sheet the operator
+    works to. Both now raise `RenderFailed`, naming the missing key. The two stole **names** keep
+    their empty-string fallback deliberately — a blank caption is a blemish, not a wrong
+    instruction. Checkout writes all four for every configured line, so reaching this is a corrupt
+    row, which is precisely when a loud failure is worth more than a plausible one.
+    `test_a_snapshot_missing_an_output_fact_fails_loudly` covers both keys and asserts no artefact
+    is written.
+  - **The Rule-5 ESLint rule policed `className` attributes only** (Rule 5, §12). The regex covered
+    `ml`/`mr`/`pl`/`pr`/`left`/`right`/`text-left`/`text-right` and the selector was
+    `JSXAttribute[name.name='className']`, so `border-l-2`, `rounded-tr`, `float-right`,
+    `origin-left`, `object-right`, `bg-left` and `scroll-pl-` were unguarded — and *any* class
+    string built in a `const`, a helper or a variant map escaped the rule entirely, whatever it
+    contained. **No actual violations existed**; this was an enforcement gap, closed before it
+    became a breach. The regex now has three branches (valued scales, sides/corners with an
+    `(?![a-z])` guard that keeps `rounded-lg` and `border-red-500` out, and the keyword utilities),
+    and the selector is every `Literal`/`TemplateElement` in the tree. Block-axis classes
+    (`mt-`/`top-`/`border-t`/`rounded-t`) are deliberately still allowed: `dir` flips the inline
+    axis only. Fabric geometry is untouched — it names `left`/`right` as bare keys and values, never
+    as a hyphenated class token (§12: canvas coordinates do not flip with `dir`). Verified both
+    ways: `make lint` is green across the tree, and a probe file carrying `border-l-2 rounded-tr-lg`
+    in a `const` plus `text-left` in a template literal raised two errors while its logical
+    equivalent raised none.
+
+  `make lint` green; `make test` **1031** backend (+2) + **240** frontend green.
 - **Audit fix — the §5.1 colour cap is enforced, and design errors reach the customer by name**
   (2026-09-01). Three findings from the same audit, closed together because they are the same
   failure seen twice: the editor knew a rule and did not apply it, and the server applied a rule the
@@ -1210,7 +1254,10 @@ coverage, which this phase does close.
     the panel rect, the extent the flat backdrop occupied; giving the cloth a border beyond the print
     area would change what `canvasSize` spans and the viewport maths with it. §5.6 does not ask for
     it.
-- **T11 (Phase 5) — templates: model, admin CRUD, and customer load** (2026-08-29). §5.7's last
+- **T11 (Phase 5) — templates: model, admin CRUD, and customer load** (2026-08-29). *Backend
+  complete; §11's admin **screen** for template CRUD is unbuilt and deferred to Phase 7 — see
+  "Known gaps / deferred". The customer-facing half (loading a template in the editor) ships here.*
+  §5.7's last
   unbuilt design asset, and the one that is pure catalogue content rather than a drawing tool: a
   `DesignTemplate` is a stole design the shop authored, and loading one is the fastest path from
   "I want a stole" to a priced cart line.
@@ -2248,8 +2295,9 @@ coverage, which this phase does close.
   the white sheet carrying only the shaped Arabic, each file holding **exactly one colour** and
   **zero `<text>` elements**.
 - **T3 (Phase 5) — `ClipArt` model, admin CRUD, SVG sanitisation and normalisation**
-  (2026-08-25). The last of SPEC §3's four configurator-inventory tables, left to Phase 5 by
-  Phase-3 T1. deps: T1, T2. Suite **460 → 501 (+41)**.
+  (2026-08-25). *Backend complete; §11's admin **screen** for clip-art CRUD is unbuilt and deferred
+  to Phase 7 — see "Known gaps / deferred".* The last of SPEC §3's four configurator-inventory
+  tables, left to Phase 5 by Phase-3 T1. deps: T1, T2. Suite **460 → 501 (+41)**.
   **The task is really one question: what is a clip-art mark, once it is inside the platform?**
   An SVG upload is not an answer — it is an *executable document format* that can carry script,
   event handlers, remote references and entity bombs, and none of it is manufacturable. The answer
@@ -3802,7 +3850,9 @@ coverage, which this phase does close.
   the T1 configurator inventory — the missing half of T3's read layer: stoles, vinyl colours and
   fonts could previously only change via the seed script or hand-edited DB rows. These rows **are**
   the §5.1 rule-engine data (Rule 4), so this is what lets an admin add a stole colour and have it
-  reach the storefront with **no code deploy** (§15). **Backend-only — no admin UI (not in T4's file
+  reach the storefront with **no code deploy** (§15) — *at the API; §11's admin **screen** over these
+  routers is still unbuilt and deferred to Phase 7, see "Known gaps / deferred"*.
+  **Backend-only — no admin UI (not in T4's file
   list; Verify is pytest-only), no validator/pricing (T5), no `ClipArt`/templates (Phase 5); the
   215-test suite grows to 225.** deps: T1 (verified). Mirrors the Phase-1 catalogue admin CRUD
   (`api/admin/products` + `services/admin_catalogue` + `schemas/admin_catalogue`) exactly: router
@@ -5885,6 +5935,59 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **§11's configurator-inventory admin UI does not exist; the routers behind it do** (found by the
+  2026-09-01 spec audit, recorded 2026-09-02). §11 lists *"configurator inventory CRUD (stoles,
+  vinyl colours, fonts, clip art, templates)"* among the admin dashboard's surfaces. All five write
+  surfaces are **built, guarded and tested** on the backend (`api/admin/configurator.py`, router-level
+  `require_role(admin)` + `require_csrf`) — Phase-3 T4 for stoles/colours/fonts, Phase-5 T3 for clip
+  art, Phase-5 T11 for templates. What is missing is the **frontend**: `frontend/app/[locale]/admin/`
+  has `login`, `products/*` and `orders/*` and nothing else, and `AdminNav` links no configurator
+  page. So the shop changes configurator inventory by calling the API directly, not through the
+  dashboard — the §15 "add a stole colour with no code deploy" promise holds at the API and not yet
+  at the UI. **ASSIGNED to Phase 7**, beside §11's other outstanding dashboard surfaces already
+  deferred there (the reporting dashboard, the production-day view, low-stock alerting). The task is
+  five CRUD screens over routers that have stopped moving; nothing is blocked on a decision.
+  The three task entries stay **complete** — the backend they shipped is finished work, and marking
+  them incomplete would invite someone to rebuild it — each now carries a UI-deferred pointer to
+  this entry.
+- **§11 names a `viewer` role but never defines its scope; the code has not guessed one** (found by
+  the 2026-09-01 spec audit, recorded 2026-09-02). §11's role line reads
+  *"`admin`, `production_staff` (order queue and files only), `viewer`"* — it scopes
+  `production_staff` in a parenthesis and leaves `viewer` bare. `UserRole.viewer` exists
+  (`models/user.py:29`); no route accepts it. **This is spec underspecification, not a wiring
+  oversight:** `api/admin/orders.py:5` documents the exclusion in as many words ("§11 — `viewer` and
+  guests excluded"), so the current guards are a deliberate choice to withhold access until the
+  scope is decided, not omissions to be patched. Adding guards before answering the question below
+  would be inventing policy about customer data in a lint fix.
+  - **The open decision Phase 7 has to answer:** may a viewer see customer PII — name, phone,
+    delivery address — on order detail, or only order and production data (numbers, statuses,
+    methods, quantities, artefact inventories)? Every guard change is downstream of that answer, and
+    it is a shop/privacy decision, not an engineering one. Phase 7 is where it lands because the
+    reporting dashboard is a viewer's actual job.
+  - **Pinned now, whatever the PII answer:** production-file downloads stay
+    `admin | production_staff`. `GET /admin/orders/{n}/production-files/{id}` and the ZIP route are
+    the shop floor's own surface (§11 scopes `production_staff` to "order queue and files only");
+    a read-only observer has no business pulling cut files and transfers. That half is not ambiguous
+    and does not wait for Phase 7.
+  - **Not a security finding, and it needs no fast fix.** The current state fails *closed*: the role
+    grants nothing, so the failure mode is a locked-out account, never leaked data. A role that
+    reaches nothing is the safe direction to be wrong in.
+  - **Nobody is locked out today.** Checked 2026-09-02: **zero** rows carry `viewer` — the dev
+    database holds one user (`admin`), and no code path can create a viewer at all. Self-registration
+    hardcodes `role=UserRole.customer` (`services/auth.py:48`) and there is no admin user-management
+    router; the only two mentions outside the enum are test fixtures
+    (`test_auth_guards.py:43`, `test_admin_production_api.py:123`). So **removing** the enum member
+    stays as cheap as keeping it — no data migration, no account to rescue — and the choice really is
+    only about scope, not cost. Re-check the count before acting on this in Phase 7.
+- **§10's `weight_based` shipping rate is not implemented** (Phase-2 Q9 deferral, surfaced by the
+  2026-09-01 spec audit and recorded here 2026-09-02). §10 specifies `ShippingRate` as *"flat,
+  weight-based, or free above threshold"*; `models/commerce.py:43-49` implements the first and third
+  only. The deferral was reasoned at the time and is argued in the model's own docstring — nothing in
+  the catalogue carries a **weight**, so a weight-based rate would have no input to compute from, and
+  inventing a `weight_grams` column per variant is a data-entry obligation for the shop, not a
+  schema line. The gap is that Phase 2 is marked complete and this never reached this list, so it
+  read as shipped. **Blocked on product data, not on code**: it opens when the shop is ready to weigh
+  its catalogue, and the enum + rate-resolution seam takes the third member without a redesign.
 - **The editor does not warn before the personalised-field cap; it reports afterwards** (Phase 6,
   T10, 2026-09-01). `personalization.max_fields` is a `Setting` and is **not** on
   `GET /configurator/config`, so `TextTool` offers no client-side cap: a design over it is refused by
