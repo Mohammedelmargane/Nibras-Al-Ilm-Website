@@ -2672,10 +2672,12 @@ coverage, which this phase does close.
   the two new surfaces in a real browser — no headless browser is installed here, so the pages were
   confirmed to serve 200 with the correct `dir` and to type-check under `next build`, but the visual
   RTL/LTR pass and the click-through are a human step (see the §15 walkthrough in T13).
-  **Deferred:** the §11 inventory/low-stock **UI** (still backend-only, per Q7); the order queue's
-  production-day view and method filter for the vinyl operator (§11, not in T12's file list); admin
-  re-send of a proof beyond the existing `proof_sent` transition; and any customer-side editing of a
-  placed design (out of scope per Q9).
+  **Deferred:** the §11 inventory/low-stock **UI** (still backend-only, per Q7 — *backend-complete /
+  UI-deferred; assigned to Phase 7 at the 2026-09-02 triage, not launch-blocking, see "Known gaps /
+  deferred"*); the order queue's production-day view (§11, not in T12's file list — Phase 7) ~~and
+  method filter for the vinyl operator~~ (*the method filter was **delivered** at Phase-5 T15 under
+  Q16; this clause was stale*); admin re-send of a proof beyond the existing `proof_sent`
+  transition; and any customer-side editing of a placed design (out of scope per Q9).
 - **T11 (Phase 4) — Configured-order lifecycle + proof gate + tokenised link + inventory
   (backend)** (2026-08-24). T10 built the door and the lock — production files refuse to generate
   unless `Order.proof_approved_at` is set — but **nothing set it**: no transition sent a proof, no
@@ -3850,8 +3852,11 @@ coverage, which this phase does close.
   the T1 configurator inventory — the missing half of T3's read layer: stoles, vinyl colours and
   fonts could previously only change via the seed script or hand-edited DB rows. These rows **are**
   the §5.1 rule-engine data (Rule 4), so this is what lets an admin add a stole colour and have it
-  reach the storefront with **no code deploy** (§15) — *at the API; §11's admin **screen** over these
-  routers is still unbuilt and deferred to Phase 7, see "Known gaps / deferred"*.
+  reach the storefront with **no code deploy** (§15) — *but only in the narrow reading: this offers an
+  **existing** fabric colour in an **existing** cut. A genuinely new stole style or stole colour has
+  no write surface at all, not even an API, and still needs a seed edit or hand SQL; §11's admin
+  **screen** over these routers is likewise unbuilt. Both deferred to Phase 7 — see "Known gaps /
+  deferred", which is launch-blocking.*
   **Backend-only — no admin UI (not in T4's file
   list; Verify is pytest-only), no validator/pricing (T5), no `ClipArt`/templates (Phase 5); the
   215-test suite grows to 225.** deps: T1 (verified). Mirrors the Phase-1 catalogue admin CRUD
@@ -5037,8 +5042,10 @@ coverage, which this phase does close.
   locale guard) wrapping the client components; guarded ones wrap `RequireAdmin`+`AdminNav`.
   Messages `ar.json`/`en.json` gained an `Admin` namespace (Arabic authored primary): login,
   nav, list, form labels, `type.*`, tiers/images sections, and `errors.*` mapping every relevant
-  code. **Variant CRUD UI deferred** (the T10 file list names bilingual fields + price tiers +
-  image upload, not variants; T6 API stays ready). Verified: `make lint` green (ruff + eslint
+  code. **Variant CRUD UI deferred — backend-complete / UI-deferred** (the T10 file list names
+  bilingual fields + price tiers + image upload, not variants; T6 API stays ready). *Still unbuilt
+  as of 2026-09-02 — see "Known gaps / deferred"; the original "a later task (or Phase 2) can add
+  the editor" named no owner and Phases 2-6 passed without one.* Verified: `make lint` green (ruff + eslint
   incl. Rule-5 ban), `npm run typecheck` clean, `next build` compiles (admin list/login/new SSG
   per-locale, `products/[id]` dynamic ƒ), `make test` **69 green** (unchanged — no backend
   code); **live** (seeded `nibras_dev`, running API): `POST /auth/login` as the seeded admin →
@@ -5915,7 +5922,10 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   from DB rows).
 - **Variant CRUD UI deferred (task-scope decision).** The T10 file list names bilingual fields +
   price tiers + image upload, not variants; the §15 acceptance loop needs only product fields. The
-  T6 variant admin API is unused by the UI for now — a later task (or Phase 2) can add the editor.
+  T6 variant admin API is unused by the UI for now — ~~a later task (or Phase 2) can add the
+  editor~~. **Still unbuilt at 2026-09-02**, five phases later: "a later task" named no owner, which
+  is exactly the failure the working agreement's new backend-complete / UI-deferred rule exists to
+  prevent. Now tracked under "Known gaps / deferred" with a phase.
 - **CSRF token is replayed in `X-CSRF-Token`** (a `CSRF_HEADER` constant in `lib/api/auth`, matching
   the backend `settings.csrf_header_name` default). Image upload sends `FormData` **without** a
   Content-Type header so the browser sets the multipart boundary; only the CSRF header is added.
@@ -5950,6 +5960,54 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   The three task entries stay **complete** — the backend they shipped is finished work, and marking
   them incomplete would invite someone to rebuild it — each now carries a UI-deferred pointer to
   this entry.
+  - **LAUNCH-BLOCKING — the only one of Phase 7's three §11 dashboard gaps that is** (triaged
+    2026-09-02). The reporting dashboard and low-stock alerting are *observability*: without them
+    the shop is less informed, but every order still flows. This one is *operations* — it sits on
+    the path of a routine weekly act, restocking the configurator. Launch without it and the shop
+    cannot change what it sells without an engineer.
+  - **Triaged against the seeding path, and it is worse than "no UI" in one place.** The five
+    surfaces are not equally reachable:
+    - **Vinyl colours, fonts, clip art, templates** — full CRUD routes exist
+      (`POST/PATCH/DELETE /admin/configurator/{vinyl-colors,fonts,clip-art,templates}`). Adding a
+      vinyl colour is therefore **not** direct SQL: it is a hand-written authenticated HTTP call,
+      which still goes through Pydantic validation, the magic-byte sniff and the CSRF guard. Ugly
+      and not shop-operable, but safe and reversible.
+    - **A new stole *style* or a new stole *colour* has no write surface at all — not even an API.**
+      `POST /admin/configurator/stoles` creates one cell of the style x colour matrix and requires
+      `stole_colour_id` + `stole_style_id` to **already exist**. There is no `StoleStyle`,
+      `StolePanel` or `StoleColour` route; `StoleColourCreate`/`StoleColourUpdate` sit in
+      `schemas/admin_configurator.py` **unrouted and unreferenced** (dead schemas). The only
+      creation path is `_upsert_style` / `_upsert_colour` in `backend/scripts/seed.py`, driven by
+      the `STYLES` constant at `seed.py:698` — i.e. **editing Python and deploying**, or
+      hand-written SQL against `stole_style` + `stole_panel`.
+    - **So §15's "add a stole colour with no code deploy" claim is true only in the narrow
+      reading** — offering an *existing* fabric colour in an *existing* cut, via `POST /stoles`. It
+      is **false** for a genuinely new colour or a new cut. The Phase-3 T4 entry asserts that claim
+      without the qualifier; corrected there.
+    - **Consequence for the Phase-7 task:** it is not purely five CRUD screens. It needs a
+      `StoleStyle`/`StolePanel`/`StoleColour` **write API first** (with the panel-geometry
+      validation that `stole_layout` already implies), and only then the screens. Size the task
+      accordingly.
+- **§11's inventory / low-stock UI does not exist; the backend does** (Phase-4 T12 deferral,
+  surfaced into this list by the 2026-09-02 re-check). §11 requires *"Inventory: stole stock, vinyl
+  roll remaining length with low-stock alerts, automatic decrement on `in_production` and restock on
+  cancellation"*. The **decrement/restock half is built and live** (Phase-4 T11); the
+  `inventory.low_stock_threshold` Setting is seeded and read. What is missing is the admin **screen**
+  that shows remaining roll length and raises the alert. **ASSIGNED to Phase 7. Not launch-blocking:**
+  it is observability, not operations — stock still decrements correctly and orders still flow; the
+  shop is merely uninformed, and can read roll length through `GET /admin/configurator/vinyl-colors`
+  in the meantime. Contrast the configurator CRUD UI above, which *is* launch-blocking because it
+  sits on the path of a routine act.
+- **The admin variant CRUD UI does not exist; the T6 API does** (Phase-1 T10 deferral, surfaced into
+  this list by the 2026-09-02 re-check — it had sat in two task entries for five phases without a
+  closing phase named). §11 requires *"Catalogue CRUD including price tiers"*; the admin product
+  editor covers bilingual fields, price tiers and images, but a product's **variants** (SKU,
+  attributes, stock) can only be changed through the Phase-1 T6 API or the seed script. The original
+  note said "a later task (or Phase 2) can add the editor" — no owner, so no one did. **ASSIGNED to
+  Phase 7**, with the configurator CRUD screens it resembles. **Not launch-blocking** for the
+  configurator business: a graduation stole is a `configurable` product priced through the stole
+  matrix, not through variants, so the gap bites only the `standard` merchandise lines. Re-triage if
+  the shop starts selling standard stock in volume before the fix lands.
 - **§11 names a `viewer` role but never defines its scope; the code has not guessed one** (found by
   the 2026-09-01 spec audit, recorded 2026-09-02). §11's role line reads
   *"`admin`, `production_staff` (order queue and files only), `viewer`"* — it scopes
@@ -5986,8 +6044,30 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   the catalogue carries a **weight**, so a weight-based rate would have no input to compute from, and
   inventing a `weight_grams` column per variant is a data-entry obligation for the shop, not a
   schema line. The gap is that Phase 2 is marked complete and this never reached this list, so it
-  read as shipped. **Blocked on product data, not on code**: it opens when the shop is ready to weigh
-  its catalogue, and the enum + rate-resolution seam takes the third member without a redesign.
+  read as shipped.
+  - **This is not unstarted engineering work, and it should not be picked up as though it were**
+    (clarified 2026-09-02). No code change unblocks it. The seam is already the right shape:
+    `ShippingRateType` (`models/commerce.py:43`) takes a fourth member without a redesign, and
+    `services/shipping.py:82-90` resolves rates through a single branch per type, so
+    `weight_based` is an `elif` beside `free_above_threshold` — perhaps an hour's work **once the
+    input exists**. It does not exist: `grep` for `weight` across `backend/app/models` and
+    `backend/app/schemas` returns only this deferral's own docstring. There is nothing to compute
+    from.
+  - **What is specifically needed:** a per-variant shipping weight — `ProductVariant` is the row
+    that carries physical identity (`catalogue.py:128` already has a JSONB `attributes`, though a
+    typed integer-grams column is the better home, consistent with the codebase's float-free
+    integer-units rule). Every sellable variant needs a value, including configured stoles, whose
+    weight varies by style. A partial catalogue is worse than none: a rate that silently treats a
+    missing weight as zero under-charges, and one that refuses blocks checkout.
+  - **Who supplies it:** the shop, not engineering. Someone has to physically weigh each product
+    and enter the numbers — this is catalogue data entry of the same kind as prices and bilingual
+    names, and it is a standing obligation, since every future product needs a weight at creation
+    time or the rate type silently degrades.
+  - **What triggers revisiting:** the shop asking for weight-based shipping *and* committing to
+    weigh the catalogue — both, in that order. Absent the second, the answer is still no. A
+    courier contract that prices by weight is the likeliest trigger; §10's flat and
+    free-above-threshold rates cover the current Libyan delivery arrangement, which is why this
+    was deferred rather than built and left unused.
 - **The editor does not warn before the personalised-field cap; it reports afterwards** (Phase 6,
   T10, 2026-09-01). `personalization.max_fields` is a `Setting` and is **not** on
   `GET /configurator/config`, so `TextTool` offers no client-side cap: a design over it is refused by
