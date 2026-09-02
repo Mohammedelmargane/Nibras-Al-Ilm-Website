@@ -603,7 +603,9 @@
       "saved": "تم حفظ التصميم.",
       "addToCart": "أضف إلى السلة",
       "added": "تمت الإضافة إلى السلة.",
-      "viewCart": "عرض السلة"
+      "viewCart": "عرض السلة",
+      "classList": "قائمة الدفعة",
+      "classListHint": "وشاح لكل خريج — أدخل الأسماء أو استوردها في الصفحة التالية."
     },
     "errors": {
       "generic": "حدث خطأ ما. حاول مرة أخرى.",
@@ -625,7 +627,77 @@
       "design_too_many_fields": "عدد الحقول المخصّصة أكبر مما يسمح به هذا التصميم. ألغِ تحديد أحدها وحاول مرة أخرى.",
       "design_not_found": "تعذّر العثور على هذا التصميم. ربما تمت إزالته.",
       "design_thumbnail_too_large": "معاينة التصميم كبيرة جدًا للحفظ. يرجى المحاولة مرة أخرى.",
-      "design_thumbnail_unsupported_type": "تعذّر حفظ معاينة التصميم. يرجى المحاولة مرة أخرى."
+      "design_thumbnail_unsupported_type": "تعذّر حفظ معاينة التصميم. يرجى المحاولة مرة أخرى.",
+      "personalization_master_has_no_fields": "علّم مربع نص كحقل مخصص قبل بدء قائمة الدفعة."
+    }
+  },
+  "Personalization": {
+    "title": "قائمة الدفعة",
+    "intro": "صف واحد لكل خريج. يُطبع كل اسم على وشاحه الخاص.",
+    "loading": "جارٍ تحميل قائمة الدفعة…",
+    "tableCaption": "خريجو هذا الطلب الجماعي، مع التنبيهات الواردة لكل صف.",
+    "columns": {
+      "index": "#",
+      "warnings": "التنبيهات",
+      "actions": "إجراءات"
+    },
+    "cellLabel": "{field}، الصف {row}",
+    "rowUnchecked": "لم يُفحص بعد — احفظ لفحص هذا الصف.",
+    "addRow": "إضافة صف",
+    "removeRow": "حذف",
+    "save": "حفظ القائمة",
+    "saving": "جارٍ الحفظ…",
+    "saved": "تم الحفظ",
+    "unsaved": "تغييرات غير محفوظة",
+    "pasteHint": "الصق قائمة أسماء داخل أي خانة لتعبئة العمود وإضافة الصفوف تلقائيًا.",
+    "summary": {
+      "title": "هذه القائمة",
+      "rows": "{count} اسمًا",
+      "flagged": "{count} عليها تنبيهات",
+      "blocked": "بعض الصفوف لا يمكن طباعتها كما هي. صححها قبل إتمام الطلب."
+    },
+    "import": {
+      "title": "استيراد ملف",
+      "hint": "ارفع قائمة الدفعة بصيغة CSV أو Excel. يُقرأ الملف على الخادم، ولا يُحفظ شيء قبل أن تراجعه.",
+      "choose": "اختر ملفًا",
+      "reading": "جارٍ قراءة الملف…",
+      "reviewTitle": "راجع قبل الحفظ",
+      "reviewHint": "قُرئ الملف بصيغة {format}. لم يُحفظ شيء بعد — راجع التنبيهات ثم احفظ هذه القائمة أو تجاهلها.",
+      "commit": "حفظ هذه القائمة",
+      "discard": "تجاهل",
+      "atRow": "(الصف {row})",
+      "atColumn": "(العمود {column})",
+      "atRowColumn": "(الصف {row}، العمود {column})"
+    },
+    "errors": {
+      "generic": "حدث خطأ ما. حاول مرة أخرى.",
+      "personalization_set_not_found": "تعذر العثور على قائمة الدفعة هذه. ربما تم حذفها.",
+      "personalization_master_has_no_fields": "لا يحتوي هذا التصميم على حقل مخصص بعد. علّم مربع نص كحقل أولًا.",
+      "personalization_too_many_rows": "عدد الأسماء أكبر مما تتسع له قائمة واحدة. قسّم الطلب أو احذف بعض الصفوف.",
+      "personalization_unknown_field": "تحتوي هذه القائمة على عمود لا يستخدمه التصميم.",
+      "personalization_cell_too_long": "إحدى القيم طويلة أكثر من اللازم.",
+      "personalization_rate_limited": "تعديلات كثيرة في وقت قصير. انتظر لحظة.",
+      "personalization_set_empty": "تحتاج قائمة الدفعة إلى اسم واحد على الأقل.",
+      "personalization_set_in_cart": "قائمة الدفعة هذه موجودة في سلتك. احذف ذلك السطر لتعديل الأسماء.",
+      "personalization_import_too_large": "حجم هذا الملف كبير جدًا.",
+      "personalization_import_not_tabular": "هذا الملف ليس جدول بيانات ولا ملفًا نصيًا.",
+      "personalization_import_malformed": "تعذرت قراءة هذا الملف.",
+      "personalization_import_empty": "لا يحتوي هذا الملف على أسماء.",
+      "personalization_import_too_many_rows": "يحتوي هذا الملف على أسماء أكثر مما تتسع له قائمة واحدة.",
+      "personalization_import_missing_column": "ينقص هذا الملف عمودًا يحتاجه التصميم.",
+      "personalization_import_unknown_column": "يحتوي هذا الملف على عمود لا يستخدمه التصميم.",
+      "personalization_import_duplicate_column": "يحتوي هذا الملف على العمود نفسه مرتين.",
+      "personalization_import_cell_too_long": "إحدى القيم في هذا الملف طويلة أكثر من اللازم."
+    },
+    "rowIssues": {
+      "none": "—",
+      "generic": "يحتاج هذا الصف إلى مراجعة.",
+      "severityWarning": "انتبه:",
+      "severityError": "لا يمكن طباعته:",
+      "personalization_row_field_empty": "الخانة {field} فارغة.",
+      "personalization_row_unsupported_characters": "الخط المختار لا يستطيع رسم: {characters}",
+      "personalization_row_text_shrunk": "سيُطبع أصغر مما في التصميم، بمقاس {fitted} مم، ليتسع.",
+      "personalization_row_text_overflow": "أطول من الحقل حتى بأصغر مقاس قابل للطباعة؛ يحتاج إلى {required} مم."
     }
   },
   "DesignErrors": {

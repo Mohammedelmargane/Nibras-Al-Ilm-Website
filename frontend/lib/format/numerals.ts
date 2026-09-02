@@ -22,6 +22,12 @@ export function numeralSystemForLocale(locale: Locale): NumeralSystem {
 type FormatOptions = {
   locale: Locale;
   numeralSystem: NumeralSystem;
+  // How many fraction digits a non-integer may show. Optional, and only `formatNumber` reads it:
+  // the §7 row verdicts report a fitted text height in millimetres, and a press operator reads
+  // "4.2 mm", not Intl's default three decimals of a harfbuzz solve. Rounding for display is
+  // presentation and belongs here with every other digit decision (§12) — a component doing its own
+  // `Math.round(x * 10) / 10` is arithmetic in a place that is not supposed to have any.
+  maximumFractionDigits?: number;
 };
 
 // Libyan region tag (ar-LY / en-LY) so separators and currency conventions resolve correctly;
@@ -30,8 +36,14 @@ function bcp47(locale: Locale): string {
   return `${locale}-LY`;
 }
 
-export function formatNumber(value: number, { locale, numeralSystem }: FormatOptions): string {
-  return new Intl.NumberFormat(bcp47(locale), { numberingSystem: numeralSystem }).format(value);
+export function formatNumber(
+  value: number,
+  { locale, numeralSystem, maximumFractionDigits }: FormatOptions,
+): string {
+  return new Intl.NumberFormat(bcp47(locale), {
+    numberingSystem: numeralSystem,
+    maximumFractionDigits,
+  }).format(value);
 }
 
 // Formats an ISO datetime string (e.g. an OrderEvent `created_at`) for display, routing the digit

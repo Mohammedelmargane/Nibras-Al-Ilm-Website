@@ -2,21 +2,28 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**11 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**12 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T11 (Phase 6) — Playwright harness + the existing happy paths**
+Last completed task: **T12 (Phase 6) — the class table: inline entry, import, per-row warnings**
+(2026-09-03) — §7 items 2/3 now have a surface: a representative opens a marked master, pastes or
+imports the names, and reads the server's verdict per row. `make lint` green, `make test` **1031**
+backend + **240** frontend green and unchanged, `make test-e2e` green at **3 desktop + 2 mobile**
+from a reset `nibras_scratch`. Found and recorded while building it, both pre-existing and neither
+about class lists: **the editor's default placement puts a tall initial glyph 0.1 mm off the
+platen** (an Arabic word beginning with alef is refused `design.object_out_of_bounds` at a placement
+the customer never touched), and a click-after-reload can still open a second empty roster.
+Previous task: **T11 (Phase 6) — Playwright harness + the existing happy paths**
 (2026-09-02) — §14's Playwright clause, which had never existed, now covers the checkout and
-configurator happy paths in a real browser. `make lint` green, `make test` **1031** backend +
-**240** frontend green and unchanged (the specs are not collected by vitest — Q17), and the new
-`make test-e2e` green at 2 desktop + 1 mobile. Recorded with it: **reverting the Phase-5 T15 fix in
-`frontend/lib/api/cart.ts` fails the configurator spec at add-to-cart while the checkout spec still
-passes** — the asymmetry that let that defect live through two phases.
-Previous task: **T10 (Phase 6) — editor: marking a text object as a personalised field**
+configurator happy paths in a real browser. `make test-e2e` green at 2 desktop + 1 mobile.
+Recorded with it: **reverting the Phase-5 T15 fix in `frontend/lib/api/cart.ts` fails the
+configurator spec at add-to-cart while the checkout spec still passes** — the asymmetry that let
+that defect live through two phases.
+Earlier task: **T10 (Phase 6) — editor: marking a text object as a personalised field**
 (2026-09-01) — `make lint` green, `make test` **1012** backend + **233** frontend green, and the
 control run live on `nibras_scratch` in a headless Chromium against the **request bytes**: a marked
 box reaches the server as `personalizationField`, the reuse chip puts one key on both side panels,
@@ -61,6 +68,99 @@ stood on them: **§4's `apply_quantity_tier` had never existed for a configured 
 this phase's to close: the ADR-001 **Safari desktop + iOS** shaping check.
 
 ## Completed tasks
+- **T12 (Phase 6) — The class table: inline entry, import, per-row warnings** (2026-09-03).
+  §7 item 2 (*"uploading a CSV/XLSX, or filling an inline editable table"*) and item 3 (*"show a
+  per-row preview with warnings"*) get their surface. T5's API has answered both since 2026-08-31;
+  until now nothing called it, so a representative could mark a master and then had nowhere to put
+  the names. Frontend only — no backend file changed.
+  - **Its own route, not a panel in the editor** (Q16). `/[locale]/configure/class/[setId]`, reached
+    from a button in `DesignActions` that appears **only once the design carries a marked field**
+    — absent rather than disabled, because a greyed control invites a hunt for the switch that
+    enables it instead of pointing at the text tool where the mark is made. Sixty rows with warnings
+    is a full page of work, the person doing it is often not the person who drew the design, and the
+    Phase-5 bottom sheet has no room for a table on a phone. The button reuses `DesignActions`'
+    existing `doSave()` rather than adding a second save path: a set is created from a saved
+    `design_id`, so an unsaved master has nothing to reference.
+  - **The page decides nothing, and that is the design.** No price and no quantity (Rule 2 — a
+    personalised line's quantity *is* the row count and the server derives it, Q5). No verdict: all
+    four `personalization.row_*` codes are the server's harfbuzz measurement against the master's
+    panel geometry, and the client has no cheaper copy of that question (Rule 3). No counting —
+    `row_count` / `flagged_count` / `blocks_checkout` are **printed** from the response, never
+    derived from the rows on screen, so the header cannot disagree with the server about whether the
+    table can be ordered. No field keys, no row cap, no cell cap in TypeScript (Rule 4). Asserted by
+    grep as well as by review: `grep -nE "formatMoney|currency|quote|measure|fontSize|Math\."` over
+    `components/personalization/` and `lib/api/personalization.ts` matches **nothing outside a
+    comment** — the one arithmetic expression it did find (a hand-rolled `Math.round(x*10)/10` for
+    millimetres) moved into `formatNumber` as a `maximumFractionDigits` option, which is where §12
+    already says every digit decision lives.
+  - **A stale verdict is worse than none** — the one piece of state that needed deciding. The table
+    is editable and the verdicts describe it *as the server last measured it*, so a row the
+    representative has since edited shows **"not checked yet"** rather than the flag that described
+    what used to be in it. The edited copy is held as `draft ?? serverRows` rather than copied into
+    state by an effect, so there is no second source to go stale.
+  - **Paste is what makes sixty names a gesture rather than sixty clicks.** Pasting a multi-line
+    clipboard into a cell fills that column downward and grows the table. The client **only splits
+    lines**: it does not trim a name, judge a blank, cap the count or decide anything about what it
+    split — an empty cell is a `row_field_empty` verdict the server issues, and a list over
+    `personalization.max_rows` is refused by the server with the cap it actually holds. Trailing
+    blank lines are dropped (a copied spreadsheet column always ends in one); interior blanks are
+    **kept**, because those are rows still to fill in and hiding them would hide the warning.
+  - **Import previews, and "nothing was committed" is asserted at the boundary** (Q16). A file goes
+    straight to `POST /{id}/import`; not one byte is parsed in the browser, and the `accept`
+    attribute is a file-picker hint with no authority — the server decides the format from the bytes
+    (§13.6). The parsed table comes back measured, behind a Keep / Discard bar. The spec proves the
+    set is untouched during review by **asking the server** (`GET /personalization-sets/{id}` still
+    reports sixty rows while three are on screen), not by trusting the sentence that says so.
+    Committing goes through the same single `PUT /rows` write path as inline entry.
+  - **`ApiError` now carries `detail`, and the importer is why.** The parser deliberately locates its
+    refusals — `row` and `column` ride along on `personalization.import_*` — because *"row 34, column
+    `name`"* is what lets someone fix a spreadsheet while "invalid file" sends them back to the shop
+    (§13.1). The client was dropping that. `extractDetail` keeps the whole detail object; `code` and
+    every existing caller are unchanged (the two `new ApiError(...)` sites outside `apiFetch` take
+    the new third argument's default).
+  - **RTL, numerals and the phone.** Logical properties only (the lint rule covers it); row indices
+    and both header counts go through `formatNumber`, so §12's numeral decision applies here as
+    everywhere; cells are `dir="auto"` because a name is Arabic and a year is not, while a **field
+    key renders `dir="ltr"`** in both locales — it is a lowercase-ASCII identifier, shown the way
+    T10's editor chip shows it. The table scrolls inside its own box so the page body never scrolls
+    sideways, which is the honest form of "usable at 393 px" and is what the mobile spec asserts.
+  - **Two `e2e/` specs on T11's harness, one per project.** Desktop: draw a master, mark a field,
+    open the class list, paste sixty values (fifty-seven names and three blanks), save — and the
+    page shows **60 and exactly 3 flagged**, the counts first checked against the response bytes and
+    then against the DOM, with the three flags carrying the message for the server's own
+    `personalization.row_field_empty` rather than a sentence composed from noticing a blank box.
+    Then reload (still sixty), then the import round-trip above. Rule 2 is asserted as an absence:
+    every `/pricing` request from the moment the table opens is collected and the expectation is an
+    empty list — attached *after* the editor phase, because `/configure` quotes on every edit and is
+    supposed to. `@mobile`: the same master at 393 × 727, saved, and
+    `documentElement.scrollWidth <= clientWidth`.
+  - **The spec had to work around a real editor defect, recorded below rather than papered over.**
+    The first draft typed «اسم» as the field's sample and the design would not save. It is not the
+    length: «اسم» (62.5 mm box) is refused and «سارة المبروك» (203.9 mm) is accepted. Measured
+    through the server's own `measure_design` against the seeded stole, the LEFT panel is
+    x=[0, 250] and the ink of an **alef-initial** string lands at **x = −0.10 mm** — a tenth of a
+    millimetre past the platen — at the editor's own default placement for a new rotated text
+    object, which the customer never touched. See "Known gaps / deferred".
+  - **Files:** new `frontend/lib/api/personalization.ts` (the Zod mirror of
+    `backend/app/schemas/personalization.py`, owner routes only — the public `/class` shapes are
+    T14's), `frontend/components/personalization/{ClassTable,ImportDropzone,RowVerdicts}.tsx`,
+    `frontend/app/[locale]/configure/class/[setId]/page.tsx`, `frontend/e2e/class-table.spec.ts`;
+    edited `frontend/lib/api/queries.ts` (two session-scoped, non-prefetched, `retry: false` query
+    factories), `frontend/lib/api/client.ts` (`ApiError.detail` + `extractDetail`),
+    `frontend/lib/format/numerals.ts` (`maximumFractionDigits`),
+    `frontend/lib/store/configurator.ts` (`personalizationSetId`, cleared whenever `designId`
+    changes), `frontend/components/configurator/DesignActions.tsx` (the entry point),
+    `frontend/messages/{ar,en}.json` (a `Personalization` namespace — table copy, an `errors` bag
+    covering all nine `personalization.import_*` codes plus the eight `personalization.*` ones, and
+    a `rowIssues` bag for the four `row_*` codes; the two files verified key-for-key identical at
+    584 keys).
+  - **Not in this task, and deliberately:** no share-link affordance — the set's `share_token` opens
+    `/[locale]/class/[token]`, which **T14** builds, and a copy button now would ship a link to a
+    404; no per-row preview (**T13**, which depends on this); no cart or checkout surface (**T14**).
+  - **Gates:** `make lint` green (eslint + `tsc --noEmit`). `make test` **1031** backend + **240**
+    frontend green and **unchanged** — this task adds no `lib/**/*.test.ts`, and the browser specs
+    are not collected by vitest (Q17). `make test-e2e` green from a reset `nibras_scratch`:
+    **5 passed** — 3 desktop + 2 mobile.
 - **T11 (Phase 6) — Playwright harness + the existing happy paths** (2026-09-02). Closes
   `docs/phases/phase-6.md` §1 finding 4 and the second of §14's two "non-negotiable" testing
   clauses: *"Playwright for the checkout and configurator happy paths"*, which had never existed.
@@ -6037,6 +6137,54 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **The editor's default placement leaves an alef 0.1 mm off the platen** (found 2026-09-03 while
+  writing T12's browser spec; **pre-existing, Phase-3/Phase-5 territory, nothing to do with class
+  lists**). Add a text object to a side panel of the seeded stole, accept the placement the editor
+  gives it, and type an Arabic word beginning with **alef**: the design is refused
+  `design.object_out_of_bounds` and the customer is told to "move it inside and try again", having
+  moved nothing.
+  - **Measured, not inferred.** Through the server's own `services/design_metrics.measure_design`
+    against `StoleBase` 1 (LEFT panel x=[0, 250] mm), at the editor's default `left=88, top=640,
+    angle=90, fontSize=50`:
+
+    | text | declared box | inked x | panel |
+    |---|---|---|---|
+    | `اسم` | 62.50 | **[−0.10, 66.25]** | NONE |
+    | `سارة` | 80.38 | [20.04, 67.81] | LEFT |
+    | `اسم الخريج` | 170.88 | **[−0.10, 66.70]** | NONE |
+    | `دفعة النور` | 160.25 | [17.45, 67.20] | LEFT |
+
+    It is **not a size problem** — the narrowest string fails and the widest passes. It is the
+    initial glyph's ascender: an alef reaches 0.1 mm further across the cross axis than the default
+    placement leaves room for, and `panels.panel_of` correctly answers `None`. The validator is
+    right; the *placement* is what is wrong, and it is wrong by a tenth of a millimetre, which is
+    why some ordinary Arabic words work and others do not.
+  - **Why it matters more than the number suggests.** Alef-initial words are extremely common in
+    Arabic (اسم, احمد, ابراهيم, الدفعة…), the customer did nothing to cause it, and the message
+    names an action — move it inside — whose required magnitude is invisible on screen. It is the
+    exact failure CONVENTIONS §8 already warns about in another form: *"Curve is bounds-checked
+    against the path, not the box… the same applies to any future object whose ink and box
+    disagree."* Fabric's box and the renderer's ink disagree here, and the editor places by the box.
+  - **ASSIGNED to Phase 7 hardening**, with T16 to confirm it does not affect the §15 acceptance
+    (it does not: the acceptance's own strings clear the edge). The fix is a placement inset derived
+    from the renderer's measured extent rather than Fabric's `height`, and it changes where **every**
+    new text object lands — too broad to fold into a task about class tables, and it needs a decision
+    about existing saved designs. **Worked around in `e2e/class-table.spec.ts`**, which types a
+    non-alef sample and says in a comment exactly why.
+- **A click-after-reload can open a second, empty class roster** (recorded 2026-09-03 with T12).
+  `POST /personalization-sets` creates; `GET /personalization-sets/{id}` reads one by id; there is
+  **no lookup by master design**. T12's entry point remembers the set it created in
+  `useConfiguratorStore.personalizationSetId` (cleared whenever `designId` changes), so a second
+  click *within the editor session* navigates to the table already being filled in. After a full
+  page reload that memory is gone, and clicking again opens a fresh roster beside the old one — the
+  representative's sixty names are not lost, but the only way back to them is the
+  `/configure/class/{setId}` URL.
+  - **ASSIGNED to T14**, which is where it closes without new API surface: T14 puts the set on the
+    cart line, and a set reachable from the cart is a set the editor can resolve instead of
+    creating. If T14 finds it needs one anyway, the shape is
+    `GET /personalization-sets?master_design_id=…`, owner-scoped, with the same generic-404
+    boundary the other routes use.
+  - Not launch-blocking: the failure is a confusing empty table, not lost data or a wrong order.
 - **§11's configurator-inventory admin UI does not exist; the routers behind it do** (found by the
   2026-09-01 spec audit, recorded 2026-09-02). §11 lists *"configurator inventory CRUD (stoles,
   vinyl colours, fonts, clip art, templates)"* among the admin dashboard's surfaces. All five write

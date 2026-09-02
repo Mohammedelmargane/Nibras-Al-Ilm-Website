@@ -603,7 +603,9 @@
       "saved": "Design saved.",
       "addToCart": "Add to cart",
       "added": "Added to cart.",
-      "viewCart": "View cart"
+      "viewCart": "View cart",
+      "classList": "Class list",
+      "classListHint": "One stole per graduate — enter or import the names on the next page."
     },
     "errors": {
       "generic": "Something went wrong. Please try again.",
@@ -625,7 +627,77 @@
       "design_too_many_fields": "That is more personalised fields than this design can have. Unmark one and try again.",
       "design_not_found": "That design couldn't be found. It may have been removed.",
       "design_thumbnail_too_large": "The design preview was too large to save. Please try again.",
-      "design_thumbnail_unsupported_type": "The design preview couldn't be saved. Please try again."
+      "design_thumbnail_unsupported_type": "The design preview couldn't be saved. Please try again.",
+      "personalization_master_has_no_fields": "Mark a text box as a personalised field before starting a class list."
+    }
+  },
+  "Personalization": {
+    "title": "Class list",
+    "intro": "One row per graduate. Each name is printed on its own stole.",
+    "loading": "Loading the class list…",
+    "tableCaption": "The graduates in this class order, with the warnings reported for each row.",
+    "columns": {
+      "index": "#",
+      "warnings": "Warnings",
+      "actions": "Actions"
+    },
+    "cellLabel": "{field}, row {row}",
+    "rowUnchecked": "Not checked yet — save to check this row.",
+    "addRow": "Add a row",
+    "removeRow": "Remove",
+    "save": "Save the list",
+    "saving": "Saving…",
+    "saved": "Saved",
+    "unsaved": "Unsaved changes",
+    "pasteHint": "Paste a list of names into any cell to fill the column and add the rows for you.",
+    "summary": {
+      "title": "This list",
+      "rows": "{count} names",
+      "flagged": "{count} with warnings",
+      "blocked": "Some rows cannot be printed as they are. Fix them before ordering."
+    },
+    "import": {
+      "title": "Import a file",
+      "hint": "Upload the class list as CSV or Excel. The file is read on our server, and nothing is saved until you have reviewed it.",
+      "choose": "Choose a file",
+      "reading": "Reading the file…",
+      "reviewTitle": "Review before saving",
+      "reviewHint": "Read as {format}. Nothing has been saved yet — check the warnings, then keep this list or discard it.",
+      "commit": "Keep this list",
+      "discard": "Discard",
+      "atRow": "(row {row})",
+      "atColumn": "(column {column})",
+      "atRowColumn": "(row {row}, column {column})"
+    },
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "personalization_set_not_found": "This class list could not be found. It may have been removed.",
+      "personalization_master_has_no_fields": "This design has no personalised field yet. Mark a text box as a field first.",
+      "personalization_too_many_rows": "That is more names than one class list can hold. Split the order, or remove some rows.",
+      "personalization_unknown_field": "This list has a column the design does not use.",
+      "personalization_cell_too_long": "One of the values is too long.",
+      "personalization_rate_limited": "Too many changes at once. Please wait a moment.",
+      "personalization_set_empty": "A class list needs at least one name.",
+      "personalization_set_in_cart": "This class list is already in your cart. Remove that line to change the names.",
+      "personalization_import_too_large": "That file is too large.",
+      "personalization_import_not_tabular": "That file is neither a spreadsheet nor a text list.",
+      "personalization_import_malformed": "That file could not be read.",
+      "personalization_import_empty": "That file has no names in it.",
+      "personalization_import_too_many_rows": "That file has more names than one class list can hold.",
+      "personalization_import_missing_column": "That file is missing a column the design needs.",
+      "personalization_import_unknown_column": "That file has a column the design does not use.",
+      "personalization_import_duplicate_column": "That file has the same column twice.",
+      "personalization_import_cell_too_long": "One value in that file is too long."
+    },
+    "rowIssues": {
+      "none": "—",
+      "generic": "This row needs a look.",
+      "severityWarning": "Check:",
+      "severityError": "Cannot print:",
+      "personalization_row_field_empty": "{field} is empty.",
+      "personalization_row_unsupported_characters": "The chosen font cannot draw: {characters}",
+      "personalization_row_text_shrunk": "Printed smaller than the design, at {fitted} mm, so that it fits.",
+      "personalization_row_text_overflow": "Too long for the field even at the smallest printable size; it would need {required} mm."
     }
   },
   "DesignErrors": {

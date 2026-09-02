@@ -6,6 +6,7 @@ import { getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
 import { isJobPending, listProductionFiles } from "./production";
 import { getProof } from "./proof";
+import { getPersonalizationRows, getPersonalizationSet } from "./personalization";
 import { ensureSession, getMe } from "./auth";
 import { getCart } from "./cart";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
@@ -262,6 +263,39 @@ export function proofQuery(token: string) {
   return queryOptions({
     queryKey: ["proof", token] as const,
     queryFn: () => getProof(token),
+    retry: false,
+  });
+}
+
+// --- The §7 class roster (session-scoped; no prefetch) ----------------------
+// A set belongs to the guest session or the user that created it, exactly like a design, so
+// neither of these is server-prefetchable. **Not locale-scoped:** a row is the values the
+// representative typed and a verdict is a machine code the client localizes — there is no
+// locale-resolved content in either payload, so switching language must not refetch the table.
+//
+// `retry: false` on both. A 404 here is a set this session does not own (indistinguishable from a
+// missing one, by design), which retrying cannot fix; and the rows route is rate-limited because a
+// read of it re-shapes every name in the table through harfbuzz, so a retry storm is the one thing
+// that makes a slow table slower.
+export function personalizationSetQuery(setId: string) {
+  return queryOptions({
+    queryKey: ["personalization-set", setId] as const,
+    queryFn: () => getPersonalizationSet(setId),
+    retry: false,
+  });
+}
+
+// The stored table **and its verdicts**, re-measured server-side on every read (§7 item 3). The
+// verdicts are the product here: nothing on the client decides whether a name fits (Rule 3), so
+// this query is the only source of a row's status. It keeps the shared 60 s `staleTime`
+// (`lib/api/query-client.ts`) rather than asking for a shorter one — a verdict does go out of date
+// when the shop edits the master's font or `configurator.min_text_height_mm`, but a write answers
+// with fresh verdicts of its own, and re-measuring a 200-row table on every remount would spend the
+// rate-limit budget to learn what the last response already said.
+export function personalizationRowsQuery(setId: string) {
+  return queryOptions({
+    queryKey: ["personalization-rows", setId] as const,
+    queryFn: () => getPersonalizationRows(setId),
     retry: false,
   });
 }

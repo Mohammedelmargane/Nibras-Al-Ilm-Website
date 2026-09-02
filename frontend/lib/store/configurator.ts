@@ -52,6 +52,15 @@ export interface ActiveImage {
 // The §5.2 shape (plus the quote-feeding snapshot + the active picker colour).
 export interface ConfiguratorState {
   designId: string | null;
+  // The §7 class roster opened against this design, once one has been (phase-6 T12). Session state
+  // in the §5.2 sense and nothing more: the roster itself — its rows, its verdicts, its class link
+  // — is server data living in TanStack Query on its own route, and none of it is duplicated here.
+  //
+  // What this remembers is only *which* set this editor session already created, so the class-list
+  // button navigates to the rep's table a second time instead of opening a second, empty roster
+  // beside it. `setDesignId` clears it whenever the design id changes, because a roster belongs to
+  // one master design and inheriting another's would be worse than creating a new one.
+  personalizationSetId: string | null;
   // The two product dimensions the customer picks independently (§5.1, 2026-08-28). `selectedStoleId`
   // is *derived* from the pair via `resolveStoleId` rather than stored: it is the matrix row, and
   // keeping it as a third piece of state is how it would drift out of step with the two halves.
@@ -121,6 +130,7 @@ export interface ConfiguratorActions {
   resolveStole: (id: number | null) => void;
   selectMethod: (method: PrintMethod | null) => void;
   setDesignId: (id: string | null) => void;
+  setPersonalizationSetId: (id: string | null) => void;
   setActiveObjectId: (id: string | null) => void;
   setActiveText: (activeText: ActiveText | null) => void;
   setActiveClipArt: (id: number | null) => void;
@@ -151,6 +161,7 @@ export interface ConfiguratorActions {
 
 const initialState: ConfiguratorState = {
   designId: null,
+  personalizationSetId: null,
   selectedStyleId: null,
   selectedColourId: null,
   selectedStoleId: null,
@@ -199,7 +210,15 @@ export const useConfiguratorStore = create<ConfiguratorState & ConfiguratorActio
   resolveStole: (id) => set({ selectedStoleId: id }),
 
   selectMethod: (method) => set({ selectedMethod: method, isDirty: true }),
-  setDesignId: (id) => set({ designId: id }),
+  // Changing the design drops the roster reference with it: a `PersonalizationSet` is opened
+  // against one master, and carrying the previous design's set forward would send the customer
+  // to a table of names belonging to a drawing they are no longer editing.
+  setDesignId: (id) =>
+    set((state) => ({
+      designId: id,
+      personalizationSetId: id === state.designId ? state.personalizationSetId : null,
+    })),
+  setPersonalizationSetId: (id) => set({ personalizationSetId: id }),
   setActiveObjectId: (id) => set({ activeObjectId: id }),
   setActiveText: (activeText) => set({ activeText }),
   setActiveClipArt: (id) => set({ activeClipArtId: id }),

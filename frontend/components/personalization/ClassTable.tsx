@@ -1,0 +1,356 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocale, useTranslations } from "next-intl";
+import { useState } from "react";
+
+import {
+  replacePersonalizationRows,
+  type ImportPreview,
+  type PersonalizationRow,
+  type RowsSource,
+} from "../../lib/api/personalization";
+import {
+  personalizationRowsQuery,
+  personalizationSetQuery,
+  sessionQuery,
+} from "../../lib/api/queries";
+import { formatNumber, numeralSystemForLocale } from "../../lib/format/numerals";
+import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
+import { ImportDropzone } from "./ImportDropzone";
+import { RowVerdicts } from "./RowVerdicts";
+import type { Locale } from "../../i18n/routing";
+
+// §7 item 2's class table — *"filling an inline editable table"* — and §7 item 3's warnings beside
+// it. Its own route (phase-6 Q16), not a panel in the editor: sixty rows with warnings is a full
+// page of work, the person doing it is often not the person who drew the design, and the editor's
+// bottom sheet has no room for a table on a phone.
+//
+// **Nothing here decides anything (Rules 2 and 3).**
+//
+// * No price, and no quantity. A personalised line's quantity *is* the row count and the server
+//   derives it (phase-6 Q5); this page never multiplies, never totals, and shows no money at all.
+// * No verdict. Whether a name fits, whether the font can draw it, whether a cell is empty — all
+//   four `personalization.row_*` codes are the server's, measured with harfbuzz against the
+//   master's own panel geometry. The client does not own a cheaper copy of that question.
+// * No counting. `row_count`, `flagged_count` and `blocks_checkout` are printed from the response,
+//   not derived from the rows on screen, so the header can never disagree with the server about
+//   whether this table can be ordered.
+// * No field keys. The columns are the set's `fields`, read off the master design (Rule 4).
+// * No caps. The row cap and the per-cell cap are `Setting` rows (Q8); over them the write comes
+//   back as `personalization.too_many_rows` or `personalization.cell_too_long` and the bar says so.
+//
+// **A stale verdict is worse than none**, which is the one piece of state that needed a decision.
+// The table is editable, and the verdicts describe the table *as the server last measured it*. A
+// row the representative has since edited therefore shows "not checked yet" rather than the flag
+// that belonged to what used to be in it — the client declining to guess, made visible.
+
+// One row as it is edited: field key → value. The shape the API takes, so nothing is converted on
+// the way out.
+type DraftRow = Record<string, string>;
+
+function blankRow(fields: string[]): DraftRow {
+  return Object.fromEntries(fields.map((field) => [field, ""]));
+}
+
+function valuesOf(row: PersonalizationRow, fields: string[]): DraftRow {
+  return Object.fromEntries(fields.map((field) => [field, row.values[field] ?? ""]));
+}
+
+function sameRow(a: DraftRow, b: DraftRow, fields: string[]): boolean {
+  return fields.every((field) => (a[field] ?? "") === (b[field] ?? ""));
+}
+
+export function ClassTable({ setId }: { setId: string }) {
+  const t = useTranslations("Personalization");
+  const locale = useLocale() as Locale;
+  const numeralSystem = numeralSystemForLocale(locale);
+  const errorMessage = useApiErrorMessage("Personalization.errors");
+  const queryClient = useQueryClient();
+
+  const session = useQuery(sessionQuery());
+  const csrf = session.data?.csrf_token ?? null;
+  const setQuery = useQuery(personalizationSetQuery(setId));
+  const rowsQuery = useQuery(personalizationRowsQuery(setId));
+
+  // The edited copy. `null` means "untouched since the last server answer", so the table re-derives
+  // itself from the response instead of an effect copying one into the other — the staleness bug
+  // that pattern is famous for, in a component whose whole job is not showing stale server facts.
+  const [draft, setDraft] = useState<DraftRow[] | null>(null);
+  // A parsed import awaiting review. While this is set, the table shows the *file's* rows and their
+  // verdicts and the set is still untouched (Q16).
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const saved = rowsQuery.data;
+  const fields = preview?.fields ?? saved?.fields ?? setQuery.data?.fields ?? [];
+
+  // What the server last stored, in edit shape. An empty table still offers one blank row, because
+  // "inline editable table" means there is somewhere to start typing.
+  const savedRows: DraftRow[] = (saved?.rows ?? []).map((row) => valuesOf(row, fields));
+  const baseRows: DraftRow[] =
+    savedRows.length > 0 ? savedRows : fields.length > 0 ? [blankRow(fields)] : [];
+  const rows = draft ?? baseRows;
+
+  const edit = (next: (current: DraftRow[]) => DraftRow[]) => {
+    setError(null);
+    setDraft((current) => next(current ?? baseRows));
+  };
+
+  const setCell = (index: number, field: string, value: string) =>
+    edit((current) =>
+      current.map((row, i) => (i === index ? { ...row, [field]: value } : row)),
+    );
+
+  const addRow = () => edit((current) => [...current, blankRow(fields)]);
+  const removeRow = (index: number) => edit((current) => current.filter((_, i) => i !== index));
+
+  // Pasting a list into a cell fills that column downward, growing the table — the spreadsheet
+  // gesture, and the one that turns a rep's copied class list into sixty rows without sixty clicks.
+  //
+  // The client **only splits lines**. It does not trim a name, judge a blank, cap the count or
+  // decide anything about what it split: an empty cell is a `personalization.row_field_empty`
+  // verdict the server issues, and a list longer than `personalization.max_rows` is refused by the
+  // server with the cap it actually holds (Rule 3/4). Trailing blank lines are dropped because a
+  // copied column almost always ends in one; interior blanks are kept, because those are rows the
+  // representative still has to fill in and hiding them would hide the warning.
+  const pasteColumn = (index: number, field: string, text: string): boolean => {
+    const lines = text.split(/\r\n|\r|\n/);
+    while (lines.length > 1 && lines[lines.length - 1].trim() === "") lines.pop();
+    if (lines.length < 2) return false;
+    edit((current) => {
+      const next = [...current];
+      lines.forEach((line, offset) => {
+        const target = index + offset;
+        if (target >= next.length) next.push(blankRow(fields));
+        next[target] = { ...next[target], [field]: line };
+      });
+      return next;
+    });
+    return true;
+  };
+
+  const save = useMutation({
+    mutationFn: ({ payload, source }: { payload: DraftRow[]; source: RowsSource }) =>
+      replacePersonalizationRows(setId, payload, source, csrf ?? ""),
+    onSuccess: (result) => {
+      // The write answers with the table *and* its fresh verdicts, so the response is seeded
+      // straight into the cache rather than invalidated: re-fetching would re-shape every name a
+      // second time for an answer already in hand, on a route that is rate-limited for that reason.
+      queryClient.setQueryData(personalizationRowsQuery(setId).queryKey, result);
+      queryClient.invalidateQueries({ queryKey: personalizationSetQuery(setId).queryKey });
+      setDraft(null);
+      setPreview(null);
+      setError(null);
+    },
+    onError: (saveError) => setError(errorMessage(saveError)),
+  });
+
+  if (setQuery.isPending || rowsQuery.isPending) {
+    return <p className="text-sm text-neutral-500">{t("loading")}</p>;
+  }
+  if (setQuery.isError || rowsQuery.isError) {
+    return (
+      <p role="alert" className="text-sm text-red-600">
+        {errorMessage(setQuery.error ?? rowsQuery.error)}
+      </p>
+    );
+  }
+
+  // Which table is on screen, and what it may do. A preview is read-only: it is the file's content
+  // being reviewed, and editing it would blur the one line that makes review meaningful.
+  const shownRows: DraftRow[] = preview
+    ? preview.rows.map((row) => valuesOf(row, fields))
+    : rows;
+  const verdictRows: PersonalizationRow[] = preview?.rows ?? saved?.rows ?? [];
+  const summary = preview ?? saved;
+  const editable = preview === null;
+  const dirty = draft !== null && !(
+    draft.length === baseRows.length &&
+    draft.every((row, index) => sameRow(row, baseRows[index], fields))
+  );
+  const busy = save.isPending || session.isPending;
+
+  const count = (value: number) => formatNumber(value, { locale, numeralSystem });
+
+  return (
+    <div className="space-y-4">
+      {/* The server's own counts, printed. §15 counts exactly these two numbers. */}
+      <section aria-labelledby="summary-heading" className="space-y-1">
+        <h2 id="summary-heading" className="text-sm font-medium">
+          {t("summary.title")}
+        </h2>
+        <p className="text-sm text-neutral-700">
+          {t("summary.rows", { count: count(summary?.row_count ?? 0) })}
+          {" · "}
+          {t("summary.flagged", { count: count(summary?.flagged_count ?? 0) })}
+        </p>
+        {summary?.blocks_checkout && (
+          <p role="alert" className="text-sm text-red-700">
+            {t("summary.blocked")}
+          </p>
+        )}
+      </section>
+
+      {preview && (
+        <section aria-labelledby="review-heading" className="space-y-2 rounded-md border p-3">
+          <h2 id="review-heading" className="text-sm font-medium">
+            {t("import.reviewTitle")}
+          </h2>
+          {/* Q16: the file has been read and measured, and the set has not changed. Nothing is
+              stored until this bar is answered. */}
+          <p className="text-xs text-neutral-600">
+            {t("import.reviewHint", { format: preview.source_format })}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                save.mutate({
+                  payload: preview.rows.map((row) => valuesOf(row, fields)),
+                  source: "import",
+                })
+              }
+              className="rounded-md border border-neutral-900 px-3 py-2 text-sm disabled:opacity-50"
+            >
+              {busy ? t("saving") : t("import.commit")}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setPreview(null)}
+              className="rounded-md border border-neutral-300 px-3 py-2 text-sm disabled:opacity-50"
+            >
+              {t("import.discard")}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Wide content scrolls inside its own box so the page body never scrolls sideways — the
+          table has to be usable at 393 px (§14), where a name column and a warnings column is
+          already most of the screen. */}
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-full text-sm">
+          <caption className="sr-only">{t("tableCaption")}</caption>
+          <thead>
+            <tr className="border-b">
+              <th scope="col" className="w-12 py-1 text-start">
+                {t("columns.index")}
+              </th>
+              {fields.map((field) => (
+                // The field key is an identifier, not prose — lowercase ASCII by construction — so
+                // it renders `dir="ltr"` in both locales, exactly as the editor's field chip does.
+                <th key={field} scope="col" dir="ltr" className="py-1 text-start">
+                  {field}
+                </th>
+              ))}
+              <th scope="col" className="py-1 text-start">
+                {t("columns.warnings")}
+              </th>
+              {editable && (
+                <th scope="col" className="py-1 text-start">
+                  {t("columns.actions")}
+                </th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {shownRows.map((row, index) => {
+              const stored = verdictRows[index];
+              // The verdict belongs to what the server measured. An edited or brand-new row is
+              // "not checked yet" — never the flag that described what used to be here.
+              const checked =
+                stored !== undefined &&
+                (preview !== null ||
+                  (index < savedRows.length && sameRow(row, savedRows[index], fields)));
+              return (
+                <tr key={index} className="border-b align-top">
+                  <td className="py-1 text-neutral-500">{count(index + 1)}</td>
+                  {fields.map((field) => (
+                    <td key={field} className="py-1 pe-2">
+                      {editable ? (
+                        <input
+                          type="text"
+                          // Names are Arabic here and a year or a department may not be, so the
+                          // cell follows its own content rather than the page.
+                          dir="auto"
+                          value={row[field] ?? ""}
+                          aria-label={t("cellLabel", { field, row: count(index + 1) })}
+                          onChange={(event) => setCell(index, field, event.target.value)}
+                          onPaste={(event) => {
+                            if (pasteColumn(index, field, event.clipboardData.getData("text/plain"))) {
+                              event.preventDefault();
+                            }
+                          }}
+                          className="w-full min-w-32 rounded border px-2 py-1"
+                        />
+                      ) : (
+                        <span dir="auto">{row[field] ?? ""}</span>
+                      )}
+                    </td>
+                  ))}
+                  <td className="py-1">
+                    {checked ? (
+                      <RowVerdicts issues={stored.issues} />
+                    ) : (
+                      <span className="text-xs text-neutral-500">{t("rowUnchecked")}</span>
+                    )}
+                  </td>
+                  {editable && (
+                    <td className="py-1">
+                      <button
+                        type="button"
+                        onClick={() => removeRow(index)}
+                        className="rounded border border-red-600 px-2 py-1 text-xs text-red-600"
+                      >
+                        {t("removeRow")}
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      {editable && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={addRow}
+            className="rounded-md border border-neutral-300 px-3 py-2 text-sm"
+          >
+            {t("addRow")}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => save.mutate({ payload: rows, source: "inline" })}
+            className="rounded-md border border-neutral-900 px-3 py-2 text-sm disabled:opacity-50"
+          >
+            {busy ? t("saving") : t("save")}
+          </button>
+          {dirty && <span className="text-xs text-amber-700">{t("unsaved")}</span>}
+          {!dirty && save.isSuccess && (
+            <span role="status" className="text-xs text-green-700">
+              {t("saved")}
+            </span>
+          )}
+        </div>
+      )}
+
+      <p className="text-xs text-neutral-500">{t("pasteHint")}</p>
+
+      <ImportDropzone setId={setId} onPreview={setPreview} disabled={busy} />
+
+      {error && (
+        <p role="alert" className="text-sm text-red-600">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

@@ -6,11 +6,12 @@ import { useEffect, useRef, useState } from "react";
 
 import { addCartDesignItem } from "../../lib/api/cart";
 import { createDesign, keepaliveUpdateDesign, updateDesign } from "../../lib/api/designs";
+import { createPersonalizationSet } from "../../lib/api/personalization";
 import { sessionQuery } from "../../lib/api/queries";
 import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
 import { useConfiguratorStore } from "../../lib/store/configurator";
 import { useCanvasController } from "./CanvasControllerContext";
-import { Link } from "../../i18n/navigation";
+import { Link, useRouter } from "../../i18n/navigation";
 import type { Locale } from "../../i18n/routing";
 
 // Save / resume / add-to-cart controls (SPEC §5.3 / §15). A design is saved through the T6 `/designs`
@@ -24,6 +25,7 @@ export function DesignActions() {
   const locale = useLocale() as Locale;
   const errorMessage = useApiErrorMessage("Configurator.errors");
   const controllerRef = useCanvasController();
+  const router = useRouter();
 
   // The storefront guest session supplies the CSRF token every design/cart mutation replays.
   const session = useQuery(sessionQuery());
@@ -35,6 +37,11 @@ export function DesignActions() {
   // `useConfiguratorStore.getState()` so they never close over stale `designId`/`isDirty`/`canvasJson`.
   const selectedStoleId = useConfiguratorStore((state) => state.selectedStoleId);
   const selectedMethod = useConfiguratorStore((state) => state.selectedMethod);
+  // §7 item 1: a design is a *master* once it carries at least one marked field, and only then is
+  // there anything for a class list to fill in. The keys are the ones the canvas pushed on its
+  // one-way sync (T10) — read to decide whether to offer the button, never to build a payload: the
+  // server reads the master's fields off its saved canvas (Rule 3/4).
+  const fieldKeys = useConfiguratorStore((state) => state.fieldKeys);
 
   const savingRef = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -108,6 +115,38 @@ export function DesignActions() {
     }
   };
 
+  // §7's bulk flow, entered from the editor (phase-6 Q16): save the master, open a class roster
+  // against it, and hand the customer its table on its own route. Sixty rows with previews and
+  // warnings is a full page of work, and the person filling it in is often not the person who drew
+  // the design — which is why it is a route and not another panel in this sheet.
+  //
+  // The save is the **same** `doSave` the two buttons above use: a set is created from a saved
+  // `design_id`, so an unsaved master would have nothing to reference, and a second save path is
+  // how the two would drift. `personalizationSetId` is remembered for the session so a second click
+  // returns the customer to the table they have been filling in rather than opening an empty one
+  // beside it.
+  const onOpenClassList = async () => {
+    setError(null);
+    setBusy(true);
+    try {
+      const store = useConfiguratorStore.getState();
+      if (store.personalizationSetId !== null) {
+        router.push(`/configure/class/${store.personalizationSetId}`);
+        return;
+      }
+      const id = await doSave();
+      const token = csrfRef.current;
+      if (!id || !token) return;
+      const created = await createPersonalizationSet(id, token);
+      useConfiguratorStore.getState().setPersonalizationSetId(created.id);
+      router.push(`/configure/class/${created.id}`);
+    } catch (classListError) {
+      setError(errorMessage(classListError));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // Autosave every 30 s when dirty (§5.3). Reads fresh state inside the tick.
   useEffect(() => {
     const timer = setInterval(() => {
@@ -163,7 +202,22 @@ export function DesignActions() {
         >
           {t("addToCart")}
         </button>
+        {/* Absent, not disabled, until the design is a master: a design with no marked field has
+            no class list to open, and a greyed button would invite the customer to hunt for the
+            switch that enables it instead of pointing them at the text tool where the mark is
+            made. §7 item 1 — the marking comes first, the roster follows from it. */}
+        {fieldKeys.length > 0 && (
+          <button
+            type="button"
+            onClick={onOpenClassList}
+            disabled={disabled}
+            className="rounded-md border border-neutral-300 px-3 py-2 text-sm disabled:opacity-50"
+          >
+            {busy ? t("saving") : t("classList")}
+          </button>
+        )}
       </div>
+      {fieldKeys.length > 0 && <p className="text-xs text-neutral-500">{t("classListHint")}</p>}
       {saved && !added && (
         <p role="status" className="text-sm text-green-700">
           {t("saved")}

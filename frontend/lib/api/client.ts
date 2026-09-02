@@ -8,10 +8,18 @@ export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://loca
 // The backend reports failures as machine codes: HTTPException(detail={"code": "..."}).
 // The client surfaces the code (not a sentence) so callers resolve it against message files
 // (SPEC §12 — no user-facing literals in code). `code` is null when the body has no code.
+//
+// **`detail` is the rest of that object**, when the refusal carries more than its code. Some
+// endpoints deliberately locate a failure so the person can act on it — the §7 class-list importer
+// attaches the `row` and `column` where a file went wrong, because "row 34, column `name`" is what
+// lets a representative fix their spreadsheet and "invalid file" sends them back to the shop
+// (§13.1). Dropping it here would waste specificity the server went to trouble to produce. Null
+// when the body has no structured detail; callers that only need the code ignore it.
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string | null,
+    readonly detail: Record<string, unknown> | null = null,
   ) {
     super(`API request failed (${status})${code ? `: ${code}` : ""}`);
     this.name = "ApiError";
@@ -24,6 +32,15 @@ export function extractCode(body: unknown): string | null {
   const detail = (body as DetailWithCode)?.detail;
   const code = detail && typeof detail === "object" ? (detail as { code?: unknown }).code : null;
   return typeof code === "string" ? code : null;
+}
+
+// The whole `detail` object, for the codes that carry more than one. Arrays are excluded as well
+// as non-objects: FastAPI's own request-shape errors put a *list* in `detail`, which is not a
+// keyed record and has no `code` either.
+export function extractDetail(body: unknown): Record<string, unknown> | null {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (detail === null || typeof detail !== "object" || Array.isArray(detail)) return null;
+  return detail as Record<string, unknown>;
 }
 
 // Typed fetch: sends the session cookie (SPEC §13.7 — httpOnly session), parses JSON, and
@@ -46,7 +63,7 @@ export async function apiFetch<S extends ZodTypeAny>(
   const body = await response.json().catch(() => null);
 
   if (!response.ok) {
-    throw new ApiError(response.status, extractCode(body));
+    throw new ApiError(response.status, extractCode(body), extractDetail(body));
   }
 
   return schema.parse(body);
