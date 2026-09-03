@@ -1,9 +1,11 @@
 """Admin order management service — the staff write surface over orders (SPEC §8, §10, §11).
 
-The admin counterpart to the T9 customer read: a filterable queue, a full detail view, verifying a
-bank-transfer payment (§10), and driving the §8 status machine. Web-agnostic — the router owns HTTP,
-maps these domain errors to ``{"code": …}`` and commits once. Nothing here recomputes money; the
-queue/detail read the **frozen** totals + itemised breakdown already on the order (Rule 2).
+The admin counterpart to the T9 customer read: a filterable queue, a full detail view (including
+§11's personalisation table — every graduate on a class line with the folder their artefacts are
+filed under), verifying a bank-transfer payment (§10), and driving the §8 status machine.
+Web-agnostic — the router owns HTTP, maps these domain errors to ``{"code": …}`` and commits once.
+Nothing here recomputes money; the queue/detail read the **frozen** totals + itemised breakdown
+already on the order (Rule 2).
 
 Two data-driven tables encode the policy (Rule 4):
 
@@ -37,11 +39,15 @@ from app.models.order import (
 )
 from app.schemas.admin_order import (
     AdminOrderDetailOut,
+    AdminOrderItemOut,
     AdminOrderListItem,
     AdminPaymentOut,
+    AdminPersonalizationOut,
+    AdminUnitOut,
 )
 from app.schemas.order import OrderEventOut
 from app.schemas.pricing import CurrencyOut
+from app.services import production
 from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.orders import _item_detail
 from app.services.payments import PaymentContext, get_payment_provider
@@ -236,6 +242,47 @@ def _payment_out(order: Order) -> AdminPaymentOut | None:
     )
 
 
+def _admin_item(item: OrderItem, *, locale: str) -> AdminOrderItemOut:
+    """One frozen line as staff read it — the customer's line plus §11's personalisation table.
+
+    Built **on top of** ``services.orders._item_detail`` rather than beside it, so there stays
+    exactly one reader of ``design_json["personalization"]`` and the staff table can never describe
+    a different roster than the customer's tracking page does. What staff get on top is the folder
+    name: §7 item 6's ``{index}_{name}`` directory each graduate's artefacts are filed under, so a
+    row here can be matched against a directory in the ZIP.
+
+    The folder is composed through ``services.production``'s own helpers — the same primary-field
+    rule, sanitiser and padding width the renderer files by (phase-6 Q14) — and is derived here
+    rather than read off ``ProductionFile`` rows, because the table has to name the folder
+    **before** anything is generated, and after a regeneration it must still say the same thing.
+    """
+    base = _item_detail(item, locale=locale)
+    roster = base.personalization
+    if roster is None:
+        return AdminOrderItemOut(**base.model_dump(exclude={"personalization"}))
+
+    width = production.folder_width(max((unit.unit_index for unit in roster.units), default=0))
+    return AdminOrderItemOut(
+        **base.model_dump(exclude={"personalization"}),
+        personalization=AdminPersonalizationOut(
+            fields=roster.fields,
+            unit_count=roster.unit_count,
+            units=[
+                AdminUnitOut(
+                    unit_index=unit.unit_index,
+                    folder=production.unit_folder(
+                        unit.unit_index,
+                        production.folder_label(roster.fields, unit.field_values),
+                        width=width,
+                    ),
+                    field_values=unit.field_values,
+                )
+                for unit in roster.units
+            ],
+        ),
+    )
+
+
 def build_detail(order: Order, *, locale: str, currency: CurrencyOut) -> AdminOrderDetailOut:
     """Assemble the staff detail from the frozen order graph (Rule 2 — nothing recomputed).
 
@@ -268,7 +315,7 @@ def build_detail(order: Order, *, locale: str, currency: CurrencyOut) -> AdminOr
         # Sorted for a stable dropdown order; the set itself is the authority (§8).
         allowed_transitions=sorted(target.value for target in _allowed_targets(order)),
         created_at=order.created_at,
-        items=[_item_detail(item, locale=locale) for item in order.items],
+        items=[_admin_item(item, locale=locale) for item in order.items],
         events=[
             OrderEventOut(
                 from_status=event.from_status.value if event.from_status is not None else None,

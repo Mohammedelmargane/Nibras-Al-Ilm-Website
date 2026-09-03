@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { PersonalizationTable } from "./PersonalizationTable";
 import { ProductionPanel } from "./ProductionPanel";
 import {
   transitionOrder,
@@ -28,6 +29,10 @@ import type { Locale } from "../../../i18n/routing";
 // the ZIP — as <ProductionPanel>, mounted only for a configured order. The transition dropdown now
 // lists `order.allowed_transitions` (the server's own §8 graph) instead of every status: notably
 // `proof_approved` is never in it, because only the customer's tokenised approval may set it.
+//
+// Phase-6 T15 adds the last §11 item the detail was missing: the **personalisation table**, hung
+// under the line it belongs to, because a roster is a property of one order line rather than of the
+// order — a class order can in principle carry a second, unpersonalised line beside it.
 export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
   const t = useTranslations("AdminOrders");
   const tStatus = useTranslations("Orders.status");
@@ -140,12 +145,17 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
         <h2 className="text-lg font-semibold">{t("detail.items")}</h2>
         <ul className="space-y-2">
           {order.items.map((item, index) => (
-            <li key={index} className="flex justify-between gap-4 border-b pb-2">
-              <span>
-                {item.product_name}
-                <span className="text-gray-600"> × {item.quantity}</span>
-              </span>
-              <span className="font-medium">{money(item.line_total)}</span>
+            <li key={index} className="space-y-3 border-b pb-2">
+              <div className="flex justify-between gap-4">
+                <span>
+                  {item.product_name}
+                  <span className="text-gray-600"> × {item.quantity}</span>
+                </span>
+                <span className="font-medium">{money(item.line_total)}</span>
+              </div>
+              {item.personalization && (
+                <PersonalizationTable personalization={item.personalization} />
+              )}
             </li>
           ))}
         </ul>

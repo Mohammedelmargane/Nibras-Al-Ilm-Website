@@ -373,7 +373,13 @@
       "tax": "Tax",
       "shipping": "Shipping",
       "total": "Total",
-      "timeline": "Status history"
+      "timeline": "Status history",
+      "personalization": {
+        "title": "Personalisation",
+        "unitCount": "{count} names",
+        "index": "#",
+        "folder": "Production folder"
+      }
     },
     "payment": {
       "title": "Payment",
@@ -429,8 +435,11 @@
         "job_sheet": "Job sheet",
         "sublimation_transfer": "Sublimation transfer (mirrored)",
         "vinyl_cut": "Vinyl cut file",
-        "weeding_guide": "Weeding guide"
-      }
+        "weeding_guide": "Weeding guide",
+        "master_index": "Master index"
+      },
+      "orderLevel": "Whole order",
+      "unitsTitle": "By graduate"
     },
     "paymentMethod": {
       "bank_transfer": "Bank transfer",

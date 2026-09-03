@@ -2,14 +2,23 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**14 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**15 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T14 (Phase 6) — the class link page + cart / checkout / group-status
+Last completed task: **T15 (Phase 6) — admin: the §11 personalisation table + per-unit production
+files** (2026-09-04) — the surface T8 handed forward. Staff open a class order and read every
+graduate with the `{index}_{name}` folder their stole will be pressed under, and the production
+panel groups the artefacts the way the ZIP groups them instead of listing "Vinyl cut file" sixty
+times. `make lint` green, `make test` **1051** backend + **273** frontend green, and the whole
+surface run live on `nibras_scratch` in a headless Chromium at both 1280 and 393 px. Recorded with
+it: **`master_index` had been a `ProductionFileKind` since T8 with no label in either message file**
+— the staff panel showed the §7 master index as the raw string `master_index` for two tasks, and
+`test_message_parity` now fails until a new kind can be named in both locales.
+Previous task: **T14 (Phase 6) — the class link page + cart / checkout / group-status
 display** (2026-09-03) — §7's two supporting features and §7 item 5's way into the cart. A graduate
 opens a forwarded link with no session, no login and no shop navigation, types their own name, and
 sees their own row and nobody else's; the representative copies that link out of the class table and
@@ -21,7 +30,7 @@ without the site header — URLs unchanged, and the class route first-loads 152 
 green at **5 desktop + 2 mobile**. Recorded with it: the API's `cors_allow_origins` defaults to
 `http://localhost:3000` alone, so a harness moved to another port fails every request with a
 permanently disabled "add to cart" button as the only symptom.
-Previous task: **T13 (Phase 6) — the per-row preview**
+Earlier task: **T13 (Phase 6) — the per-row preview**
 (2026-09-03) — §7 item 3 is now complete: selecting a row draws that graduate's stole, at the size
 the server measured for them, on a surface that touches neither the editor's Fabric instance nor its
 store. `make lint` green, `make test` **1032** backend + **273** frontend green, `make test-e2e`
@@ -72,8 +81,8 @@ three remaining findings are product decisions rather than defects and are recor
 `weight_based` shipping), and its one informational note (the `StoleCanvas` backdrop effect) was
 confirmed as the documented Rule-6 exception it already was. See the entries at the top of
 "Completed tasks".
-**Next: T15 (Phase 6)** — admin: the §11 personalisation table + per-unit production files
-(dep T8). Do not begin unprompted.
+**Next: T16 (Phase 6)** — Phase-6 verification + docs + BUILD_STATE (deps: all). Do not begin
+unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -89,6 +98,65 @@ stood on them: **§4's `apply_quantity_tier` had never existed for a configured 
 this phase's to close: the ADR-001 **Safari desktop + iOS** shaping check.
 
 ## Completed tasks
+- **T15 (Phase 6) — Admin: the §11 personalisation table and per-unit production files**
+  (2026-09-04). §11 lists what an order detail carries — *"customer info, rendered proof, itemised
+  price breakdown, **personalisation table**, one-click production file generation and ZIP
+  download"* — and the personalisation table had never existed. T8 taught the renderer to emit one
+  artefact set per graduate under `{index}_{name}` and closed with *"the §11 per-unit admin surface
+  is T15"*; until now the staff side did not know that had happened. A sixty-name class order showed
+  as one line reading "× 60", and its production panel was a flat list of 123 rows where "Vinyl cut
+  file" appeared sixty times with nothing saying which graduate each belonged to.
+  - **The folder is the column that makes it a table.** A staff member reads this with the ZIP open
+    on the press-floor machine, matching a directory to a garment — so each row carries the exact
+    `{index}_{name}` the archive files that graduate under, not just their name. The customer's
+    §13.7 tracking view keeps the names without it, because they have no archive to match. The
+    columns themselves are the snapshot's own `fields` list (Rule 4): a master carrying a department
+    or a year grows a column with no code change, and `PersonalizationTable.tsx` names no field.
+  - **One home for the folder rule, because there are now two surfaces that must agree.** The
+    primary-field rule lived inside `production._frozen_units` and the `{index}_{name}` composition
+    inside `api/admin/production._member_name`; the table would have been a third copy. They are now
+    `production.folder_label` / `folder_width` / `unit_folder`, called by the renderer, the ZIP's
+    member paths and the admin detail alike. Asserted rather than assumed: a test opens the archive
+    and compares its member folders to the listing's `unit_folder` values as sets.
+  - **The table is derived, not read off `ProductionFile`.** It has to name a graduate's folder
+    **before** anything is generated — which is exactly when the shop checks the roster — and must
+    still say the same thing after a regeneration. So it is composed from the frozen snapshot each
+    time, which is also what keeps it correct for an order whose files were never made.
+  - **Rule 3, asserted the way T8 asserted it for the renderer.** `_admin_item` builds on
+    `services/orders._item_detail`, so there is still exactly **one** reader of
+    `design_json["personalization"]` and the staff table can never describe a different roster than
+    the customer's tracking page. A test creates a live `PersonalizationSet` with every graduate
+    renamed to `VANDAL` and asserts the response is unchanged.
+  - **`ProductionFileOut` gains `unit_index` / `unit_folder`.** The folder is composed
+    **server-side** against the order-wide padding width, so the panel's group heading and the
+    downloaded archive cannot disagree; the client does no composition. §13.5 is untouched — a
+    folder is the archive's layout, not a storage address, and the bytes still come from the by-id
+    route behind the role check. Both null on the order-level documents (proof, job sheet, master
+    index — Q15) and on every artefact of an ordinary single-garment order, which then renders
+    exactly as it did before, one group with no heading.
+  - **Found and fixed: `master_index` had no label in either message file.** T8 added the kind; the
+    frontend's `PRODUCTION_FILE_KINDS` and both `AdminOrders.production.kind` bags stayed as they
+    were, so §7's master index reached staff as the raw machine string and sorted last by accident.
+    `tests/test_message_parity.py` — which already guards the `design.*` codes — now guards this
+    enum the same way, in both directions and across both locales: a new artefact kind fails the
+    suite until it can be named in Arabic and English.
+  - **Tests:** **+7** in `tests/test_admin_orders.py`, **+4** in `tests/test_admin_production_api.py`,
+    **+5** in `tests/test_message_parity.py`. `make lint` green (ruff + eslint + `tsc --noEmit`);
+    `make test` **1051** backend (up from 1036) + **273** frontend green; `make build` green and
+    inside the §14 bundle budget (`/configure` first load 167 kB / 180 kB).
+  - **And run live on `nibras_scratch`** (`make scratch-reset`, `make dev-api-scratch` +
+    `make dev-worker-scratch`), on a twelve-name vinyl class order carrying the three cases the
+    folder rule has to survive. The **admin detail over HTTP**: twelve rows, `01_سارة_الطرابلسي` …
+    `12_ياسين_المصراتي`, `04` where a name was nothing but a right-to-left mark, `07_etcpasswd`
+    where a name was `../../etc/passwd` — with the full unsanitised value still in the name column —
+    and `02_أحمد_المصراتي` / `09_أحمد_المصراتي` where two graduates share a name. Then generation
+    through the real queue and worker: **26 artefacts in 13 groups**, the listing's folders equal to
+    the ZIP's 26 member folders as a set, the three documents carrying no unit. The queue filter
+    re-checked with the class order in it — `print_method=vinyl` returns **one** row, not sixty.
+    Finally the **UI itself**, in a headless Chromium against the production build: the table, the
+    grouped panel, the master index labelled «الفهرس الرئيسي» rather than `master_index`, `dir=rtl`,
+    and at a **393 × 727** viewport the wide table scrolling inside its own box with the page's own
+    horizontal overflow measured at **0**.
 - **T14 (Phase 6) — The class link page + cart / checkout / group-status display** (2026-09-03).
   §7's two *supporting features* — *"a shareable design link … classmates enter their own names into
   a form and the entries collect into the set automatically"* and *"a group order status page, a

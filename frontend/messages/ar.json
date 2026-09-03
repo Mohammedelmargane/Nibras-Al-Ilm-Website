@@ -373,7 +373,13 @@
       "tax": "الضريبة",
       "shipping": "الشحن",
       "total": "الإجمالي",
-      "timeline": "سجل الحالة"
+      "timeline": "سجل الحالة",
+      "personalization": {
+        "title": "التخصيص",
+        "unitCount": "{count} اسمًا",
+        "index": "#",
+        "folder": "مجلد الإنتاج"
+      }
     },
     "payment": {
       "title": "الدفع",
@@ -429,8 +435,11 @@
         "job_sheet": "ورقة العمل",
         "sublimation_transfer": "ورق التسامي (معكوس)",
         "vinyl_cut": "ملف قص الفينيل",
-        "weeding_guide": "دليل التقشير"
-      }
+        "weeding_guide": "دليل التقشير",
+        "master_index": "الفهرس الرئيسي"
+      },
+      "orderLevel": "الطلب كامل",
+      "unitsTitle": "حسب الخريج"
     },
     "paymentMethod": {
       "bank_transfer": "تحويل بنكي",

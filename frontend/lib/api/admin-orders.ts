@@ -80,6 +80,30 @@ export const adminPaymentSchema = z.object({
   verified_at: z.string().nullable(),
 });
 
+// §11's personalisation table (phase-6 T15). The customer's unit row plus `folder` — §7 item 6's
+// `{index}_{name}` directory this graduate's artefacts are filed under, composed server-side by the
+// same helpers the renderer names folders with. Staff are the audience that has to match a table
+// row against a directory in the ZIP; the §13.7 customer view carries the names without it.
+export const adminUnitSchema = z.object({
+  unit_index: z.number().int(),
+  folder: z.string(),
+  field_values: z.record(z.string(), z.string()),
+});
+
+export const adminPersonalizationSchema = z.object({
+  // The master's own field keys, in canvas order — the table's columns come from here, so no
+  // field name is written down in the UI (Rule 4).
+  fields: z.array(z.string()),
+  unit_count: z.number().int(),
+  units: z.array(adminUnitSchema),
+});
+
+// The customer's frozen line, with the roster widened for staff. `.extend` rather than a second
+// object literal, so a field added to the shared order contract reaches this one too.
+export const adminOrderItemSchema = orderItemSchema.extend({
+  personalization: adminPersonalizationSchema.nullable(),
+});
+
 export const adminOrderDetailSchema = z.object({
   order_number: z.string(),
   status: z.string(),
@@ -115,13 +139,16 @@ export const adminOrderDetailSchema = z.object({
   // here to drift from the one that is enforced (Rule 4).
   allowed_transitions: z.array(z.string()),
   created_at: z.string(),
-  items: z.array(orderItemSchema),
+  items: z.array(adminOrderItemSchema),
   events: z.array(orderEventSchema),
 });
 
 export type AdminOrderListItem = z.infer<typeof adminOrderListItemSchema>;
 export type AdminOrderQueue = z.infer<typeof adminOrderQueueSchema>;
 export type AdminPayment = z.infer<typeof adminPaymentSchema>;
+export type AdminUnit = z.infer<typeof adminUnitSchema>;
+export type AdminPersonalization = z.infer<typeof adminPersonalizationSchema>;
+export type AdminOrderItem = z.infer<typeof adminOrderItemSchema>;
 export type AdminOrderDetail = z.infer<typeof adminOrderDetailSchema>;
 
 export type AdminOrderFilters = {

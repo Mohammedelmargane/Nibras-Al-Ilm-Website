@@ -15,6 +15,7 @@ overwrites the session cookie.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 
 import pytest
@@ -24,14 +25,21 @@ from app.core.security import hash_password
 from app.core.session import SessionStore
 from app.db.session import get_session
 from app.main import app
+from app.models.configurator import PrintMethod
+from app.models.design import Design
+from app.models.order import Order
+from app.models.personalization import EntrySource, PersonalizationEntry, PersonalizationSet
 from app.models.user import User, UserRole
 from app.services import admin_orders as admin_orders_service
 from app.services.notifications.base import NotificationChannelKind
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from tests.test_checkout import CheckoutSeed, _add_navy, _checkout_body, _seed
+from tests.test_production import _graduate, _seed_class_order
 from tests.test_production import _seed_order as _seed_configured_order
 
 pytestmark = pytest.mark.db
@@ -436,3 +444,202 @@ async def test_transitions_fire_notifications(admin_client, seed, db_session, mo
         assert call["recipient"] == _PHONE
         assert call["context"]["order_number"] == order_number
         assert call["locale"] == "ar"
+
+
+# --- §11's personalisation table (phase-6 T15) --------------------------------------------------
+
+# A roster with the three shapes the folder rule has to survive, at fixed positions so each
+# assertion below names the case it is about. Row 4 is a name that is *only* a right-to-left mark,
+# row 7 carries a path separator, and rows 2 and 9 are the same graduate name twice.
+_ROSTER = [
+    "سارة الطرابلسي",
+    "أحمد المصراتي",
+    "فاطمة البنغازي",
+    "‏",
+    "زينب الزنتاني",
+    "خالد السبهاوي",
+    "../../etc/passwd",
+    "مريم الدرناوي",
+    "أحمد المصراتي",
+    "عمر الأجدابي",
+    "هدى الطرابلسي",
+    "ياسين المصراتي",
+]
+
+
+async def _class_order(db: AsyncSession, names: list[str] | None = None, **kwargs) -> str:
+    order = await _seed_class_order(db, names if names is not None else _ROSTER, **kwargs)
+    return order.order_number
+
+
+def _roster_of(body: dict) -> dict:
+    """The one line carrying a §7 roster, of the order detail's items."""
+    return next(item["personalization"] for item in body["items"] if item["personalization"])
+
+
+async def test_detail_lists_every_graduate_with_their_folder_and_values(admin_client, db_session):
+    """§11's "personalisation table": all N units, each with the folder they will be pressed in.
+
+    The folder is the point of the table — it is what lets a staff member holding the ZIP open on
+    the press-floor machine match a directory to a row. It is composed by the same
+    ``services.production`` helpers the renderer files by, so the two can never name the same
+    graduate differently, and it is available **before** anything has been generated.
+    """
+    order_number = await _class_order(db_session)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    roster = _roster_of(body)
+
+    # The columns are the master's own field keys, in canvas order — the table names none (Rule 4).
+    assert roster["fields"] == ["name"]
+    assert roster["unit_count"] == len(_ROSTER)
+    assert len(roster["units"]) == len(_ROSTER)
+    # Phase-6 Q5: the line's quantity and the row count are two names for the same number.
+    line = next(item for item in body["items"] if item["personalization"])
+    assert line["quantity"] == len(_ROSTER)
+
+    # In the order the ZIP's folders list, and zero-padded to the set's width so they sort.
+    assert [unit["unit_index"] for unit in roster["units"]] == list(range(1, len(_ROSTER) + 1))
+    assert roster["units"][0]["folder"] == "01_سارة_الطرابلسي"
+    assert roster["units"][11]["folder"] == "12_ياسين_المصراتي"
+
+    # The **values** are the full, unsanitised ones — the folder can lose information, the table
+    # is where the graduate's name is written down as they gave it.
+    assert [unit["field_values"]["name"] for unit in roster["units"]] == _ROSTER
+
+
+async def test_the_table_names_the_folders_the_zip_will_actually_carry(admin_client, db_session):
+    """The three cases a folder name has to survive (phase-6 Q14), read off the table."""
+    order_number = await _class_order(db_session)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+    folders = {unit["unit_index"]: unit["folder"] for unit in _roster_of(resp.json())["units"]}
+
+    # A name that is only a right-to-left mark sanitises to nothing: the index alone is the folder.
+    assert folders[4] == "04"
+    # A name that is a path is filed as a name — no separator survives into the folder.
+    assert "/" not in folders[7]
+    assert "\\" not in folders[7]
+    assert folders[7].startswith("07_")
+    # Two graduates sharing a name are two folders, because the index is always there.
+    assert folders[2] != folders[9]
+    assert folders[2] == "02_أحمد_المصراتي"
+    assert folders[9] == "09_أحمد_المصراتي"
+    # Every folder is distinct, which is what makes the nested output openable at all (§7 item 6).
+    assert len(set(folders.values())) == len(_ROSTER)
+
+
+async def test_the_padding_width_follows_the_roster_size(admin_client, db_session):
+    """One width for the whole order — three digits at 100 rows, so 100 sorts after 099."""
+    order_number = await _class_order(db_session, [_graduate(i) for i in range(1, 101)])
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+    units = _roster_of(resp.json())["units"]
+
+    assert units[0]["folder"].startswith("001_")
+    assert units[99]["folder"].startswith("100_")
+
+
+async def test_the_table_is_the_frozen_roster_and_not_the_live_one(admin_client, db_session):
+    """Rule 3: the class list stays editable after checkout; this table may not move with it.
+
+    The same assertion T8 makes about the renderer, made about the surface staff read: what the
+    shop is about to press is the snapshot checkout froze, so the table beside those files has to
+    say the same thing. A staff table that dereferenced the live rows would show a roster that no
+    longer matches the garments.
+    """
+    order_number = await _class_order(db_session)
+    admin = await _login_admin(db_session, admin_client)
+
+    before = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+    frozen = _roster_of(before.json())
+
+    # A live roster now exists for the same master, and every graduate on it has been renamed.
+    order = await db_session.scalar(
+        select(Order).where(Order.order_number == order_number).options(selectinload(Order.items))
+    )
+    item = next(item for item in order.items if item.design_id is not None)
+    master = Design(
+        session_id="rep-session",
+        stole_base_id=item.design_json["stole_base_id"],
+        method=PrintMethod.vinyl,
+        canvas_json={"objects": []},
+        share_token=f"master-{uuid.uuid4().hex[:8]}",
+    )
+    db_session.add(master)
+    await db_session.flush()
+    roster_set = PersonalizationSet(
+        master_design_id=master.id,
+        session_id="rep-session",
+        share_token=f"class-{uuid.uuid4().hex[:8]}",
+    )
+    db_session.add(roster_set)
+    await db_session.flush()
+    db_session.add_all(
+        PersonalizationEntry(
+            set_id=roster_set.id,
+            row_index=index,
+            field_values={"name": "VANDAL"},
+            source=EntrySource.inline,
+        )
+        for index in range(len(_ROSTER))
+    )
+    await db_session.flush()
+
+    after = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+    assert _roster_of(after.json()) == frozen
+    assert not any(unit["field_values"]["name"] == "VANDAL" for unit in frozen["units"])
+
+
+async def test_a_line_with_no_roster_reports_no_table(admin_client, seed, db_session):
+    """A configured stole and a catalogue mug are both single garments — there is no table."""
+    configured = (await _seed_configured_order(db_session, method="vinyl")).order_number
+    headers = await _guest(admin_client)
+    standard = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    for order_number in (configured, standard):
+        resp = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+        assert resp.status_code == 200, resp.text
+        items = resp.json()["items"]
+        assert items
+        # Null, not an empty roster: "this line has no graduates" and "this line has zero
+        # graduates" are different claims, and only the first one is true.
+        assert all(item["personalization"] is None for item in items)
+
+
+async def test_the_print_method_filter_still_works_with_a_class_order_in_the_queue(
+    admin_client, seed, db_session
+):
+    """§11's operator filter, re-checked against the line T8 taught to manufacture sixty stoles.
+
+    A class order is **one** row with one method however many graduates it carries — the queue
+    filter is an EXISTS over the frozen per-line snapshot, and personalisation lives inside that
+    same snapshot rather than beside it, so a sixty-name line is still one job in one method.
+    """
+    class_order = await _class_order(db_session, [_graduate(i) for i in range(1, 61)])
+    sublimation = (await _seed_configured_order(db_session, method="sublimation")).order_number
+    headers = await _guest(admin_client)
+    standard = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get("/admin/orders", params={"print_method": "vinyl"}, headers=admin)
+    assert resp.status_code == 200, resp.text
+    rows = resp.json()["orders"]
+    assert [row["order_number"] for row in rows] == [class_order]
+    # One row, not sixty, and the method is read off the snapshot rather than defaulted.
+    assert rows[0]["print_methods"] == ["vinyl"]
+
+    resp = await admin_client.get(
+        "/admin/orders", params={"print_method": "sublimation"}, headers=admin
+    )
+    assert [row["order_number"] for row in resp.json()["orders"]] == [sublimation]
+
+    # And the catalogue order is in neither filtered queue — it is not a print job at all.
+    unfiltered = await admin_client.get("/admin/orders", headers=admin)
+    assert standard in {row["order_number"] for row in unfiltered.json()["orders"]}

@@ -38,7 +38,7 @@ from __future__ import annotations
 import asyncio
 import unicodedata
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -193,6 +193,38 @@ def unit_label(value: str) -> str | None:
     if not label or label.lower() in _RESERVED_LABELS:
         return None
     return label
+
+
+def folder_label(fields: Sequence[str], field_values: Mapping[str, str]) -> str | None:
+    """The human half of a graduate's folder: their **primary** field, sanitised (phase-6 Q14).
+
+    The primary field is the first one the master declares, in canvas order — a stole carrying a
+    name and a department is filed by name. Kept here, beside :func:`unit_label`, because the
+    renderer and the §11 admin table must name the same folder for the same graduate, and the
+    admin table has to name it **before** any artefact exists to read the name off.
+    """
+    primary = fields[0] if fields else None
+    return unit_label(field_values.get(primary, "")) if primary else None
+
+
+def folder_width(highest_index: int) -> int:
+    """The zero-padding width for a set whose largest ``unit_index`` is ``highest_index``.
+
+    One width for the whole order, so a directory listing sorts and the §11 table and the ZIP agree
+    character for character. Never narrower than one digit, so an order with no units still asks a
+    sensible question of :func:`unit_folder`.
+    """
+    return len(str(max(highest_index, 1)))
+
+
+def unit_folder(unit_index: int, label: str | None, *, width: int) -> str:
+    """Compose §7 item 6's ``{index}_{name}`` folder for one graduate.
+
+    The index is always present and always unique, which is what keeps two graduates with the same
+    name in two different folders; the label is dropped when nothing survived sanitising, leaving
+    the padded index alone.
+    """
+    return f"{unit_index:0{width}d}" + (f"_{label}" if label else "")
 
 
 def _frozen(design_json: dict, key: str) -> object:
@@ -374,7 +406,6 @@ def _frozen_units(design_json: dict) -> tuple[list[str], list[_FrozenUnit]]:
     if not isinstance(raw_units, list) or not raw_units:
         raise RenderFailed("frozen personalization block carries no units")
 
-    primary = fields[0] if fields else None
     units: list[_FrozenUnit] = []
     for raw in raw_units:
         if not isinstance(raw, dict):
@@ -387,14 +418,12 @@ def _frozen_units(design_json: dict) -> tuple[list[str], list[_FrozenUnit]]:
             index = int(raw["unit_index"])
         except (KeyError, TypeError, ValueError) as exc:
             raise RenderFailed("a frozen personalization unit has no unit_index") from exc
-        # The folder is named from the **primary** field — the first one the master declares, in
-        # canvas order (phase-6 Q14). A stole carrying a name and a department is filed by name.
         units.append(
             _FrozenUnit(
                 unit_index=index,
                 field_values=values,
                 canvas_json=canvas_json,
-                label=unit_label(values.get(primary, "")) if primary else None,
+                label=folder_label(fields, values),
             )
         )
     units.sort(key=lambda unit: unit.unit_index)

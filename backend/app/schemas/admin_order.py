@@ -6,6 +6,10 @@ view), the T6 ``Payment`` sidecar (receipt URL, surcharge, verifier), and the re
 verifying a bank-transfer payment (§10) and driving a §8 status transition (with the
 mandatory-on-cancellation note, §11). Money is integer minor units (dirham, §2); every total is a
 **frozen** value read off the order, never recomputed (Rule 2).
+
+It also carries §11's **personalisation table** (phase-6 T15): on a class line, every graduate with
+the ``{index}_{name}`` folder their artefacts are filed under, read off the frozen snapshot the
+order was placed with and not the live roster, which stays editable afterwards (Rule 3).
 """
 
 from __future__ import annotations
@@ -58,6 +62,40 @@ class AdminPaymentOut(BaseModel):
     verified_at: datetime | None = None
 
 
+class AdminUnitOut(BaseModel):
+    """One graduate on a class order, as the §11 personalisation table shows them.
+
+    The customer's :class:`~app.schemas.order.OrderUnitOut` plus ``folder`` — §7 item 6's
+    ``{index}_{name}`` directory this graduate's artefacts are filed under. Staff are the audience
+    that has to match a table row against a directory on the press-floor machine, which is the same
+    reason they see the phone number the §13.7 tracking view redacts.
+    """
+
+    unit_index: int
+    folder: str
+    field_values: dict[str, str] = Field(default_factory=dict)
+
+
+class AdminPersonalizationOut(BaseModel):
+    """§7's roster for one line, read off the **frozen** snapshot (Rule 3, phase-6 Q6).
+
+    ``fields`` is the master's own key list, in canvas order — the table's columns come from it, so
+    no field name is written down anywhere in the code or the UI (Rule 4). The substituted
+    ``canvas_json`` stays out for the same reason it stays out of the customer view: sixty canvases
+    is §13.3's "several megabytes" mistake, and the press files are what staff actually open.
+    """
+
+    fields: list[str] = Field(default_factory=list)
+    unit_count: int
+    units: list[AdminUnitOut] = Field(default_factory=list)
+
+
+class AdminOrderItemOut(OrderItemOut):
+    """A frozen order line as staff read it: the customer's line plus the §11 roster table."""
+
+    personalization: AdminPersonalizationOut | None = None
+
+
 class AdminOrderDetailOut(BaseModel):
     """Full order detail for staff: customer contact, frozen breakdown, snapshots, and history."""
 
@@ -106,7 +144,7 @@ class AdminOrderDetailOut(BaseModel):
     allowed_transitions: list[str] = Field(default_factory=list)
 
     created_at: datetime
-    items: list[OrderItemOut] = Field(default_factory=list)
+    items: list[AdminOrderItemOut] = Field(default_factory=list)
     events: list[OrderEventOut] = Field(default_factory=list)
 
 

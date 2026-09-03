@@ -35,6 +35,15 @@ import type { Locale } from "../../../i18n/routing";
 // any public address, so nothing here is an `<a href>` to storage: each one is fetched with the
 // staff session and handed to the browser as an object URL. Kind labels come from message files
 // keyed on the machine value; the vinyl swatch is the DB's own hex (Rule 4). Logical Tailwind only.
+//
+// **Phase-6 T15: the list is grouped the way the ZIP is** (§7 item 6). T8 taught the renderer to
+// emit one artefact set per graduate, and a sixty-name order arrived here as a flat list where
+// "Vinyl cut file" appeared sixty times with nothing distinguishing the rows. Now the order-level
+// documents — the proof, the job sheet and the master index, rendered once for the whole set
+// (Q15) — come first, then one group per graduate headed by the folder the archive files them
+// under. The heading is the server's own `unit_folder`, not composed here, so the panel and the
+// downloaded ZIP name a graduate's directory identically. A single-garment order has exactly one
+// group and reads as it did before.
 export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
   const t = useTranslations("AdminOrders.production");
   const locale = useLocale() as Locale;
@@ -72,15 +81,52 @@ export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
 
   // Artefacts in a stable, human order (proof first, then the press-floor files), with any future
   // kind the backend grows falling in at the end rather than vanishing from the list.
-  const ordered = [...rows].sort((a, b) => {
-    const rank = (row: ProductionFile) => {
-      const index = PRODUCTION_FILE_KINDS.indexOf(
-        row.kind as (typeof PRODUCTION_FILE_KINDS)[number],
-      );
-      return index === -1 ? PRODUCTION_FILE_KINDS.length : index;
-    };
-    return rank(a) - rank(b) || a.id - b.id;
-  });
+  const kindRank = (row: ProductionFile) => {
+    const index = PRODUCTION_FILE_KINDS.indexOf(row.kind as (typeof PRODUCTION_FILE_KINDS)[number]);
+    return index === -1 ? PRODUCTION_FILE_KINDS.length : index;
+  };
+  const ordered = [...rows].sort((a, b) => kindRank(a) - kindRank(b) || a.id - b.id);
+
+  // Grouped by unit, in the order the ZIP's folders list: the order-level documents first
+  // (`unit_index === null`), then each graduate. The unit index is the sort key rather than the
+  // folder string, because the folder is a name and 10 sorts before 9 as text.
+  // `folder` distinguishes the two kinds of heading: a graduate's group is headed by a directory
+  // name (rendered as a path), the order-level group by a localized label (rendered as prose).
+  const groups: { key: string; heading: string; folder: boolean; files: ProductionFile[] }[] = [];
+  const byUnit = new Map<number, ProductionFile[]>();
+  const orderLevel: ProductionFile[] = [];
+  for (const row of ordered) {
+    if (row.unit_index === null) {
+      orderLevel.push(row);
+      continue;
+    }
+    const existing = byUnit.get(row.unit_index);
+    if (existing) existing.push(row);
+    else byUnit.set(row.unit_index, [row]);
+  }
+  const personalized = byUnit.size > 0;
+  if (orderLevel.length > 0) {
+    // On a single-garment order there is only this group, and naming it "Whole order" would be
+    // labelling the one thing there is — so the heading appears only when there is a set to
+    // distinguish it from.
+    groups.push({
+      key: "order",
+      heading: personalized ? t("orderLevel") : "",
+      folder: false,
+      files: orderLevel,
+    });
+  }
+  for (const unitIndex of [...byUnit.keys()].sort((a, b) => a - b)) {
+    const files = byUnit.get(unitIndex) as ProductionFile[];
+    groups.push({
+      key: `unit-${unitIndex}`,
+      // The folder the archive files this graduate under; every row of a group carries the same
+      // one, so the first is the group's name.
+      heading: files[0].unit_folder ?? "",
+      folder: true,
+      files,
+    });
+  }
 
   // The proof preview, fetched with credentials into an object URL. Keyed on the proof row's id so
   // a re-proof swaps the preview, and revoked on the way out — the file list polls while a job
@@ -204,35 +250,52 @@ export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
           <p className="text-sm text-gray-600">{working ? t("generating") : t("noFiles")}</p>
         ) : (
           <>
-            <ul className="space-y-2">
-              {ordered.map((row) => (
-                <li
-                  key={row.id}
-                  className="flex flex-wrap items-center gap-3 border-b pb-2 text-sm"
-                >
-                  <span className="font-medium">{kindLabel(row.kind)}</span>
-                  {row.color_hex !== null && (
-                    <span className="flex items-center gap-2">
-                      <span
-                        aria-hidden="true"
-                        className="inline-block h-4 w-4 rounded border"
-                        style={{ backgroundColor: row.color_hex }}
-                      />
-                      <span className="text-gray-600">{row.color_hex}</span>
-                    </span>
-                  )}
-                  <span className="text-gray-600">{dateTime(row.generated_at)}</span>
-                  <button
-                    type="button"
-                    onClick={() => fileMutation.mutate(row.id)}
-                    disabled={fileMutation.isPending}
-                    className="ms-auto underline disabled:opacity-40"
-                  >
-                    {t("openFile")}
-                  </button>
-                </li>
+            {personalized && <p className="text-sm text-gray-600">{t("unitsTitle")}</p>}
+            <div className="space-y-4">
+              {groups.map((group) => (
+                <div key={group.key} className="space-y-2">
+                  {group.heading !== "" &&
+                    (group.folder ? (
+                      /* `dir="ltr"` + monospace: a directory name read against the extracted
+                         archive, so it must render the way a file listing does. */
+                      <h4 dir="ltr" className="font-mono text-xs text-gray-600">
+                        {group.heading}
+                      </h4>
+                    ) : (
+                      <h4 className="text-xs font-medium text-gray-600">{group.heading}</h4>
+                    ))}
+                  <ul className="space-y-2">
+                    {group.files.map((row) => (
+                      <li
+                        key={row.id}
+                        className="flex flex-wrap items-center gap-3 border-b pb-2 text-sm"
+                      >
+                        <span className="font-medium">{kindLabel(row.kind)}</span>
+                        {row.color_hex !== null && (
+                          <span className="flex items-center gap-2">
+                            <span
+                              aria-hidden="true"
+                              className="inline-block h-4 w-4 rounded border"
+                              style={{ backgroundColor: row.color_hex }}
+                            />
+                            <span className="text-gray-600">{row.color_hex}</span>
+                          </span>
+                        )}
+                        <span className="text-gray-600">{dateTime(row.generated_at)}</span>
+                        <button
+                          type="button"
+                          onClick={() => fileMutation.mutate(row.id)}
+                          disabled={fileMutation.isPending}
+                          className="ms-auto underline disabled:opacity-40"
+                        >
+                          {t("openFile")}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
             {fileMutation.isError && (
               <p className="text-red-600" role="alert">
                 {errorMessage(fileMutation.error)}

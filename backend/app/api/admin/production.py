@@ -77,6 +77,17 @@ async def _load_or_404(db: AsyncSession, order_number: str) -> Order:
     return order
 
 
+def _unit_folder(row: ProductionFile, *, width: int) -> str | None:
+    """This artefact's §7 item 6 folder — ``None`` on an order-level document (phase-6 Q15).
+
+    Composed from the ``unit_index``/``unit_label`` columns through the one helper the renderer
+    also names folders with, never parsed back out of the storage key.
+    """
+    if row.unit_index is None:
+        return None
+    return service.unit_folder(row.unit_index, row.unit_label, width=width)
+
+
 def _member_name(row: ProductionFile, *, width: int) -> str:
     """The ZIP member path for one artefact (§7 item 6).
 
@@ -87,18 +98,17 @@ def _member_name(row: ProductionFile, *, width: int) -> str:
     and it is what keeps two graduates with the same name in two different folders.
     """
     base = row.storage_key.removeprefix("production/")
-    if row.unit_index is None:
+    folder = _unit_folder(row, width=width)
+    if folder is None:
         return base
     head, _, filename = base.rpartition("/")
     item_head, _, _unit_segment = head.rpartition("/")
-    folder = f"{row.unit_index:0{width}d}" + (f"_{row.unit_label}" if row.unit_label else "")
     return f"{item_head}/{folder}/{filename}"
 
 
 def _folder_width(rows: list[ProductionFile]) -> int:
     """The zero-padding width: the widest ``unit_index`` in the order, or 1 when there are none."""
-    highest = max((row.unit_index or 0 for row in rows), default=0)
-    return len(str(max(highest, 1)))
+    return service.folder_width(max((row.unit_index or 0 for row in rows), default=0))
 
 
 class _ArchiveSink(io.RawIOBase):
@@ -180,6 +190,9 @@ async def list_files(
     order = await _load_or_404(db, order_number)
     rows = [file for item in order.items for file in item.production_files]
     rows.sort(key=lambda row: (row.order_item_id.hex, row.id))
+    # One width for the whole order, so the folder a row reports is byte-identical to the one the
+    # ZIP files it under — the §11 panel groups by it, and a staff member matches the two by eye.
+    width = _folder_width(rows)
     return ProductionFileListOut(
         order_number=order.order_number,
         files=[
@@ -188,6 +201,8 @@ async def list_files(
                 kind=row.kind.value,
                 color_hex=row.color_hex,
                 generated_at=row.generated_at,
+                unit_index=row.unit_index,
+                unit_folder=_unit_folder(row, width=width),
             )
             for row in rows
         ],

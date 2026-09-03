@@ -14,12 +14,13 @@ import { CSRF_HEADER } from "./auth";
 // They are still server-rendered at true physical dimensions and are the print contract (Rule 1);
 // the client displays them and never reconstructs one.
 
-// The five ProductionFileKind values. A structural enum mirror like admin-orders.ts ORDER_STATUSES
+// The six ProductionFileKind values. A structural enum mirror like admin-orders.ts ORDER_STATUSES
 // — Rule 4 governs colours/methods/prices, not the fixed artefact taxonomy §6 defines. Used only to
 // order the list; the labels come from message files.
 export const PRODUCTION_FILE_KINDS = [
   "proof",
   "job_sheet",
+  "master_index",
   "sublimation_transfer",
   "vinyl_cut",
   "weeding_guide",
@@ -44,6 +45,14 @@ export const productionFileSchema = z.object({
   // Set only on the per-colour vinyl cut files (§6 — one SVG per distinct colour).
   color_hex: z.string().nullable(),
   generated_at: z.string(),
+  // Which graduate this artefact is for (§7 item 6). Both null on the order-level documents — the
+  // proof, the job sheet and the master index cover the whole set (phase-6 Q15) — and on every
+  // artefact of an ordinary single-garment order. `unit_folder` is the ZIP's own directory name,
+  // composed **server-side** with the order's padding width, so the panel's group heading and the
+  // archive a staff member has open cannot disagree. A layout name, not an address (§13.5): the
+  // bytes still come from the by-id download below.
+  unit_index: z.number().int().nullable(),
+  unit_folder: z.string().nullable(),
 });
 
 export const productionFileListSchema = z.object({

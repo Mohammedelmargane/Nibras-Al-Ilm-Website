@@ -500,3 +500,108 @@ async def test_the_zip_is_streamed_rather_than_buffered(client, db_session, stor
     chunks = list(production_api._stream_archive(members, storage))
     assert len(chunks) > len(members) // 2  # a chunk per member, not one at the end
     assert zipfile.ZipFile(io.BytesIO(b"".join(chunks))).testzip() is None
+
+
+# --- Which graduate an artefact belongs to (§11 per-unit panel, phase-6 T15) ---------------------
+
+
+async def test_the_file_list_says_which_graduate_each_artefact_belongs_to(
+    client, db_session, storage
+) -> None:
+    """The §11 panel groups artefacts the way the ZIP groups them, so the list must carry the unit.
+
+    Without this the staff panel shows a sixty-name order as "Vinyl cut file" sixty times with
+    nothing distinguishing them — the kind is the only thing a row used to say about itself.
+    """
+    await _seed_fonts(db_session)
+    names = [_graduate(index) for index in range(1, 13)]
+    order = await _seed_class_order(db_session, names)
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(f"/admin/orders/{order.order_number}/production-files", headers=headers)
+    assert resp.status_code == 200, resp.text
+    files = resp.json()["files"]
+
+    # The three order-level documents are rendered once for the whole set (Q15) and belong to no
+    # graduate — null, which is also what every pre-Phase-6 row means.
+    order_level = {
+        ProductionFileKind.proof.value,
+        ProductionFileKind.job_sheet.value,
+        ProductionFileKind.master_index.value,
+    }
+    documents = [file for file in files if file["kind"] in order_level]
+    assert len(documents) == 3
+    assert all(file["unit_index"] is None and file["unit_folder"] is None for file in documents)
+
+    # Every press-floor artefact names its graduate, and the folders are the whole roster.
+    units = [file for file in files if file["unit_index"] is not None]
+    assert units
+    assert {file["unit_index"] for file in units} == set(range(1, 13))
+    assert {file["unit_folder"] for file in units} == {
+        f"{index:02d}_{name.replace(' ', '_')}" for index, name in enumerate(names, start=1)
+    }
+    # Still described, never addressed (§13.5) — a folder is the archive's layout, not a key.
+    assert all("storage_key" not in file and "file_url" not in file for file in units)
+
+
+async def test_the_listed_folder_is_the_folder_the_zip_files_that_artefact_under(
+    client, db_session, storage
+) -> None:
+    """One composition, two surfaces: the panel's group heading and the ZIP's directory agree.
+
+    They are composed by the same ``services.production`` helpers from the same two columns, which
+    is what this asserts — the archive is opened and its member paths compared to the listing,
+    rather than both being read off the same code path.
+    """
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, [_graduate(index) for index in range(1, 61)])
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    listing = await client.get(
+        f"/admin/orders/{order.order_number}/production-files", headers=headers
+    )
+    zip_resp = await client.get(
+        f"/admin/orders/{order.order_number}/production-files.zip", headers=headers
+    )
+    members = zipfile.ZipFile(io.BytesIO(zip_resp.content)).namelist()
+
+    listed = {file["unit_folder"] for file in listing.json()["files"] if file["unit_folder"]}
+    in_zip = {member.split("/")[2] for member in members if member.count("/") == 3}
+    assert listed == in_zip
+    # Sixty of them, and the padding is the one that makes 60 sort after 59.
+    assert len(listed) == 60
+    assert all(len(folder.split("_")[0]) == 2 for folder in listed)
+
+
+async def test_a_name_that_sanitised_to_nothing_is_listed_as_its_index_alone(
+    client, db_session, storage
+) -> None:
+    """The folder can lose the name; the panel then shows what the ZIP shows — the index."""
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, ["‏", "سارة"])
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(f"/admin/orders/{order.order_number}/production-files", headers=headers)
+    folders = {file["unit_index"]: file["unit_folder"] for file in resp.json()["files"]}
+
+    assert folders[1] == "1"
+    assert folders[2] == "2_سارة"
+
+
+async def test_an_ordinary_configured_order_lists_no_units_at_all(
+    client, db_session, storage
+) -> None:
+    """A single garment is not a set: nothing here grows a unit column because Phase 6 exists."""
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl")
+    await service.generate_for_order(db_session, order.id, storage=storage)
+    headers = await _login(db_session, client)
+
+    resp = await client.get(f"/admin/orders/{order.order_number}/production-files", headers=headers)
+    files = resp.json()["files"]
+
+    assert files
+    assert all(file["unit_index"] is None and file["unit_folder"] is None for file in files)

@@ -36,6 +36,15 @@ class ProductionFileOut(BaseModel):
     kind: str
     color_hex: str | None = None
     generated_at: datetime
+    # Which graduate this artefact belongs to (§7 item 6, phase-6 T8). Both ``None`` on an
+    # order-level document — the proof, the job sheet and the master index are rendered once for the
+    # whole set (Q15) — which is also what every pre-Phase-6 row means. ``unit_folder`` is the ZIP's
+    # own folder name, composed server-side against the order's padding width so the §11 panel and
+    # the archive cannot disagree about what a graduate's directory is called. It is a **layout**
+    # name, not an address: §13.5 is untouched, the bytes still come from the by-id download route
+    # behind the admin router's role check.
+    unit_index: int | None = None
+    unit_folder: str | None = None
 
 
 class ProductionFileListOut(BaseModel):
