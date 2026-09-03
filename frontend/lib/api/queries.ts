@@ -6,6 +6,7 @@ import { getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
 import { isJobPending, listProductionFiles } from "./production";
 import { getProof } from "./proof";
+import { getDesign } from "./designs";
 import { getPersonalizationRows, getPersonalizationSet } from "./personalization";
 import { ensureSession, getMe } from "./auth";
 import { getCart } from "./cart";
@@ -281,6 +282,21 @@ export function personalizationSetQuery(setId: string) {
   return queryOptions({
     queryKey: ["personalization-set", setId] as const,
     queryFn: () => getPersonalizationSet(setId),
+    retry: false,
+  });
+}
+
+// The master a class roster hangs off (§7 item 1). Session-scoped like the set itself, so it is
+// not prefetchable and a 404 is a design this session does not own — the same generic answer a
+// missing one gets, which no retry improves on.
+//
+// **Not locale-scoped:** a canvas is geometry and customer-authored text, with no locale-resolved
+// content anywhere in it. Read by the per-row preview (T13), which needs the master's own canvas to
+// substitute a graduate's name into for drawing — never to send anywhere (Rule 1).
+export function designQuery(designId: string) {
+  return queryOptions({
+    queryKey: ["design", designId] as const,
+    queryFn: () => getDesign(designId),
     retry: false,
   });
 }

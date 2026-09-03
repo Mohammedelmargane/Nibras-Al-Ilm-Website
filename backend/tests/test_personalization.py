@@ -13,11 +13,13 @@ survive as a claim so the validator can reject it, instead of disappearing into 
 from __future__ import annotations
 
 import copy
+import re
 from pathlib import Path
 
 import pytest
 from app.core.fabric import (
     PERSONALIZATION_FIELD_KEY,
+    TEXT_TYPES,
     is_field_key,
     personalization_field,
 )
@@ -246,3 +248,25 @@ def test_the_frontend_twin_declares_the_same_key_and_syntax() -> None:
     from app.core.fabric import _FIELD_KEY
 
     assert _FIELD_KEY.pattern == "^[a-z][a-z0-9_]{0,31}$"
+
+
+def test_the_preview_twin_declares_the_same_text_types() -> None:
+    """`frontend/lib/canvas/row-preview.ts` derives the canvas the customer *looks* at (T13).
+
+    The canvas the shop presses is :func:`derive_canvas`'s; the one on screen is that module's, and
+    the two agree only while they agree on what a text object is. A tag in one list and not the
+    other is an object the preview substitutes and the press does not, or the reverse — a name the
+    customer approved on a stole that will not carry it.
+
+    Read out of the source for the same reason the key above is, and pinned as a *set* so the two
+    may not drift by order either.
+    """
+    source = (
+        Path(__file__).resolve().parents[2] / "frontend" / "lib" / "canvas" / "row-preview.ts"
+    ).read_text(encoding="utf-8")
+
+    declaration = re.search(
+        r"export const TEXT_TYPES: readonly string\[\] = \[(.*?)\];", source, re.DOTALL
+    )
+    assert declaration is not None, "row-preview.ts no longer declares TEXT_TYPES"
+    assert set(re.findall(r'"([^"]+)"', declaration.group(1))) == set(TEXT_TYPES)

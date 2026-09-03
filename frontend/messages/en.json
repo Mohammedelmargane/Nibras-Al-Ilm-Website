@@ -669,6 +669,15 @@
       "atColumn": "(column {column})",
       "atRowColumn": "(row {row}, column {column})"
     },
+    "preview": {
+      "open": "Preview",
+      "title": "Row {row}",
+      "close": "Close",
+      "canvasLabel": "The stole for row {row}, with this row's names in place",
+      "loading": "Drawing this row…",
+      "unavailable": "This row could not be drawn. The names and their warnings above are unaffected.",
+      "note": "Drawn at the size the workshop measured for this row. The proof you approve before printing is produced by the workshop itself."
+    },
     "errors": {
       "generic": "Something went wrong. Please try again.",
       "personalization_set_not_found": "This class list could not be found. It may have been removed.",

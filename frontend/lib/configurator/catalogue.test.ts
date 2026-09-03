@@ -7,6 +7,7 @@ import {
   isAvailable,
   pairOfStole,
   styleById,
+  styleLayoutOf,
   type Catalogue,
 } from "./catalogue";
 
@@ -98,5 +99,26 @@ describe("lookups", () => {
     expect(styleById(CATALOGUE, 2)?.code).toBe("THREE_PLACE");
     expect(colourById(CATALOGUE, 11)?.name).toBe("Maroon");
     expect(styleById(CATALOGUE, null)).toBeUndefined();
+  });
+});
+
+describe("styleLayoutOf", () => {
+  it("turns a style row into the layout the canvas draws", () => {
+    // The one mapping from catalogue row to print-area geometry, shared by the editor canvas, the
+    // style-switch plan and the §7 per-row preview — so all three draw the same platen.
+    expect(styleLayoutOf(style(1, "STANDARD"))).toEqual({
+      panels: [
+        {
+          role: "LEFT",
+          widthMm: 250,
+          heightMm: 1600,
+          orientation: "ALONG_LENGTH",
+          linePolicy: "SINGLE_LINE_AUTOFIT",
+          defaultAlign: "start",
+        },
+      ],
+      gapMm: 40,
+      crossAlign: "TOP",
+    });
   });
 });

@@ -18,6 +18,7 @@ import {
 import { formatNumber, numeralSystemForLocale } from "../../lib/format/numerals";
 import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
 import { ImportDropzone } from "./ImportDropzone";
+import { RowPreview } from "./RowPreview";
 import { RowVerdicts } from "./RowVerdicts";
 import type { Locale } from "../../i18n/routing";
 
@@ -44,6 +45,11 @@ import type { Locale } from "../../i18n/routing";
 // The table is editable, and the verdicts describe the table *as the server last measured it*. A
 // row the representative has since edited therefore shows "not checked yet" rather than the flag
 // that belonged to what used to be in it — the client declining to guess, made visible.
+//
+// The same rule governs §7 item 3's **preview** (T13), which is why it is offered on a checked row
+// and not on any other: a preview draws the row at the fitted size the server solved for the stored
+// value, so drawing an edited row would show a name at a size that was measured for what used to be
+// there. `RowPreview` renders on its own surface, and this component hands it nothing but a row.
 
 // One row as it is edited: field key → value. The shape the API takes, so nothing is converted on
 // the way out.
@@ -80,6 +86,9 @@ export function ClassTable({ setId }: { setId: string }) {
   // A parsed import awaiting review. While this is set, the table shows the *file's* rows and their
   // verdicts and the set is still untouched (Q16).
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  // Which row §7 item 3's preview is drawing, by `row_index`. Cleared whenever what is on screen
+  // stops being what the server measured — an edit, a save, an import arriving or being discarded.
+  const [previewRow, setPreviewRow] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const saved = rowsQuery.data;
@@ -94,6 +103,7 @@ export function ClassTable({ setId }: { setId: string }) {
 
   const edit = (next: (current: DraftRow[]) => DraftRow[]) => {
     setError(null);
+    setPreviewRow(null);
     setDraft((current) => next(current ?? baseRows));
   };
 
@@ -141,6 +151,7 @@ export function ClassTable({ setId }: { setId: string }) {
       queryClient.invalidateQueries({ queryKey: personalizationSetQuery(setId).queryKey });
       setDraft(null);
       setPreview(null);
+      setPreviewRow(null);
       setError(null);
     },
     onError: (saveError) => setError(errorMessage(saveError)),
@@ -172,6 +183,14 @@ export function ClassTable({ setId }: { setId: string }) {
   const busy = save.isPending || session.isPending;
 
   const count = (value: number) => formatNumber(value, { locale, numeralSystem });
+
+  // The row the preview is drawing, resolved out of whichever table is on screen. Looked up by
+  // `row_index` rather than held as an object, so a re-fetch cannot leave the preview drawing a
+  // stale copy of the row while the table below it shows the new one.
+  const shownPreviewRow =
+    previewRow === null
+      ? null
+      : (verdictRows.find((candidate) => candidate.row_index === previewRow) ?? null);
 
   return (
     <div className="space-y-4">
@@ -219,7 +238,10 @@ export function ClassTable({ setId }: { setId: string }) {
             <button
               type="button"
               disabled={busy}
-              onClick={() => setPreview(null)}
+              onClick={() => {
+                setPreview(null);
+                setPreviewRow(null);
+              }}
               className="rounded-md border border-neutral-300 px-3 py-2 text-sm disabled:opacity-50"
             >
               {t("import.discard")}
@@ -249,11 +271,11 @@ export function ClassTable({ setId }: { setId: string }) {
               <th scope="col" className="py-1 text-start">
                 {t("columns.warnings")}
               </th>
-              {editable && (
-                <th scope="col" className="py-1 text-start">
-                  {t("columns.actions")}
-                </th>
-              )}
+              {/* Present in both modes: the actions cell carries the §7 item 3 preview, which a
+                  representative reviewing an imported file wants as much as one typing names. */}
+              <th scope="col" className="py-1 text-start">
+                {t("columns.actions")}
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -298,17 +320,34 @@ export function ClassTable({ setId }: { setId: string }) {
                       <span className="text-xs text-neutral-500">{t("rowUnchecked")}</span>
                     )}
                   </td>
-                  {editable && (
-                    <td className="py-1">
+                  <td className="space-y-1 py-1">
+                    {/* Offered only on a checked row: the preview draws the name at the fitted size
+                        the **server** solved for the stored value, so an edited row has no size to
+                        draw at that means anything (the rule the warnings column already keeps). */}
+                    {checked && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewRow((current) =>
+                            current === stored.row_index ? null : stored.row_index,
+                          )
+                        }
+                        aria-pressed={previewRow === stored.row_index}
+                        className="rounded border border-neutral-400 px-2 py-1 text-xs"
+                      >
+                        {t("preview.open")}
+                      </button>
+                    )}
+                    {editable && (
                       <button
                         type="button"
                         onClick={() => removeRow(index)}
-                        className="rounded border border-red-600 px-2 py-1 text-xs text-red-600"
+                        className="block rounded border border-red-600 px-2 py-1 text-xs text-red-600"
                       >
                         {t("removeRow")}
                       </button>
-                    </td>
-                  )}
+                    )}
+                  </td>
                 </tr>
               );
             })}
@@ -342,9 +381,28 @@ export function ClassTable({ setId }: { setId: string }) {
         </div>
       )}
 
+      {/* §7 item 3's preview, under the table it belongs to and drawn on its own surface. The
+          master's id comes off the set — this component never reads a canvas itself. */}
+      {shownPreviewRow && setQuery.data && (
+        <RowPreview
+          masterDesignId={setQuery.data.master_design_id}
+          row={shownPreviewRow}
+          onClose={() => setPreviewRow(null)}
+        />
+      )}
+
       <p className="text-xs text-neutral-500">{t("pasteHint")}</p>
 
-      <ImportDropzone setId={setId} onPreview={setPreview} disabled={busy} />
+      <ImportDropzone
+        setId={setId}
+        onPreview={(imported) => {
+          // The rows on screen are about to become the file's; a preview of one of the set's own
+          // rows would be drawing something no longer in front of the representative.
+          setPreviewRow(null);
+          setPreview(imported);
+        }}
+        disabled={busy}
+      />
 
       {error && (
         <p role="alert" className="text-sm text-red-600">

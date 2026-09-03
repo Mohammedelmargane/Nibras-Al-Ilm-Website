@@ -10,16 +10,10 @@ import {
   isAvailable,
   pairOfStole,
   styleById,
+  styleLayoutOf,
   type Style,
 } from "../../lib/configurator/catalogue";
 import { panelLayout } from "../../lib/canvas/panels";
-import type {
-  CrossAlign,
-  LinePolicy,
-  PanelRole,
-  TextAlign,
-  TextOrientation,
-} from "../../lib/canvas/panels";
 import { planStyleSwitch, switchDiscards, type DesignObject } from "../../lib/canvas/style-switch";
 import { useQuery } from "@tanstack/react-query";
 import { useConfiguratorStore } from "../../lib/store/configurator";
@@ -153,18 +147,7 @@ export function StylePicker() {
 // A style's panels placed in canvas space — the same layout the canvas builds, so the plan the
 // warning shows is the plan the switch performs.
 function layoutOf(style: Style) {
-  return panelLayout({
-    panels: style.panels.map((panel) => ({
-      role: panel.role as PanelRole,
-      widthMm: panel.print_area_width_mm,
-      heightMm: panel.print_area_height_mm,
-      orientation: panel.orientation as TextOrientation,
-      linePolicy: panel.line_policy as LinePolicy,
-      defaultAlign: panel.default_align as TextAlign,
-    })),
-    gapMm: style.panel_gap_mm,
-    crossAlign: style.cross_align as CrossAlign,
-  });
+  return panelLayout(styleLayoutOf(style));
 }
 
 export function ColourPicker() {

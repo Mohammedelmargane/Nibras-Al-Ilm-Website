@@ -5,15 +5,9 @@ import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 
 import { stolesQuery } from "../../lib/api/queries";
+import { styleLayoutOf } from "../../lib/configurator/catalogue";
 import { useConfiguratorStore } from "../../lib/store/configurator";
 import type { Locale } from "../../i18n/routing";
-import type {
-  CrossAlign,
-  LinePolicy,
-  PanelRole,
-  TextAlign,
-  TextOrientation,
-} from "../../lib/canvas/panels";
 
 // Host for the Fabric canvas (SPEC §5.3/§5.4). It resolves the active stole from the store's
 // `selectedStoleId` + the TanStack inventory query (server data stays in TanStack, never copied
@@ -68,18 +62,7 @@ export function ConfiguratorCanvas() {
   return (
     <StoleCanvas
       key={style.id}
-      style={{
-        panels: style.panels.map((panel) => ({
-          role: panel.role as PanelRole,
-          widthMm: panel.print_area_width_mm,
-          heightMm: panel.print_area_height_mm,
-          orientation: panel.orientation as TextOrientation,
-          linePolicy: panel.line_policy as LinePolicy,
-          defaultAlign: panel.default_align as TextAlign,
-        })),
-        gapMm: style.panel_gap_mm,
-        crossAlign: style.cross_align as CrossAlign,
-      }}
+      style={styleLayoutOf(style)}
       stoleHex={colour.hex}
       label={t("canvasLabel", { stole: colour.name })}
     />

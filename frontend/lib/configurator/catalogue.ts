@@ -13,6 +13,14 @@
 // Pure and framework-free so it is unit-checkable off-DOM (CONVENTIONS §Frontend tests).
 
 import type { StoleList } from "../api/configurator";
+import type {
+  CrossAlign,
+  LinePolicy,
+  PanelRole,
+  StyleLayout,
+  TextAlign,
+  TextOrientation,
+} from "../canvas/panels";
 
 export type Catalogue = Pick<StoleList, "styles" | "colours" | "stoles">;
 export type Style = StoleList["styles"][number];
@@ -63,4 +71,30 @@ export function pairOfStole(
 ): { styleId: number; colourId: number } | undefined {
   const stole = catalogue.stoles.find((candidate) => candidate.id === stoleId);
   return stole ? { styleId: stole.style_id, colourId: stole.colour_id } : undefined;
+}
+
+// A style row as the **canvas** needs it: its print areas, the gap between them and how they line
+// up (`lib/canvas/panels`).
+//
+// One home for this mapping because three surfaces need it and they must not drift: the editor
+// canvas draws these rects, the style picker plans a switch against them, and the §7 per-row
+// preview redraws the same platen for one graduate. A style that laid out differently in the
+// preview would show the customer a name inside a print area it is not actually inside.
+//
+// The enum-ish fields arrive as raw strings so a vocabulary the server grows never fails the parse
+// (Rule 4, `lib/api/configurator.ts`); they are narrowed here, at the one boundary that consumes
+// them.
+export function styleLayoutOf(style: Style): StyleLayout {
+  return {
+    panels: style.panels.map((panel) => ({
+      role: panel.role as PanelRole,
+      widthMm: panel.print_area_width_mm,
+      heightMm: panel.print_area_height_mm,
+      orientation: panel.orientation as TextOrientation,
+      linePolicy: panel.line_policy as LinePolicy,
+      defaultAlign: panel.default_align as TextAlign,
+    })),
+    gapMm: style.panel_gap_mm,
+    crossAlign: style.cross_align as CrossAlign,
+  };
 }

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 
 import { getApiJson, waitForApiJson } from "./fixtures/api";
 import { t } from "./fixtures/messages";
@@ -233,6 +233,47 @@ test("a representative pastes a class list and sees the rows the server flagged"
 
     // An empty cell blocks the order (phase-6 Q9's second tier), and the header says so.
     await expect(page.getByText(t(LOCALE, "Personalization.summary.blocked"))).toBeVisible();
+  });
+
+  await test.step("a row's preview draws that graduate's name on its own surface", async () => {
+    // §7 item 3's last clause. The preview is a **picture**, and the two things worth asserting
+    // about it in a browser are that it really drew (the loading line is gone, which means the
+    // whole path ran: the fonts settled, the substituted canvas enlivened and the §5.6 composite
+    // was seated) and that drawing it wrote nothing anywhere (Rule 1 — a preview is never an input
+    // to an order or an artefact).
+    const writes: string[] = [];
+    const collectWrites = (request: Request) => {
+      if (request.method() === "GET") return;
+      writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
+    };
+    page.on("request", collectWrites);
+
+    await page
+      .getByRole("button", { name: t(LOCALE, "Personalization.preview.open") })
+      .first()
+      .click();
+
+    const preview = page.locator('section[aria-labelledby="row-preview-heading"]');
+    await expect(
+      preview.getByRole("heading", { name: t(LOCALE, "Personalization.preview.title", { row: "1" }) }),
+    ).toBeVisible();
+
+    // Its own surface: a canvas that is not the editor's — this page has no editor on it at all.
+    const surface = preview.getByRole("img", {
+      name: t(LOCALE, "Personalization.preview.canvasLabel", { row: "1" }),
+    });
+    await expect(surface).toBeVisible();
+    await expect(preview.getByText(t(LOCALE, "Personalization.preview.loading"))).toHaveCount(0);
+    const drawn = await surface.evaluate(
+      (element) => (element as HTMLCanvasElement).width > 0 && (element as HTMLCanvasElement).height > 0,
+    );
+    expect(drawn).toBe(true);
+
+    page.off("request", collectWrites);
+    expect(writes).toEqual([]);
+
+    await page.getByRole("button", { name: t(LOCALE, "Personalization.preview.close") }).click();
+    await expect(preview).toHaveCount(0);
   });
 
   await test.step("the table survives a reload", async () => {

@@ -2,14 +2,23 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**12 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**13 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T12 (Phase 6) — the class table: inline entry, import, per-row warnings**
+Last completed task: **T13 (Phase 6) — the per-row preview**
+(2026-09-03) — §7 item 3 is now complete: selecting a row draws that graduate's stole, at the size
+the server measured for them, on a surface that touches neither the editor's Fabric instance nor its
+store. `make lint` green, `make test` **1032** backend + **273** frontend green, `make test-e2e`
+green at 3 desktop + 2 mobile. **The preview found a real defect in what the shop presses on its
+first live run**: a substituted name is wrapped by the renderer at the master's placeholder-hugging
+box width, mid-word — «سارة المبروك» comes out of `_lines_of` as three lines on a row the server
+called `ok`. Recorded under "Known gaps / deferred" and **assigned to T16**, because §15's Phase-6
+acceptance is this exact flow.
+Previous task: **T12 (Phase 6) — the class table: inline entry, import, per-row warnings**
 (2026-09-03) — §7 items 2/3 now have a surface: a representative opens a marked master, pastes or
 imports the names, and reads the server's verdict per row. `make lint` green, `make test` **1031**
 backend + **240** frontend green and unchanged, `make test-e2e` green at **3 desktop + 2 mobile**
@@ -17,13 +26,13 @@ from a reset `nibras_scratch`. Found and recorded while building it, both pre-ex
 about class lists: **the editor's default placement puts a tall initial glyph 0.1 mm off the
 platen** (an Arabic word beginning with alef is refused `design.object_out_of_bounds` at a placement
 the customer never touched), and a click-after-reload can still open a second empty roster.
-Previous task: **T11 (Phase 6) — Playwright harness + the existing happy paths**
+Earlier task: **T11 (Phase 6) — Playwright harness + the existing happy paths**
 (2026-09-02) — §14's Playwright clause, which had never existed, now covers the checkout and
 configurator happy paths in a real browser. `make test-e2e` green at 2 desktop + 1 mobile.
 Recorded with it: **reverting the Phase-5 T15 fix in `frontend/lib/api/cart.ts` fails the
 configurator spec at add-to-cart while the checkout spec still passes** — the asymmetry that let
 that defect live through two phases.
-Earlier task: **T10 (Phase 6) — editor: marking a text object as a personalised field**
+Earlier: **T10 (Phase 6) — editor: marking a text object as a personalised field**
 (2026-09-01) — `make lint` green, `make test` **1012** backend + **233** frontend green, and the
 control run live on `nibras_scratch` in a headless Chromium against the **request bytes**: a marked
 box reaches the server as `personalizationField`, the reuse chip puts one key on both side panels,
@@ -51,8 +60,8 @@ three remaining findings are product decisions rather than defects and are recor
 `weight_based` shipping), and its one informational note (the `StoleCanvas` backdrop effect) was
 confirmed as the documented Rule-6 exception it already was. See the entries at the top of
 "Completed tasks".
-**Next: T12 (Phase 6)** — the class table: inline entry, import, per-row warnings (deps T5, T10;
-needs Q16 — adopted). Do not begin unprompted.
+**Next: T14 (Phase 6)** — the class link page + cart / checkout / group-status display (deps T9,
+T12). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -68,6 +77,65 @@ stood on them: **§4's `apply_quantity_tier` had never existed for a configured 
 this phase's to close: the ADR-001 **Safari desktop + iOS** shaping check.
 
 ## Completed tasks
+- **T13 (Phase 6) — Per-row preview** (2026-09-03). Closes §7 item 3: *"Show a per-row preview with
+  warnings"*. T12 shipped the warnings — a representative reads *"printed smaller than the design,
+  at 29.6 mm"* — and had no way to see what that means on a stole. Selecting a row now draws the
+  master's canvas with that graduate's values substituted, each field at the size the server solved
+  for it, on the §5.6 composite. Frontend only; the one backend file touched is a test.
+  - **The client substitutes for the screen; the server substitutes for the press.**
+    `lib/canvas/row-preview.ts` is the twin of `app.services.personalization.derive_canvas`, and is
+    written as one: same three substitution rules (every object carrying the key, a missing value
+    keeps the master's text, never write `text` onto a non-text object), same auto-shrink-never-grow
+    application of `fitted_sizes` by canvas-object index, same refusal to touch anything but
+    `fontSize`. Its test runs the **same cases** as `backend/tests/test_personalization.py`, asserted
+    the same way — by diffing the two documents rather than reading the interesting object — and a
+    new parity test in that file reads `row-preview.ts` and pins its `TEXT_TYPES` against
+    `core/fabric.TEXT_TYPES`, the discipline `MAX_CURVATURE` and `lib/arabic.ts` already keep.
+  - **Its own surface (Rule 6).** A `StaticCanvas` on the preview's own element: no selection, no
+    controller, no history, and `RowPreview.tsx` imports neither `useConfiguratorStore` nor any
+    editor component — the claim is made by absence, and by the fact that the class table is a route
+    with no editor on it. Fabric is `await import("fabric")`ed **inside the effect**, so no server
+    render loads it and it stays out of the route's first download (§14; the class route is not in
+    `bundle-budget.json`, and `shared` is unchanged). It registers the same `ShapedTextbox` the
+    editor registers, so Arabic measures and wraps here exactly as it does there.
+  - **It draws; it decides nothing (Rules 1/3).** Values and sizes both arrive on the row. Nothing
+    here measures text, prices anything or judges fit; the verdicts beside the picture are rendered
+    by the same `RowVerdicts` the table's warnings column uses. The derived canvas is handed to
+    Fabric and to nothing else — never uploaded, quoted or ordered — and the browser spec asserts
+    that as an absence: every non-GET request from the moment the preview opens is collected, and
+    the expectation is an empty list.
+  - **Offered only on a checked row**, for the reason T12 shows "not checked yet" instead of a stale
+    flag: a fitted size is the server's measurement of the *stored* value, so drawing an edited row
+    would show a name at a size measured for what used to be there. The selection clears on an edit,
+    a save, and an import arriving or being discarded. An import under review can be previewed —
+    those rows come back measured — which is the point of reviewing before keeping.
+  - **One mapping, not three.** `styleLayoutOf` now lives in `lib/configurator/catalogue.ts`;
+    `ConfiguratorCanvas` and `StylePicker` were each carrying their own copy of the API-row →
+    `StyleLayout` conversion and now share it. A third copy is exactly the drift that would have the
+    preview draw a different platen from the editor.
+  - **The live run, on `nibras_scratch`** (reset, scratch API, built frontend, headless Chromium).
+    A master carrying one marked field, two rows: «سارة المبروك» → `ok`, and a 95-character name →
+    `warning` with `fitted_sizes {"0": 29.6177…}` against the master's 50 mm. Both previews drew —
+    609 × 1680 device px, ~830 k painted pixels each — the §5.6 silhouette and fold overlay on both
+    panels, the dashed print area per panel, and the name at the master's size in row 1 and visibly
+    smaller in row 2, at the millimetre figure its own warning names.
+  - **And the preview immediately earned its keep**: it showed a name broken across lines mid-word,
+    which turned out to be true of the **production** render as well. See "A substituted name wraps
+    at the master's placeholder-hugging box, mid-word" under "Known gaps / deferred" — a real
+    Phase-6 defect in what gets pressed, found by the first surface that draws a derived design.
+    Not fixed here: it is a change to `derive_canvas`, i.e. to the bytes a shop presses, and it
+    needs a decision rather than a display task.
+  - **Files:** new `frontend/lib/canvas/row-preview.ts` + `row-preview.test.ts`,
+    `frontend/components/personalization/RowPreview.tsx`; edited
+    `frontend/components/personalization/ClassTable.tsx` (the per-row action + the selection),
+    `frontend/lib/api/queries.ts` (`designQuery`), `frontend/lib/configurator/catalogue.ts` +
+    `catalogue.test.ts` (`styleLayoutOf`), `frontend/components/configurator/{ConfiguratorCanvas,
+    StylePicker}.tsx` (switched to it), `frontend/messages/{ar,en}.json` (a `Personalization.preview`
+    bag), `frontend/e2e/class-table.spec.ts` (the preview step),
+    `backend/tests/test_personalization.py` (the parity test — the only backend change).
+  - **Gates:** `make lint` green. `make test` **1032** backend (+1 parity) + **273** frontend
+    (+32 `row-preview`, +1 `catalogue`) green. `make test-e2e` green from a reset `nibras_scratch`:
+    **5 passed** — 3 desktop + 2 mobile.
 - **T12 (Phase 6) — The class table: inline entry, import, per-row warnings** (2026-09-03).
   §7 item 2 (*"uploading a CSV/XLSX, or filling an inline editable table"*) and item 3 (*"show a
   per-row preview with warnings"*) get their surface. T5's API has answered both since 2026-08-31;
@@ -6137,6 +6205,40 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **A substituted name wraps at the master's placeholder-hugging box, mid-word** (found 2026-09-03
+  during T13's live run, by the preview itself; **the defect is in what the shop presses, not in the
+  preview**). A field's Textbox hugs its own placeholder — the editor's `autoFitWidth` — and
+  `derive_canvas` deliberately leaves `width` as the master drew it, so every graduate whose name is
+  longer than the placeholder is wrapped by the renderer at that width. Side-panel text also carries
+  `splitByGrapheme: true` (the §5.4 single-line auto-fit), so the break is **mid-word**.
+  - **Measured on the server, not inferred from the picture.** The T13 master: `Textbox`, text
+    «سارة», `width` **80.375 mm**, `fontSize` 50, `angle` 90, `splitByGrapheme` true. Running
+    `derive_canvas` and then the production renderer's own `render/scene._lines_of` with the seeded
+    Cairo binary:
+
+    | row | value | verdict | lines the renderer produces |
+    |---|---|---|---|
+    | 0 | `سارة المبروك` | **ok** | 3 — `سارة` / ` الم` / `بروك` |
+    | 1 | a 95-character name | warning (shrunk to 29.6 mm) | **27**, all mid-word |
+
+    Row 0 is the important line: the server said **ok**, and the press would print a two-word name
+    across three lines, split inside a word.
+  - **Why the verdict does not catch it.** T3 measures a row against the **panel's run length** at
+    the object's angle (`core/textfit.platen_run_length`, 1600 mm down a side strip), which is the
+    right room to measure — the master's box is a consequence of the placeholder, not a frame around
+    the field, as `services/personalization_rows` states. Nothing then re-fits the box to the run the
+    name actually needs, so a name that fits the *panel* is still wrapped by the *box*.
+  - **The fix is one line in the wrong task.** `derive_canvas` should size the derived Textbox to
+    the run the verdict solved for — the server-side equivalent of the editor's `autoFitWidth`,
+    which already exists as `lib/canvas/text-fit.fitBoxWidth` and whose backend twin
+    (`core/textfit`) deliberately ported only `platen_run_length`, noting *"baking the derived canvas
+    is T7's job"*. It changes the bytes that reach a print file for every personalised unit, so it
+    needs its own verification (bounds re-check per panel, the proof render, the cut files) and a
+    decision on whether a shrink may also widen. **ASSIGNED to T16**, which runs the §15 acceptance
+    end to end and would otherwise ship sixty stoles with broken names; it must not be left to
+    Phase 7, because §15's Phase-6 acceptance is exactly this flow.
+  - Nothing about T13 changes when it is fixed: the preview draws whatever `derive_canvas` produces,
+    which is the property that made it visible in the first place.
 - **The editor's default placement leaves an alef 0.1 mm off the platen** (found 2026-09-03 while
   writing T12's browser spec; **pre-existing, Phase-3/Phase-5 territory, nothing to do with class
   lists**). Add a text object to a side panel of the seeded stole, accept the placement the editor
