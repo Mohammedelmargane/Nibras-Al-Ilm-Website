@@ -10,6 +10,24 @@ import type { Locale } from "../../i18n/routing";
 // resolves product names + currency per locale and deliberately omits the stored phone/email
 // (§13.7); the client sends no price of its own.
 
+// One graduate on a §7 class line. `unit_index` is 1-based — the same number the production ZIP
+// pads into `order/NB-2026-0417/{index}_{name}/`, so the customer's list and the press operator's
+// folders are numbered alike. **No canvas here, by contract** (backend `OrderPersonalizationOut`):
+// sixty substituted canvases in a tracking response is §13.3's "several megabytes" mistake, and a
+// customer tracking an order wants the names.
+export const orderUnitSchema = z.object({
+  unit_index: z.number().int(),
+  field_values: z.record(z.string(), z.string()),
+});
+
+// §7's roster as the **order** holds it — the frozen snapshot checkout wrote, never the live
+// roster (Rule 3). Editing the class list after the order was placed does not change this.
+export const orderPersonalizationSchema = z.object({
+  fields: z.array(z.string()),
+  unit_count: z.number().int(),
+  units: z.array(orderUnitSchema),
+});
+
 export const orderItemSchema = z.object({
   product_name: z.string(),
   product_slug: z.string(),
@@ -19,6 +37,9 @@ export const orderItemSchema = z.object({
   unit_price: z.number().int(),
   line_total: z.number().int(),
   components: z.array(priceComponentSchema),
+  // Set on a §7 class line, null on every other kind. On a class line `quantity` and
+  // `personalization.unit_count` are two names for the same number (phase-6 Q5).
+  personalization: orderPersonalizationSchema.nullable(),
 });
 
 // One entry in the §8 status timeline. `actor` is carried by the API but is not surfaced to the
@@ -53,6 +74,8 @@ export const orderDetailSchema = z.object({
   events: z.array(orderEventSchema),
 });
 
+export type OrderUnit = z.infer<typeof orderUnitSchema>;
+export type OrderPersonalization = z.infer<typeof orderPersonalizationSchema>;
 export type OrderItem = z.infer<typeof orderItemSchema>;
 export type OrderEvent = z.infer<typeof orderEventSchema>;
 export type OrderDetail = z.infer<typeof orderDetailSchema>;

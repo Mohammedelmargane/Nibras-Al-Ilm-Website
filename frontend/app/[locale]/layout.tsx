@@ -7,7 +7,6 @@ import type { ReactNode } from "react";
 import { arabicFont, latinFont } from "../fonts";
 import { Providers } from "../providers";
 import { CurrencyEnvCheck } from "../../components/CurrencyEnvCheck";
-import { SiteHeader } from "../../components/SiteHeader";
 import { isValidLocale, localeDirection, routing } from "../../i18n/routing";
 import "../globals.css";
 
@@ -35,6 +34,11 @@ export async function generateMetadata({
   };
 }
 
+// The locale shell: `<html lang dir>`, the two font families, the intl provider and the query
+// client — everything every page under `/[locale]` needs, and nothing a particular page might not.
+//
+// **The site header is deliberately not here.** It lives in `(shop)/layout.tsx`, so a page outside
+// that route group renders bare; see that file for why §7's class link is one.
 export default async function LocaleLayout({
   children,
   params,
@@ -61,7 +65,6 @@ export default async function LocaleLayout({
         <NextIntlClientProvider messages={messages}>
           <Providers>
             {isDev && <CurrencyEnvCheck />}
-            <SiteHeader />
             {children}
           </Providers>
         </NextIntlClientProvider>

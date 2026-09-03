@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { addPersonalizationSetToCart } from "../../lib/api/cart";
 import {
   replacePersonalizationRows,
   type ImportPreview,
@@ -11,12 +12,14 @@ import {
   type RowsSource,
 } from "../../lib/api/personalization";
 import {
+  cartQuery,
   personalizationRowsQuery,
   personalizationSetQuery,
   sessionQuery,
 } from "../../lib/api/queries";
 import { formatNumber, numeralSystemForLocale } from "../../lib/format/numerals";
 import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
+import { useRouter } from "../../i18n/navigation";
 import { ImportDropzone } from "./ImportDropzone";
 import { RowPreview } from "./RowPreview";
 import { RowVerdicts } from "./RowVerdicts";
@@ -50,6 +53,15 @@ import type { Locale } from "../../i18n/routing";
 // and not on any other: a preview draws the row at the fitted size the server solved for the stored
 // value, so drawing an edited row would show a name at a size that was measured for what used to be
 // there. `RowPreview` renders on its own surface, and this component hands it nothing but a row.
+//
+// **Two things leave this page (T14), and neither of them is a decision either.** The **class
+// link** is the set's own share token pasted onto this browser's origin — §7's "the class
+// representative shares a link", opening a name form and never the editor (phase-6 Q11), and
+// showing a classmate their own row and no one else's (Q12). **Ordering** posts the set's id to the
+// cart and nothing else: no quantity, because a personalised line's quantity is the row count and
+// the server derives it (Q5), and no price, because the server computes it (Rule 2). The button is
+// offered only when the server's own `blocks_checkout` is false — the table does not decide that
+// either, and checkout would refuse the order anyway, naming the row.
 
 // One row as it is edited: field key → value. The shape the API takes, so nothing is converted on
 // the way out.
@@ -73,6 +85,7 @@ export function ClassTable({ setId }: { setId: string }) {
   const numeralSystem = numeralSystemForLocale(locale);
   const errorMessage = useApiErrorMessage("Personalization.errors");
   const queryClient = useQueryClient();
+  const router = useRouter();
 
   const session = useQuery(sessionQuery());
   const csrf = session.data?.csrf_token ?? null;
@@ -90,6 +103,9 @@ export function ClassTable({ setId }: { setId: string }) {
   // stops being what the server measured — an edit, a save, an import arriving or being discarded.
   const [previewRow, setPreviewRow] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Whether the class link has just been copied. Purely a confirmation for the person who pressed
+  // the button; the clipboard is not readable back, so this is the only way to say it worked.
+  const [linkCopied, setLinkCopied] = useState(false);
 
   const saved = rowsQuery.data;
   const fields = preview?.fields ?? saved?.fields ?? setQuery.data?.fields ?? [];
@@ -157,6 +173,21 @@ export function ClassTable({ setId }: { setId: string }) {
     onError: (saveError) => setError(errorMessage(saveError)),
   });
 
+  // §7 item 5 — the roster becomes **one** cart line. The set's id is the whole payload; the
+  // server resolves the master, derives the quantity from the row count (Q5) and prices the line
+  // (Rule 2). On success the cart cache is dropped rather than patched, because the response is a
+  // whole re-priced cart and this page has no business holding one.
+  const order = useMutation({
+    mutationFn: () => addPersonalizationSetToCart(setId, csrf ?? "", locale),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: cartQuery(locale).queryKey });
+      // The set stops being editable once a cart line is sold against it, so its own facts change.
+      queryClient.invalidateQueries({ queryKey: personalizationSetQuery(setId).queryKey });
+      router.push("/cart");
+    },
+    onError: (orderError) => setError(errorMessage(orderError)),
+  });
+
   if (setQuery.isPending || rowsQuery.isPending) {
     return <p className="text-sm text-neutral-500">{t("loading")}</p>;
   }
@@ -180,9 +211,18 @@ export function ClassTable({ setId }: { setId: string }) {
     draft.length === baseRows.length &&
     draft.every((row, index) => sameRow(row, baseRows[index], fields))
   );
-  const busy = save.isPending || session.isPending;
+  const busy = save.isPending || order.isPending || session.isPending;
 
   const count = (value: number) => formatNumber(value, { locale, numeralSystem });
+
+  // §7's shareable link, on **this** browser's own origin — the address the representative is
+  // looking at, so a shop running on a staging host shares a staging link and nothing has to be
+  // configured twice. Empty during server render, which is why the block below only appears once
+  // the component is in a browser.
+  const classLinkUrl =
+    typeof window === "undefined" || !setQuery.data
+      ? ""
+      : `${window.location.origin}/${locale}/class/${encodeURIComponent(setQuery.data.share_token)}`;
 
   // The row the preview is drawing, resolved out of whichever table is on screen. Looked up by
   // `row_index` rather than held as an object, so a re-fetch cannot leave the preview drawing a
@@ -210,6 +250,47 @@ export function ClassTable({ setId }: { setId: string }) {
           </p>
         )}
       </section>
+
+      {/* §7's shareable link. The token is the **set's** own, never the master design's (Q11): this
+          address opens a name form, while a design's share token opens the editor on the whole
+          design. Read-only input rather than a bare line of text so the address can be selected and
+          copied on a phone where the copy button may be refused by the browser. */}
+      {classLinkUrl !== "" && (
+        <section aria-labelledby="class-link-heading" className="space-y-2 rounded-md border p-3">
+          <h2 id="class-link-heading" className="text-sm font-medium">
+            {t("share.title")}
+          </h2>
+          <p className="text-xs text-neutral-600">{t("share.hint")}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              readOnly
+              dir="ltr"
+              value={classLinkUrl}
+              aria-label={t("share.title")}
+              onFocus={(event) => event.currentTarget.select()}
+              className="min-w-64 flex-1 rounded border px-2 py-1 text-xs"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(classLinkUrl)
+                  .then(() => setLinkCopied(true))
+                  .catch(() => setLinkCopied(false));
+              }}
+              className="rounded-md border border-neutral-300 px-3 py-2 text-sm"
+            >
+              {t("share.copy")}
+            </button>
+            {linkCopied && (
+              <span role="status" className="text-xs text-green-700">
+                {t("share.copied")}
+              </span>
+            )}
+          </div>
+        </section>
+      )}
 
       {preview && (
         <section aria-labelledby="review-heading" className="space-y-2 rounded-md border p-3">
@@ -378,6 +459,26 @@ export function ClassTable({ setId }: { setId: string }) {
               {t("saved")}
             </span>
           )}
+        </div>
+      )}
+
+      {/* §7 item 5 — one line in the cart for the whole class. Offered only on a saved table the
+          server has measured and not blocked: an unsaved edit has no verdict, and a blocked row
+          would be refused at checkout by row number anyway (§13.1). The count in the label is the
+          server's `row_count`, so the button says exactly what the cart line will. */}
+      {editable && (saved?.row_count ?? 0) > 0 && (
+        <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+          <button
+            type="button"
+            disabled={busy || dirty || (saved?.blocks_checkout ?? false)}
+            onClick={() => order.mutate()}
+            className="rounded-md bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-50"
+          >
+            {order.isPending
+              ? t("order.adding")
+              : t("order.add", { count: count(saved?.row_count ?? 0) })}
+          </button>
+          {dirty && <span className="text-xs text-amber-700">{t("order.saveFirst")}</span>}
         </div>
       )}
 

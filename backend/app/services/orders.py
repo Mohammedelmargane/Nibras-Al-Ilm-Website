@@ -22,7 +22,13 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.models.order import Order, OrderItem
-from app.schemas.order import OrderDetailOut, OrderEventOut, OrderItemOut
+from app.schemas.order import (
+    OrderDetailOut,
+    OrderEventOut,
+    OrderItemOut,
+    OrderPersonalizationOut,
+    OrderUnitOut,
+)
 from app.schemas.pricing import CurrencyOut, PriceComponent
 from app.services.catalogue import _pick
 
@@ -83,6 +89,37 @@ async def has_lookup_access(redis: Redis, session_id: str, order_number: str) ->
     return bool(await redis.exists(_grant_key(session_id, order_number)))
 
 
+def _personalization_detail(item: OrderItem) -> OrderPersonalizationOut | None:
+    """§7's roster for one line, read off the **frozen** snapshot (Rule 3, phase-6 Q6).
+
+    The source is ``design_json['personalization']``, written once inside the checkout transaction
+    by ``services.checkout._freeze_personalization``. Deliberately *not* the live
+    ``PersonalizationEntry`` rows: those stay editable after the order is placed, and a tracking
+    page that dereferenced them would show the customer a roster that no longer matches the stoles
+    being pressed — the same reason production never reads them.
+
+    Only the two fields the customer needs come across; the substituted canvases beside them in the
+    snapshot are left where they are (see :class:`~app.schemas.order.OrderPersonalizationOut`).
+    Sorted by ``unit_index`` so the list reads in the order the ZIP's folders do, whatever order the
+    snapshot happens to hold them in.
+    """
+    snapshot = (item.design_json or {}).get("personalization")
+    if not isinstance(snapshot, dict):
+        return None
+    units = [unit for unit in snapshot.get("units", []) if isinstance(unit, dict)]
+    return OrderPersonalizationOut(
+        fields=list(snapshot.get("fields") or []),
+        unit_count=len(units),
+        units=[
+            OrderUnitOut(
+                unit_index=unit.get("unit_index", 0),
+                field_values=unit.get("field_values") or {},
+            )
+            for unit in sorted(units, key=lambda unit: unit.get("unit_index", 0))
+        ],
+    )
+
+
 def _item_detail(item: OrderItem, *, locale: str) -> OrderItemOut:
     snapshot = item.product_snapshot
     breakdown = item.price_breakdown or {}
@@ -95,6 +132,7 @@ def _item_detail(item: OrderItem, *, locale: str) -> OrderItemOut:
         unit_price=item.unit_price,
         line_total=item.line_total,
         components=[PriceComponent(**c) for c in breakdown.get("components", [])],
+        personalization=_personalization_detail(item),
     )
 
 

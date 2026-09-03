@@ -1,16 +1,24 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
 import type { CartItem } from "../../lib/api/cart";
+import { formatNumber, numeralSystemForLocale } from "../../lib/format/numerals";
+import type { Locale } from "../../i18n/routing";
 
-// One priced cart line, of either shape: a catalogue variant or a configured stole (a design line,
-// which carries no variant identity at all). The quantity input is local UI state; committing it
-// calls back to the parent's update mutation. Unit/line totals and the per-unit components come
-// straight from the server (Rule 2) — nothing is computed here. Component labels resolve from
-// message files keyed by the code suffix (Rule 4/5); an unmapped code degrades to the raw code
-// rather than throwing.
+// One priced cart line, of three shapes: a catalogue variant, a configured stole (a design line,
+// which carries no variant identity at all), or a §7 class roster (a design line plus the set it is
+// sold N times against). The quantity input is local UI state; committing it calls back to the
+// parent's update mutation. Unit/line totals and the per-unit components come straight from the
+// server (Rule 2) — nothing is computed here. Component labels resolve from message files keyed by
+// the code suffix (Rule 4/5); an unmapped code degrades to the raw code rather than throwing.
+//
+// **A personalised line has no stepper, and that is a rule rather than a layout choice (phase-6
+// Q5).** Its quantity *is* the roster's row count, derived server-side: sixty names at quantity two
+// is either a hundred and twenty stoles or a bug, and nothing in the payload says which. So the
+// line reads *"60 names"*, `PUT /cart/items/{id}` would answer `cart.quantity_derived` if it were
+// ever called for one, and the way to order fewer stoles is to remove rows from the class table.
 export function CartLineItem({
   item,
   money,
@@ -26,6 +34,9 @@ export function CartLineItem({
 }) {
   const t = useTranslations("Cart");
   const tComponents = useTranslations("Cart.components");
+  const locale = useLocale() as Locale;
+  const numeralSystem = numeralSystemForLocale(locale);
+  const count = (value: number) => formatNumber(value, { locale, numeralSystem });
   // A configured stole has no SKU; what identifies it to the customer is how it will be printed.
   const tMethod = useTranslations("Configurator.method");
   const [quantity, setQuantity] = useState(String(item.quantity));
@@ -44,6 +55,9 @@ export function CartLineItem({
   const parsed = Number(quantity);
   const canUpdate =
     Number.isInteger(parsed) && parsed >= 1 && parsed !== item.quantity && !disabled;
+
+  // A §7 class line. Its quantity is printed, never counted here and never editable.
+  const isPersonalized = item.personalization_set_id !== null;
 
   return (
     <li className="space-y-3 border-b py-4">
@@ -69,27 +83,35 @@ export function CartLineItem({
       </ul>
 
       <div className="flex items-center gap-3">
-        <label className="flex items-center gap-2">
-          <span className="text-sm">{t("quantity")}</span>
-          <input
-            type="number"
-            min={1}
-            step={1}
-            value={quantity}
-            disabled={disabled}
-            onChange={(event) => setQuantity(event.target.value)}
-            className="w-20 rounded border px-2 py-1"
-            aria-label={`${t("quantity")} — ${subtitle ?? name}`}
-          />
-        </label>
-        <button
-          type="button"
-          disabled={!canUpdate}
-          onClick={() => onUpdate(item.id, parsed)}
-          className="rounded border px-3 py-1 text-sm disabled:opacity-40"
-        >
-          {t("update")}
-        </button>
+        {isPersonalized ? (
+          <span className="text-sm">
+            {t("names", { count: count(item.quantity) })}
+          </span>
+        ) : (
+          <>
+            <label className="flex items-center gap-2">
+              <span className="text-sm">{t("quantity")}</span>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                value={quantity}
+                disabled={disabled}
+                onChange={(event) => setQuantity(event.target.value)}
+                className="w-20 rounded border px-2 py-1"
+                aria-label={`${t("quantity")} — ${subtitle ?? name}`}
+              />
+            </label>
+            <button
+              type="button"
+              disabled={!canUpdate}
+              onClick={() => onUpdate(item.id, parsed)}
+              className="rounded border px-3 py-1 text-sm disabled:opacity-40"
+            >
+              {t("update")}
+            </button>
+          </>
+        )}
         <button
           type="button"
           disabled={disabled}

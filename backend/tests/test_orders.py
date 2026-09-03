@@ -7,6 +7,9 @@ order with its itemised breakdown + status timeline; a wrong phone and an unknow
 the **same** generic 404 (no enumeration leak); the lookup grants the session ``GET`` access while a
 fresh session is denied; a registered customer reads their own order without a lookup; the response
 leaks no phone/email; and the lookup is rate-limited.
+
+Phase-6 T14 adds §7's **group order status page**: a class order tracks as one line carrying the
+list of graduates it froze, read out of the order's own snapshot and never out of the live roster.
 """
 
 from __future__ import annotations
@@ -19,10 +22,13 @@ from app.core.config import settings
 from app.core.session import SessionStore
 from app.db.session import get_session
 from app.main import app
+from app.models.personalization import PersonalizationEntry
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from tests.personalization_factory import roster, sixty_names
 from tests.test_checkout import CheckoutSeed, _add_navy, _checkout_body, _seed
 
 pytestmark = pytest.mark.db
@@ -309,3 +315,108 @@ async def test_lookup_is_rate_limited(orders_client, seed):
         last_status = resp.status_code
     assert last_status == 429, last_status
     assert resp.json()["detail"]["code"] == "orders.rate_limited"
+
+
+# --- §7's group order status page (Phase-6 T14) -------------------------------------------------
+
+
+async def _place_class_order(
+    client: AsyncClient, headers: dict[str, str], seed: CheckoutSeed, names: list[str]
+) -> str:
+    """Build a §7 roster, buy it as one line, and return the order number."""
+    built = await roster(client, headers, seed.yoke_stole_base_id, names)
+    added = await client.post(
+        "/cart/items", json={"personalization_set_id": built["set"]["id"]}, headers=headers
+    )
+    assert added.status_code == 201, added.text
+    cart = added.json()
+    resp = await client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id,
+            city="Tripoli",
+            region="Tripoli",
+            grand_total=cart["grand_total"] + 15_000,
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()["order_number"]
+
+
+async def test_tracked_class_order_lists_its_units(orders_client, seed):
+    """§7 supporting: the customer reads back every graduate the order was frozen against."""
+    headers = await _guest(orders_client)
+    names = sixty_names()
+    order_number = await _place_class_order(orders_client, headers, seed, names)
+
+    resp = await orders_client.post(
+        "/orders/lookup", json={"order_number": order_number, "phone": _PHONE}
+    )
+    assert resp.status_code == 200, resp.text
+    (item,) = resp.json()["items"]
+
+    personalization = item["personalization"]
+    assert personalization is not None
+    # The field keys are the master's, read off the frozen snapshot (Rule 4 — never a list here).
+    assert personalization["fields"] == ["name"]
+    # Q5: the line's quantity *is* the roster's row count, and the unit list is that long.
+    assert personalization["unit_count"] == len(names) == item["quantity"]
+    # 1-based and in order — the same numbering §7 item 6 pads into the ZIP's folder names.
+    assert [unit["unit_index"] for unit in personalization["units"]] == list(
+        range(1, len(names) + 1)
+    )
+    assert [unit["field_values"]["name"] for unit in personalization["units"]] == names
+
+
+async def test_tracked_class_order_carries_no_canvas(orders_client, seed):
+    """§13.3 in a new place: sixty substituted canvases stay in the snapshot, off the wire."""
+    headers = await _guest(orders_client)
+    order_number = await _place_class_order(orders_client, headers, seed, list(sixty_names()[:3]))
+
+    resp = await orders_client.post(
+        "/orders/lookup", json={"order_number": order_number, "phone": _PHONE}
+    )
+    assert resp.status_code == 200, resp.text
+    (item,) = resp.json()["items"]
+
+    assert set(item["personalization"]["units"][0]) == {"unit_index", "field_values"}
+    # Nothing anywhere in the response carries the artwork, under any key.
+    assert "canvas" not in resp.text
+    assert "objects" not in resp.text
+
+
+async def test_tracked_ordinary_line_has_no_personalization(orders_client, seed):
+    """A variant line is unchanged: the field is present and null, never an empty roster."""
+    headers = await _guest(orders_client)
+    order_number = await _place_order(orders_client, headers, seed)
+
+    resp = await orders_client.post(
+        "/orders/lookup", json={"order_number": order_number, "phone": _PHONE}
+    )
+    assert resp.status_code == 200, resp.text
+    (item,) = resp.json()["items"]
+    assert item["personalization"] is None
+
+
+async def test_class_units_come_from_the_frozen_snapshot_not_the_live_roster(
+    orders_client, seed, db_session
+):
+    """Rule 3: correcting a graduate's name after the order does not change what was bought."""
+    headers = await _guest(orders_client)
+    names = list(sixty_names()[:3])
+    order_number = await _place_class_order(orders_client, headers, seed, names)
+
+    # The roster stays editable in the database; the order must not follow it.
+    entry = await db_session.scalar(
+        select(PersonalizationEntry).order_by(PersonalizationEntry.row_index)
+    )
+    entry.field_values = {"name": "اسم آخر"}
+    await db_session.flush()
+
+    resp = await orders_client.post(
+        "/orders/lookup", json={"order_number": order_number, "phone": _PHONE}
+    )
+    assert resp.status_code == 200, resp.text
+    (item,) = resp.json()["items"]
+    assert [unit["field_values"]["name"] for unit in item["personalization"]["units"]] == names

@@ -6,6 +6,7 @@ import { getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
 import { isJobPending, listProductionFiles } from "./production";
 import { getProof } from "./proof";
+import { getClassLink } from "./class-link";
 import { getDesign } from "./designs";
 import { getPersonalizationRows, getPersonalizationSet } from "./personalization";
 import { ensureSession, getMe } from "./auth";
@@ -312,6 +313,21 @@ export function personalizationRowsQuery(setId: string) {
   return queryOptions({
     queryKey: ["personalization-rows", setId] as const,
     queryFn: () => getPersonalizationRows(setId),
+    retry: false,
+  });
+}
+
+// The **public** class link (T9/T14) — outside every session-scoped key above, exactly as
+// `proofQuery` is: the graduate opening it has no account and the set's own share token is the only
+// credential (phase-6 Q11). Not locale-scoped either — the payload carries both stole names and the
+// page picks one, so switching language must not refetch.
+//
+// `retry: false`: a 404 is an unknown or revoked token, which retrying cannot fix, and the route is
+// IP rate-limited in a budget a whole graduating class shares.
+export function classLinkQuery(token: string) {
+  return queryOptions({
+    queryKey: ["class-link", token] as const,
+    queryFn: () => getClassLink(token),
     retry: false,
   });
 }

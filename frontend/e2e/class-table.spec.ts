@@ -1,6 +1,13 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test, type Request } from "@playwright/test";
 
 import { getApiJson, waitForApiJson } from "./fixtures/api";
+import {
+  FIELD_KEY,
+  LOCALE,
+  NAME_POOL,
+  openClassList,
+  pasteColumn,
+} from "./fixtures/class-master";
 import { t } from "./fixtures/messages";
 
 // §7 items 2/3 in a browser: a class representative opens the table against a master they marked,
@@ -13,42 +20,6 @@ import { t } from "./fixtures/messages";
 // from whatever the shop has seeded, and the field key is invented by the spec and typed into the
 // editor, because a key is the customer's own word — there is no list of them anywhere in the
 // product and a spec that assumed one would be asserting a rule the code does not have.
-
-const LOCALE = "ar";
-
-// The field the master carries. Any key matching the editor's syntax would do; the point is that
-// the spec chooses it and the whole flow — column heading, cell label, warning text — follows.
-const FIELD_KEY = "name";
-
-// Panels addressed by the `aria-labelledby` anchors they already carry, as in configurator.spec.ts.
-const STYLE_PANEL = 'section[aria-labelledby="style-picker-heading"]';
-const COLOUR_PANEL = 'section[aria-labelledby="stole-picker-heading"]';
-const VINYL_PANEL = 'section[aria-labelledby="vinyl-heading"]';
-const SUBLIMATION_PANEL = 'section[aria-labelledby="sublimation-heading"]';
-const TEXT_PANEL = 'section[aria-labelledby="text-tool-heading"]';
-const ACTIONS_PANEL = 'section[aria-labelledby="design-actions-heading"]';
-
-// Sixty graduates, three of whom the representative has not been given a name for yet.
-//
-// **Why blanks and not names that overflow the panel.** An empty cell is a verdict the server
-// reaches from the row alone — `personalization.row_field_empty`, one of the four §7 item 3 checks
-// — so it is the same answer on any stole the shop has seeded, in any font, at any
-// `configurator.min_text_height_mm`. An *overflowing* name is a verdict about harfbuzz advances
-// against a particular panel's run length, and a browser spec that hardcoded a string long enough
-// to overflow would be encoding today's fonts and today's platen into a selector. §15's "three that
-// overflow" is measured against the real thing in T16, where that acceptance belongs.
-const NAME_POOL = [
-  "سارة المبروك",
-  "محمد الفيتوري",
-  "خديجة بن عيسى",
-  "عبد الرحمن الزوي",
-  "فاطمة القذافي",
-  "يوسف الترهوني",
-  "عائشة المصراتي",
-  "إبراهيم الشريف",
-  "مريم العبيدي",
-  "أحمد بن سعيد",
-];
 
 const BLANK_ROWS = [10, 25, 40];
 const CLASS_SIZE = 60;
@@ -65,95 +36,12 @@ function classList(): string[] {
 
 /** What the rows endpoint answers. Only the counts the spec reads back — not a mirror of the schema. */
 type RowsResponse = { set_id: string; row_count: number; flagged_count: number };
-type CreatedSet = { id: string };
 type SetResponse = { id: string; row_count: number };
 
 // A class list as a phone's spreadsheet app exports it: a header row naming the design's field,
 // then one graduate per line. UTF-8 Arabic, because that is what the file will actually contain.
 const IMPORT_NAMES = ["نور الدين قنة", "هدى بن حليم", "طارق الورفلي"];
 const IMPORT_CSV = [FIELD_KEY, ...IMPORT_NAMES].join("\n");
-
-/**
- * Draw a master with one marked personalisation field and open its class list.
- *
- * Positional selection throughout (Rule 4): the first style, the first *enabled* colour, and
- * whichever colour tool the rule engine put on screen. The colour matters — the text tool's default
- * fill is not a stocked vinyl colour, so a design drawn before one is chosen is unpriceable and the
- * editor refuses to save it (the trap T11 recorded).
- *
- * Returns the id of the set the button created, lifted from the response bytes rather than the URL,
- * so the assertion that follows is about what the server made.
- */
-async function openClassList(page: Page): Promise<string> {
-  await page.goto(`/${LOCALE}/configure`);
-  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-
-  await page.locator(`${STYLE_PANEL} button`).first().click();
-  await page.locator(`${COLOUR_PANEL} button:not([disabled])`).first().click();
-  await expect(page.locator("canvas[aria-label]")).toBeVisible();
-
-  const swatch = page.locator(`${VINYL_PANEL} button:not([disabled])`).first();
-  const hexPicker = page.locator(`${SUBLIMATION_PANEL} input[type="color"]`);
-  await expect(swatch.or(hexPicker).first()).toBeVisible();
-  if (await swatch.isVisible()) await swatch.click();
-
-  const textPanel = page.locator(TEXT_PANEL);
-  await textPanel.getByRole("button", { name: t(LOCALE, "Configurator.textTool.addText") }).click();
-  await expect(textPanel.getByLabel(t(LOCALE, "Configurator.textTool.size"))).toBeVisible();
-  // **The sample must not begin with an alef, and that is a bug this spec is working around.**
-  // At the editor's default placement for a new rotated text object on a side panel, the *ink* of a
-  // tall initial glyph lands 0.1 mm past the platen edge — measured through the server's own
-  // `measure_design`: «اسم» inks x=[-0.10, 66.25] against a panel of x=[0, 250], so it is refused
-  // `design.object_out_of_bounds` while the wider «دفعة النور» (x=[17.45, 67.20]) is accepted. It
-  // is a pre-existing editor defect, recorded in BUILD_STATE, and nothing to do with class lists —
-  // so the sample here is a name that clears the edge, and the spec is honest about why.
-  //
-  // The sample being one word does not constrain the class list: a row's fit is measured against
-  // the **panel's run length**, not against the master's placeholder box, so «سارة المبروك» below
-  // fits a field whose sample is «سارة» (Phase-6 T3).
-  await page.keyboard.type(NAME_POOL[0].split(" ")[0], { delay: 20 });
-  await page.keyboard.press("Escape");
-
-  // §7 item 1 — the mark that makes this design a master. The key goes through the editor's own
-  // control (T10), which writes it onto the Fabric object; the server then reads the master's
-  // fields off the *saved canvas*, never off anything this spec sends (Rule 3).
-  await textPanel.getByLabel(t(LOCALE, "Configurator.textTool.fieldNew")).fill(FIELD_KEY);
-  await textPanel
-    .getByRole("button", { name: t(LOCALE, "Configurator.textTool.markField"), exact: true })
-    .click();
-
-  // The class-list button exists only once the design carries a field, so its appearance is itself
-  // the assertion that the mark reached the store on the debounced canvas → store push.
-  const classListButton = page
-    .locator(ACTIONS_PANEL)
-    .getByRole("button", { name: t(LOCALE, "Configurator.actions.classList") });
-  await expect(classListButton).toBeVisible();
-
-  const created = waitForApiJson<CreatedSet>(page, "POST", "/personalization-sets");
-  await classListButton.click();
-  const set = await created;
-
-  await expect(page).toHaveURL(new RegExp(`/${LOCALE}/configure/class/${set.id}$`));
-  await expect(
-    page.getByRole("heading", { name: t(LOCALE, "Personalization.title") }),
-  ).toBeVisible();
-  return set.id;
-}
-
-/** Paste a whole column into one cell, the way a class representative's clipboard delivers it. */
-async function pasteColumn(page: Page, values: string[]): Promise<void> {
-  const firstCell = page.getByLabel(
-    t(LOCALE, "Personalization.cellLabel", { field: FIELD_KEY, row: "1" }),
-  );
-  await expect(firstCell).toBeVisible();
-  await firstCell.evaluate((element, text) => {
-    const transfer = new DataTransfer();
-    transfer.setData("text/plain", text);
-    element.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }),
-    );
-  }, values.join("\n"));
-}
 
 test("a representative pastes a class list and sees the rows the server flagged", async ({
   page,
@@ -186,7 +74,7 @@ test("a representative pastes a class list and sees the rows the server flagged"
     await pasteColumn(page, classList());
     // The paste grew the table; nothing has been checked yet, because nothing has been saved and
     // this page does not measure anything itself.
-    await expect(page.getByRole("textbox")).toHaveCount(CLASS_SIZE);
+    await expect(page.locator("table").getByRole("textbox")).toHaveCount(CLASS_SIZE);
     await expect(page.getByText(t(LOCALE, "Personalization.rowUnchecked")).first()).toBeVisible();
   });
 
@@ -278,7 +166,7 @@ test("a representative pastes a class list and sees the rows the server flagged"
 
   await test.step("the table survives a reload", async () => {
     await page.reload();
-    await expect(page.getByRole("textbox")).toHaveCount(CLASS_SIZE);
+    await expect(page.locator("table").getByRole("textbox")).toHaveCount(CLASS_SIZE);
     await expect(
       page.getByText(
         t(LOCALE, "Personalization.summary.rows", { count: String(CLASS_SIZE) }),
@@ -318,7 +206,7 @@ test("a representative pastes a class list and sees the rows the server flagged"
 
     expect(rows.row_count).toBe(IMPORT_NAMES.length);
     expect(rows.flagged_count).toBe(0);
-    await expect(page.getByRole("textbox")).toHaveCount(IMPORT_NAMES.length);
+    await expect(page.locator("table").getByRole("textbox")).toHaveCount(IMPORT_NAMES.length);
     // The blocking banner is gone with the empty rows that caused it.
     await expect(page.getByText(t(LOCALE, "Personalization.summary.blocked"))).toHaveCount(0);
   });
@@ -341,7 +229,7 @@ test("@mobile the class table is usable on a phone", async ({ page }) => {
 
   expect(rows.row_count).toBe(2);
   expect(rows.flagged_count).toBe(0);
-  await expect(page.getByRole("textbox")).toHaveCount(2);
+  await expect(page.locator("table").getByRole("textbox")).toHaveCount(2);
 
   // The table scrolls inside its own box; the document does not. A page that scrolls horizontally
   // on a phone is a page where the save button is off-screen while you are typing in the last

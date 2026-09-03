@@ -2,14 +2,26 @@
 
 ## Current position
 Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**13 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
+**14 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
 (2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
 clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
 by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
 colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
 green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
 `make build` green and inside the §14 bundle budget.
-Last completed task: **T13 (Phase 6) — the per-row preview**
+Last completed task: **T14 (Phase 6) — the class link page + cart / checkout / group-status
+display** (2026-09-03) — §7's two supporting features and §7 item 5's way into the cart. A graduate
+opens a forwarded link with no session, no login and no shop navigation, types their own name, and
+sees their own row and nobody else's; the representative copies that link out of the class table and
+orders the whole class as **one** line whose quantity is not editable; and the order tracks on the
+§13.8 order-number-plus-phone page with every graduate listed off the **frozen** snapshot. Every
+storefront route moved into an `app/[locale]/(shop)/` route group so the class link can render
+without the site header — URLs unchanged, and the class route first-loads 152 kB against the shop's
+161 kB. `make lint` green, `make test` **1036** backend + **273** frontend green, `make test-e2e`
+green at **5 desktop + 2 mobile**. Recorded with it: the API's `cors_allow_origins` defaults to
+`http://localhost:3000` alone, so a harness moved to another port fails every request with a
+permanently disabled "add to cart" button as the only symptom.
+Previous task: **T13 (Phase 6) — the per-row preview**
 (2026-09-03) — §7 item 3 is now complete: selecting a row draws that graduate's stole, at the size
 the server measured for them, on a surface that touches neither the editor's Fabric instance nor its
 store. `make lint` green, `make test` **1032** backend + **273** frontend green, `make test-e2e`
@@ -18,7 +30,7 @@ first live run**: a substituted name is wrapped by the renderer at the master's 
 box width, mid-word — «سارة المبروك» comes out of `_lines_of` as three lines on a row the server
 called `ok`. Recorded under "Known gaps / deferred" and **assigned to T16**, because §15's Phase-6
 acceptance is this exact flow.
-Previous task: **T12 (Phase 6) — the class table: inline entry, import, per-row warnings**
+Earlier task: **T12 (Phase 6) — the class table: inline entry, import, per-row warnings**
 (2026-09-03) — §7 items 2/3 now have a surface: a representative opens a marked master, pastes or
 imports the names, and reads the server's verdict per row. `make lint` green, `make test` **1031**
 backend + **240** frontend green and unchanged, `make test-e2e` green at **3 desktop + 2 mobile**
@@ -60,8 +72,8 @@ three remaining findings are product decisions rather than defects and are recor
 `weight_based` shipping), and its one informational note (the `StoleCanvas` backdrop effect) was
 confirmed as the documented Rule-6 exception it already was. See the entries at the top of
 "Completed tasks".
-**Next: T14 (Phase 6)** — the class link page + cart / checkout / group-status display (deps T9,
-T12). Do not begin unprompted.
+**Next: T15 (Phase 6)** — admin: the §11 personalisation table + per-unit production files
+(dep T8). Do not begin unprompted.
 Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
 acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
 phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
@@ -77,6 +89,77 @@ stood on them: **§4's `apply_quantity_tier` had never existed for a configured 
 this phase's to close: the ADR-001 **Safari desktop + iOS** shaping check.
 
 ## Completed tasks
+- **T14 (Phase 6) — The class link page + cart / checkout / group-status display** (2026-09-03).
+  §7's two *supporting features* — *"a shareable design link … classmates enter their own names into
+  a form and the entries collect into the set automatically"* and *"a group order status page, a
+  public tracking page keyed by order number and phone"* — get their surfaces, and §7 item 5's cart
+  line gets the only route into it. Everything the server needed had existed since T7/T9; **nothing
+  called any of it.** A representative could mark a master, fill a table and read every verdict, and
+  then had no link to send anyone and no button that put the class in a cart. One backend change
+  (the tracked order's unit list); the rest is frontend.
+  - **A route group, so the class link has no shop chrome.** `SiteHeader` was rendered in
+    `app/[locale]/layout.tsx`, which put the storefront's navigation on every page under the locale,
+    and a nested layout cannot *remove* a parent's chrome. So every existing route moved into
+    `app/[locale]/(shop)/`, the header moved to `(shop)/layout.tsx`, and the class link sits directly
+    under the locale layout. **URLs are unchanged** — a route group is not a path segment — and the
+    build measures the difference: `/[locale]/class/[token]` first-loads **152 kB** against the shop
+    routes' 161 kB, which is the header counted as its own absence. `not-found.tsx` became two files
+    over one shared `components/NotFoundView`, because a not-found renders inside the layouts *above*
+    it and the two groups now have different ones. `proof/[token]` deliberately stays in `(shop)`:
+    changing its chrome is not this task's to change, and Phase 5 shipped it that way.
+  - **The classmate's page is a form, and what is missing from it is the design.** No session, no
+    login, no cart, no roster. The public payloads carry no row list, no row count, no set id and no
+    master `canvas_json` (Q11/Q12), so there is nothing on the page to filter — and the browser spec
+    asserts that against `page.content()` rather than against a component: **no other graduate's name
+    appears anywhere in the bytes**, before or after submitting. "No session" is asserted by
+    comparison rather than by name: the storefront session is an **httpOnly** cookie (§13.7), the
+    representative's jar has one and the classmate's has none.
+  - **"That person's own preview" is the stole's thumbnail plus their stored values plus the
+    server's fitted-size verdict — not a drawn canvas**, and that is a decision, recorded under
+    "Phase 6 decisions". T13's `RowPreview` substitutes into the master's own `canvas_json`, which it
+    reads through the **owner-scoped** `/designs/{id}`; handing that to whoever holds a forwarded
+    link is precisely the capability Q11 kept the two tokens apart to prevent. What a classmate needs
+    from a preview — *"this will be pressed smaller than the design drew it"* — is the verdict, and
+    it is rendered by the same `RowVerdicts` the representative's table uses.
+  - **One shot (Q13):** a successful submission *replaces* the form rather than resetting it. A
+    second empty form invites someone to fix a typo by adding a second stole to their class's order.
+  - **The cart line has no stepper (Q5)** — `Cart.names` reads "60 names" where the quantity input
+    is on every other line. The server has refused `PUT /cart/items/{id}` on a personalised line with
+    `cart.quantity_derived` since T7, and `Cart.errors` had no message for that code, so the refusal
+    reached the customer as *"Something went wrong."* Checkout's three `personalization.row_*`
+    blocking refusals were in the same state (§13.1) and now have wording in both locales.
+  - **The group order status page is §13.8's existing one, with the roster on it.**
+    `OrderItemOut.personalization` carries `fields`, `unit_count` and one `{unit_index,
+    field_values}` per graduate, read out of `design_json['personalization']` — **the frozen
+    snapshot, never the live `PersonalizationEntry` rows** (Rule 3), asserted by a test that edits an
+    entry *after* the order and reads the same names back. The units' `canvas_json` stays in the
+    snapshot: sixty substituted canvases in a tracking response is §13.3's mistake in a new place,
+    and a test greps the whole response body for `canvas`/`objects` to keep it that way.
+  - **The one thing with no UI at all was ordering.** `POST /cart/items` has accepted a
+    `personalization_set_id` since T7 and no frontend function sent one, so §7 item 5 — and §15's
+    "checks out as one order" — were unreachable from a browser. The class table now offers it on a
+    saved, unblocked table (the set's id is the entire payload: no quantity, Q5; no price, Rule 2),
+    beside the class link built from the set's own `share_token` on the browser's own origin.
+  - **Found while running the harness, and not a code defect:** the API's `cors_allow_origins`
+    defaults to `http://localhost:3000` alone, so serving the built frontend on any other port makes
+    every request fail CORS and the symptom is a permanently disabled "add to cart" button. Recorded
+    here because the diagnosis cost a run: if `make test-e2e` ever has to move off :3000, the API
+    needs `CORS_ALLOW_ORIGINS` moved with it.
+  - **Files:** new `frontend/lib/api/class-link.ts`,
+    `frontend/components/personalization/NameEntryForm.tsx`,
+    `frontend/app/[locale]/class/[token]/page.tsx`, `frontend/app/[locale]/(shop)/layout.tsx`,
+    `frontend/components/NotFoundView.tsx`, `frontend/app/[locale]/not-found.tsx`,
+    `frontend/e2e/class-link.spec.ts`, `frontend/e2e/fixtures/class-master.ts` (the master-building
+    helper lifted out of `class-table.spec.ts` so both specs build one the same way); edited
+    `backend/app/schemas/order.py`, `backend/app/services/orders.py`, `backend/tests/test_orders.py`,
+    `frontend/components/{cart/CartLineItem,orders/OrderDetail,personalization/ClassTable}.tsx`,
+    `frontend/lib/api/{cart,orders,queries}.ts`, `frontend/app/[locale]/layout.tsx`,
+    `frontend/messages/{ar,en}.json`, `frontend/e2e/class-table.spec.ts`; moved — 16 route files into
+    `app/[locale]/(shop)/`.
+  - **Gates:** `make lint` green. `make test` **1036** backend (+4 tracking-page tests) + **273**
+    frontend green. `make build` green and inside the §14 bundle budget (configure 13.0/22.0 kB
+    route, 167/180 kB first load; shared 103/115 kB — all unchanged). `make test-e2e` green from a
+    reset `nibras_scratch`: **7 passed** — 5 desktop + 2 mobile.
 - **T13 (Phase 6) — Per-row preview** (2026-09-03). Closes §7 item 3: *"Show a per-row preview with
   warnings"*. T12 shipped the warnings — a representative reads *"printed smaller than the design,
   at 29.6 mm"* — and had no way to see what that means on a stole. Selecting a row now draws the
@@ -5607,6 +5690,36 @@ this phase's to close: the ADR-001 **Safari desktop + iOS** shaping check.
   belong to T2/T3/T8. Verified: `make install`, `make lint`, `make test` all green.
 
 ## Decisions made
+
+### Phase 6 decisions (2026-09-03, during T14)
+
+Two the phase plan's T14 verify clause left open, taken before the code.
+
+- **A classmate's "own preview" is the master's thumbnail, their stored values and the server's
+  fitted-size verdict — not a drawn canvas.** T14's verify clause asks that submitting a name return
+  "a confirmation and that person's own preview". T13's `RowPreview` draws a row by substituting
+  into the master's `canvas_json`, which it reads through the **owner-scoped** `/designs/{id}`.
+  **Why:** giving that canvas to the class link would hand the whole design to whoever holds a
+  forwarded message, which is exactly the capability Q11 kept the two tokens apart to prevent (a
+  design token opens the editor; a class token opens a form), and Q12 already fixes what the public
+  endpoints may return. What the person actually needs from a preview at that moment — *"this will
+  be pressed smaller than the design drew it, and here is the size"* — is the **verdict**, and it is
+  rendered by the same `RowVerdicts` component the representative's table uses, so the two audiences
+  read the same finding in the same words. Rejected: a public read of the master canvas behind the
+  class token (a second, wider capability on the same credential), and a server-rendered per-row
+  thumbnail (a render job per submission, for a picture nobody approves anything from — §8's proof
+  is the picture that gates production).
+- **The storefront's chrome moves into an `app/[locale]/(shop)/` route group.** T14's verify clause
+  requires the class link to load with "no shop navigation", `SiteHeader` was rendered in the locale
+  layout, and a nested layout cannot remove a parent's chrome in the App Router. **Why a route
+  group:** it is the framework's own answer, it costs nothing at runtime, and URLs are unchanged
+  because a route group is not a path segment. Rejected: making `SiteHeader` a client component that
+  hides itself on a pathname prefix — it puts the header and the language switch into every route's
+  JavaScript for a layout decision, and leaves the header carrying a list of the routes that hide
+  it. Cost: a one-level bump to the relative imports in sixteen route files, and a second
+  `not-found.tsx` (the two groups have different layouts above them), both mechanical and covered by
+  `tsc --noEmit` plus the build. `proof/[token]` stays inside `(shop)` — it is a tokenised public
+  page too, but changing its chrome is not this task's, and it shipped that way in Phase 5.
 
 ### Phase 6 decisions (2026-08-31, during T8)
 

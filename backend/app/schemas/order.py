@@ -25,8 +25,44 @@ class OrderLookupRequest(BaseModel):
     phone: str = Field(..., min_length=1, max_length=32)
 
 
+class OrderUnitOut(BaseModel):
+    """One graduate on a class order: their place in the roster and the values frozen for them.
+
+    ``unit_index`` is 1-based — the same number §7 item 6 zero-pads into
+    ``order/NB-2026-0417/{index}_{name}/``, so the customer reading this list and the press operator
+    reading the ZIP are looking at the same graduate under the same number.
+    """
+
+    unit_index: int
+    field_values: dict[str, str] = Field(default_factory=dict)
+
+
+class OrderPersonalizationOut(BaseModel):
+    """§7's roster as the **order** holds it — the customer's own copy, read never recomputed.
+
+    Sourced entirely from ``OrderItem.design_json['personalization']``, the snapshot checkout froze
+    (Rule 3): the roster behind it can be edited, a graduate's name corrected, the master redrawn,
+    and none of it may change what this order says it bought.
+
+    **Absent on purpose**, each one a decision rather than an omission: the units'
+    ``canvas_json`` — sixty substituted canvases in a tracking response is §13.3's "several
+    megabytes" mistake in a new place, and a customer tracking an order wants the names, not the
+    artwork — and the ``design_id``/``entry_id`` provenance, which identifies rows in tables this
+    audience cannot read anyway.
+    """
+
+    fields: list[str] = Field(default_factory=list)
+    unit_count: int
+    units: list[OrderUnitOut] = Field(default_factory=list)
+
+
 class OrderItemOut(BaseModel):
-    """A frozen order line: the snapshot's product identity + the itemised price breakdown (§4)."""
+    """A frozen order line: the snapshot's product identity + the itemised price breakdown (§4).
+
+    ``personalization`` is set on a §7 class line and ``None`` on every other kind of line; on a
+    class line ``quantity`` is that roster's row count (phase-6 Q5), so it and ``unit_count`` are
+    two names for the same number and neither is derived from the other here.
+    """
 
     product_name: str
     product_slug: str
@@ -36,6 +72,7 @@ class OrderItemOut(BaseModel):
     unit_price: int
     line_total: int
     components: list[PriceComponent] = Field(default_factory=list)
+    personalization: OrderPersonalizationOut | None = None
 
 
 class OrderEventOut(BaseModel):

@@ -82,8 +82,13 @@
       "pricing_coupon_usage_exceeded": "بلغت هذه القسيمة حد الاستخدام.",
       "pricing_coupon_min_order_not_met": "طلبك لا يستوفي الحد الأدنى لهذه القسيمة.",
       "pricing_coupon_invalid_value": "هذه القسيمة غير صالحة.",
-      "auth_csrf_invalid": "انتهت جلستك. يرجى تحديث الصفحة والمحاولة مرة أخرى."
-    }
+      "auth_csrf_invalid": "انتهت جلستك. يرجى تحديث الصفحة والمحاولة مرة أخرى.",
+      "cart_quantity_derived": "هذا السطر قائمة صف — كميته هي عدد الأسماء فيه. غيّر القائمة لتغيير الكمية.",
+      "personalization_set_not_found": "تعذّر العثور على قائمة الصف. ربما حُذفت.",
+      "personalization_set_empty": "قائمة الصف لا تحتوي على أي اسم بعد.",
+      "personalization_set_in_cart": "قائمة الصف هذه موجودة في سلتك بالفعل."
+    },
+    "names": "{count} اسم"
   },
   "Checkout": {
     "title": "الدفع",
@@ -178,7 +183,12 @@
       "orders_receipt_too_large": "حجم الملف كبير جدًا.",
       "orders_receipt_unsupported_type": "يرجى رفع ملف صورة.",
       "orders_rate_limited": "محاولات كثيرة جدًا. يرجى الانتظار والمحاولة لاحقًا.",
-      "auth_csrf_invalid": "انتهت جلستك. يرجى تحديث الصفحة والمحاولة مرة أخرى."
+      "auth_csrf_invalid": "انتهت جلستك. يرجى تحديث الصفحة والمحاولة مرة أخرى.",
+      "personalization_set_not_found": "تعذّر العثور على قائمة الصف لأحد سطور طلبك.",
+      "personalization_set_empty": "قائمة الصف لأحد سطور طلبك لا تحتوي على أي اسم.",
+      "personalization_row_field_empty": "أحد الأسماء في قائمة الصف ما زال فارغًا. أكمِله ثم أعد المحاولة.",
+      "personalization_row_unsupported_characters": "أحد الأسماء في قائمة الصف يحتوي على حروف لا يستطيع الخط المختار رسمها.",
+      "personalization_row_text_overflow": "أحد الأسماء في قائمة الصف أطول من أن يُطبع. اختصره ثم أعد المحاولة."
     }
   },
   "Orders": {
@@ -201,7 +211,8 @@
       "tax": "الضريبة",
       "shipping": "الشحن",
       "total": "الإجمالي",
-      "timeline": "سجل الحالة"
+      "timeline": "سجل الحالة",
+      "units": "{count} اسم في هذا الطلب"
     },
     "status": {
       "draft": "مسودة",
@@ -707,6 +718,17 @@
       "personalization_row_unsupported_characters": "الخط المختار لا يستطيع رسم: {characters}",
       "personalization_row_text_shrunk": "سيُطبع أصغر مما في التصميم، بمقاس {fitted} مم، ليتسع.",
       "personalization_row_text_overflow": "أطول من الحقل حتى بأصغر مقاس قابل للطباعة؛ يحتاج إلى {required} مم."
+    },
+    "share": {
+      "title": "رابط الصف",
+      "hint": "أرسِل هذا الرابط إلى زملائك. يكتب كل واحد اسمه، ولا يرى أحد اسم غيره.",
+      "copy": "انسخ الرابط",
+      "copied": "تم النسخ"
+    },
+    "order": {
+      "add": "اطلب {count} وشاحًا",
+      "adding": "جارٍ الإضافة إلى السلة…",
+      "saveFirst": "احفظ القائمة أولًا."
     }
   },
   "DesignErrors": {
@@ -737,5 +759,31 @@
     "design_unsupported_object": "يحتوي هذا التصميم على عنصر لا يمكن طباعته. يرجى إزالته والمحاولة مرة أخرى.",
     "design_unsupported_property": "يستخدم هذا التصميم إعدادًا لا يمكن طباعته. يرجى مراجعته والمحاولة مرة أخرى.",
     "design_unrenderable": "تعذّر تجهيز هذا التصميم للطباعة. يرجى مراجعته والمحاولة مرة أخرى."
+  },
+  "ClassLink": {
+    "title": "أضِف اسمك",
+    "intro": "صفّك يطلب أوشحة تخرّج. اكتب اسمك كما تريده مطبوعًا.",
+    "loading": "جارٍ فتح النموذج…",
+    "stole": "على: {stole}",
+    "stoleAlt": "تصميم {stole}",
+    "submit": "أرسِل اسمي",
+    "submitting": "جارٍ الإرسال…",
+    "oneShotNote": "يمكنك إرسال اسمك مرة واحدة. إن احتجت تعديله بعد ذلك، اطلب ذلك ممّن شارك هذا الرابط.",
+    "doneTitle": "اسمك في القائمة",
+    "doneIntro": "هذا ما سجّلته الورشة لك.",
+    "doneNote": "لا يظهر لك اسم أحد غيرك، ولا يظهر اسمك لهم.",
+    "closedTitle": "هذا الصف أتمّ طلبه",
+    "closedIntro": "تم تقديم الطلب، فلم يعد بالإمكان إضافة أسماء. راجِع من شارك هذا الرابط إن كان هناك ما يحتاج تعديلًا.",
+    "errors": {
+      "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
+      "personalization_set_not_found": "هذا الرابط غير صالح. اطلب رابطًا جديدًا ممّن شاركه معك.",
+      "personalization_entries_closed": "هذا الصف أتمّ طلبه، فلم يعد بالإمكان إضافة أسماء.",
+      "personalization_unknown_field": "أرسل هذا النموذج حقلًا لا يستخدمه التصميم. يرجى تحديث الصفحة وإعادة المحاولة.",
+      "personalization_cell_too_long": "هذا أطول ممّا يمكن أن يكون عليه الاسم.",
+      "personalization_rate_limited": "محاولات كثيرة من هنا. انتظر لحظة ثم أعد المحاولة.",
+      "personalization_row_field_empty": "يرجى تعبئة كل الحقول.",
+      "personalization_row_unsupported_characters": "لا يستطيع الخط المختار رسم بعض هذه الحروف. جرّب كتابة الاسم بصيغة أخرى.",
+      "personalization_row_text_overflow": "هذا الاسم أطول من أن يُطبع على الوشاح. يرجى استخدام صيغة أقصر منه."
+    }
   }
 }

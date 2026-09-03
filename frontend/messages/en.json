@@ -82,8 +82,13 @@
       "pricing_coupon_usage_exceeded": "That coupon has reached its usage limit.",
       "pricing_coupon_min_order_not_met": "Your order doesn't meet this coupon's minimum.",
       "pricing_coupon_invalid_value": "That coupon is invalid.",
-      "auth_csrf_invalid": "Your session expired. Please refresh and try again."
-    }
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again.",
+      "cart_quantity_derived": "This line is a class list — its quantity is the number of names on it. Change the list to change the quantity.",
+      "personalization_set_not_found": "That class list could not be found. It may have been removed.",
+      "personalization_set_empty": "That class list has no names in it yet.",
+      "personalization_set_in_cart": "That class list is already in your cart."
+    },
+    "names": "{count} names"
   },
   "Checkout": {
     "title": "Checkout",
@@ -178,7 +183,12 @@
       "orders_receipt_too_large": "That file is too large.",
       "orders_receipt_unsupported_type": "Please upload an image file.",
       "orders_rate_limited": "Too many attempts. Please wait and try again.",
-      "auth_csrf_invalid": "Your session expired. Please refresh and try again."
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again.",
+      "personalization_set_not_found": "The class list for one of your lines could not be found.",
+      "personalization_set_empty": "The class list for one of your lines has no names in it.",
+      "personalization_row_field_empty": "One name on your class list is still empty. Fill it in and try again.",
+      "personalization_row_unsupported_characters": "One name on your class list uses characters the chosen font cannot draw.",
+      "personalization_row_text_overflow": "One name on your class list is too long to be printed. Shorten it and try again."
     }
   },
   "Orders": {
@@ -201,7 +211,8 @@
       "tax": "Tax",
       "shipping": "Shipping",
       "total": "Total",
-      "timeline": "Status history"
+      "timeline": "Status history",
+      "units": "{count} names on this order"
     },
     "status": {
       "draft": "Draft",
@@ -707,6 +718,17 @@
       "personalization_row_unsupported_characters": "The chosen font cannot draw: {characters}",
       "personalization_row_text_shrunk": "Printed smaller than the design, at {fitted} mm, so that it fits.",
       "personalization_row_text_overflow": "Too long for the field even at the smallest printable size; it would need {required} mm."
+    },
+    "share": {
+      "title": "The class link",
+      "hint": "Send this to your class. Each person fills in their own name; nobody sees anyone else's.",
+      "copy": "Copy the link",
+      "copied": "Copied"
+    },
+    "order": {
+      "add": "Order {count} stoles",
+      "adding": "Adding to the cart…",
+      "saveFirst": "Save the list first."
     }
   },
   "DesignErrors": {
@@ -737,5 +759,31 @@
     "design_unsupported_object": "This design contains something that can't be printed. Please remove it and try again.",
     "design_unsupported_property": "This design uses a setting that can't be printed. Please review it and try again.",
     "design_unrenderable": "This design can't be prepared for print. Please review it and try again."
+  },
+  "ClassLink": {
+    "title": "Add your name",
+    "intro": "Your class is ordering graduation stoles. Type your name as you want it printed.",
+    "loading": "Opening the form…",
+    "stole": "On: {stole}",
+    "stoleAlt": "The design for {stole}",
+    "submit": "Send my name",
+    "submitting": "Sending…",
+    "oneShotNote": "You can send your name once. If you need it changed afterwards, ask whoever shared this link.",
+    "doneTitle": "Your name is on the list",
+    "doneIntro": "This is what the workshop has for you.",
+    "doneNote": "Nobody else's name is shown here, and yours is not shown to them.",
+    "closedTitle": "This class has already ordered",
+    "closedIntro": "The order has been placed, so no more names can be added. Ask whoever shared this link if something needs changing.",
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "personalization_set_not_found": "This link is not valid. Ask whoever shared it for a new one.",
+      "personalization_entries_closed": "This class has already ordered, so no more names can be added.",
+      "personalization_unknown_field": "This form sent something the design does not use. Please refresh and try again.",
+      "personalization_cell_too_long": "That is longer than a name can be.",
+      "personalization_rate_limited": "Too many attempts from here. Please wait a moment and try again.",
+      "personalization_row_field_empty": "Please fill in every field.",
+      "personalization_row_unsupported_characters": "The chosen font cannot draw some of those characters. Try writing the name differently.",
+      "personalization_row_text_overflow": "That name is too long to be printed on the stole. Please use a shorter form of it."
+    }
   }
 }

@@ -46,6 +46,11 @@ export const cartItemSchema = z.object({
   stole_base_id: z.number().int().nullable(),
   method: z.string().nullable(),
   thumbnail_url: z.string().nullable(),
+  // Personalised lines (§7 class rosters) — set *on top of* the design fields above, because the
+  // master design is the stole being printed. Its presence is what makes `quantity` the roster's
+  // row count rather than something a customer chose (phase-6 Q5), which is why the cart shows
+  // "60 names" on this line and no stepper.
+  personalization_set_id: z.string().nullable(),
 });
 
 export const cartSchema = z.object({
@@ -106,6 +111,22 @@ export function addCartDesignItem(
     `/cart/items${queryString({ locale })}`,
     cartSchema,
     jsonInit("POST", csrfToken, { design_id: designId, quantity }),
+  );
+}
+
+// Add a §7 class roster as **one** line (§7 item 5). The set's id is the entire payload: the master
+// design comes off the set, and **no quantity is sent** — a personalised line's quantity is the
+// roster's row count and the server derives it (phase-6 Q5). An empty roster is refused with
+// `personalization.set_empty` rather than becoming a line at a quantity nobody chose.
+export function addPersonalizationSetToCart(
+  setId: string,
+  csrfToken: string,
+  locale: Locale,
+): Promise<Cart> {
+  return apiFetch(
+    `/cart/items${queryString({ locale })}`,
+    cartSchema,
+    jsonInit("POST", csrfToken, { personalization_set_id: setId }),
   );
 }
 
