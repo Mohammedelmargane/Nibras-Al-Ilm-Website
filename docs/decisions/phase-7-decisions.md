@@ -213,7 +213,8 @@ proven to be real demand by then". Build it now?
 demand evidence can exist — and adding an ML dependency to a no-container VPS deployment for
 unproven demand is the wrong trade, for the same reason it was the wrong trade a phase ago.
 
-**Trigger that would reopen it:** sublimation photo uploads appearing in real orders.
+**Trigger that would reopen it:** sublimation photo uploads appearing in real orders. Recorded on
+the roadmap entry (`docs/phases/phase-7.md` §5) as **closed with its reason**, not silently deleted.
 
 **What was found when applying it — no code was removed, and this is important.** The model-based
 remover was **never built**: there are no stubs, no dead branches, no feature flag and no

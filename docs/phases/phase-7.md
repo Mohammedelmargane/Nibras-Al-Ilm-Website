@@ -9,7 +9,8 @@ the inventory/low-stock surface, the configurator-inventory CRUD screens),
 **§13.4/§13.5/§13.6** (rate limiting — already built; signed expiring URLs; magic-byte validation
 and attachment serving), **§14** (Sentry, `/health`, SEO and static caching, the configurator load
 check), **§16** (the deployment deliverables still outstanding), and §5.7 (model-based background
-removal, deferred here from Phase 5 and conditional on demand that has not appeared).
+removal, deferred here from Phase 5 — **closed at the review, D5**, rather than carried a fourth
+time).
 
 **The shape of this phase, stated once.** Phases 1–6 built one coherent thing: a design pipeline
 that turns customer intent into manufactured artefacts. Phase 7 does not extend it. It does three
@@ -743,14 +744,22 @@ for a print shop — §14's own words are *"it is how a print shop is found"*, a
 invests heavily in it. One task (T22). If the product owner would rather launch without it, that is
 a legitimate call, but it should be a **decision recorded in BUILD_STATE**, not an omission.
 
-**Q22 — Model-based background removal (§5.7, deferred from Phase 5): build it?**
-*Recommendation:* **no — close it, do not defer it again.** Phase 5's condition was "build it only
-if sublimation photo uploads have proven to be real demand by then". There is no production traffic,
-so no such proof exists and none can appear before launch; the white-background threshold remover
-shipped at Phase 5 (`services/assets.remove_white_background:337`) covers the logos and marks
-customers actually upload. Adding an ML dependency to a no-container VPS deployment for unproven
-demand is the wrong trade, and it was the wrong trade for the same reason a phase ago. Record the
-trigger — *sublimation photo uploads appearing in real orders* — and close the item.
+**Q22 — Model-based background removal (§5.7, deferred from Phase 5): build it? — ANSWERED
+2026-09-04.**
+**No. CLOSED, not deferred a fourth time** — reason recorded as *"deferred three times; closed
+rather than carried"* (`docs/decisions/phase-7-decisions.md` D5). Phase 5's condition was "build it
+only if sublimation photo uploads have proven to be real demand by then"; there is no production
+traffic, so no such proof exists and none can appear before launch. The white-background threshold
+remover shipped at Phase 5 (`services/assets.remove_white_background:337`) covers the logos and
+marks customers actually upload. Adding an ML dependency to a no-container VPS deployment for
+unproven demand is the wrong trade, and was the wrong trade for the same reason a phase ago.
+
+**Nothing was removed from the codebase, because nothing was ever built** — no stub, no dead
+branch, no feature flag, no dependency (the backend carries no ML package of any kind). The
+`configurator.background_removal` Setting and `remove_white_background` belong to the *threshold*
+remover, which is a **working, shipped, §5.7-required feature** and was deliberately left alone.
+Two docstrings in `services/assets.py` that pointed at "Phase 7" were corrected to point at this
+closure. **Trigger that reopens it:** sublimation photo uploads appearing in real orders.
 
 **Q23 — The npm advisories (`node-tar` critical, `postcss`/`sharp`/`fabric` high, `next-intl`
 moderate) that Phase 1 parked "for Phase 7 hardening": bump them now?**
@@ -770,8 +779,12 @@ There is no Phase 8, so each of these carries a trigger rather than an owner.
 
 - **Weight-based shipping** — Q17. Trigger: the shop asks for it *and* commits to weighing the
   catalogue.
-- **Model-based background removal** — Q22. Trigger: sublimation photo uploads appearing in real
-  orders.
+- **Model-based background removal** — **CLOSED 2026-09-04, not deferred** (Q22 /
+  `docs/decisions/phase-7-decisions.md` D5). Reason: *deferred three times; closed rather than
+  carried* — its condition (evidence that photo uploads are real demand) cannot be met before
+  launch, and carrying it a fourth time would be pretending otherwise. No code was removed because
+  none was ever written; the threshold remover beside it is a shipped §5.7 feature and stays.
+  Trigger that reopens it: sublimation photo uploads appearing in real orders.
 - **An admin user-management router** — surfaced by Q10, and now the only route back to a
   read-only role (D1 removed `viewer`; re-adding it is an enum line plus a constraint migration,
   and this router is the actual work). Trigger: the shop wanting a read-only or a second

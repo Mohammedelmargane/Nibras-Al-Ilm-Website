@@ -14,8 +14,9 @@ Four jobs, all web-agnostic (the router does HTTP; this does the work):
    resolution. Between the floor and the warn level it prints, with a warning.
 4. **Offer background removal** (§5.7, phase-5 Q8): a plain white-background threshold to alpha,
    behind a ``Setting`` flag, producing a **new** asset while the original is retained. Model-based
-   removal is Phase 7; :func:`remove_white_background` records why this is the whole algorithm and
-   where its honest limits are.
+   removal is **closed, not pending** (phase-7 D5, 2026-09-04 — deferred three times, closed rather
+   than carried); :func:`remove_white_background` is the whole algorithm and records where its
+   honest limits are.
 
 **The report is a function of the placed size, so it cannot be settled at upload.** A 1200 px image
 is 305 DPI across 100 mm and 122 DPI across 250 mm; scaling it up in the editor is what makes it
@@ -339,16 +340,18 @@ def remove_white_background(data: bytes, *, threshold: int) -> bytes:
 
     A pixel becomes transparent when **every** RGB channel is at or above ``threshold`` — a plain
     per-pixel test, no segmentation, no model. That is deliberately the whole algorithm: the product
-    owner deferred model-based removal to Phase 7 (2026-08-24) on the grounds that photo uploads are
-    the least certain assumption in the product, and this covers what customers actually put on a
-    stole — logos and clip-art-like marks on a white field.
+    owner deferred model-based removal (2026-08-24) on the grounds that photo uploads are the least
+    certain assumption in the product, and this covers what customers actually put on a stole —
+    logos and clip-art-like marks on a white field. **The deferral is now a closure** (phase-7 D5,
+    2026-09-04): the condition it was waiting on — evidence that photo uploads are real demand —
+    cannot be met before launch, because there is no production traffic to produce it.
 
     **Its limits are the feature, not a defect to paper over.** A photograph with a busy background
     comes back visibly unimproved, and a mark with white *inside* it (the middle of an O, a white
     highlight) goes transparent along with the background, because nothing here knows the difference
     between "outside the artwork" and "white". If customers start bringing images the threshold
-    cannot handle, that is the evidence that justifies the model — which is exactly the trigger Q8
-    named for revisiting this in Phase 7.
+    cannot handle, that is the evidence that justifies the model — and it is the one trigger that
+    reopens the closed decision. Until then this function is the feature, not a placeholder for it.
 
     Unlike everything else in this module, this **decodes** the image. Pillow's own
     ``MAX_IMAGE_PIXELS`` guard bounds that, and the caller maps a refusal to ``asset.unreadable``.
