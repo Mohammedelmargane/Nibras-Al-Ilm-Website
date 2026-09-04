@@ -6697,8 +6697,10 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     `require_role(admin)` or `require_role(admin, production_staff)`, so nothing was left
     always-passing. Neither test was deleted: both assert guard behaviour that still exists, with
     `viewer` only as the vehicle, and were re-pointed at `production_staff` and `customer`.
-  - **Rows carrying the role: zero, verified twice.** Counted read-only before the migration was
-    written (2026-09-04) and again after it was applied: `nibras_dev` 0, `nibras_test` 0,
+  - **Rows carrying the role: zero — counted, not assumed, on three separate occasions.**
+    `SELECT count(*) FROM "user" WHERE role = 'viewer'` run read-only against every configured
+    database: by the audit **2026-09-02**, **2026-09-04 before the migration was written**, and
+    **2026-09-04 after it was applied**. Every run: `nibras_dev` 0, `nibras_test` 0,
     `nibras_scratch` 0, and no row anywhere carries a role outside the three surviving members.
     **Nobody is locked out**, and no account needed rescuing. The migration also carries the check
     permanently: it counts `viewer` rows and **refuses to run** if it finds any, rather than
@@ -6904,10 +6906,23 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     open, so the review took removal instead. **This superseded the 2026-09-02 disposition**
     (commit `087a946`), which recorded the gap and deferred the scope question to Phase 7 with no
     enum or guard change; that entry is rewritten under "Known gaps / deferred".
-  - **Rows affected: zero**, verified read-only before the migration was written and again after it
-    was applied — `nibras_dev` 0, `nibras_test` 0, `nibras_scratch` 0, and no row anywhere carries a
-    role outside the three surviving members. The migration additionally **refuses to run** if it
-    ever finds one, rather than silently demoting a staff account.
+  - **Who authorised the reversal, since the two records contradict each other.** The product
+    owner, in the Phase-7 review instruction of 2026-09-04, whose Task 1 read *"remove the viewer
+    role … A role that cannot be created is not a role. Remove it"* and named **the role
+    enum/constants, the DB column default or check constraint, all route guards and dependency
+    functions, tests and seeds**, and asked for an Alembic migration by name. It is a deliberate
+    reversal of `087a946`'s option, not a drift from it. **What should have happened alongside:**
+    the contradiction with a three-day-old recorded disposition should have been raised *before*
+    acting, not surfaced afterwards — noted here so the next reader sees the reversal was
+    instructed, and that flagging it was the step that was missed.
+  - **Rows affected: zero — a count that was run, three times, not an assumption.**
+    `SELECT count(*) FROM "user" WHERE role = 'viewer'` against every configured database, executed
+    read-only: by the audit on **2026-09-02** (`087a946`), again on **2026-09-04 before the
+    migration was written**, and again on **2026-09-04 after it was applied**. Every run:
+    `nibras_dev` 0, `nibras_test` 0, `nibras_scratch` 0 — and no row anywhere carries a role outside
+    the three surviving members. **This is the fact that makes the removal safe and cheap to
+    reverse**, so it is recorded as measured rather than inferred. The migration additionally
+    **refuses to run** if it ever finds one, rather than silently demoting a staff account.
   - **What replaces the scope question:** a standing rule, not a role — **customer PII is never
     exposed to any non-admin role** (D2). It binds any new read-only surface, including §11's
     unbuilt reporting dashboard.

@@ -27,9 +27,19 @@ the two tests that referenced it.
 created by hand-written SQL, and user management is not in Phase 7 — a role that cannot be created
 is not a role.
 
-**What was found when applying it.** **Zero rows** carry `viewer` in any database
-(`nibras_dev` 1 user / `admin`, `nibras_test` 0 users, `nibras_scratch` 1 user / `admin`, counted
-read-only on 2026-09-04). So the migration converts no data. It tightens the `user_role` CHECK
+**Authorised by:** the product owner's Phase-7 review instruction of 2026-09-04, Task 1 — *"remove
+the viewer role … A role that cannot be created is not a role. Remove it"* — which named the role
+enum, the DB check constraint, the guards, the tests and the seeds, and asked for an Alembic
+migration by name. **It reverses the 2026-09-02 disposition** in commit `087a946`, which had
+recorded the gap and deferred the scope question with no enum or guard change. The reversal was
+instructed; raising the contradiction *before* acting on it was the step that was missed.
+
+**What was found when applying it.** **Zero rows** carry `viewer` in any database — a count that
+was run, not an assumption: `SELECT count(*) FROM "user" WHERE role = 'viewer'` read-only against
+every configured database, on **2026-09-02** (by the audit), **2026-09-04 before the migration was
+written**, and **2026-09-04 after it was applied**. Every run returned 0 (`nibras_dev` holds one
+user, `admin`; `nibras_test` none; `nibras_scratch` one, `admin`). So the migration converts no
+data, nobody is locked out, and the removal is cheap to reverse. It tightens the `user_role` CHECK
 constraint, which means it will **fail loudly** rather than silently converting if it is ever run
 against a database that does hold a `viewer` row — the safe direction, and a deliberate choice
 rather than an oversight.
