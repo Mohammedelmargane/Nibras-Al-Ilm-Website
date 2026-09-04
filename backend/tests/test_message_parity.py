@@ -21,6 +21,12 @@ other backend enum the frontend renders by name: the §11 panel labels every art
 ``AdminOrders.production.kind.<value>``, falling back to the raw machine value. T8 added
 ``master_index`` and both message files stayed as they were, so the master index sat in the staff
 panel labelled ``master_index`` for two tasks — exactly the silent gap this file exists to close.
+
+And for the §7 **row verdict codes** (phase-7 T1), which have exactly the same shape and exactly the
+same failure: ``RowVerdicts.tsx`` falls back to *"This row needs a look"* for a code it has no
+wording for, so an unlabelled code turns "this name would print 0.2 mm off the platen, re-save the
+design" into a shrug. T1 added two codes at once, which is the moment to make the file say so
+instead of trusting whoever adds the third.
 """
 
 from __future__ import annotations
@@ -30,7 +36,7 @@ from pathlib import Path
 
 import pytest
 from app.models.production import ProductionFileKind
-from app.services import design_validation
+from app.services import design_validation, personalization_rows
 
 # frontend/messages/{ar,en}.json, from backend/tests/.
 MESSAGES_DIR = Path(__file__).resolve().parents[2] / "frontend" / "messages"
@@ -41,6 +47,9 @@ LOCALES = ("ar", "en")
 SHARED_BAG = "DesignErrors"
 # Where the §11 staff panel reads an artefact's label from, keyed on the machine enum value.
 KIND_BAG = ("AdminOrders", "production", "kind")
+# Where the §7 class table reads a row verdict's wording from (`components/personalization/
+# RowVerdicts.tsx`), keyed on the machine code with dots turned to underscores.
+ROW_BAG = ("Personalization", "rowIssues")
 
 
 def _codes() -> set[str]:
@@ -118,3 +127,39 @@ def test_no_label_names_a_kind_the_renderer_cannot_emit(locale: str) -> None:
 
 def test_both_locales_label_the_same_kinds() -> None:
     assert set(_kind_bag("ar")) == set(_kind_bag("en"))
+
+
+# --- Row verdict codes ⇄ the §7 class table's wording (phase-7 T1) ------------------------------
+
+
+def _row_codes() -> set[str]:
+    """Every ``personalization.row_*`` code a verdict can carry, read off the module itself."""
+    return {
+        value
+        for value in vars(personalization_rows).values()
+        if isinstance(value, str) and value.startswith("personalization.row_")
+    }
+
+
+def _row_bag(locale: str) -> dict[str, str]:
+    node = json.loads((MESSAGES_DIR / f"{locale}.json").read_text(encoding="utf-8"))
+    for key in ROW_BAG:
+        assert key in node, f"{locale}.json has no {'.'.join(ROW_BAG)} bag"
+        node = node[key]
+    return node
+
+
+def test_the_verdict_actually_defines_row_codes() -> None:
+    """Guards this guard too — an enumeration finding nothing would pass the two tests below."""
+    assert len(_row_codes()) >= 6
+
+
+@pytest.mark.parametrize("locale", LOCALES)
+def test_every_row_code_has_wording(locale: str) -> None:
+    missing = sorted({code.replace(".", "_") for code in _row_codes()} - set(_row_bag(locale)))
+    assert not missing, f"{locale}.json is missing row-issue wording for: {missing}"
+
+
+def test_both_locales_word_the_same_row_codes() -> None:
+    """The class table is the §7 surface a representative reads in Arabic first (Rule 5)."""
+    assert set(_row_bag("ar")) == set(_row_bag("en"))

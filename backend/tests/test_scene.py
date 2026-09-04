@@ -24,7 +24,9 @@ from app.services.render.scene import (
     Scene,
     SceneError,
     build_scene,
+    path_bounds,
     single_line_width_mm,
+    text_ink_bound,
 )
 from app.services.render.shaping import text_extent
 from app.services.render.stroke import stroke_outline
@@ -1352,3 +1354,102 @@ def test_an_image_is_kept_or_dropped_by_the_panel_it_sits_on(fonts: dict) -> Non
     dropped = scene.subset_by_panel(right_panel)
     assert dropped.images == ()
     assert dropped.is_empty, "a panel with no ink of any kind is empty"
+
+
+# --- The cheap ink bound (phase-7 T1) -----------------------------------------------------------
+
+
+def _true_bounds(fonts: dict, obj: dict) -> tuple[float, float, float, float] | None:
+    """What the renderer actually emits for one object — the answer the bound must contain."""
+    scene = _scene(fonts, obj)
+    boxes = [box for path in scene.paths if (box := path_bounds(path.path_d)) is not None]
+    if not boxes:
+        return None
+    return (
+        min(box[0] for box in boxes),
+        min(box[1] for box in boxes),
+        max(box[2] for box in boxes),
+        max(box[3] for box in boxes),
+    )
+
+
+# Straight text across the shapes the editor can produce: both scripts, every alignment, the four
+# rotation presets and one off-axis angle, non-uniform scale, a §5.7 stroke, a wrapped box and an
+# unbounded one.
+_PLACEMENTS = [
+    {},
+    {"angle": 90},
+    {"angle": 180},
+    {"angle": 270},
+    {"angle": 37},
+    {"textAlign": "center"},
+    {"textAlign": "right"},
+    {"scaleX": 1.7, "scaleY": 0.6},
+    {"stroke": "#ff0000", "strokeWidth": 3},
+    {"width": 60},  # narrow enough to wrap
+    {"width": 0},  # no box: the advance decides
+    {"lineHeight": 1.5, "text": "Nibras\nAl-Ilm"},
+    {"fontFamily": "Amiri", "text": "إبراهيم الشريف", "direction": "rtl", "angle": 90},
+    {"fontFamily": "Cairo", "text": "دفعة النور", "direction": "rtl", "textAlign": "right"},
+]
+
+
+@pytest.mark.parametrize("overrides", _PLACEMENTS)
+def test_the_cheap_bound_contains_what_the_renderer_emits(fonts: dict, overrides: dict) -> None:
+    """The one property everything downstream of ``text_ink_bound`` rests on (phase-7 T1).
+
+    It is an over-estimate by construction — a face's stored glyph box, a stroke charged as a box
+    inflate, and a *rotated box* rather than the box of the rotated shape — and it is only ever used
+    to prove ink is **inside** a panel. If it could come back tighter than the emitted geometry, a
+    class roster could pass a row whose stole has no cut file, which is the defect T1 exists to end.
+
+    Asserted against the emitted path ``d`` strings rather than against an internal number, because
+    the emitted geometry is what ``subset_by_panel`` and the validator actually measure.
+    """
+    obj = _text_object(left=400, top=500, **overrides)
+    bound = text_ink_bound(obj, fonts[str(obj["fontFamily"])])
+    truth = _true_bounds(fonts, obj)
+    if truth is None:
+        assert bound is None
+        return
+    assert bound is not None
+    assert bound.min_x_mm <= truth[0]
+    assert bound.min_y_mm <= truth[1]
+    assert bound.max_x_mm >= truth[2]
+    assert bound.max_y_mm >= truth[3]
+
+
+@pytest.mark.parametrize("angle", [0, 90, 180, 270])
+def test_the_bound_is_tight_at_the_angles_a_stole_is_actually_printed_at(
+    fonts: dict, angle: int
+) -> None:
+    """Loose enough to be safe, tight enough to be worth having.
+
+    At an axis-aligned angle the only slack left is the face's glyph box and the emitted path's
+    rounding, so on a tight-box face the bound is the answer — which is why a correctly placed
+    sixty-row roster never reaches the expensive path. Stole prints are 0° and 90°; the off-axis
+    case above is bounded but not tight, and it is rare by design (`ANGLE_PRESETS`).
+    """
+    obj = _text_object(left=400, top=500, angle=angle)
+    bound = text_ink_bound(obj, fonts["Roboto"])
+    truth = _true_bounds(fonts, obj)
+
+    assert bound is not None and truth is not None
+    for got, want in zip(
+        (bound.min_x_mm, bound.min_y_mm, bound.max_x_mm, bound.max_y_mm), truth, strict=True
+    ):
+        assert got == pytest.approx(want, abs=0.01)
+
+
+def test_curved_text_is_declined_rather_than_guessed(fonts: dict) -> None:
+    """An arc is not the straight baseline this models, so it says so and the caller measures."""
+    assert text_ink_bound(_text_object(curvature=60), fonts["Roboto"]) is None
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"visible": False}, {"fontSize": 0}, {"text": ""}, {"text": "   "}, {"flipX": True}],
+)
+def test_an_object_with_no_ink_to_bound_declines(fonts: dict, overrides: dict) -> None:
+    """``None`` means *ask the renderer*, never *it fits* — the caller must not read it as room."""
+    assert text_ink_bound(_text_object(**overrides), fonts["Roboto"]) is None

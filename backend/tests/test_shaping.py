@@ -15,6 +15,8 @@ from app.services.render.shaping import (
     ShapedText,
     TextExtent,
     advance_mm,
+    bounding_extent,
+    face_metrics,
     shape_clusters,
     shape_text,
     text_extent,
@@ -169,6 +171,113 @@ def test_advance_only_path_agrees_with_the_outline_path(
             assert advance_mm(prefix, font, font_size_mm=size, direction=direction) == (
                 text_extent(prefix, font, font_size_mm=size, direction=direction).advance_mm
             )
+
+
+# --- The metrics-only extent (phase-7 T1) -------------------------------------------------------
+
+_SAMPLES = [
+    ("Cairo", "اسم", "rtl"),
+    ("Cairo", "إبراهيم الشريف", "rtl"),
+    ("Amiri", "إبراهيم الشريف", "rtl"),
+    ("Amiri", "دفعة النور", "rtl"),
+    ("Amiri", "Ahmed gjpqy", "ltr"),
+    ("Roboto", "Class of 2026", "ltr"),
+]
+
+
+@pytest.mark.parametrize(("family", "text", "direction"), _SAMPLES)
+@pytest.mark.parametrize("spacing", [0.0, 1.5])
+def test_the_metrics_only_extent_contains_the_outline_it_replaces(
+    family: str, text: str, direction: str, spacing: float
+) -> None:
+    """``bounding_extent`` may be **wider** than ``text_extent``, never narrower (phase-7 T1).
+
+    This is the property the whole design leans on. A glyph's stored box is allowed to be the
+    *control* box, which for a quadratic outline contains the off-curve points, so the answer is a
+    bound rather than an equality — and one-directional, which is what lets
+    ``personalization_rows`` take the cheap answer when a row clears a panel and re-measure through
+    the renderer when it does not. If containment ever failed, a graduate could be refused for ink
+    that was actually inside the platen.
+    """
+    font = _font(family)
+    for size in (8.0, 40.0, 120.0):
+        exact = text_extent(
+            text, font, font_size_mm=size, direction=direction, letter_spacing_mm=spacing
+        )
+        bound = bounding_extent(
+            text, font, font_size_mm=size, direction=direction, letter_spacing_mm=spacing
+        )
+        # The advance is the pen, not the box, so it is *identical* — same loop, same numbers.
+        assert bound.advance_mm == exact.advance_mm
+        assert bound.ink_min_x_mm <= exact.ink_min_x_mm + 1e-9
+        assert bound.ink_min_y_mm <= exact.ink_min_y_mm + 1e-9
+        assert bound.ink_max_x_mm >= exact.ink_max_x_mm - 1e-9
+        assert bound.ink_max_y_mm >= exact.ink_max_y_mm - 1e-9
+
+
+@pytest.mark.parametrize(("family", "text", "direction"), _SAMPLES)
+def test_the_bound_is_exact_wherever_the_face_stores_a_tight_glyph_box(
+    family: str, text: str, direction: str
+) -> None:
+    """Cairo and Roboto store tight boxes and agree to the last bit; **Amiri does not**.
+
+    Pinned with a stated ceiling rather than left unmeasured, because "how loose is the filter"
+    decides how often the exact path runs: a face that quietly loosened by millimetres would turn a
+    class-table read into sixty scene builds with nothing failing to say so.
+    """
+    font = _font(family)
+    exact = text_extent(text, font, font_size_mm=50.0, direction=direction)
+    bound = bounding_extent(text, font, font_size_mm=50.0, direction=direction)
+    slack = max(
+        exact.ink_min_x_mm - bound.ink_min_x_mm,
+        exact.ink_min_y_mm - bound.ink_min_y_mm,
+        bound.ink_max_x_mm - exact.ink_max_x_mm,
+        bound.ink_max_y_mm - exact.ink_max_y_mm,
+    )
+    if family == "Amiri":
+        assert 0.0 < slack < 1.5  # control boxes: loose, but bounded and measured
+    else:
+        assert slack == pytest.approx(0.0, abs=1e-9)
+
+
+def test_the_metrics_only_extent_reports_no_area() -> None:
+    """An area needs the outline, not its box — so this is not a drop-in for §4's ink pricing."""
+    font = _font("Cairo")
+    assert bounding_extent("اسم", font, font_size_mm=50.0).area_mm2 == 0.0
+    assert text_extent("اسم", font, font_size_mm=50.0).area_mm2 > 0
+
+
+@pytest.mark.parametrize("text", ["", "   "])
+def test_a_run_that_inks_nothing_bounds_nothing(text: str) -> None:
+    font = _font("Cairo")
+    bound = bounding_extent(text, font, font_size_mm=50.0)
+    assert (bound.ink_min_x_mm, bound.ink_min_y_mm) == (0.0, 0.0)
+    assert (bound.ink_max_x_mm, bound.ink_max_y_mm) == (0.0, 0.0)
+    assert bound.advance_mm == text_extent(text, font, font_size_mm=50.0).advance_mm
+
+
+@pytest.mark.parametrize("family", sorted(HASHES))
+def test_face_metrics_are_the_hhea_pair_with_the_descent_turned_positive(family: str) -> None:
+    """One sign convention crosses the seam to ``core.textfit``, and it is y-down-positive.
+
+    ``ShapedText`` carries hhea's own negative descent; :func:`face_metrics` flips it once, here, so
+    no caller of ``cross_axis_band`` has to remember which way round the pair is — a sign error
+    there would place the band upside down and clamp designs into the wrong half of the platen.
+    """
+    font = _font(family)
+    shaped = shape_text("A", font, font_size_mm=50.0)
+    metrics = face_metrics(font, font_size_mm=50.0)
+
+    assert metrics.ascent_mm == shaped.ascent_mm > 0
+    assert metrics.descent_mm == -shaped.descent_mm > 0
+
+
+def test_face_metrics_scale_linearly_with_the_size() -> None:
+    font = _font("Amiri")
+    small = face_metrics(font, font_size_mm=25.0)
+    large = face_metrics(font, font_size_mm=50.0)
+    assert large.ascent_mm == pytest.approx(small.ascent_mm * 2, abs=1e-9)
+    assert large.descent_mm == pytest.approx(small.descent_mm * 2, abs=1e-9)
 
 
 def test_advance_only_path_tracks_letter_spacing_and_empty_runs() -> None:

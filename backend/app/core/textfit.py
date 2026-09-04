@@ -18,6 +18,10 @@ what leaving it out cost: a field's box hugs the *placeholder* the master was dr
 derived canvas that kept that width had the renderer wrap every longer name at it — mid-word, on a
 row the verdict had called ``ok``. The editor sizes the box to the text as the customer types it;
 the server has to do the same when it types the name in for them.
+
+A third arrived at **phase-7 T1**: :func:`cross_axis_band`, the room a line takes *across* its run.
+The first two answer "how long"; this one answers "how tall, and starting where", and the second
+half of that question is what six graduates' stoles were lost to (see the function).
 """
 
 from __future__ import annotations
@@ -28,6 +32,19 @@ import math
 # make a 90° box's horizontal limit a finite but astronomical number instead of no limit at all. Far
 # below any angle the editor's 1-degree rotation control can express. Mirrors the twin's EPSILON.
 _EPSILON = 1e-9
+
+# --- Fabric layout constants (read from the pinned fabric@6.9.1 build, not guessed) -------------
+# ``_fontSizeMult`` (``textDefaultValues``) — the multiplier between ``fontSize`` and a line's box
+# height, and the distance from a line's top to its alphabetic baseline (``_renderTextCommon`` +
+# ``getHeightOfLineImpl``). Renderer geometry, not business rules (Rule 4 is about colours, methods
+# and prices), so they belong in code beside the model they mirror.
+#
+# They live **here** rather than in ``services/render/scene`` because phase-7 T1 made them a
+# two-tier fact: :func:`cross_axis_band` needs them and so does its twin ``crossAxisBand`` in
+# ``frontend/lib/canvas/text-fit.ts``, and this module is the one both tiers already mirror. The
+# renderer re-exports them, so every existing importer is unaffected.
+FABRIC_FONT_SIZE_MULT = 1.13
+FABRIC_DEFAULT_LINE_HEIGHT = 1.16
 
 
 def platen_run_length(
@@ -98,3 +115,47 @@ def fit_box_width(
     """
     hugged = line_width_mm + slack_mm if line_width_mm > 0 else min_width_mm
     return min(max(hugged, min_width_mm), max(max_width_mm, min_width_mm))
+
+
+def cross_axis_band(
+    *,
+    font_size_mm: float,
+    line_height: float = FABRIC_DEFAULT_LINE_HEIGHT,
+    line_count: int = 1,
+    ascent_mm: float,
+    descent_mm: float,
+) -> tuple[float, float]:
+    """The ``(top, bottom)`` a text object's ink occupies **across** its run, in local mm.
+
+    Measured from the object's own ``top`` pivot, y-down, before ``scaleY`` — the space
+    ``render/scene._placement`` places from and the space the editor's ``boxOf`` rotates about. The
+    twin is ``crossAxisBand`` in ``frontend/lib/canvas/text-fit.ts``.
+
+    **This exists because its absence lost six graduates' stoles** (phase-7 T1). The editor
+    reserved a text object's cross axis as ``max(fabricHeight, ascent + descent)`` measured
+    *downward from the pivot* — local y in ``[0, ascent + descent]`` — while the renderer puts the
+    first baseline at ``fontSize × 1.13`` and inks from ``baseline − ascent`` to
+    ``baseline + descent``. The same
+    height, offset by ``fontSize × 1.13 − ascent``. On the seeded Amiri at 50 mm that offset is
+    **+0.30 mm**, and a side print is turned 90°, so it is 0.30 mm of *canvas x*: every derived unit
+    whose name carried the face's deepest glyph inked to x = −0.10 mm against a panel starting at
+    x = 0, ``panels.panel_of`` correctly answered ``None``, and the renderer emitted no cut file for
+    it. The offset is not a rounding error to be padded away — it is a different quantity, and it is
+    negative for a face whose ascent exceeds ``1.13`` em (the seeded Cairo: −8.65 mm, ink *above*
+    the pivot, which the old model got wrong in the other direction).
+
+    ``ascent_mm`` / ``descent_mm`` are the **face's** vertical maxima at ``font_size_mm``, not this
+    string's ink: hhea on the server (``render/shaping._ShapingFont``), ``fontBoundingBoxAscent`` /
+    ``…Descent`` in the editor (``lib/arabic.measureRunMetrics``), which are the same numbers for
+    every seeded face. Face maxima rather than measured ink is deliberate on both tiers — a box that
+    only fits the glyphs currently typed would move under the next keystroke, and the §5.4 clamp has
+    to hold for the tashkeel and descenders the string does not contain yet.
+
+    ``bottom`` stacks ``line_count`` lines on the renderer's own line advance, so a wrapped object
+    reserves what it actually draws. ``top`` is unaffected by the count: the first line's ascender
+    is the highest ink whatever follows it.
+    """
+    first_baseline = font_size_mm * FABRIC_FONT_SIZE_MULT
+    line_advance = first_baseline * line_height
+    last_baseline = max(0, int(line_count) - 1) * line_advance + first_baseline
+    return (first_baseline - ascent_mm, last_baseline + descent_mm)

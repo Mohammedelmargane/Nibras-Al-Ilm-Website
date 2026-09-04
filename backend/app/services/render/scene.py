@@ -96,19 +96,33 @@ from app.core.fabric import (
     object_type,
 )
 from app.core.panels import Box, Panel
+from app.core.textfit import FABRIC_DEFAULT_LINE_HEIGHT, FABRIC_FONT_SIZE_MULT
 from app.services.render.curve import Arc, arc_for
 from app.services.render.fonts import ResolvedFont
-from app.services.render.shaping import Direction, advance_mm, shape_clusters, shape_text
+from app.services.render.shaping import (
+    Direction,
+    advance_mm,
+    bounding_extent,
+    shape_clusters,
+    shape_text,
+)
 from app.services.render.stroke import stroke_outline
 
 # --- Fabric layout constants (read from the pinned fabric@6.9.1 build, not guessed) -------------
-# `_fontSizeMult` (textDefaultValues) — the multiplier between fontSize and a line's box height, and
-# the distance from a line's top to its alphabetic baseline (`_renderTextCommon` +
-# `getHeightOfLineImpl`). These are renderer geometry, not business rules (Rule 4 is about colours,
-# methods and prices), so they belong in code beside the model they mirror.
-FABRIC_FONT_SIZE_MULT = 1.13
-FABRIC_DEFAULT_LINE_HEIGHT = 1.16
+# `_fontSizeMult` and the default `lineHeight` moved to `app.core.textfit` at phase-7 T1, where the
+# frontend twin `crossAxisBand` mirrors them; they are re-exported here so every importer that reads
+# them off the renderer — where they describe its own geometry — keeps working unchanged (they are
+# used below, so the import is a re-export rather than a shim).
 FABRIC_DEFAULT_FONT_SIZE = 40.0
+
+# What a coordinate may move by between this module's arithmetic and the path a consumer measures.
+# `_fmt` emits with `%g` — six significant digits — so a coordinate near the far edge of a stole-
+# sized canvas (a few thousand mm) lands up to ~0.001 mm off where it was computed, and
+# `path_bounds` reads the emitted string. `text_ink_bound` must therefore cover the *emitted*
+# geometry, not merely the ideal one, or a design sitting exactly on a panel edge could bound
+# inside while its path bounds outside. Measured across 1920 placements: the largest such drift
+# was 0.0008 mm.
+_EMIT_ROUNDING_MM = 0.002
 
 # Fabric splits words on these (`Textbox._wordJoiners`) and re-joins with a single space.
 _WORD_JOINERS = re.compile(r"[ \t\r]")
@@ -1196,6 +1210,96 @@ def _object_paths(
             )
         )
     return strokes + fills
+
+
+def text_ink_bound(obj: dict, font: ResolvedFont) -> Box | None:
+    """An **upper bound** on where a text object inks, in canvas mm — cheap (phase-7 T1).
+
+    ``None`` means *"do not guess"*: the object is not straight text this can model exactly enough
+    to bound (curved, hidden, flipped, zero-sized, not text at all). The caller then asks
+    :func:`~app.services.design_metrics.measure_design`, which is the renderer itself.
+
+    **Sound in one direction, deliberately.** Three steps here each over-estimate, and never the
+    other way:
+
+    * :func:`~app.services.render.shaping.bounding_extent` returns a box containing the ink (equal
+      for a face storing tight glyph boxes, wider for one storing control boxes — see there);
+    * the §5.7 stroke is added as the line's box inflated by its half-width, which is exactly the
+      dilation's bounding box and generous about its rounded corners;
+    * the placement is applied to the *box's* corners, and the box of a rotated box contains the box
+      of the rotated shape — equal at the axis-aligned angles a stole print actually uses;
+    * and the whole thing is outset by :data:`_EMIT_ROUNDING_MM`, because the geometry a caller
+      compares against is the **emitted** path, whose coordinates ``_fmt`` rounds.
+
+    So **"the bound is inside a panel" proves the ink is, and nothing else is proved.** That is the
+    only way it is used: :mod:`app.services.personalization_rows` takes the fast answer when a row
+    clears the panel and re-measures exactly when it does not, so no graduate is ever refused on an
+    over-estimate. A class table of sixty correctly placed rows costs ~3 ms here against ~350 ms of
+    scene builds; a table about to be refused pays the full price, which is the right way round.
+
+    **The layout is not re-derived.** ``_lines_of``, ``_align_offset``, ``_placement`` and the
+    baseline arithmetic below are the same calls, in the same order, that ``_text_paths`` makes —
+    the module docstring's geometry, read once. Only the glyph geometry is replaced by an extent,
+    which is the same relationship ``advance_mm`` has to ``shape_text``.
+    """
+    if obj.get("visible") is False or not is_text(obj) or obj.get("flipX") or obj.get("flipY"):
+        return None
+
+    font_size_mm = fnum(obj, "fontSize", FABRIC_DEFAULT_FONT_SIZE)
+    if font_size_mm <= 0:
+        return None
+    letter_spacing_mm = tracking_mm(fnum(obj, "charSpacing", 0.0), font_size_mm)
+    declared_direction = str(obj.get("direction") or "").lower()
+    line_height = fnum(obj, "lineHeight", FABRIC_DEFAULT_LINE_HEIGHT)
+
+    lines = _lines_of(obj, font, font_size_mm=font_size_mm, letter_spacing_mm=letter_spacing_mm)
+    extents = [
+        bounding_extent(
+            line,
+            font,
+            font_size_mm=font_size_mm,
+            direction=resolve_direction(line, declared_direction),
+            letter_spacing_mm=letter_spacing_mm,
+        )
+        for line in lines
+    ]
+
+    box_width_mm = fnum(obj, "width", 0.0)
+    if box_width_mm <= 0:
+        box_width_mm = max((extent.advance_mm for extent in extents), default=0.0)
+    if arc_for(box_width_mm, curvature(obj)) is not None:
+        return None  # curved: the baseline is an arc, which this straight model does not describe
+
+    placement = _placement(obj)
+    line_advance = font_size_mm * FABRIC_FONT_SIZE_MULT * line_height
+    first_baseline = font_size_mm * FABRIC_FONT_SIZE_MULT
+    text_align = str(obj.get("textAlign") or "left").lower()
+    rtl = resolve_direction(str(obj.get("text") or ""), declared_direction) == "rtl"
+    # The §5.7 stroke is dilated outward by half its width in the object's own local space
+    # (`_stroke_path`), so it moves every edge of the line's box out by exactly that much.
+    outset = max(0.0, fnum(obj, "strokeWidth", 0.0) / 2.0) if normalise_hex_stroke(obj) else 0.0
+
+    corners: list[tuple[float, float]] = []
+    for line_index, extent in enumerate(extents):
+        if extent.ink_max_x_mm <= extent.ink_min_x_mm:
+            continue  # an empty or whitespace-only line inks nothing, so it bounds nothing
+        offset_x = _align_offset(box_width_mm, extent.advance_mm, text_align, rtl=rtl)
+        baseline = line_index * line_advance + first_baseline
+        left = offset_x + extent.ink_min_x_mm - outset
+        top = baseline + extent.ink_min_y_mm - outset
+        right = offset_x + extent.ink_max_x_mm + outset
+        bottom = baseline + extent.ink_max_y_mm + outset
+        corners.extend(
+            placement.transformPoint(point)
+            for point in ((left, top), (right, top), (right, bottom), (left, bottom))
+        )
+
+    if not corners:
+        return None
+    xs = [x for x, _ in corners]
+    ys = [y for _, y in corners]
+    slack = _EMIT_ROUNDING_MM
+    return Box(min(xs) - slack, min(ys) - slack, max(xs) + slack, max(ys) + slack)
 
 
 # --- SVG emission -------------------------------------------------------------------------------

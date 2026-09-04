@@ -313,17 +313,6 @@ def _assign_panels(
     return assigned
 
 
-def _panel_overshoot_mm(box: panels.Box, panel: panels.Panel) -> float:
-    """How far ``box`` reaches outside ``panel`` — 0.0 when wholly contained."""
-    return max(
-        0.0,
-        panel.left_mm - box.min_x_mm,
-        panel.top_mm - box.min_y_mm,
-        box.max_x_mm - panel.right_mm,
-        box.max_y_mm - panel.bottom_mm,
-    )
-
-
 def _out_of_bounds_code(box: design_metrics.ObjectBounds, layout: tuple[panels.Panel, ...]) -> str:
     """Which refusal an off-panel object earns: the customer's, or a stale file's (D4).
 
@@ -339,7 +328,7 @@ def _out_of_bounds_code(box: design_metrics.ObjectBounds, layout: tuple[panels.P
     if not layout:
         return OBJECT_OUT_OF_BOUNDS
     as_box = panels.Box(box.min_x_mm, box.min_y_mm, box.max_x_mm, box.max_y_mm)
-    nearest = min(_panel_overshoot_mm(as_box, panel) for panel in layout)
+    nearest = panels.overshoot_mm(as_box, layout)
     if 0.0 < nearest < STALE_PLACEMENT_TOLERANCE_MM:
         return STALE_PLACEMENT
     return OBJECT_OUT_OF_BOUNDS

@@ -312,6 +312,121 @@ def shape_text(
     return ShapedText(svg_pen.getCommands(), extent, ascent_mm, descent_mm)
 
 
+@dataclass(frozen=True)
+class FaceMetrics:
+    """A face's own vertical maxima at a size, in mm — how tall any string it can draw may be.
+
+    **Both positive, both y-down distances from the baseline**, which is the sign convention
+    :func:`~app.core.textfit.cross_axis_band` and the editor's ``measureRunMetrics`` share:
+    ``ascent_mm`` is how far ink may reach above the baseline, ``descent_mm`` how far below.
+    ``ShapedText.ascent_mm``/``descent_mm`` carry the *raw* hhea pair, where the descent is
+    negative; the flip happens here, once, so no caller has to remember which is which.
+    """
+
+    ascent_mm: float
+    descent_mm: float
+
+
+def face_metrics(font: ResolvedFont, *, font_size_mm: float) -> FaceMetrics:
+    """``font``'s hhea ascent/descent scaled to ``font_size_mm`` (phase-7 T1).
+
+    The face's maxima, not any string's ink: this is what bounds the §5.4 cross-axis clamp for
+    glyphs the customer has not typed yet, and it is the same pair the browser reports as
+    ``fontBoundingBoxAscent``/``…Descent`` for every seeded face — which is what lets the editor and
+    this tier reserve the same band.
+    """
+    ctx = _load_shaping_font(font)
+    scale = font_size_mm / ctx.upem
+    return FaceMetrics(ascent_mm=ctx.ascent * scale, descent_mm=-ctx.descent * scale)
+
+
+def bounding_extent(
+    text: str,
+    font: ResolvedFont,
+    *,
+    font_size_mm: float,
+    direction: Direction = "auto",
+    letter_spacing_mm: float = 0.0,
+) -> TextExtent:
+    """A **bound** on a run's extent from harfbuzz glyph extents — no outlines drawn (phase-7 T1).
+
+    Stands to :func:`text_extent` roughly as :func:`advance_mm` stands to :func:`shape_text` — the
+    number without the geometry — with one difference that decides how it may be used.
+    ``advance_mm`` is *identical*; this is only ever **equal or larger**.
+
+    **Why it is a bound and not an equality.** A glyph's extents come from the face's own stored
+    box, which the OpenType specification allows to be the *control* box: for a quadratic outline
+    that box contains the off-curve points, so it can be wider than the ink. Measured on the seeded
+    faces at 50 mm, Cairo, Tajawal and Roboto store tight boxes and agree with :func:`text_extent`
+    to the last bit; **Amiri stores control boxes and is up to 0.25 mm wider**. That is exactly the
+    face the §7 class flow is drawn in, so the difference is not theoretical, and it runs one way:
+    the true ink is always inside what this returns.
+
+    **So it is a filter, never a verdict.** ``bound is inside the panel`` proves the ink is; ``bound
+    is outside`` proves nothing and must be re-asked of :func:`text_extent`. That is precisely how
+    :func:`~app.services.render.scene.placed_text_bounds` uses it, and why a row is never refused on
+    this number: a false refusal at a quarter of a millimetre is the same class of defect as the one
+    T1 exists to fix, pointed at the customer instead of the shop.
+
+    The reason to have it at all is cost. A class table measures one field per row, sixty times per
+    read; drawing every glyph into three fontTools pens costs ~2.7 ms a run against ~0.03 ms here,
+    which for a correctly placed design — where the bound always fits — is the difference between
+    the §7 table staying interactive and not.
+
+    ``area_mm2`` is **not** available this way (an area needs the outline, not its box) and is
+    reported as 0.0, so this is not a drop-in replacement: a caller that prices ink (§4) must draw
+    it.
+
+    Harfbuzz reports a glyph's extents y-up with ``y_bearing`` at the top and a negative ``height``;
+    the run is accumulated in font units on the same pen :func:`_place_glyphs` walks and flipped to
+    the module's mm / baseline-origin / y-down space at the end, so the two paths cannot disagree
+    about where a glyph sits, only about how tightly its box was drawn.
+    """
+    if not text:
+        return _EMPTY_EXTENT
+    ctx = _load_shaping_font(font)
+    buf = _shape_buffer(text, ctx, direction)
+    spacing_units = _spacing_units(letter_spacing_mm, ctx.upem, font_size_mm)
+    placed = _place_glyphs(buf, ctx, spacing_units)
+    if not placed:
+        return _EMPTY_EXTENT
+
+    scale = font_size_mm / ctx.upem
+    pen_x = placed[-1].pen_x + placed[-1].advance
+    advance = pen_x * scale - letter_spacing_mm
+
+    box: tuple[float, float, float, float] | None = None
+    for info, glyph in zip(buf.glyph_infos, placed, strict=True):
+        extents = ctx.hb_font.get_glyph_extents(info.codepoint)
+        if extents is None or not extents.width or not extents.height:
+            continue  # a space, or a glyph with no outline — it inks nothing to bound
+        left = glyph.x + extents.x_bearing
+        top = glyph.y + extents.y_bearing
+        corner = (
+            min(left, left + extents.width),
+            min(top, top + extents.height),
+            max(left, left + extents.width),
+            max(top, top + extents.height),
+        )
+        box = (
+            corner
+            if box is None
+            else (
+                min(box[0], corner[0]),
+                min(box[1], corner[1]),
+                max(box[2], corner[2]),
+                max(box[3], corner[3]),
+            )
+        )
+
+    if box is None:  # nothing inked (e.g. a run of spaces)
+        return TextExtent(advance, 0.0, 0.0, 0.0, 0.0, 0.0)
+    # Font units are y-up; the module's space is y-down, so the box flips about the baseline.
+    return TextExtent(
+        advance, box[0] * scale, -box[3] * scale, box[2] * scale, -box[1] * scale, 0.0
+    )
+
+
 def _cluster_spans(clusters: Sequence[int], text_length: int) -> dict[int, tuple[int, int]]:
     """Each cluster value → the ``[start, end)`` character span it covers.
 

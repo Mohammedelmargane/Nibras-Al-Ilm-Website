@@ -74,7 +74,7 @@ from app.services.render.scene import (
     FABRIC_FONT_SIZE_MULT,
     ImageSource,
 )
-from app.services.render.shaping import advance_mm, unsupported_characters
+from app.services.render.shaping import advance_mm, face_metrics, unsupported_characters
 
 # --- Error codes (machine keys the client localizes; no user-facing literals) ------------------
 
@@ -82,6 +82,8 @@ ROW_FIELD_EMPTY = "personalization.row_field_empty"
 ROW_UNSUPPORTED_CHARACTERS = "personalization.row_unsupported_characters"
 ROW_TEXT_SHRUNK = "personalization.row_text_shrunk"
 ROW_TEXT_OVERFLOW = "personalization.row_text_overflow"
+ROW_OFF_PANEL = "personalization.row_off_panel"
+ROW_NO_INK = "personalization.row_no_ink"
 
 Severity = Literal["warning", "error"]
 RowStatus = Literal["ok", "warning", "error"]
@@ -125,6 +127,11 @@ class FieldSlot:
     # Whether the master breaks this field's lines by grapheme (a side panel's §5.4 single-line
     # auto-fit) or by word. The renderer's wrap tokenises by it, so the box width must too.
     split_by_grapheme: bool = False
+    # The master's own object, as `canvas_objects` yields it. Carried so :func:`derived_object` can
+    # rebuild exactly what `personalization.derive_canvas` will write for this row and measure that
+    # (T1) — a placement check on a reconstruction of the object would be a second model of the very
+    # disagreement this check exists to catch. Read-only: `derived_object` copies before writing.
+    master_object: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -135,6 +142,9 @@ class RowIssue:
     name will be pressed at; ``required_size_mm`` is the size an over-long name *would* have needed,
     which is below the §5.4 minimum by definition — it is reported so the representative can see how
     far past the limit the name is rather than being told only that it failed.
+    ``off_panel_mm`` is how far this graduate's ink would fall outside every print area (T1) — the
+    same measure ``design.stale_placement`` reads, reported here because "outside" and "outside by a
+    tenth of a millimetre" call for different actions from the person reading the table.
     """
 
     code: str
@@ -144,6 +154,7 @@ class RowIssue:
     characters: tuple[str, ...] = ()
     fitted_size_mm: float | None = None
     required_size_mm: float | None = None
+    off_panel_mm: float | None = None
 
 
 @dataclass(frozen=True)
@@ -257,7 +268,10 @@ def field_slots(
         angle_deg = fnum(obj, "angle", 0.0)
         scale_x = abs(fnum(obj, "scaleX", 1.0)) or 1.0
         ceiling = textfit.platen_run_length(
-            panel.width_mm, panel.height_mm, angle_deg, _cross_axis_mm(obj, font_size_mm)
+            panel.width_mm,
+            panel.height_mm,
+            angle_deg,
+            _cross_axis_mm(obj, font_size_mm, fonts.get(family)),
         )
         spent = _master_run_mm(obj, fonts.get(family), font_size_mm, scale_x)
         headroom = _forward_headroom(obj, boxes.get(index), panel, angle_deg)
@@ -275,6 +289,7 @@ def field_slots(
                 run_length_mm=min(ceiling, spent + headroom, anchored),
                 refits_box=_refits_box(obj, panel),
                 split_by_grapheme=bool(obj.get("splitByGrapheme")),
+                master_object=obj,
             )
         )
     return tuple(slots)
@@ -400,16 +415,36 @@ def _panel_of_object(
     return panels.panel_of(box, layout)
 
 
-def _cross_axis_mm(obj: dict, font_size_mm: float) -> float:
-    """One line's height across the run, in canvas mm — the same figure the editor feeds the cap.
+def _cross_axis_mm(obj: dict, font_size_mm: float, font: ResolvedFont | None) -> float:
+    """One line's ink height across the run, in canvas mm — what the editor now feeds the cap.
 
-    The editor passes ``textbox.getScaledHeight()``; for the single line a name field holds, that is
-    Fabric's own line height (``fontSize × 1.16 × lineHeight``) times ``scaleY``. Feeding it in is
-    what stops a tall line of type being promised run length it would have to leave the panel to
-    use.
+    :func:`~app.core.textfit.cross_axis_band` at the object's own size and ``lineHeight``, times
+    ``scaleY`` — the same band ``StoleCanvas.inkBand`` reserves, so a name the editor drew and a
+    name this module measures are promised the same room.
+
+    **It used to be Fabric's line box** (``fontSize × 1.13 × lineHeight``), which for the seeded
+    Amiri at 50 mm is 65.5 mm against the band's 87.9 — the height a line of type *declares* rather
+    than the height it *inks*. Understating it promised a diagonal run length it would have to leave
+    the panel to use. (At the axis-aligned angles a stole print actually uses,
+    :func:`~app.core.textfit.platen_run_length` drops the cross term entirely, so this changes
+    nothing there; it tightens the diagonals, correctly.)
+
+    A field whose font the caller did not resolve falls back to Fabric's line box: it is a design
+    ``design.font_not_found`` already refuses, and inventing metrics for a face this server does not
+    have would be worse than the estimate.
     """
     line_height = fnum(obj, "lineHeight", FABRIC_DEFAULT_LINE_HEIGHT)
-    return font_size_mm * FABRIC_FONT_SIZE_MULT * line_height * abs(fnum(obj, "scaleY", 1.0))
+    scale_y = abs(fnum(obj, "scaleY", 1.0))
+    if font is None:
+        return font_size_mm * FABRIC_FONT_SIZE_MULT * line_height * scale_y
+    metrics = face_metrics(font, font_size_mm=font_size_mm)
+    top, bottom = textfit.cross_axis_band(
+        font_size_mm=font_size_mm,
+        line_height=line_height,
+        ascent_mm=metrics.ascent_mm,
+        descent_mm=metrics.descent_mm,
+    )
+    return (bottom - top) * scale_y
 
 
 def verdict_for_row(
@@ -417,6 +452,7 @@ def verdict_for_row(
     values: Mapping[str, str],
     *,
     fonts: Mapping[str, ResolvedFont],
+    layout: tuple[panels.Panel, ...],
     min_text_height_mm: float,
     row_index: int = 0,
 ) -> RowVerdict:
@@ -430,6 +466,12 @@ def verdict_for_row(
     means the hard tier is off**, exactly as the validator's own threshold reader treats an absent
     row: what counts as too small to press is measured on the shop's equipment, and with no number
     recorded every overflow is a shrink warning rather than a block.
+
+    ``layout`` is the master's panel geometry, and it is here for the *last* question this asks:
+    once the name has been sized and boxed, does its ink still land on a panel
+    (:func:`_placement_issue`, phase-7 T1)? Every other check measures the run the name grows
+    **along**; that one measures the axis it is tall **in**, and its absence is what let six
+    graduates of sixty reach the press with no cut file and nothing anywhere saying so.
     """
     issues: list[RowIssue] = []
     fitted: dict[int, float] = {}
@@ -513,6 +555,23 @@ def verdict_for_row(
         if box is not None:
             widths[slot.object_index] = box
 
+        # **And finally the other axis** (T1). Everything above measures the run the name grows
+        # along; this asks whether the ink it lays down still lands on a panel. Skipped when the
+        # field has already failed: the size recorded then is the §5.4 floor rather than anything
+        # that will be pressed, so placing a name at it would report a millimetre figure about a
+        # stole nobody is making. The run-axis refusal is the one the representative acts on.
+        if not any(issue.severity == "error" for issue in issues if issue.field == slot.key):
+            placement = _placement_issue(
+                slot,
+                value,
+                font=font,
+                font_size_mm=fitted.get(slot.object_index),
+                width_mm=widths.get(slot.object_index),
+                layout=layout,
+            )
+            if placement is not None:
+                issues.append(placement)
+
     return RowVerdict(
         row_index=row_index,
         issues=tuple(issues),
@@ -526,6 +585,7 @@ def verdicts_for_rows(
     rows: Iterable[Mapping[str, str]],
     *,
     fonts: Mapping[str, ResolvedFont],
+    layout: tuple[panels.Panel, ...],
     min_text_height_mm: float,
 ) -> list[RowVerdict]:
     """One verdict per row, in order — the whole table's answer (§7 item 3)."""
@@ -534,6 +594,7 @@ def verdicts_for_rows(
             slots,
             values,
             fonts=fonts,
+            layout=layout,
             min_text_height_mm=min_text_height_mm,
             row_index=row_index,
         )
@@ -610,6 +671,104 @@ def _fitted_width(
             split_by_grapheme=slot.split_by_grapheme,
         ),
         max_width_mm=room,
+    )
+
+
+def derived_object(
+    slot: FieldSlot,
+    value: str,
+    *,
+    font_size_mm: float | None = None,
+    width_mm: float | None = None,
+) -> dict:
+    """The object ``personalization.derive_canvas`` will write for this row, on its own (T1).
+
+    The same three writes that function makes over a whole canvas — the substituted ``text``, and
+    the solved ``fontSize`` / ``width`` when the verdict solved one — applied to the single object
+    this slot stands for. ``tests/test_personalization_rows.py`` pins the two against each other,
+    because a placement check run on a *reconstruction* of the derived object would be a second
+    model of exactly the ink/box disagreement it exists to catch.
+
+    Non-finite and non-positive numbers are ignored rather than written, matching ``derive_canvas``:
+    an object that inks nothing is a case the renderer already handles, and it must not become one
+    by way of a bad float.
+
+    The master's object is copied, never mutated — one master is derived into dozens of rows.
+    """
+    obj = dict(slot.master_object)
+    obj["text"] = value
+    for prop, number in (("fontSize", font_size_mm), ("width", width_mm)):
+        if number is not None and math.isfinite(number) and number > 0:
+            obj[prop] = number
+    return obj
+
+
+def _placement_issue(
+    slot: FieldSlot,
+    value: str,
+    *,
+    font: ResolvedFont,
+    font_size_mm: float | None,
+    width_mm: float | None,
+    layout: tuple[panels.Panel, ...],
+) -> RowIssue | None:
+    """What is wrong with where this row's ink lands, or ``None`` when nothing is (T1).
+
+    **The check the class flow was missing.** ``field_slots`` measures how much *run* a field has
+    and :func:`_fitted_size` shrinks the name into it; neither asks what happens across the run.
+    On the seeded Amiri the renderer inks 0.30 mm further across that axis than the placement left
+    room for (:func:`~app.core.textfit.cross_axis_band`), and on a side print that axis is canvas x,
+    so six graduates of sixty inked to x = −0.10 mm against a panel starting at x = 0,
+    :func:`~app.core.panels.panel_of` answered ``None``, and the renderer emitted no cut file for
+    them while still emitting a weeding guide. Nothing refused the order, because nothing measured
+    this.
+
+    **Two steps, and the order is what keeps it both correct and affordable.**
+    :func:`~app.services.render.scene.text_ink_bound` is a cheap over-estimate; if *it* fits a panel
+    the ink certainly does, and a correctly placed roster of sixty answers here for about 3 ms. Only
+    a row the bound cannot clear is measured through
+    :func:`~app.services.design_metrics.measure_design` — the renderer itself, which decides.
+    **No graduate is ever refused on the estimate**, which matters: a false refusal at a quarter
+    of a millimetre would be the same defect as the one this fixes, aimed at the customer instead
+    of the shop.
+
+    **And a value that draws no glyphs at all is refused here too**, with ``ROW_NO_INK``. It is the
+    same defect one step further on: the cell is not empty, so the empty-cell rule above passes it,
+    but the stole comes off the press blank and the class arrives fifty-nine strong. The usual cause
+    is an invisible mark — a lone right-to-left override, a stray zero-width joiner pasted out of a
+    spreadsheet — which ``str.strip()`` does not remove and no font draws.
+    """
+    obj = derived_object(slot, value, font_size_mm=font_size_mm, width_mm=width_mm)
+
+    bound = scene.text_ink_bound(obj, font)
+    if bound is not None and panels.panel_of(bound, layout) is not None:
+        return None
+
+    canvas_width_mm, canvas_height_mm = panels.canvas_size(layout)
+    metrics = design_metrics.measure_design(
+        {"objects": [obj]},
+        width_mm=canvas_width_mm,
+        height_mm=canvas_height_mm,
+        fonts={slot.font_family: font},
+    )
+    if not metrics.bounds:
+        return RowIssue(
+            code=ROW_NO_INK,
+            severity="error",
+            field=slot.key,
+            object_index=slot.object_index,
+        )
+
+    measured = metrics.bounds[0]
+    box = panels.Box(measured.min_x_mm, measured.min_y_mm, measured.max_x_mm, measured.max_y_mm)
+    if panels.panel_of(box, layout) is not None:
+        return None
+    return RowIssue(
+        code=ROW_OFF_PANEL,
+        severity="error",
+        field=slot.key,
+        object_index=slot.object_index,
+        off_panel_mm=panels.overshoot_mm(box, layout),
     )
 
 

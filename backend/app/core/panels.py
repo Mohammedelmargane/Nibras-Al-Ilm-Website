@@ -286,6 +286,38 @@ def panel_of(box: Box, panels: tuple[Panel, ...]) -> Panel | None:
     return None
 
 
+def overshoot_mm(box: Box, panels: tuple[Panel, ...]) -> float:
+    """How far ``box`` reaches outside the **nearest** panel, in mm — 0.0 when one contains it.
+
+    The companion to :func:`panel_of`: that answers *whether* a design can be pressed where it is,
+    this answers *by how much it misses*, which is the only number that makes the refusal
+    actionable. Two callers need it, for different reasons, which is why it lives here rather than
+    beside either — :mod:`app.services.design_validation` uses the size of the miss to choose
+    between ``design.object_out_of_bounds`` and ``design.stale_placement`` (phase-7 D4), and
+    :mod:`app.services.personalization_rows` reports it to the class representative as the
+    millimetres a graduate's name would run off the platen (phase-7 T1).
+
+    "Nearest" is by overshoot, not by distance: a box straddling the gap between two panels is
+    measured against whichever it is closest to fitting, because that is the one moving it a little
+    would put it on. An empty layout has no panel to miss and returns 0.0; the caller has already
+    learned there is nothing to press from :func:`panel_of`.
+    """
+    if not panels:
+        return 0.0
+    return min(_overshoot_of(box, panel) for panel in panels)
+
+
+def _overshoot_of(box: Box, panel: Panel) -> float:
+    """How far ``box`` reaches outside one ``panel`` — 0.0 when wholly contained."""
+    return max(
+        0.0,
+        panel.left_mm - box.min_x_mm,
+        panel.top_mm - box.min_y_mm,
+        box.max_x_mm - panel.right_mm,
+        box.max_y_mm - panel.bottom_mm,
+    )
+
+
 def panel_by_role(panels: tuple[Panel, ...], role: PanelRole) -> Panel | None:
     """The placed panel filling ``role``, or ``None`` — how a style change matches panels."""
     for panel in panels:

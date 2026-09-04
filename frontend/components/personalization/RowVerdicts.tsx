@@ -48,8 +48,8 @@ export function RowVerdicts({ issues }: { issues: RowIssue[] }) {
   // display preference this project resolves in one place (`lib/format/numerals.ts`). One decimal —
   // a press operator reads "4.2 mm", and the further digits of a shrink solve are noise. The
   // rounding is the formatter's, so this file contains no arithmetic at all.
-  const mm = (value: number | null): string =>
-    value === null ? "" : formatNumber(value, { locale, numeralSystem, maximumFractionDigits: 1 });
+  const mm = (value: number | null, maximumFractionDigits = 1): string =>
+    value === null ? "" : formatNumber(value, { locale, numeralSystem, maximumFractionDigits });
 
   return (
     <ul className="space-y-1">
@@ -74,6 +74,11 @@ export function RowVerdicts({ issues }: { issues: RowIssue[] }) {
                 characters: issue.characters.join(" "),
                 fitted: mm(issue.fitted_size_mm),
                 required: mm(issue.required_size_mm),
+                // Two decimals, unlike every other measurement here: an overshoot is the one
+                // number that is *interesting* below a millimetre. The T1 defect was 0.2 mm off the
+                // platen, and rounding that to "0 mm" would print a sentence saying nothing is
+                // wrong (phase-7 T1).
+                overshoot: mm(issue.off_panel_mm, 2),
               })
             : t("generic")}
         </li>

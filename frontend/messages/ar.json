@@ -188,7 +188,9 @@
       "personalization_set_empty": "قائمة الصف لأحد سطور طلبك لا تحتوي على أي اسم.",
       "personalization_row_field_empty": "أحد الأسماء في قائمة الصف ما زال فارغًا. أكمِله ثم أعد المحاولة.",
       "personalization_row_unsupported_characters": "أحد الأسماء في قائمة الصف يحتوي على حروف لا يستطيع الخط المختار رسمها.",
-      "personalization_row_text_overflow": "أحد الأسماء في قائمة الصف أطول من أن يُطبع. اختصره ثم أعد المحاولة."
+      "personalization_row_text_overflow": "أحد الأسماء في قائمة الصف أطول من أن يُطبع. اختصره ثم أعد المحاولة.",
+      "personalization_row_off_panel": "أحد الأسماء في قائمة الصف سيُطبع خارج منطقة الطباعة. افتح التصميم في المحرر واحفظه من جديد ثم أعد المحاولة.",
+      "personalization_row_no_ink": "أحد الأسماء في قائمة الصف لن يُطبع منه شيء. أعد كتابته ثم أعد المحاولة."
     }
   },
   "Orders": {
@@ -727,7 +729,9 @@
       "personalization_row_field_empty": "الخانة {field} فارغة.",
       "personalization_row_unsupported_characters": "الخط المختار لا يستطيع رسم: {characters}",
       "personalization_row_text_shrunk": "سيُطبع أصغر مما في التصميم، بمقاس {fitted} مم، ليتسع.",
-      "personalization_row_text_overflow": "أطول من الحقل حتى بأصغر مقاس قابل للطباعة؛ يحتاج إلى {required} مم."
+      "personalization_row_text_overflow": "أطول من الحقل حتى بأصغر مقاس قابل للطباعة؛ يحتاج إلى {required} مم.",
+      "personalization_row_off_panel": "سيُطبع خارج منطقة الطباعة بمقدار {overshoot} مم. افتح التصميم في المحرر واحفظه من جديد.",
+      "personalization_row_no_ink": "لا يرسم شيئًا على الوشاح؛ فهو مكوّن من محارف غير مرئية فقط. أعد كتابة الاسم."
     },
     "share": {
       "title": "رابط الصف",
@@ -794,7 +798,9 @@
       "personalization_rate_limited": "محاولات كثيرة من هنا. انتظر لحظة ثم أعد المحاولة.",
       "personalization_row_field_empty": "يرجى تعبئة كل الحقول.",
       "personalization_row_unsupported_characters": "لا يستطيع الخط المختار رسم بعض هذه الحروف. جرّب كتابة الاسم بصيغة أخرى.",
-      "personalization_row_text_overflow": "هذا الاسم أطول من أن يُطبع على الوشاح. يرجى استخدام صيغة أقصر منه."
+      "personalization_row_text_overflow": "هذا الاسم أطول من أن يُطبع على الوشاح. يرجى استخدام صيغة أقصر منه.",
+      "personalization_row_off_panel": "هذا الاسم لن يقع داخل منطقة الطباعة على الوشاح. يرجى مراجعة التصميم مع من شارك هذا الرابط.",
+      "personalization_row_no_ink": "هذا الاسم لن يُطبع منه شيء. يرجى كتابته من جديد."
     }
   }
 }

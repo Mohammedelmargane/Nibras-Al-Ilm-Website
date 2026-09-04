@@ -47,6 +47,8 @@ from tests.personalization_factory import (
     FITS,
     OVERFLOWS,
     cairo_font,
+    canvas,
+    name_field,
     personalization_settings,
     put_rows,
     roster,
@@ -829,6 +831,71 @@ async def test_a_row_that_cannot_be_pressed_blocks_the_order(checkout_client, se
     )
     # The cart still holds the line, so fixing the name and retrying is the whole remedy.
     assert (await checkout_client.get("/cart")).json()["items"][0]["quantity"] == 60
+
+
+async def test_a_name_whose_ink_leaves_the_platen_blocks_the_order(
+    checkout_client, seed, db_session
+):
+    """The phase-7 T1 launch blocker, end to end: refused at checkout, never pressed short.
+
+    ``materialise_units`` has always promised that *"a class of sixty arriving fifty-nine strong is
+    the failure this refusal exists to prevent"*, and until T1 the only thing it could refuse on was
+    the **run-length** verdict — the axis a name grows along. This row grows no further than its
+    neighbours; it is *taller*, because it wraps onto a second line and the field sits low on the
+    yoke, so its ink leaves the platen while the verdict called it ``ok``. On the §15 acceptance run
+    the same disagreement, on the other axis, sent six of sixty graduates to the press with no cut
+    file and nothing anywhere saying which.
+    """
+    headers = await _guest(checkout_client)
+    # A field low enough on the 450 mm yoke that a second line does not fit under it.
+    low_field = canvas(name_field(top=300))
+    names = [FITS[index % 3] for index in range(59)] + ["فاطمة الزهراء بن عيسى"]
+    built = await roster(
+        checkout_client, headers, seed.yoke_stole_base_id, names, canvas_json=low_field
+    )
+    cart = await _add_roster(checkout_client, headers, built["set"]["id"])
+    assert cart["items"][0]["quantity"] == 60
+
+    resp = await _checkout_the_cart(checkout_client, headers, seed, cart)
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == {
+        "code": "personalization.row_off_panel",
+        "row": 59,
+        "field": "name",
+    }
+
+    # Nothing written, exactly as for the run-axis refusal above: no order and no derived design.
+    assert await db_session.scalar(select(Order.id)) is None
+    assert (
+        await db_session.scalar(
+            select(func.count())
+            .select_from(PersonalizationEntry)
+            .where(
+                PersonalizationEntry.set_id == uuid.UUID(built["set"]["id"]),
+                PersonalizationEntry.design_id.is_not(None),
+            )
+        )
+        == 0
+    )
+
+
+async def test_the_class_table_names_the_millimetres_before_checkout_does(checkout_client, seed):
+    """The representative sees it in the table, not only as a 422 at the till (§7 item 3)."""
+    headers = await _guest(checkout_client)
+    built = await roster(
+        checkout_client,
+        headers,
+        seed.yoke_stole_base_id,
+        [FITS[0], "فاطمة الزهراء بن عيسى"],
+        canvas_json=canvas(name_field(top=300)),
+    )
+
+    good, bad = built["table"]["rows"]
+    assert good["status"] == "ok"
+    assert bad["status"] == "error" and bad["blocks_checkout"]
+    (issue,) = bad["issues"]
+    assert issue["code"] == "personalization.row_off_panel"
+    assert issue["off_panel_mm"] > 0
 
 
 async def test_an_empty_cell_blocks_the_order(checkout_client, seed, db_session):

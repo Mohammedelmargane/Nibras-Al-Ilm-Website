@@ -178,6 +178,7 @@ def _issues_out(verdict: personalization_rows.RowVerdict) -> list[RowIssueOut]:
             characters=list(issue.characters),
             fitted_size_mm=issue.fitted_size_mm,
             required_size_mm=issue.required_size_mm,
+            off_panel_mm=issue.off_panel_mm,
         )
         for issue in verdict.issues
     ]

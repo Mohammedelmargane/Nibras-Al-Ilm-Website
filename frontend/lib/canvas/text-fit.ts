@@ -29,6 +29,63 @@
 export const MIN_TEXT_BOX_MM = 20;
 export const CARET_SLACK_MM = 2;
 
+// Fabric's own layout constants, read off the pinned fabric@6.9.1 build rather than guessed:
+// `_fontSizeMult` (`textDefaultValues`) is both the multiplier between `fontSize` and a line's box
+// height and the distance from a line's top to its alphabetic baseline (`_renderTextCommon` +
+// `getHeightOfLineImpl`), and 1.16 is the default `lineHeight`.
+//
+// Exported and mirrored in `app/core/textfit.py` for the same reason the two above are: they are
+// inputs to `crossAxisBand`, which both tiers compute, and the parity is asserted by
+// `backend/tests/test_textfit.py` reading this source.
+export const FABRIC_FONT_SIZE_MULT = 1.13;
+export const FABRIC_DEFAULT_LINE_HEIGHT = 1.16;
+
+// Where a text object's ink sits **across** its run, in the object's own local millimetres before
+// `scaleY` — measured from its `top` pivot, y-down. `top` may be negative: that is ink *above* the
+// pivot, and it is real.
+export interface CrossAxisBand {
+  top: number;
+  bottom: number;
+}
+
+// The band `render/scene.py` will actually ink, mirrored here so the editor clamps the same box the
+// press will print. Twin of `cross_axis_band` in `app/core/textfit.py`.
+//
+// **This is the phase-7 T1 fix.** The editor used to reserve `max(fabricHeight, ascent + descent)`
+// measured *downward from the pivot* — local y in `[0, ascent + descent]`. The renderer puts the
+// first baseline at `fontSize * 1.13` and inks from `baseline - ascent` to `baseline + descent`:
+// the same height, offset by `fontSize * 1.13 - ascent`. For the seeded Amiri at 50 mm that offset
+// is +0.30 mm, and a side print is turned 90 degrees, so it is 0.30 mm of *canvas x* — enough for
+// the deepest glyph of a graduate's name to land off the platen, `panel_of` to answer null and the
+// renderer to emit no cut file for that stole. For Cairo the offset is -8.65 mm, ink above the
+// pivot, which the old model got wrong in the other direction.
+//
+// `ascentMm`/`descentMm` are the **face's** maxima at this size — `measureRunMetrics().ascent` and
+// `.descent`, which are `fontBoundingBoxAscent`/`Descent` — not this string's ink. A box sized to
+// only the glyphs currently typed would move under the next keystroke, and the SPEC 5.4 clamp has
+// to hold for the tashkeel and descenders the string does not carry yet.
+//
+// `bottom` stacks `lineCount` lines on the renderer's own advance; `top` does not depend on the
+// count, because the first line's ascender is the highest ink whatever follows it.
+export function crossAxisBand({
+  fontSizeMm,
+  lineHeight = FABRIC_DEFAULT_LINE_HEIGHT,
+  lineCount = 1,
+  ascentMm,
+  descentMm,
+}: {
+  fontSizeMm: number;
+  lineHeight?: number;
+  lineCount?: number;
+  ascentMm: number;
+  descentMm: number;
+}): CrossAxisBand {
+  const firstBaseline = fontSizeMm * FABRIC_FONT_SIZE_MULT;
+  const lineAdvance = firstBaseline * lineHeight;
+  const lastBaseline = Math.max(0, Math.trunc(lineCount) - 1) * lineAdvance + firstBaseline;
+  return { top: firstBaseline - ascentMm, bottom: lastBaseline + descentMm };
+}
+
 export interface FitInputs {
   // The widest logical line, as Fabric now measures it — the painted advance.
   lineWidth: number;

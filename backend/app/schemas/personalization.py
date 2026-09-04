@@ -111,7 +111,9 @@ class RowIssueOut(BaseModel):
     ``severity`` is what separates phase-6 Q9's two tiers: a ``warning`` is a shrink the
     representative may accept, an ``error`` stops the order. ``characters`` names the glyphs a font
     cannot draw — the honest answer to "characters unsupported by the chosen font", rather than a
-    generic failure the person cannot act on.
+    generic failure the person cannot act on. ``off_panel_mm`` is how far a name's ink would fall
+    outside the print area (phase-7 T1), for the same reason: "outside" and "outside by a tenth of a
+    millimetre" are different problems with different fixes.
     """
 
     code: str
@@ -121,6 +123,7 @@ class RowIssueOut(BaseModel):
     characters: list[str] = Field(default_factory=list)
     fitted_size_mm: float | None = None
     required_size_mm: float | None = None
+    off_panel_mm: float | None = None
 
 
 class PersonalizationRowOut(BaseModel):

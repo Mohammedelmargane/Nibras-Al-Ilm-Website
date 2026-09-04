@@ -1,33 +1,29 @@
 # BUILD_STATE
 
 ## Current position
-Phase: **6 — Bulk Personalisation, COMPLETE** (planned in `docs/phases/phase-6.md`; 16 tasks, all
-built). Phases 1–6 complete. **The §15 Phase-6 acceptance was run live on `nibras_scratch`
-(2026-09-04, T16)**: a class representative pasted sixty names, saw the three that overflow flagged
-with the millimetres they would be shrunk to, corrected them, and checked out as **one** order of
-sixty — `NB-2026-0003` — whose production ZIP was re-opened with `zipfile` and found to carry
-**sixty `{index}_{name}` folders in Arabic plus a master index**, no empty member, no corrupt one.
-`make lint` green, `make test` **1071** backend + **280** frontend green, `make test-e2e` green at
-**6 desktop + 2 mobile**, `make build` green and inside the §14 bundle budget.
+Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1 built). Phases 1–6 complete.
 
-**Two things to read before starting Phase 7.**
+**The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
+full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
+`weeding_guide`s, six of them orphans, with nothing anywhere saying which graduates were missing —
+are fixed at the placement and refused at the table if they ever recur. `test_production.py`'s
+`test_sixty_side_panel_graduates_yield_sixty_cut_files_and_sixty_guides` asserts **60 and 60** and
+fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
+measurements in the T1 entry under "Completed tasks".
 
-1. **Six of those sixty stoles cannot be pressed, and nothing says so.** Every derived unit whose
-   name contains «إ» inks to x = −0.104 mm against a panel starting at x = 0, so the renderer emits
-   no cut file for it: the ZIP carries 54 `vinyl_cut` files and 60 `weeding_guide`s, six of them
-   orphans. It is the alef overshoot recorded at T12 as a Phase-7 placement bug — but on the bulk
-   path the *graduate's name* is the ink, so there is no non-alef sample to work around it with, and
-   `materialise_units` drops the unit **silently** despite its own docstring promising it never
-   would. **T16 was asked to confirm that gap does not affect the §15 acceptance; it does, and the
-   confirmation is withdrawn.** It is a launch blocker for the class flow, both halves are one
-   Phase-7 task, and the full measurements are under "Known gaps / deferred".
-2. **The T13 box defect is fixed, and it was worse than recorded.** A derived canvas kept the
-   master's placeholder-hugging box, so the renderer wrapped every longer name at it. Measured on
-   the frozen units before the fix: «سارة المبروك» inked to x = −110.6 mm and
-   «محمد بن إبراهيم الورفلي» to x = −326.4 mm — off the platen, on no panel, no cut file. Before
-   T16 this order was almost entirely unfulfillable; the fix is what makes 54 of the 60 real.
-
-Last completed task: **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04) —
+Last completed task: **T1 (Phase 7) — the cross-axis overshoot and the silent unit loss**
+(2026-09-04) — the launch blocker, both halves in one session. The editor reserved a text object's
+cross axis as a *height from its pivot* while the renderer inks a *band offset from it* by
+`fontSize × 1.13 − ascent`; the shared `cross_axis_band` twin fixes the placement, the row verdict
+gained `personalization.row_off_panel` so `materialise_units` can make the refusal its docstring
+promised, and the renderer now raises `RenderFailed` rather than dropping geometry or emitting a
+weeding guide with nothing to weed. Recorded with it: **a third silent-loss path the fix itself
+uncovered** — a unit that inks nothing produced no artefacts at all, which is sixty arriving
+fifty-nine strong from the other direction, now `personalization.row_no_ink`. `make lint` green,
+`make test` **1154** backend + **285** frontend green, `make test-e2e` green at **6 desktop + 2
+mobile** on an **unchanged** `NAME_POOL`.
+Previous task: **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04) —
 the acceptance run, `e2e/class-order.spec.ts` so it is repeatable rather than a one-off script,
 `derive_canvas` sizing the derived box (product owner: *hug, both directions*),
 `docs/ARCHITECTURE.md` through Phase 6, `docs/CONVENTIONS.md` §9, and `.env.example` verified key by
@@ -35,7 +31,7 @@ key against `core/config.py` (41/41, zero drift). Recorded with it: **a failed `
 to turn `make lint` red** — Playwright's report and trace artefacts are gitignored, but eslint and
 prettier walk the working tree, so a failing browser run left hundreds of `no-undef` errors in a
 vendored minified bundle.
-Previous task: **T15 (Phase 6) — admin: the §11 personalisation table + per-unit production
+Earlier task: **T15 (Phase 6) — admin: the §11 personalisation table + per-unit production
 files** (2026-09-04) — the surface T8 handed forward. Staff open a class order and read every
 graduate with the `{index}_{name}` folder their stole will be pressed under, and the production
 panel groups the artefacts the way the ZIP groups them instead of listing "Vinyl cut file" sixty
@@ -118,8 +114,8 @@ that a second would call for a separate staff response model instead. The fronte
 §11 was ambiguous and D7 is the disambiguation. Full record: `docs/decisions/phase-7-decisions.md`
 D7.
 
-**Nothing blocks starting T1, and nothing blocks T7.** Do not begin
-unprompted. The phase inherits one **launch blocker** (the silent six-unit loss above), the still-open ADR-001
+**T1 is built; nothing blocks T2 or T7.** Do not begin
+unprompted. The phase's inherited **launch blocker is closed** (T1); still open are the ADR-001
 **Safari desktop + iOS** shaping gate, §11's unbuilt admin surfaces (configurator inventory, the
 production-day view, low-stock alerting), the admin design-font resolution gap, guest asset
 sweeping and virus scanning, and the §16 deployment deliverables (`nibras-api`/`nibras-web` systemd
@@ -132,6 +128,108 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T1 (Phase 7) — The cross-axis overshoot and the silent unit loss** (2026-09-04). The phase's
+  **launch blocker**, both halves in one session as the plan required. Six of the sixty stoles in the
+  §15 acceptance order had no cut file and nothing anywhere said so; they do now, and they no longer
+  need to.
+  - **The root cause, measured rather than inferred.** The editor reserved a text object's cross axis
+    as `max(fabricHeight, ascent + descent)` measured **down from the object's `left`/`top` pivot** —
+    local y in `[0, ascent+descent]`. The renderer puts the first baseline at `fontSize × 1.13` and
+    inks from `baseline − ascent` to `baseline + descent`. **The same height, offset by
+    `fontSize × 1.13 − ascent`.** For the four seeded faces at 50 mm:
+
+    | face | hhea asc / desc (mm) | editor band | renderer band | offset |
+    |---|---|---|---|---|
+    | **Amiri** | 56.20 / 31.70 | [0, 87.90] | **[0.30, 88.20]** | **+0.30** |
+    | Cairo | 65.15 / 28.55 | [0, 93.70] | [−8.65, 85.05] | −8.65 |
+    | Tajawal | 32.15 / 17.85 | [0, 50.00] | [24.35, 74.35] | +24.35 |
+    | Roboto | 46.39 / 12.21 | [0, 58.59] | [10.11, 68.71] | +10.11 |
+
+    A side print is turned 90°, so that offset **is canvas x**. Amiri's +0.30 mm is the "tenth of a
+    millimetre" recorded at T12/T16. Reproduced through the server's own `measure_design` on the
+    seeded STANDARD stole (LEFT panel x = [0, 250]) at the editor's placement:
+
+    | | old placement `left = 87.9` | fixed placement `left = 88.2` |
+    |---|---|---|
+    | «إبراهيم الشريف» | x = **[−0.204, 67.100]**, panel **NONE** | x = [0.096, 67.400], panel LEFT |
+    | the ten `NAME_POOL` names | **1 of 10 off-panel** | **0 of 10** |
+    | the sixty-row acceptance roster | **6 of 60 refused/lost** | **0 of 60** |
+
+    It is not a rounding error to be padded away — it is a different quantity, and for Cairo it is
+    **negative**, ink *above* the pivot, which the old model got wrong in the other direction too.
+  - **Half B — the placement.** New shared twin `core/textfit.cross_axis_band` ⇄
+    `lib/canvas/text-fit.crossAxisBand`, with `FABRIC_FONT_SIZE_MULT` / `FABRIC_DEFAULT_LINE_HEIGHT`
+    moved into `core/textfit` (the renderer re-exports them, so no importer changed) and the formula
+    itself pinned by `test_textfit.py` reading the TypeScript source — the discipline `test_curve.py`
+    keeps for `MAX_CURVATURE`. In `StoleCanvas`, `textHeight` became `inkBand`, `boxOf` turns that
+    band about the pivot through the existing `rotatedBoundsAbout`, `addText` centres by the
+    **rotated ink box** instead of `getScaledWidth()` (which is the *unrotated* width and describes
+    nothing about where a side print sits), and the auto-fit cap charges the band. All of it in the
+    imperative controller at creation time (Rule 6); no React effect writes coordinates.
+    **Nothing is migrated** (D4): re-opening a stale design re-clamps it and saving re-places it,
+    which is exactly what `design.stale_placement` tells the customer to do, so
+    `STALE_PLACEMENT_TOLERANCE_MM` keeps its job and its test (criterion (e)).
+  - **Half A — the loss, made impossible to miss.** Three locks, because the unit was lost three
+    times over:
+    1. **The row verdict gained the other axis.** `personalization_rows._placement_issue` asks
+       whether the *substituted* ink still lands on a panel, with the same `panels.panel_of` the
+       validator uses — new code **`personalization.row_off_panel`**, severity `error`, carrying
+       `off_panel_mm`. Because it is an error, `materialise_units` already refuses it: the refusal its
+       own docstring has promised since T7 and could not make, since the only thing it could refuse on
+       was the *run-length* verdict.
+    2. **The renderer refuses to drop geometry.** `production._refuse_orphan_geometry` raises
+       `RenderFailed` when any path or image lands on no panel — the case `subset_by_panel` silently
+       dropped and its docstring wrongly claimed could not happen. Verified: the sixty-unit test at
+       the old placement now **fails loudly** instead of writing 54 cut files.
+    3. **No cut file, no weeding guide.** The orphan guide is what made the loss invisible — the ZIP
+       had a folder and a PDF for every graduate, so it looked complete. A genuinely ink-free
+       (plain-garment) order still gets its §6 proof and job sheet.
+  - **A third silent-loss path, found by the fix and closed with it.** Guarding the weeding guide
+    turned a unit that inks nothing from an orphan PDF into *no artefacts at all* — sixty arriving
+    fifty-nine strong, from the other direction. A name that is not empty but draws no glyphs (a lone
+    RLM, a zero-width joiner pasted out of a spreadsheet) now earns **`personalization.row_no_ink`**
+    at the table, and `_class_order_artefacts` raises `RenderFailed` naming the unit if one ever
+    reaches the renderer.
+  - **Cost, kept.** The two new codes are decided from `render/scene.text_ink_bound` — a cheap
+    over-estimate built on `shaping.bounding_extent` (harfbuzz glyph extents, no outlines) that
+    **shares the renderer's own `_lines_of` / `_align_offset` / `_placement`**, so there is no second
+    layout implementation. It is used only as a filter: *inside a panel* proves the ink is, *outside*
+    proves nothing and is re-asked of `measure_design`. **No graduate is ever refused on the
+    estimate** — a false refusal at a quarter of a millimetre would be this same defect aimed at the
+    customer. Measured: a correctly placed sixty-row table costs **21 ms** (the module's stated
+    budget) against ~350 ms of scene builds; a table about to be refused pays the full price, which
+    is the right way round.
+  - **`bounding_extent` is a bound, not an equality, and that is measured.** It matches `text_extent`
+    to the last bit on Cairo, Tajawal and Roboto, which store tight glyph boxes; **Amiri stores
+    control boxes and is up to 1.2 mm wider at 50 mm** — the very face the class flow is drawn in, so
+    the containment discipline above is not theoretical. Pinned both ways in `test_shaping.py`.
+    `text_ink_bound` also outsets by `_EMIT_ROUNDING_MM = 0.002`, because `_fmt` emits with `%g` and
+    `path_bounds` measures the *emitted* string: across 1920 placements the largest such drift was
+    0.0008 mm, and without the allowance a design flush to a panel edge could bound inside while its
+    path bounds outside.
+  - **`panels.overshoot_mm` promoted** out of `design_validation`, where it was private. Two callers
+    now need "by how much", for different reasons: D4's stale/dragged discriminator, and the
+    millimetres the class table shows a representative.
+  - **Verified.** `make lint` green; `make test` green at **1154** backend (up from 1074) + **285**
+    frontend (up from 280) across 19 files; `make test-e2e` green at **6 desktop + 2 mobile**, with
+    `class-order.spec.ts` passing on its **unchanged** `NAME_POOL` (criterion (d)). Live on
+    `nibras_scratch` over `make dev-api-scratch`: a side-panel text object at `left = 87.9` is refused
+    `design.stale_placement` and at `left = 88.2` saves (criterion (c)); a roster row whose ink leaves
+    the yoke is flagged `personalization.row_off_panel` at **9.98 mm** in the table and refused at
+    checkout as `{"code": "personalization.row_off_panel", "row": 2, "field": "name"}` (criterion
+    (b)). Criterion (a) is now a permanent test rather than a walkthrough —
+    `test_sixty_side_panel_graduates_yield_sixty_cut_files_and_sixty_guides` asserts **60 cut files
+    and 60 guides, one of each per unit index**, and fails loudly at the pre-fix placement.
+  - **The e2e fixture's workaround is gone, and inverted into a guard.** `class-master.ts` typed a
+    deliberately alef-free sample with a comment explaining the bug; it now types **«إبراهيم»**, so a
+    regression in `crossAxisBand` breaks the class flow in a browser rather than hiding.
+  - **`test_message_parity.py` now covers `personalization.row_*`** against `Personalization.rowIssues`,
+    the forcing function it already applies to `design.*` and `ProductionFileKind`. T1 added two codes
+    at once, which is the moment to make the file say so rather than trust whoever adds the third.
+  - **Test fixtures that were quietly invalid.** `test_personalization_rows._field` placed its master
+    at `left = 60` with Cairo at 40 mm, whose band reaches 68.0 mm across — a master whose substituted
+    names land off the platen. Moved to 70 (and its RIGHT-panel twin 310 → 320). Nothing measured that
+    axis before, which is why it sat there.
 - **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04). The closing task:
   the §15 acceptance run live at sixty units, the acceptance made repeatable in the T11 harness, the
   one defect earlier tasks assigned here, and the docs brought through the phase.
@@ -6567,7 +6665,19 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
        one of its own prefixes passes 221.8 mm, so a box hugged to 221.8 still broke it one letter
        from the end. The width now comes from `render/scene.single_line_width_mm`, exported from the
        module that owns the wrap so the rule is not re-derived beside it.
-- **The editor's default placement leaves an alef 0.1 mm off the platen** (found 2026-09-03 while
+- **~~The editor's default placement leaves an alef 0.1 mm off the platen~~ — CLOSED by Phase-7 T1**
+  (2026-09-04). Both halves shipped in one session, as this entry required. The cause was not the
+  alef and not the tenth of a millimetre: the editor reserved a text object's cross axis as a
+  *height measured down from its pivot* while the renderer inks a *band offset from it* by
+  `fontSize × 1.13 − ascent` — +0.30 mm for the seeded Amiri at 50 mm, and **negative** for Cairo.
+  `core/textfit.cross_axis_band` ⇄ `lib/canvas/crossAxisBand` is now the one definition both tiers
+  clamp and ink to; the row verdict gained the cross-axis term (`personalization.row_off_panel`) so
+  `materialise_units` can make the refusal its docstring promised; and the renderer raises
+  `RenderFailed` rather than dropping geometry or emitting an orphan weeding guide. The measured
+  before/after is in the T1 entry under "Completed tasks". **Nothing was migrated** (D4): a design
+  saved under the old placement keeps `design.stale_placement`, which is what tells its customer to
+  re-open and save it, and that is now an action that works. The original record follows.
+  (found 2026-09-03 while
   writing T12's browser spec; **pre-existing, Phase-3/Phase-5 territory, nothing to do with class
   lists**). Add a text object to a side panel of the seeded stole, accept the placement the editor
   gives it, and type an Arabic word beginning with **alef**: the design is refused
@@ -6622,17 +6732,16 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     missing and nothing anywhere saying which or why. **This is a launch blocker for the class
     flow**, not a cosmetic placement bug, and it is recorded here as its own defect rather than as a
     footnote to the 0.1 mm one.
-  - **ASSIGNED to Phase 7 hardening, both halves together, and they are one task.** Making the loss
-    loud without fixing the placement blocks the §15 acceptance outright on seeded data; fixing the
-    placement without making the loss loud leaves the next ink/box disagreement silent. The
-    placement fix is a per-object inset derived from the renderer's measured extent rather than
-    Fabric's `height`, and it changes where **every** new text object lands and needs a decision
-    about existing saved designs — the reason it was called too broad for a neighbouring task, which
-    did not stop being true because T16 found it from a different direction (product owner,
-    2026-09-04: record it, fix nothing more).
-  - **Worked around in `e2e/class-table.spec.ts`**, which types a non-alef sample and says in a
-    comment exactly why. `e2e/class-order.spec.ts` does **not** work around it — its `NAME_POOL`
-    carries «إبراهيم الشريف», so the harness reproduces the six-unit loss on demand.
+  - **~~ASSIGNED to Phase 7 hardening, both halves together, and they are one task.~~ BUILT as
+    Phase-7 T1, 2026-09-04.** Making the loss loud without fixing the placement blocks the §15
+    acceptance outright on seeded data; fixing the placement without making the loss loud leaves the
+    next ink/box disagreement silent. Both shipped together. The placement fix turned out **not** to
+    be "an inset derived from the measured extent" but a *band with an origin*: the height was
+    already right, and the offset was the whole defect.
+  - **~~Worked around in `e2e/class-table.spec.ts`~~ — the workaround is gone and inverted** (T1).
+    The fixture typed a non-alef sample with a comment explaining the bug; it now types «إبراهيم»,
+    so a regression in `crossAxisBand` breaks the class flow in a browser instead of hiding.
+    `e2e/class-order.spec.ts` never worked around it, and passes on its **unchanged** `NAME_POOL`.
 - **A click-after-reload can open a second, empty class roster** (recorded 2026-09-03 with T12).
   `POST /personalization-sets` creates; `GET /personalization-sets/{id}` reads one by id; there is
   **no lookup by master design**. T12's entry point remembers the set it created in
@@ -6943,6 +7052,30 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **A vinyl order that inks nothing gets no weeding guide, and a class unit that inks nothing fails
+  the render** (Phase 7, T1). §6's vinyl output lists *"a `weeding_guide.pdf`"* unconditionally
+  beside the cut files, and this now emits it only when at least one cut file was emitted.
+  **Reason:** the guide is *"a single visual sheet showing all colours composited, with a layering
+  order for the press operator"* — a sheet **about** the cut files beside it. On its own it is a page
+  telling an operator how to weed nothing, and it is the artefact that hid the §15 acceptance
+  failure: the ZIP carried a folder and a PDF for every graduate, so it looked complete while six of
+  sixty were unmakeable. A genuinely ink-free order (a cleared canvas bought as a plain garment)
+  keeps its §6 proof and job sheet, which is the paperwork the shop actually needs for it. The
+  stricter half — a *class unit* that inks nothing raises `RenderFailed` instead of yielding nothing
+  — is not a §6 divergence at all but §7 item 6 enforced: sixty folders means sixty, and a graduate
+  whose stole would come off the press blank is the "fifty-nine strong" failure `materialise_units`
+  exists to prevent. Refused at the table first (`personalization.row_no_ink`), so the render-time
+  refusal is a backstop, not the customer's experience.
+- **`personalization_rows` measures a row through the renderer, so a stale roster costs more than
+  the module's stated budget** (Phase 7, T1). The module documents *"a 200-row set (Q8's cap) is
+  therefore tens of milliseconds, not the ~3.5 s a scene build per row would have cost"*. That still
+  holds for a correctly placed master — measured at **21 ms for sixty rows** — because
+  `render/scene.text_ink_bound` answers from harfbuzz glyph extents at ~0.05 ms a row. A roster whose
+  master is mis-placed falls through to `measure_design` per row (~5.7 ms each), so a 200-row stale
+  table costs ~1.1 s. **Reason:** the bound is a deliberate over-estimate and only ever proves ink is
+  *inside* a panel; proving it is *outside* is a refusal aimed at a customer, and refusing a graduate
+  on an estimate would be this very defect turned around. Paying full price on the table that is
+  about to be refused is the right way round, and it is bounded by Q8's row cap.
 - **SPEC §11's `viewer` role is not implemented — the role was removed** (Phase-7 review,
   2026-09-04; commit `28efad8`, migration `c8e1b4d7f306`;
   `docs/decisions/phase-7-decisions.md` D1). §11's role line names three staff roles:

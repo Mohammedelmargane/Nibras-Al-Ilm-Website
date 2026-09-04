@@ -29,6 +29,9 @@ export const rowIssueSchema = z.object({
   characters: z.array(z.string()),
   fitted_size_mm: z.number().nullable(),
   required_size_mm: z.number().nullable(),
+  // How far this name's ink would fall outside the print area (phase-7 T1) — "outside" and
+  // "outside by a tenth of a millimetre" call for different actions from whoever reads the table.
+  off_panel_mm: z.number().nullable(),
 });
 
 export type RowIssue = z.infer<typeof rowIssueSchema>;

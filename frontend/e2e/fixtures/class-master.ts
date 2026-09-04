@@ -36,6 +36,10 @@ const ACTIONS_PANEL = 'section[aria-labelledby="design-actions-heading"]';
 // against a particular panel's run length, and a browser spec that hardcoded a string long enough
 // to overflow would be encoding today's fonts and today's platen into a selector. §15's "three that
 // overflow" is measured against the real thing in T16, where that acceptance belongs.
+// The master's placeholder: the pool's alef-initial name, which is the glyph the phase-7 T1
+// placement fix exists for. See `openClassList` below.
+export const ALEF_SAMPLE = "إبراهيم";
+
 export const NAME_POOL = [
   "سارة المبروك",
   "محمد الفيتوري",
@@ -79,18 +83,17 @@ export async function openClassList(page: Page): Promise<string> {
   const textPanel = page.locator(TEXT_PANEL);
   await textPanel.getByRole("button", { name: t(LOCALE, "Configurator.textTool.addText") }).click();
   await expect(textPanel.getByLabel(t(LOCALE, "Configurator.textTool.size"))).toBeVisible();
-  // **The sample must not begin with an alef, and that is a bug this spec is working around.**
-  // At the editor's default placement for a new rotated text object on a side panel, the *ink* of a
-  // tall initial glyph lands 0.1 mm past the platen edge — measured through the server's own
-  // `measure_design`: «اسم» inks x=[-0.10, 66.25] against a panel of x=[0, 250], so it is refused
-  // `design.object_out_of_bounds` while the wider «دفعة النور» (x=[17.45, 67.20]) is accepted. It
-  // is a pre-existing editor defect, recorded in BUILD_STATE, and nothing to do with class lists —
-  // so the sample here is a name that clears the edge, and the spec is honest about why.
+  // **The sample is deliberately the alef-initial name, and that is the phase-7 T1 regression
+  // guard.** This used to type a name chosen to avoid one, working around the defect: the editor
+  // reserved a text object's cross axis as a height measured *down from its pivot* while the
+  // renderer inks a band offset from it, so at the default placement a tall glyph landed 0.1 mm past
+  // the platen edge and saving the design was refused. Typing «إبراهيم» here means the save below —
+  // and therefore the whole class flow — fails in a browser if `crossAxisBand` ever regresses.
   //
   // The sample being one word does not constrain the class list: a row's fit is measured against
   // the **panel's run length**, not against the master's placeholder box, so «سارة المبروك» below
-  // fits a field whose sample is «سارة» (Phase-6 T3).
-  await page.keyboard.type(NAME_POOL[0].split(" ")[0], { delay: 20 });
+  // fits a field whose sample is «إبراهيم» (Phase-6 T3).
+  await page.keyboard.type(ALEF_SAMPLE, { delay: 20 });
   await page.keyboard.press("Escape");
 
   // §7 item 1 — the mark that makes this design a master. The key goes through the editor's own

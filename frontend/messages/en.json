@@ -188,7 +188,9 @@
       "personalization_set_empty": "The class list for one of your lines has no names in it.",
       "personalization_row_field_empty": "One name on your class list is still empty. Fill it in and try again.",
       "personalization_row_unsupported_characters": "One name on your class list uses characters the chosen font cannot draw.",
-      "personalization_row_text_overflow": "One name on your class list is too long to be printed. Shorten it and try again."
+      "personalization_row_text_overflow": "One name on your class list is too long to be printed. Shorten it and try again.",
+      "personalization_row_off_panel": "One name on your class list would print outside the printable area. Open the design in the editor, save it again, and try once more.",
+      "personalization_row_no_ink": "One name on your class list would print nothing at all. Retype it and try again."
     }
   },
   "Orders": {
@@ -727,7 +729,9 @@
       "personalization_row_field_empty": "{field} is empty.",
       "personalization_row_unsupported_characters": "The chosen font cannot draw: {characters}",
       "personalization_row_text_shrunk": "Printed smaller than the design, at {fitted} mm, so that it fits.",
-      "personalization_row_text_overflow": "Too long for the field even at the smallest printable size; it would need {required} mm."
+      "personalization_row_text_overflow": "Too long for the field even at the smallest printable size; it would need {required} mm.",
+      "personalization_row_off_panel": "Would print {overshoot} mm outside the printable area. Open the design in the editor and save it again.",
+      "personalization_row_no_ink": "Draws nothing on the stole — it is made only of invisible characters. Retype the name."
     },
     "share": {
       "title": "The class link",
@@ -794,7 +798,9 @@
       "personalization_rate_limited": "Too many attempts from here. Please wait a moment and try again.",
       "personalization_row_field_empty": "Please fill in every field.",
       "personalization_row_unsupported_characters": "The chosen font cannot draw some of those characters. Try writing the name differently.",
-      "personalization_row_text_overflow": "That name is too long to be printed on the stole. Please use a shorter form of it."
+      "personalization_row_text_overflow": "That name is too long to be printed on the stole. Please use a shorter form of it.",
+      "personalization_row_off_panel": "That name would not sit inside the printable area of the stole. Please ask whoever shared this link to check the design.",
+      "personalization_row_no_ink": "That name would print nothing at all. Please type it again."
     }
   }
 }

@@ -1371,3 +1371,142 @@ def test_a_long_name_is_capped_rather_than_refused() -> None:
     label = service.unit_label("محمد" * 30)
     assert label is not None
     assert len(label) == service.UNIT_LABEL_MAX_CHARS
+
+
+# --- Ink that no panel can press (phase-7 T1) ---------------------------------------------------
+
+
+def _off_platen_canvas() -> dict:
+    """A design whose text is placed past the platen's right edge — ink no pressing can reach."""
+    canvas = _canvas()
+    canvas["objects"][0]["left"] = WIDTH_MM + 200
+    return canvas
+
+
+async def test_ink_that_belongs_to_no_panel_fails_the_render_loudly(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """``subset_by_panel`` used to drop it, and the ZIP came out short with nothing saying so.
+
+    That path is only reachable for a design the validator never saw — a class order's derived
+    units, which ``materialise_units`` deliberately does not re-validate — which is exactly how six
+    graduates of sixty reached the press with no cut file on the §15 acceptance run. T1 refuses the
+    row before the order is taken; this is the second lock, on the tier that writes the files.
+    """
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl", canvas=_off_platen_canvas())
+
+    with pytest.raises(service.RenderFailed) as raised:
+        await service.generate_for_order(db_session, order.id, storage=storage)
+
+    assert "outside every print area" in raised.value.detail
+    assert not _stored_keys(storage)  # loud *and* empty-handed — never half a job (§13.1)
+
+
+async def test_a_graduate_with_nothing_to_press_fails_the_whole_render(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """Fifty-nine folders and a missing sixtieth is the failure this pipeline exists to prevent.
+
+    A name of nothing but invisible marks is not empty, so the row's empty-cell rule passes it, and
+    it draws no glyphs, so the stole comes off the press blank. ``personalization_rows`` now refuses
+    it with ``personalization.row_no_ink``; if one ever reaches here the render stops rather than
+    shipping a short ZIP.
+    """
+    await _seed_fonts(db_session)
+    order = await _seed_class_order(db_session, ["\u200f\u200e", "سارة"])
+
+    with pytest.raises(service.RenderFailed) as raised:
+        await service.generate_for_order(db_session, order.id, storage=storage)
+
+    assert "inks nothing" in raised.value.detail
+
+
+async def test_a_vinyl_design_with_no_cut_file_gets_no_weeding_guide(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """§6's guide is a sheet *about* the cut files beside it; alone it is a page about nothing.
+
+    An orphan guide is what made the six missing stoles invisible — the ZIP carried a folder and a
+    PDF for every graduate, so it looked complete while a tenth of the class was unmakeable.
+    """
+    await _seed_fonts(db_session)
+    order = await _seed_order(db_session, method="vinyl", canvas={"objects": []})
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    kinds = [row.kind for row in created]
+    assert ProductionFileKind.vinyl_cut not in kinds
+    assert ProductionFileKind.weeding_guide not in kinds
+    # …and the plain-garment order still gets its §6 paperwork, which is why this is not an error.
+    assert kinds.count(ProductionFileKind.proof) == 1
+    assert kinds.count(ProductionFileKind.job_sheet) == 1
+
+
+async def test_sixty_side_panel_graduates_yield_sixty_cut_files_and_sixty_guides(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """**The §15 Phase-6 acceptance's manufacturing half, at the placement that broke it** (T1).
+
+    The T16 run produced 54 ``vinyl_cut`` files and 60 ``weeding_guide``s: six graduates whose names
+    carry the face's deepest glyph inked 0.10 mm past a platen starting at x = 0, ``panel_of``
+    answered ``None``, and the ZIP came out looking complete. **The count is the test.**
+
+    The master here is a side-panel field turned 90° and placed the way the fixed editor places one
+    — ``left`` clear of the ink band ``crossAxisBand`` computes, rather than of Fabric's line box —
+    and every name in the roster carries an alef, so a regression in either half of T1 shows up as a
+    missing cut file rather than as a quieter failure somewhere else.
+    """
+    await _seed_fonts(db_session)
+    # Amiri at 50 mm: the renderer inks to 1.13·50 + 31.7 = 88.2 mm across the object's own axis,
+    # which at 90° is canvas x. The old clamp reserved 56.2 + 31.7 = 87.9 and lost the difference.
+    field = {
+        "type": "Textbox",
+        "text": "اسم",
+        "fontFamily": "Amiri",
+        "fontSize": 50,
+        "fill": GOLD,
+        "left": 88.2,
+        "top": 200,
+        "angle": 90,
+        "width": 400,
+        "direction": "rtl",
+        "textAlign": "left",
+        "splitByGrapheme": True,
+        "personalizationField": "name",
+    }
+    given = ("إبراهيم", "أحمد", "إسماعيل", "آمنة", "إيمان", "أسماء")
+    names = [f"{name} الشريف" for name in given]
+    roster = [names[index % len(names)] for index in range(60)]
+
+    order = await _seed_order(db_session, method="vinyl", canvas={"objects": [field]})
+    item = next(item for item in order.items if item.design_id is not None)
+    item.design_json = {
+        **item.design_json,
+        "personalization": {
+            "set_id": str(uuid.uuid4()),
+            "fields": ["name"],
+            "units": [
+                {
+                    "unit_index": index,
+                    "design_id": str(uuid.uuid4()),
+                    "entry_id": str(uuid.uuid4()),
+                    "field_values": {"name": name},
+                    "canvas_json": {"objects": [{**field, "text": name}]},
+                }
+                for index, name in enumerate(roster, 1)
+            ],
+        },
+    }
+    item.quantity = 60
+    await db_session.flush()
+
+    created = await service.generate_for_order(db_session, order.id, storage=storage)
+
+    kinds = [row.kind for row in created if row.unit_index is not None]
+    assert kinds.count(ProductionFileKind.vinyl_cut) == 60
+    assert kinds.count(ProductionFileKind.weeding_guide) == 60
+    # Sixty folders, and not one of them carrying a guide with nothing to weed beside it.
+    guided = {row.unit_index for row in created if row.kind is ProductionFileKind.weeding_guide}
+    cut = {row.unit_index for row in created if row.kind is ProductionFileKind.vinyl_cut}
+    assert guided == cut == set(range(1, 61))

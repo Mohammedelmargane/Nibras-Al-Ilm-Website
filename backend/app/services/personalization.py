@@ -512,7 +512,11 @@ async def verdicts_for(
     )
     minimum = await design_validation.threshold_mm(db, design_validation.MIN_TEXT_HEIGHT_SETTING)
     verdicts = personalization_rows.verdicts_for_rows(
-        slots, rows, fonts=geometry.fonts, min_text_height_mm=minimum
+        slots,
+        rows,
+        fonts=geometry.fonts,
+        layout=geometry.layout,
+        min_text_height_mm=minimum,
     )
     return SetRows(
         fields=tuple(fields_in(master.canvas_json)),

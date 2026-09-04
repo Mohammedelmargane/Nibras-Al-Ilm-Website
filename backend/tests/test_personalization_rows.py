@@ -19,7 +19,7 @@ import time
 
 import pytest
 from app.core import panels, textfit
-from app.services import design_metrics
+from app.services import design_metrics, design_validation
 from app.services import personalization_rows as rows
 from app.services.personalization import derive_canvas
 from app.services.render import fonts as render_fonts
@@ -29,6 +29,7 @@ from app.services.render.shaping import advance_mm
 # The seeded family hashes (tests/test_shaping.py HASHES) — the verified server binaries.
 CAIRO_SHA = "2c034de537bd2a24d1c78706680a9f879a50de61c5ec37fb95d3f7bc31b670a5"
 ROBOTO_SHA = "e899ddffc224cb5db4f6c31eb9e3f08adf691a02c0284d2ccad853cce619d138"
+AMIRI_SHA = "8f4a9e621ca328439dfe83e25ac9016f7e5b56a497512fd83da14b82f5401747"
 
 # A seeded STANDARD stole: two 250 x 1600 side strips, text turned 90° and running down each.
 PANEL_W = 250.0
@@ -42,25 +43,38 @@ def fonts() -> dict[str, render_fonts.ResolvedFont]:
     return {
         "Cairo": render_fonts.resolve_font("Cairo", CAIRO_SHA),
         "Roboto": render_fonts.resolve_font("Roboto", ROBOTO_SHA),
+        "Amiri": render_fonts.resolve_font("Amiri", AMIRI_SHA),
     }
+
+
+# The same two panels, as a module constant as well as a fixture: the helpers below need it to ask
+# the T1 placement question, and a helper cannot take a fixture.
+LAYOUT = panels.panel_layout(
+    panels.uniform_specs(width_mm=PANEL_W, height_mm=PANEL_H, panel_count=2)
+)
 
 
 @pytest.fixture(scope="module")
 def layout() -> tuple[panels.Panel, ...]:
-    return panels.panel_layout(
-        panels.uniform_specs(width_mm=PANEL_W, height_mm=PANEL_H, panel_count=2)
-    )
+    return LAYOUT
 
 
 def _field(**over: object) -> dict:
-    """A name field as the editor draws one on a side strip: rotated 90°, Arabic, one line."""
+    """A name field as the editor draws one on a side strip: rotated 90°, Arabic, one line.
+
+    ``left`` is the cross axis at 90°, and it must clear the face's own ink band, not Fabric's line
+    box: the renderer inks from ``fontSize × 1.13 − ascent`` to ``fontSize × 1.13 + descent``, which
+    for Cairo at 40 mm reaches 68.0 mm across. It was 60 until phase-7 T1, which is a *master* whose
+    substituted names land off the platen — the exact defect T1 fixes, sitting unnoticed in the
+    fixture because nothing measured that axis.
+    """
     obj: dict = {
         "type": "textbox",
         "text": "اسم",
         "fontFamily": "Cairo",
         "fontSize": 40,
         "fill": "#ffffff",
-        "left": 60,
+        "left": 70,
         "top": 100,
         "angle": 90,
         "direction": "rtl",
@@ -80,8 +94,17 @@ def _slots(layout: tuple[panels.Panel, ...], fonts: dict, *objects: dict) -> tup
     return rows.field_slots(_canvas(*objects), layout=layout, fonts=fonts)
 
 
-def _verdict(slots: tuple, fonts: dict, name: str, *, minimum: float = MIN_TEXT_MM):
-    return rows.verdict_for_row(slots, {"name": name}, fonts=fonts, min_text_height_mm=minimum)
+def _verdict(
+    slots: tuple,
+    fonts: dict,
+    name: str,
+    *,
+    minimum: float = MIN_TEXT_MM,
+    layout: tuple[panels.Panel, ...] = LAYOUT,
+):
+    return rows.verdict_for_row(
+        slots, {"name": name}, fonts=fonts, layout=layout, min_text_height_mm=minimum
+    )
 
 
 def _codes(verdict) -> list[str]:
@@ -311,7 +334,7 @@ def test_two_objects_sharing_a_key_are_both_fitted(layout: tuple, fonts: dict) -
         layout,
         fonts,
         _field(text="", top=200),  # LEFT: plenty of room
-        _field(text="", left=310, top=1450),  # RIGHT: nearly at the bottom edge
+        _field(text="", left=320, top=1450),  # RIGHT: nearly at the bottom edge
     )
     assert [slot.panel_index for slot in slots] == [0, 1]
 
@@ -334,7 +357,9 @@ def test_a_missing_or_blank_cell_blocks_the_row(layout: tuple, fonts: dict, valu
     press has closed. Decided with the product owner, 2026-08-30.
     """
     slots = _slots(layout, fonts, _field())
-    verdict = rows.verdict_for_row(slots, values, fonts=fonts, min_text_height_mm=MIN_TEXT_MM)
+    verdict = rows.verdict_for_row(
+        slots, values, fonts=fonts, layout=layout, min_text_height_mm=MIN_TEXT_MM
+    )
 
     assert _codes(verdict) == [rows.ROW_FIELD_EMPTY]
     assert verdict.blocks_checkout
@@ -344,7 +369,9 @@ def test_a_missing_or_blank_cell_blocks_the_row(layout: tuple, fonts: dict, valu
 def test_an_empty_cell_is_not_also_measured(layout: tuple, fonts: dict) -> None:
     """One problem, one issue: there is no name to report a fit for."""
     slots = _slots(layout, fonts, _field(top=1400))
-    verdict = rows.verdict_for_row(slots, {}, fonts=fonts, min_text_height_mm=MIN_TEXT_MM)
+    verdict = rows.verdict_for_row(
+        slots, {}, fonts=fonts, layout=layout, min_text_height_mm=MIN_TEXT_MM
+    )
 
     assert len(verdict.issues) == 1
     assert verdict.fitted_sizes == {}
@@ -362,6 +389,7 @@ def test_a_value_for_a_field_the_master_does_not_declare_is_ignored(
         slots,
         {"name": "سارة", "faculty": "الهندسة"},
         fonts=fonts,
+        layout=layout,
         min_text_height_mm=MIN_TEXT_MM,
     )
 
@@ -435,8 +463,9 @@ def test_sixty_rows_in_sixty_verdicts_out_exactly_three_flagged(layout: tuple, f
     slots = _slots(layout, fonts, _field(text="", top=1400))
     table = [{"name": "سارة"} for _ in range(57)]
     table += [{"name": "عبد الرحمن بن محمد المبروك الطرابلسي"} for _ in range(3)]
-
-    verdicts = rows.verdicts_for_rows(slots, table, fonts=fonts, min_text_height_mm=MIN_TEXT_MM)
+    verdicts = rows.verdicts_for_rows(
+        slots, table, fonts=fonts, layout=layout, min_text_height_mm=MIN_TEXT_MM
+    )
 
     assert len(verdicts) == 60
     assert [verdict.row_index for verdict in verdicts] == list(range(60))
@@ -457,10 +486,14 @@ def test_a_sixty_row_pass_is_measured_and_bounded(layout: tuple, fonts: dict) ->
     """
     slots = _slots(layout, fonts, _field(text="", top=1400))
     table = [{"name": f"سارة المبروك {index}"} for index in range(60)]
-    rows.verdicts_for_rows(slots, table[:2], fonts=fonts, min_text_height_mm=MIN_TEXT_MM)  # warm
+    rows.verdicts_for_rows(
+        slots, table[:2], fonts=fonts, layout=layout, min_text_height_mm=MIN_TEXT_MM
+    )  # warm
 
     started = time.perf_counter()
-    verdicts = rows.verdicts_for_rows(slots, table, fonts=fonts, min_text_height_mm=MIN_TEXT_MM)
+    verdicts = rows.verdicts_for_rows(
+        slots, table, fonts=fonts, layout=layout, min_text_height_mm=MIN_TEXT_MM
+    )
     elapsed = time.perf_counter() - started
 
     assert len(verdicts) == 60
@@ -474,7 +507,7 @@ def test_a_master_with_no_fields_yields_no_verdicts(layout: tuple, fonts: dict) 
     slots = _slots(layout, fonts, plain)
 
     verdicts = rows.verdicts_for_rows(
-        slots, [{"name": "سارة"}], fonts=fonts, min_text_height_mm=MIN_TEXT_MM
+        slots, [{"name": "سارة"}], fonts=fonts, layout=layout, min_text_height_mm=MIN_TEXT_MM
     )
 
     assert [verdict.status for verdict in verdicts] == ["ok"]
@@ -514,7 +547,7 @@ def _derived(layout: tuple, fonts: dict, master_obj: dict, name: str) -> dict:
     master = _canvas(master_obj)
     slots = rows.field_slots(master, layout=layout, fonts=fonts)
     verdict = rows.verdict_for_row(
-        slots, {"name": name}, fonts=fonts, min_text_height_mm=MIN_TEXT_MM
+        slots, {"name": name}, fonts=fonts, layout=layout, min_text_height_mm=MIN_TEXT_MM
     )
     return derive_canvas(master, {"name": name}, verdict.fitted_sizes, verdict.fitted_widths)
 
@@ -622,7 +655,7 @@ def test_a_field_on_a_wrapping_panel_keeps_the_whole_run(fonts: dict) -> None:
 
     assert slots[0].refits_box is False
     verdict = rows.verdict_for_row(
-        slots, {"name": "سارة"}, fonts=fonts, min_text_height_mm=MIN_TEXT_MM
+        slots, {"name": "سارة"}, fonts=fonts, layout=back, min_text_height_mm=MIN_TEXT_MM
     )
     assert verdict.fitted_widths == {}
 
@@ -652,3 +685,160 @@ def test_the_solved_box_is_floored_at_the_editors_minimum(layout: tuple, fonts: 
     verdict = _verdict(slots, fonts, "أ")
 
     assert verdict.fitted_widths[0] >= textfit.MIN_TEXT_BOX_MM
+
+
+# --- The cross axis: does the substituted ink still land on a panel? (phase-7 T1) ---------------
+#
+# The §15 Phase-6 acceptance run, reduced to its measurements. The editor placed a rotated
+# side-panel field by reserving `ascent + descent` **downward from the object's pivot**, while the
+# renderer inks from `1.13·fontSize − ascent` to `1.13·fontSize + descent` — the same height,
+# 0.30 mm lower for the seeded Amiri at 50 mm. On a 90°-turned run that 0.30 mm is canvas *x*, so
+# six graduates of sixty inked to x = −0.20 mm against a panel starting at x = 0, `panel_of`
+# answered None, and the renderer emitted a weeding guide with no cut file beside it. Nothing
+# measured that axis, so nothing refused.
+
+# What `StoleCanvas.addText` + `constrain` left a field at, before and after the fix. Both are the
+# *clamp*, not a taste: the old model required `left >= ascent + descent`, the new one
+# `left >= 1.13·fontSize + descent`.
+OLD_LEFT_MM = 87.9
+NEW_LEFT_MM = 88.2
+# «إبراهيم الشريف» is `e2e/fixtures/class-master.ts`'s NAME_POOL[7], which is why the browser spec
+# reproduces the loss on demand.
+ALEF_NAME = "إبراهيم الشريف"
+
+
+def _amiri_master(fonts: dict, left: float, *, top: float = 640.0) -> dict:
+    """A name field as the editor leaves one on the LEFT strip, at a given cross-axis placement."""
+    line = scene.single_line_width_mm(
+        "سارة",
+        fonts["Amiri"],
+        font_size_mm=50.0,
+        direction="rtl",
+        letter_spacing_mm=0.0,
+        split_by_grapheme=True,
+    )
+    return _field(
+        text="سارة",
+        fontFamily="Amiri",
+        fontSize=50,
+        left=left,
+        top=top,
+        width=textfit.fit_box_width(line_width_mm=line, max_width_mm=PANEL_H),
+        splitByGrapheme=True,
+    )
+
+
+def test_the_t16_acceptance_case_is_refused_at_the_placement_that_lost_it(fonts: dict) -> None:
+    """The launch blocker, as a test: this row is refused instead of silently dropped.
+
+    `materialise_units` promises in its own docstring that *"a class of sixty arriving fifty-nine
+    strong is the failure this refusal exists to prevent"*, and until T1 the only thing it could
+    refuse on was the run-length verdict — which called this row `ok`.
+    """
+    slots = _slots(LAYOUT, fonts, _amiri_master(fonts, OLD_LEFT_MM))
+    verdict = _verdict(slots, fonts, ALEF_NAME)
+
+    assert _codes(verdict) == [rows.ROW_OFF_PANEL]
+    assert verdict.blocks_checkout
+    (issue,) = verdict.issues
+    # A fifth of a millimetre. The number is reported because "outside" and "outside by this much"
+    # call for different actions, and D4 draws its stale/dragged line at 1 mm on the same measure.
+    assert issue.off_panel_mm == pytest.approx(0.204, abs=0.01)
+    assert issue.off_panel_mm < design_validation.STALE_PLACEMENT_TOLERANCE_MM
+
+
+def test_the_same_name_passes_once_the_placement_is_fixed(fonts: dict) -> None:
+    """Half B's 0.30 mm, from the other end: the row that was lost is now an ordinary row."""
+    slots = _slots(LAYOUT, fonts, _amiri_master(fonts, NEW_LEFT_MM))
+
+    assert _verdict(slots, fonts, ALEF_NAME).status == "ok"
+
+
+def test_the_measured_row_is_the_one_derive_canvas_will_write(fonts: dict) -> None:
+    """The check must measure the *actual* derived object, not a reconstruction of it.
+
+    A second model of the object would be a second chance to disagree about exactly the ink/box
+    question T1 exists to settle, so `derived_object` is pinned against `derive_canvas` here rather
+    than trusted to stay in step.
+    """
+    master_obj = _amiri_master(fonts, NEW_LEFT_MM)
+    slots = _slots(LAYOUT, fonts, master_obj)
+    verdict = _verdict(slots, fonts, "سارة المبروك الطرابلسي الغرياني")
+
+    slot = slots[0]
+    from_rows = rows.derived_object(
+        slot,
+        "سارة المبروك الطرابلسي الغرياني",
+        font_size_mm=verdict.fitted_sizes.get(slot.object_index),
+        width_mm=verdict.fitted_widths.get(slot.object_index),
+    )
+    from_canvas = derive_canvas(
+        _canvas(master_obj),
+        {"name": "سارة المبروك الطرابلسي الغرياني"},
+        verdict.fitted_sizes,
+        verdict.fitted_widths,
+    )["objects"][0]
+
+    assert from_rows == from_canvas
+
+
+def test_a_name_of_invisible_marks_is_refused_rather_than_pressed_blank(fonts: dict) -> None:
+    """Not empty, so the empty-cell rule passes it; draws nothing, so the stole comes off blank.
+
+    The same silent short delivery as the six lost units, one step further on — and the case that
+    used to reach `production` and emit a weeding guide for a graduate with nothing to weed.
+    """
+    slots = _slots(LAYOUT, fonts, _amiri_master(fonts, NEW_LEFT_MM))
+    verdict = _verdict(slots, fonts, "\u200f\u200e")  # RLM + LRM: real characters, no glyphs
+
+    assert _codes(verdict) == [rows.ROW_NO_INK]
+    assert verdict.blocks_checkout
+
+
+def test_a_shrunk_name_is_measured_at_the_size_it_will_be_pressed(fonts: dict) -> None:
+    """The band scales with the size, so a shrink can only move ink *away* from a panel edge.
+
+    Asserted rather than assumed because the check runs on the derived object: measuring the name at
+    the master's size while pressing it at the shrunk one would flag rows that print perfectly.
+    """
+    slots = _slots(LAYOUT, fonts, _amiri_master(fonts, NEW_LEFT_MM, top=1400.0))
+    verdict = _verdict(slots, fonts, "عبد الرحمن بن محمد المبروك الطرابلسي الغرياني")
+
+    assert _codes(verdict) == [rows.ROW_TEXT_SHRUNK]  # a warning, and no placement complaint
+    assert not verdict.blocks_checkout
+
+
+def test_a_row_already_blocked_on_the_run_axis_is_not_also_placed(fonts: dict) -> None:
+    """The size recorded for an overflowing row is the §5.4 floor, not anything that gets pressed.
+
+    Reporting millimetres off a panel for a stole nobody is making would bury the one
+    instruction the representative can act on.
+    """
+    slots = _slots(LAYOUT, fonts, _amiri_master(fonts, OLD_LEFT_MM, top=1500.0))
+    verdict = _verdict(slots, fonts, "عبد الرحمن بن محمد المبروك الطرابلسي الغرياني")
+
+    assert _codes(verdict) == [rows.ROW_TEXT_OVERFLOW]
+
+
+def test_a_correctly_placed_roster_never_pays_for_a_scene_build(fonts: dict) -> None:
+    """The cost claim behind the two-step check, measured (phase-7 T1).
+
+    Sixty rows, all clearing their panel, must answer from `text_ink_bound` alone — about 0.05 ms a
+    row. A scene build per row would be ~5.7 ms each, which is the ~350 ms this design exists to
+    avoid on a table the representative re-reads while typing.
+    """
+    slots = _slots(LAYOUT, fonts, _amiri_master(fonts, NEW_LEFT_MM))
+    given = ["سارة", "محمد", "خديجة", "يوسف", "عائشة", "مريم"]
+    table = [{"name": f"{given[index % len(given)]} المبروك"} for index in range(60)]
+    rows.verdicts_for_rows(
+        slots, table[:2], fonts=fonts, layout=LAYOUT, min_text_height_mm=MIN_TEXT_MM
+    )
+
+    started = time.perf_counter()
+    verdicts = rows.verdicts_for_rows(
+        slots, table, fonts=fonts, layout=LAYOUT, min_text_height_mm=MIN_TEXT_MM
+    )
+    elapsed = time.perf_counter() - started
+
+    assert all(verdict.status == "ok" for verdict in verdicts)
+    assert elapsed < 0.20, f"sixty rows took {elapsed * 1000:.0f} ms"

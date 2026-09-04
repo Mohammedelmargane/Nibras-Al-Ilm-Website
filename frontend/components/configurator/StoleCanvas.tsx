@@ -59,8 +59,10 @@ import { migrateDesign, type DesignObject } from "../../lib/canvas/style-switch"
 import {
   CARET_SLACK_MM,
   MIN_TEXT_BOX_MM,
+  crossAxisBand,
   fitBoxWidth,
   platenRunLength,
+  type CrossAxisBand,
 } from "../../lib/canvas/text-fit";
 import { createShapedTextbox, invalidateShapedRuns } from "../../lib/canvas/shaped-textbox";
 import type { CanvasController } from "../../lib/canvas/controller";
@@ -682,7 +684,7 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     const runLengthFor = (textbox: Textbox) => {
       const panel = panelFor(boxOf(textbox));
       return (
-        platenRunLength(panel.width, panel.height, textbox.angle ?? 0, textbox.getScaledHeight()) /
+        platenRunLength(panel.width, panel.height, textbox.angle ?? 0, inkHeight(textbox)) /
         (textbox.scaleX || 1)
       );
     };
@@ -783,19 +785,31 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
       store.getState().setActiveObjectId(readObjectId(active));
     };
 
-    // The vertical extent a line of this text really occupies, in the object's local units.
+    // Where a line of this text really inks **across** its run, in the object's local units,
+    // relative to its own `left`/`top` pivot (§5.4, phase-7 T1).
     //
     // Fabric derives a text box's height from `fontSize` alone (`fontSize * 1.13 * lineHeight`),
     // which is an em-box estimate, not a measurement. Arabic needs more room than Latin at the same
     // size: descenders drop further and tashkeel sit above the cap height, so ink escapes the box
     // Fabric reports — and since that box is what the §5.4 clamp checks, the clamp would happily
     // leave real ink off the platen. `fontBoundingBoxAscent/Descent` are the *face's* own maximum
-    // extents, so the box has room for marks the current string happens not to contain yet.
+    // extents, so the reserved band has room for marks the current string happens not to contain
+    // yet.
     //
-    // Taken as a **maximum** against Fabric's own height, never a replacement: for most Latin faces
-    // the font box is the smaller of the two, and shrinking the box would loosen a bounds clamp that
-    // is supposed to make an out-of-bounds design impossible to submit.
-    const textHeight = (textbox: Textbox): number => {
+    // **This used to return a height, and that is what lost six graduates' stoles.** A height
+    // implies the ink starts at the pivot, and the server's does not: the renderer puts the first
+    // baseline at `fontSize * 1.13` and inks from `baseline - ascent` to `baseline + descent`
+    // (`render/scene.py`), so the band is the same size and **offset** by `fontSize * 1.13 - ascent`
+    // — +0.30 mm for the seeded Amiri at 50 mm, -8.65 mm for Cairo. On a side print that offset is
+    // canvas *x*, and 0.30 mm of it was enough to put a graduate's deepest glyph off the platen,
+    // where `panel_of` answered null and the renderer emitted no cut file. `crossAxisBand` is the
+    // twin of `app/core/textfit.cross_axis_band`, so both tiers now reserve the same band.
+    //
+    // Floored by Fabric's own box height, never shrunk below it: for most Latin faces the font box
+    // is the smaller of the two, and a smaller band would loosen a clamp that is supposed to make an
+    // out-of-bounds design impossible to submit. The floor is added downward, where a text object's
+    // unused room actually is.
+    const inkBand = (textbox: Textbox): CrossAxisBand => {
       const metrics = measureRunMetrics(
         textbox.text ?? "",
         {
@@ -806,8 +820,21 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         },
         textbox.direction === "rtl" ? "rtl" : "ltr",
       );
-      const lineCount = Math.max(1, textbox.textLines?.length ?? 1);
-      return Math.max(textbox.height ?? 0, (metrics.ascent + metrics.descent) * lineCount);
+      const band = crossAxisBand({
+        fontSizeMm: textbox.fontSize ?? 0,
+        lineHeight: textbox.lineHeight ?? undefined,
+        lineCount: Math.max(1, textbox.textLines?.length ?? 1),
+        ascentMm: metrics.ascent,
+        descentMm: metrics.descent,
+      });
+      return { top: band.top, bottom: Math.max(band.bottom, band.top + (textbox.height ?? 0)) };
+    };
+
+    // The band's own height — what `platenRunLength` charges the cross axis, and what a caller that
+    // only needs a size (rather than a position) asks for.
+    const inkHeight = (textbox: Textbox): number => {
+      const band = inkBand(textbox);
+      return (band.bottom - band.top) * Math.abs(textbox.scaleY || 1);
     };
 
     // The §7 field an object stands in for, or null for ordinary text (phase-6 Q1). Read through the
@@ -915,12 +942,20 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         );
       }
       const width = object.getScaledWidth();
-      const height =
-        object instanceof Textbox
-          ? textHeight(object) * Math.abs(object.scaleY || 1)
-          : object.getScaledHeight();
+      if (object instanceof Textbox) {
+        // A text object's ink is a band offset from its pivot (`inkBand`), not a box starting at
+        // it, so it rotates about the pivot the way curved ink does — the same
+        // `translate(left, top) · rotate(angle)` the server's `_placement` applies (phase-7 T1).
+        const band = inkBand(object);
+        const scaleY = Math.abs(object.scaleY || 1);
+        return rotatedBoundsAbout(
+          { x: object.left ?? 0, y: object.top ?? 0 },
+          { left: 0, top: band.top * scaleY, width, height: (band.bottom - band.top) * scaleY },
+          object.angle ?? 0,
+        );
+      }
       return rotatedBounds(
-        { left: object.left ?? 0, top: object.top ?? 0, width, height },
+        { left: object.left ?? 0, top: object.top ?? 0, width, height: object.getScaledHeight() },
         object.angle ?? 0,
       );
     };
@@ -1351,7 +1386,17 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         applyPanelDefaults(textbox, home);
         enforceArabic(textbox);
         autoFitWidth(textbox);
-        textbox.set("left", home.left + Math.max(0, (home.width - textbox.getScaledWidth()) / 2));
+        // Centred by the box the object actually **occupies on the canvas**, not by
+        // `getScaledWidth()` — which is the object's *unrotated* width and describes nothing about
+        // where a side print sits, since `applyPanelDefaults` has just turned this one 90°
+        // (phase-7 T1). `boxOf` is the same measure `constrain` clamps with, so the placement and
+        // the clamp can no longer disagree; `constrain` below stays as the backstop, and is what
+        // pushes the object clear when a panel is narrower than the type is tall.
+        const placed = boxOf(textbox);
+        textbox.set(
+          "left",
+          (textbox.left ?? 0) + home.left + Math.max(0, (home.width - placed.width) / 2) - placed.left,
+        );
         textbox.setCoords();
         if (constrain(textbox)) flashWarning();
         canvas.setActiveObject(textbox);

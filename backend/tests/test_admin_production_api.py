@@ -578,9 +578,15 @@ async def test_the_listed_folder_is_the_folder_the_zip_files_that_artefact_under
 async def test_a_name_that_sanitised_to_nothing_is_listed_as_its_index_alone(
     client, db_session, storage
 ) -> None:
-    """The folder can lose the name; the panel then shows what the ZIP shows — the index."""
+    """The folder can lose the name; the panel then shows what the ZIP shows — the index.
+
+    The sample is ``...`` rather than a lone right-to-left mark, which is what it used to be: a name
+    made only of invisible marks now fails the render outright (phase-7 T1 — a graduate with nothing
+    to press is a short delivery, not a naming question), so it can no longer stand in for one that
+    merely sanitises away. Three dots ink three glyphs and still leave nothing a folder can carry.
+    """
     await _seed_fonts(db_session)
-    order = await _seed_class_order(db_session, ["‏", "سارة"])
+    order = await _seed_class_order(db_session, ["...", "سارة"])
     await service.generate_for_order(db_session, order.id, storage=storage)
     headers = await _login(db_session, client)
 

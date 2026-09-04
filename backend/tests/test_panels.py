@@ -160,3 +160,33 @@ def test_panel_by_role_is_how_a_style_change_matches_panels() -> None:
     assert panels.panel_by_role(standard, panels.PanelRole.left) is standard[0]
     assert panels.panel_by_role(standard, panels.PanelRole.back) is None
     assert panels.panel_by_role(three, panels.PanelRole.back) is three[2]
+
+
+# --- How far off, not just whether (phase-7 T1) -------------------------------------------------
+
+
+def test_a_contained_box_overshoots_by_nothing() -> None:
+    assert panels.overshoot_mm(_box(10, 10, 100, 100), _standard()) == 0.0
+
+
+def test_the_overshoot_is_the_distance_past_the_edge_that_is_actually_missed() -> None:
+    """The number the customer is shown, so it has to be the one they would have to move."""
+    layout = _standard()
+
+    assert panels.overshoot_mm(_box(-0.204, 640, 67.1, 890), layout) == pytest.approx(0.204)
+    assert panels.overshoot_mm(_box(10, 10, 100, 1600.5), layout) == pytest.approx(0.5, abs=1e-9)
+
+
+def test_the_nearest_panel_wins_rather_than_the_first() -> None:
+    """A box past the LEFT panel's right edge is measured against RIGHT, which it nearly fits."""
+    layout = _standard()  # LEFT x=[0,250], RIGHT x=[290,540] with the 40 mm gap
+    just_short_of_right = _box(289.5, 10, 400, 100)
+
+    assert panels.panel_of(just_short_of_right, layout) is None
+    assert panels.overshoot_mm(just_short_of_right, layout) == pytest.approx(0.5, abs=1e-9)
+
+
+def test_a_layout_with_no_panels_has_nothing_to_miss() -> None:
+    """`panel_of` has already told the caller there is nothing to press; this adds no second
+    story."""
+    assert panels.overshoot_mm(_box(0, 0, 10, 10), ()) == 0.0

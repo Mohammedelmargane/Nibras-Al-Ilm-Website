@@ -47,7 +47,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
 from app.core.fabric import asset_id, clip_art_id, is_clip_art, is_image
-from app.core.panels import Panel, canvas_size
+from app.core.panels import Box, Panel, canvas_size
 from app.core.storage import StorageBackend, get_storage
 from app.models.asset import UploadedAsset
 from app.models.configurator import ClipArt, DesignFont, PrintMethod
@@ -59,7 +59,7 @@ from app.services.render.fonts import ResolvedFont, resolve_design_font
 from app.services.render.index_sheet import IndexUnit, render_master_index_pdf
 from app.services.render.jobsheet import render_job_sheet_pdf
 from app.services.render.proof import render_proof_pdf
-from app.services.render.scene import ImageSource, Scene, build_scene
+from app.services.render.scene import ImageSource, Scene, build_scene, path_bounds
 from app.services.render.settings import load_setting_values
 from app.services.render.sublimation import (
     SublimationProfile,
@@ -581,9 +581,25 @@ async def _item_artefacts(
     for unit in units:
         unit_scene = context.scene(unit.canvas_json)
         pressed = _pressed_panels(unit_scene, context)
+        made = 0
         for panel_scene, suffix in pressed:
             for artefact in _manufacturing_artefacts(panel_scene, context, suffix=suffix):
+                made += 1
                 yield replace(artefact, unit_index=unit.unit_index, unit_label=unit.label)
+        if made == 0:
+            # **A graduate with nothing to press is the failure this pipeline exists to prevent**
+            # (phase-7 T1). A single-unit order that inks nothing is a plain garment somebody chose
+            # to buy; a *unit* that inks nothing is a stole in a class of sixty that will come off
+            # the line blank, and the ZIP would carry fifty-nine folders with nothing anywhere
+            # saying which graduate lost theirs — the same silent short delivery as the six units
+            # whose ink fell off the platen, reached from the other side. The usual cause is a value
+            # that is not empty but draws no glyphs (an invisible mark, a lone RLM), which
+            # `personalization_rows` now refuses at the table with `personalization.row_no_ink`; if
+            # one reaches here anyway, the render fails rather than shipping short.
+            raise RenderFailed(
+                f"unit {unit.unit_index} ({unit.label or 'unnamed'}) inks nothing, so there is "
+                "nothing to press for that graduate"
+            )
 
 
 def _pressed_panels(scene: Scene, context: _RenderContext) -> list[tuple[Scene, str]]:
@@ -598,15 +614,60 @@ def _pressed_panels(scene: Scene, context: _RenderContext) -> list[tuple[Scene, 
     bought the plain garment, and the shop still needs a proof and a job sheet for it. That case
     falls back to one **unsuffixed** panel — exactly what this produced before panels existed, since
     there is no panel to name when no panel is pressed.
+
+    **Ink that belongs to no panel is an error, and this is where it stops** (phase-7 T1).
+    ``Scene.subset_by_panel`` keeps only what a panel contains, and its docstring asserts *"a design
+    that was sold cannot lose geometry here"* — which held for every design that passed
+    ``validate_design`` and not for a class order's derived units, which
+    ``personalization.materialise_units`` deliberately does not put through it. So on the §15
+    acceptance run six graduates' names fell 0.10 mm off the platen, every panel found them empty,
+    this fell through to the ``layout[0]`` branch above, and the ZIP came out with 54 cut files, 60
+    weeding guides and nothing anywhere saying which six stoles could not be made. T1 closes that
+    from both ends: the row verdict now refuses such a name before the order is taken, and this
+    refuses to render one if it ever gets past. Raised rather than logged, for the reason
+    :class:`RenderFailed` already gives — half a job's files is worse than none, because the
+    operator cannot tell which half is missing.
     """
     pressed = [
         (subset, _panel_suffix(panel, len(context.layout)))
         for panel in context.layout
         if not (subset := scene.subset_by_panel(panel)).is_empty
     ]
+    _refuse_orphan_geometry(scene, context)
     if pressed:
         return pressed
     return [(scene.subset_by_panel(context.layout[0]), "")]
+
+
+def _refuse_orphan_geometry(scene: Scene, context: _RenderContext) -> None:
+    """Raise if any of ``scene``'s ink lands on no panel at all (phase-7 T1).
+
+    Measured with the **same** containment the validator gates on (``Panel.contains``, via
+    ``core/panels``), so this can only fire on a design the validator never saw or has since stopped
+    accepting — never on one it passed.
+
+    A path that draws nothing has no bounds and belongs nowhere by definition; it reaches no
+    artefact either way, so it is not orphaned, it is absent. Rasters are checked alongside paths
+    because a sublimation transfer can carry one and a dropped photograph is the same silent loss.
+    """
+    orphans = sorted(
+        {
+            path.object_index
+            for path in scene.paths
+            if (bounds := path_bounds(path.path_d)) is not None
+            and not any(panel.contains(Box(*bounds)) for panel in context.layout)
+        }
+        | {
+            image.object_index
+            for image in scene.images
+            if not any(panel.contains(Box(*image.bounds())) for panel in context.layout)
+        }
+    )
+    if orphans:
+        raise RenderFailed(
+            f"objects {orphans} ink outside every print area, so no panel can press them; "
+            "the design cannot be manufactured as drawn"
+        )
 
 
 def _single_unit_artefacts(scene: Scene, context: _RenderContext) -> list[_Artefact]:
@@ -667,6 +728,15 @@ def _manufacturing_artefacts(
                 color_hex=cut.color,
             )
         )
+    # **No cuts, no guide** (phase-7 T1). §6's weeding guide is *"a single visual sheet showing all
+    # colours composited, with a layering order for the press operator"* — a sheet about the cut
+    # files beside it. Emitted with none, it is a page telling an operator how to weed nothing, and
+    # it is the artefact that made the six missing stoles invisible: the ZIP had a folder and a PDF
+    # for every graduate, so it looked complete while a tenth of the class was unmakeable. The
+    # remaining way to reach this is a genuinely ink-free vinyl order — a cleared canvas, bought as
+    # a plain garment — which still gets its §6 proof and job sheet from `_document_artefacts`.
+    if not artefacts:
+        return artefacts
     artefacts.append(
         _Artefact(
             kind=ProductionFileKind.weeding_guide,

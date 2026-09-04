@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { fitBoxWidth, platenRunLength, type FitInputs } from "./text-fit";
+import {
+  FABRIC_DEFAULT_LINE_HEIGHT,
+  FABRIC_FONT_SIZE_MULT,
+  crossAxisBand,
+  fitBoxWidth,
+  platenRunLength,
+  type FitInputs,
+} from "./text-fit";
 
 // The auto-fit decision (SPEC §5.4, §5.7, §5.8-5). The box being wider than its text was reported
 // twice, and then a rotated box wrapping six times too early was reported a third time, so the
@@ -87,5 +94,63 @@ describe("fitBoxWidth", () => {
     // A text object rotated into a corner can be promised almost no run; the caret still needs
     // somewhere to sit, and the §5.4 clamp — not the box width — is what refuses the design.
     expect(fitBoxWidth({ ...base, maxWidth: 5 })).toBe(20);
+  });
+});
+
+// The seeded faces' hhea metrics at 50 mm, which are also what the browser reports as
+// `fontBoundingBoxAscent`/`Descent` — the pair `StoleCanvas.inkBand` feeds this.
+const AMIRI = { ascentMm: 56.2, descentMm: 31.7 };
+const CAIRO = { ascentMm: 65.15, descentMm: 28.55 };
+
+describe("crossAxisBand", () => {
+  it("starts at the renderer's first baseline, not at the object's pivot", () => {
+    // The phase-7 T1 defect in one assertion. The clamp used to reserve `[0, ascent + descent]`
+    // measured down from the pivot; the server inks `[1.13*fs - ascent, 1.13*fs + descent]`. Same
+    // height, 0.30 mm lower — and on a side print that 0.30 mm is canvas *x*, which was enough to
+    // put a graduate's deepest glyph off the platen and leave their stole with no cut file.
+    const band = crossAxisBand({ fontSizeMm: 50, ...AMIRI });
+
+    expect(band.top).toBeCloseTo(0.3, 9);
+    expect(band.bottom).toBeCloseTo(88.2, 9);
+    // Padding could not have fixed this: it is the same height in a different place.
+    expect(band.bottom - band.top).toBeCloseTo(AMIRI.ascentMm + AMIRI.descentMm, 9);
+  });
+
+  it("puts ink above the pivot for a face whose ascent exceeds the em box", () => {
+    // Cairo's offset is negative, so the old model was wrong in the other direction too — it left
+    // room below the object that the renderer never used and none above, where it does.
+    const band = crossAxisBand({ fontSizeMm: 50, ...CAIRO });
+
+    expect(band.top).toBeCloseTo(-8.65, 9);
+    expect(band.bottom).toBeCloseTo(85.05, 9);
+  });
+
+  it("scales with the size, so an auto-shrink can only move ink away from an edge", () => {
+    const full = crossAxisBand({ fontSizeMm: 50, ...AMIRI });
+    const half = crossAxisBand({
+      fontSizeMm: 25,
+      ascentMm: AMIRI.ascentMm / 2,
+      descentMm: AMIRI.descentMm / 2,
+    });
+
+    expect(half.top).toBeCloseTo(full.top / 2, 9);
+    expect(half.bottom).toBeCloseTo(full.bottom / 2, 9);
+  });
+
+  it("stacks extra lines downward and never moves the top", () => {
+    // The first line's ascender is the highest ink whatever follows it.
+    const one = crossAxisBand({ fontSizeMm: 50, ...AMIRI });
+    const three = crossAxisBand({ fontSizeMm: 50, lineCount: 3, ...AMIRI });
+    const advance = 50 * FABRIC_FONT_SIZE_MULT * FABRIC_DEFAULT_LINE_HEIGHT;
+
+    expect(three.top).toBeCloseTo(one.top, 9);
+    expect(three.bottom).toBeCloseTo(one.bottom + 2 * advance, 9);
+  });
+
+  it("reads a nonsensical line count as the one line the object always draws", () => {
+    const one = crossAxisBand({ fontSizeMm: 50, ...AMIRI });
+
+    expect(crossAxisBand({ fontSizeMm: 50, lineCount: 0, ...AMIRI })).toEqual(one);
+    expect(crossAxisBand({ fontSizeMm: 50, lineCount: -3, ...AMIRI })).toEqual(one);
   });
 });
