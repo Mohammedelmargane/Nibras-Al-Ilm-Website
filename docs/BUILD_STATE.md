@@ -82,8 +82,27 @@ has begun. Two of the six change shipped behaviour and one is **breaking**:
   PII on order detail. Deliberate and documented; §11 is ambiguous. Awaiting a product-owner answer
   — see "Known gaps / deferred".
 
-**Next: Phase 7 — Upload Orders and Hardening** (SPEC §15). Plan it with `/phase` before writing
-code. It inherits one **launch blocker** (the silent six-unit loss above), the still-open ADR-001
+**Phase 7 — Upload Orders and Hardening: PLANNED, not started.** `docs/phases/phase-7.md`,
+**revised 2026-09-04 at `8b066c2`** (it was first written against `4f4304a`, before the six decision
+commits). **24 tasks**, T1 the launch blocker. The revision re-ran the Phase-6 acceptance
+verification against the current tree — `make lint` **green**, `make test` **green** at **1074**
+backend (up from 1071: D1's and D4's new tests) + **280** frontend across 19 files — and re-checked
+every claim in the plan's §1. **All nine original findings still hold; two are new:**
+- **`production_staff` sees full customer PII and D2 says no non-admin role may** — the finding D2's
+  own audit reported and correctly did not fix. Now **Q24** in the plan, and it **gates T7**, which
+  extends the exact response in question. Recommendation on record: keep the delivery address and
+  name, drop the email, the phone is the product owner's call. Answer it before T7 starts.
+- **The class-roster duplicate-open gap had no owner.** Its entry named Phase-6 T14 as its closer;
+  T14 did not close it and the entry was never corrected. Re-assigned to **Phase-7 T23** (new), and
+  the entry under "Known gaps / deferred" is corrected in this same change.
+
+Also corrected here: the *"Curved text is shaped grapheme by grapheme until T8"* gap entry was
+**closed by Phase-5 T8 and never struck** — `render/scene.py:845-847` shapes the line once and
+splits it by cluster advance. Neither correction is a code change; both were making the gap ledger
+untrustworthy, which is the ledger Phase-7 T24 has to hand over with no Phase 8 to point at.
+
+**Nothing blocks starting T1**, and **T7 should not start before Q24 is answered.** Do not begin
+unprompted. The phase inherits one **launch blocker** (the silent six-unit loss above), the still-open ADR-001
 **Safari desktop + iOS** shaping gate, §11's unbuilt admin surfaces (configurator inventory, the
 production-day view, low-stock alerting), the admin design-font resolution gap, guest asset
 sweeping and virus scanning, and the §16 deployment deliverables (`nibras-api`/`nibras-web` systemd
@@ -6605,7 +6624,17 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   page reload that memory is gone, and clicking again opens a fresh roster beside the old one — the
   representative's sixty names are not lost, but the only way back to them is the
   `/configure/class/{setId}` URL.
-  - **ASSIGNED to T14**, which is where it closes without new API surface: T14 puts the set on the
+  - **CORRECTION 2026-09-04 (Phase-7 re-verification): T14 did not close this, and the entry said it
+    would.** T14 shipped 2026-09-03; the gap is intact at `8b066c2`. `POST /personalization-sets`
+    still always creates (`api/personalization.py:217`, `status_code=201`), there is still no lookup
+    by master design, and `DesignActions.tsx:133` still resolves the set only from
+    `useConfiguratorStore.personalizationSetId` (`lib/store/configurator.ts:63/219`), which a reload
+    clears. **Re-assigned to Phase-7 T23** (`docs/phases/phase-7.md`), which builds the
+    owner-scoped `GET /personalization-sets?master_design_id=…` the original entry described as the
+    fallback shape. Recorded as a correction rather than an edit because the pattern matters: an
+    entry that names a closer nobody checked is how three entries sat unbuilt for five phases.
+  - **~~ASSIGNED to T14~~** (superseded — see the correction above), which is where it closes
+    without new API surface: T14 puts the set on the
     cart line, and a set reachable from the cart is a set the editor can resolve instead of
     creating. If T14 finds it needs one anyway, the shape is
     `GET /personalization-sets?master_design_id=…`, owner-scoped, with the same generic-404
@@ -6806,6 +6835,14 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   to write. Uploads are customer-supplied bytes served from the local storage backend, so this is a
   real gap, not a formality — it is closed before launch, with §13.6's separate-domain /
   `Content-Disposition: attachment` serving rule.
+- **~~Curved text is shaped grapheme by grapheme until T8~~ — CLOSED by Phase-5 T8; the entry was
+  never struck** (noticed 2026-09-04 during the Phase-7 re-verification, not by a new fix).
+  `scene._curved_line_paths` shapes the line **once** and splits it by harfbuzz's own per-cluster
+  advances (`backend/app/services/render/scene.py:845-847`, whose docstring says so: *"The line is
+  shaped once and then split, not shaped character by character (Phase-5 T8)"*), so kerning and
+  cross-character ligatures survive onto the arc. The text below describes the **pre-T8** behaviour
+  and is kept only for the reasoning; it is no longer true of the code. Struck rather than deleted so
+  the ledger shows the entry was checked. Original entry follows.
 - **Curved text is shaped grapheme by grapheme until T8** (Phase 5, T7). `scene._curved_line_paths`
   shapes each grapheme on its own to place it on the arc, which is what Fabric itself measures with
   (`_measureChar` walks the string character by character), so the two tiers place the same way —

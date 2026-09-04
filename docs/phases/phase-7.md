@@ -2,6 +2,16 @@
 
 Planning document. **No implementation code is written in this session.**
 
+> **Revised 2026-09-04 at `8b066c2`.** The plan was written against `4f4304a`; six review-decision
+> commits landed after it (`55dcaba`..`8b066c2`, `docs/decisions/phase-7-decisions.md` D1–D6). This
+> revision re-verified every claim in §1 against the current tree and folded those decisions in.
+> **What changed:** Q1 and Q3 are marked answered (they were open recommendations); T1 and T5 now
+> say what `9268dae` and `a4cd438` already shipped, so neither is redone; §1 gained **two new
+> findings** (items 10 and 11) and a note on two stale BUILD_STATE gap entries; **T23** is new (the
+> class-roster resume lookup, which lost its owner when Phase-6 T14 did not close it) and the
+> closing task is renumbered **T24**; **Q24** is new (does D2 bind `production_staff`?) and gates
+> T7. Nothing else in the plan was rewritten — the parts that were right are left as they were.
+
 Scope reference: SPEC §15 "Phase 7 — Upload Orders and Hardening". Supporting sections: **§9**
 (the whole upload-order flow — accepted types, the preflight checks, warnings-not-blocks with a
 recorded acknowledgement, the raster preview, the ClamAV scan), **§11** (the reporting dashboard,
@@ -37,9 +47,17 @@ with the condition that would revive it. "A later phase can add it" is not avail
 
 ## 1. Verification of the previous phase (Phase 6)
 
-SPEC §15 Phase-6 acceptance. Re-run this session against the working tree at `4f4304a` (clean):
-`make test-api` **1071 passed** (145 s), `make test-web` **280 passed** (19 files), `make lint`
-**green** (ruff check + `ruff format --check` 188 files + eslint + `tsc --noEmit`).
+SPEC §15 Phase-6 acceptance. First verified against `4f4304a`; **re-verified 2026-09-04 against
+`8b066c2` (clean)**, after the six review-decision commits `55dcaba`..`8b066c2` landed:
+`make lint` **green** (ruff check + `ruff format --check` 188 files + eslint + `tsc --noEmit`),
+`make test` **green** — **1074** backend passed (152 s, up from 1071: D1's two role tests and D4's
+stale-placement tests) and **280** frontend passed across 19 files, unchanged.
+
+**Why this section was re-run rather than trusted.** Six commits landed between the plan being
+written and this verification, one of them breaking (`28efad8`, the `viewer` removal) and one of
+them changing a refusal a customer sees (`9268dae`, `design.stale_placement`). Every claim below
+was re-checked against the tree at `8b066c2`; where a line reference had drifted it is corrected
+here, and **two findings are new** — items 10 and 11.
 
 ### The acceptance clauses
 
@@ -61,13 +79,15 @@ performed live at T16 on `nibras_scratch`.
 
 ### What does not actually pass
 
-**Nine items. Item 1 is a launch blocker and this phase's first task.**
+**Eleven items. Item 1 is a launch blocker and this phase's first task.** Items 1–9 were found when
+the plan was written and **all nine still hold at `8b066c2`**; items 10 and 11 were found by the
+re-verification.
 
 1. **Six of the sixty stoles have no cut file, and nothing anywhere says so.** This is the §15
    sentence being satisfied on its letter while the order it produces is unfulfillable. Confirmed
-   statically this session at every link in the chain:
+   statically this session at every link in the chain (line references re-checked at `8b066c2`):
    - **The row verdict measures the wrong axis.** `services/personalization_rows.field_slots`
-     (`:186-270`) measures a name against the panel's *run* — `textfit.platen_run_length` capped by
+     (`:185`) measures a name against the panel's *run* — `textfit.platen_run_length` capped by
      `_forward_headroom`. The cross axis appears only as `_cross_axis_mm(...)` *input* to that
      ceiling. Nothing re-asks whether the substituted ink still lands **on a panel**.
    - **So `materialise_units` cannot refuse it.** `services/personalization.py:539` documents its
@@ -82,8 +102,10 @@ performed live at T16 on `nibras_scratch`.
      cannot lose geometry here"*, which is true for every path except a derived unit's, because a
      derived unit is the one design that was sold without passing `validate_design`.
      `services/production._pressed_panels:589` then finds every panel empty and falls back to
-     `layout[0]`; `_manufacturing_artefacts:630` emits **no** `vinyl_cut` (there are no cuts to emit)
-     but appends the `weeding_guide` **unconditionally** (`:667`).
+     `layout[0]`; `_manufacturing_artefacts:632` emits **no** `vinyl_cut` (there are no cuts to emit)
+     but appends the `weeding_guide` **unconditionally** (`:669-681` — re-read at `8b066c2`: the
+     append sits after the `for cut in render_vinyl_cut_files(...)` loop with no guard on whether
+     that loop produced anything).
    - **Result, measured at T16 on sixty units:** 54 `vinyl_cut` files, 60 `weeding_guide`s — six of
      them orphans with nothing to weed — and no error, no warning, no admin flag. Reproducible on
      demand: `frontend/e2e/class-order.spec.ts`'s `NAME_POOL` carries «إبراهيم الشريف».
@@ -93,6 +115,16 @@ performed live at T16 on `nibras_scratch`.
      `None`. It is not size-dependent — the narrowest string fails and the widest passes. Any name
      containing the glyph is affected wherever it sits in the line, because in a 90°-rotated run the
      tallest glyph anywhere sets `min_x`.
+   - **What `9268dae` changed, and what it did not.** D4 (Q1) gave the *validated* path a better
+     refusal: `design_validation._out_of_bounds_code` (`:327-345`) now returns
+     `design.stale_placement` instead of `design.object_out_of_bounds` when the nearest panel is
+     missed by less than `STALE_PLACEMENT_TOLERANCE_MM = 1.0` (`:126`), with a message telling the
+     customer to re-open and save. **That improves the message and fixes nothing about this item.**
+     The derived-unit path never reaches it — `materialise_units` skips `validate_design`
+     deliberately (`services/personalization.py:565`) — so the six units are still lost silently.
+     Two consequences for T1: its verification criterion (c) must now expect
+     `design.stale_placement` as the *pre-fix* symptom, and once Half B lands the tolerance keeps
+     earning its place for designs saved before the fix, so it stays.
    - **→ T1**, both halves in one task, per the BUILD_STATE disposition and the reasoning there
      (making the loss loud without fixing the placement blocks this very acceptance on seeded data;
      fixing the placement without making the loss loud leaves the next ink/box disagreement silent).
@@ -148,6 +180,40 @@ performed live at T16 on `nibras_scratch`.
    `frontend/app/[locale]/(shop)/product/[slug]/page.tsx:17-35`); no `Cache-Control` anywhere.
    **→ T18, T21, T22.**
 
+10. **`production_staff` sees full customer PII, and D2 says no non-admin role may.** Found by D2's
+    own schema audit on 2026-09-04 and **reported without being fixed** — correctly, because it is a
+    product decision, not a lint fix. `AdminOrderDetailOut` (`schemas/admin_order.py:99`) carries
+    `customer_name`, `customer_email`, `customer_phone` and `shipping_address`;
+    `AdminOrderListItem` (`:33`) carries `customer_name`; `AdminUnitOut` (`:65`) carries
+    `field_values`, i.e. sixty graduates' names — third parties' PII. All three sit behind
+    `admin | production_staff`. It is **deliberate and documented in the schema itself**
+    (`:71` — staff *"see the phone number the §13.7 tracking view redacts"*, because they match a
+    row against a directory on the press-floor machine), and §11 is genuinely ambiguous: it scopes
+    `production_staff` to "order queue and files only" without saying whether the queue includes the
+    address needed to dispatch a parcel. **This is an open product-owner question — new Q24** — and
+    it **gates T7** (which adds an artwork panel to exactly this response) and **constrains T17/T18**
+    (whose schemas are unbuilt and must follow D2 whichever way Q24 goes). Not launch-blocking on
+    its own; blocking for T7's schema shape.
+11. **The class-roster duplicate-open gap was assigned to Phase-6 T14 and T14 did not close it.**
+    BUILD_STATE records it as *"ASSIGNED to T14, which is where it closes without new API surface"*.
+    T14 shipped on 2026-09-03 and the gap is intact at `8b066c2`: `POST /personalization-sets`
+    always creates (`api/personalization.py:217`, `status_code=201`), there is still **no lookup by
+    master design**, and the editor still resolves the set only from
+    `useConfiguratorStore.personalizationSetId` (`lib/store/configurator.ts:63/219`, cleared whenever
+    `designId` changes) via `DesignActions.tsx:133`. So after a full page reload, a second click
+    opens a fresh empty roster beside the sixty names already entered. **It now has no owner** —
+    that is the finding, more than the bug itself, which is the failure mode the working agreement's
+    "a later task can add it" clause exists to prevent. Not launch-blocking (a confusing empty
+    table, not lost data or a wrong order). **→ T23**, and its status line in BUILD_STATE is
+    corrected in the same change.
+
+**Two BUILD_STATE bookkeeping errors found alongside them**, both for T24 to dispose of rather than
+tasks in their own right: the *"Curved text is shaped grapheme by grapheme until T8"* entry is
+**stale** — Phase-5 T8 closed it and `scene._curved_line_paths` now shapes the line once and splits
+it by harfbuzz cluster advances (`render/scene.py:845-847`, which says so in as many words) — and
+item 11's entry names a closer that did not close it. Neither is a code defect; both make the gap
+ledger untrustworthy, which is the thing T24 has to hand over.
+
 **Carried, unchanged, not this phase's engineering work:** the sublimation colour-correction table
 ships as identity and needs a physical test print; §14's "interactive within 3 seconds on a
 mid-range Android over 4G" needs a device; `weight_based` shipping stays unbuilt until the shop
@@ -155,7 +221,9 @@ commits to weighing the catalogue (see Q17).
 
 **Conclusion.** The §15 Phase-6 acceptance sentence passes clause by clause and was run live. Item 1
 is the phase's first task and the only thing in this list that makes the shop press the wrong
-material. Items 3 and 4 are §11 debt that this phase exists to close. Nothing blocks starting.
+material. Items 3 and 4 are §11 debt that this phase exists to close. **Nothing blocks starting
+T1** — but T7 should not start before Q24 is answered, because its schema shape depends on the
+answer.
 
 ---
 
@@ -210,24 +278,27 @@ weight, and Rule 5 becomes a translation obligation across a large amount of new
 
 ## 3. Task breakdown
 
-Twenty-two tasks. The launch blocker first, then §9's upload path as one vertical slice
-(sniff → preflight → scan → order → storefront → admin), then asset hardening, then §11's admin
-backlog, then the operational deliverables, closing with verification.
+**Twenty-four tasks** — twenty-two feature tasks plus T8 and T24, which are harness and verification
+work. T23 was added by the 2026-09-04 re-verification. The launch blocker first, then §9's upload
+path as one vertical slice (sniff → preflight → scan → order → storefront → admin), then asset
+hardening, then §11's admin backlog, then the operational deliverables, closing with verification.
 
 Each is ~200–400 lines of code + tests + messages, **except T1**, which is at the top of that range
-and is the one place the estimate may be wrong — see its note.
+and is the one place the estimate may be wrong (see its note), and **T23**, which is deliberately
+below the floor.
 
-Dependency graph:
+Dependency graph. **`[needs Qn]` means the question is still open**; questions answered at the
+2026-09-04 review are marked `✔` with their decision reference.
 ```
-T1  (cross-axis placement + the loud unit loss)      [launch blocker]  [needs Q1]
+T1  (cross-axis placement + the loud unit loss)      [launch blocker]  [Q1 ✔ D4]
 
 --- §9 upload orders -------------------------------------------------
 T2  (artwork type sniffing + the accepted-type/size config)            [needs Q2,Q4]
 T3  (PreflightService: the §9 checks + the raster preview)   ← T2      [needs Q5]
 T4  (VirusScanner interface + ClamAV + the gate)             ← T2      [needs Q6,Q7]
-T5  (the upload order data path: cart line, pricing, freeze) ← T3      [needs Q3,Q4]
+T5  (the upload order data path: cart line, pricing, freeze) ← T3      [Q3 ✔ D3] [needs Q4]
 T6  (storefront: the upload widget + warning acknowledgement) ← T5     [needs Q5]
-T7  (admin preflight review + the artwork on order detail)   ← T5,T4
+T7  (admin preflight review + the artwork on order detail)   ← T5,T4   [needs Q24]
 T8  (e2e: the upload happy path in the T11 harness)          ← T6
 
 --- asset + transport hardening --------------------------------------
@@ -241,7 +312,7 @@ T13 (StoleStyle / StolePanel / StoleColour write API)                  [needs Q1
 T14 (admin UI: the five configurator-inventory screens)      ← T13
 T15 (admin UI: inventory + low-stock alerting)                         [needs Q16]
 T16 (admin UI: product variants)
-T17 (reports: the aggregation service + API)                           [needs Q8,Q9,Q10]
+T17 (reports: the aggregation service + API)              [Q9,Q10 ✔ D2,D1] [needs Q8,Q24]
 T18 (admin UI: the reporting dashboard)                      ← T17
 
 --- operations -------------------------------------------------------
@@ -249,10 +320,18 @@ T19 (Sentry + /health completion + structured-log review)              [needs Q2
 T20 (OpenAPI contract test: the Zod mirrors vs the schema)
 T21 (§16 deployment: api/web units, Caddyfile, backup_db.sh, Bruno)    [needs Q12]
 T22 (SEO + static caching, §14)                                        [needs Q21]
+T23 (the class-roster resume lookup)                                   [small — see its note]
 
-T23 (Phase-7 verification + docs + BUILD_STATE) depends on all.
+T24 (Phase-7 verification + docs + BUILD_STATE) depends on all.
 ```
-*(Twenty-three entries; T8 and T23 are harness/verification tasks rather than feature tasks.)*
+
+**Answered at the review and therefore not blocking anything:** Q1 (D4), Q3 (D3), Q9 (D2), Q10 (D1),
+Q19 (D6 — held open deliberately, by the shop, not by a task), Q22 (D5 — closed). **Still open and
+blocking the task that names them:** Q2, Q4, Q5, Q6, Q7, Q8, Q11, Q12, Q13, Q14, Q16, Q18, Q20, Q21,
+Q23, and the new **Q24**. **Open but attached to the closing task rather than a feature:** Q15 (the
+load-check target) and Q23 (the npm advisories), both T24. **Open but resolved as out of scope:**
+Q17 (weight-based shipping — §5, with its trigger). Only Q24 sits in front of a task that is
+otherwise ready to start; the rest gate their own task and nothing else.
 
 ### T1 — The cross-axis overshoot and the silent unit loss (backend + editor)
 **The launch blocker.** Two halves, shipped together because either alone leaves the tree worse:
@@ -280,15 +359,22 @@ silent.
   `test_personalization.py`, `test_production.py`, `frontend/e2e/class-order.spec.ts` (drop the
   workaround comment in `class-table.spec.ts` once it is unnecessary).
 - **Spec:** §5.4, §5.8-5, §6, §7 item 4, §13.1, Rules 1/3/6.
-- **Depends on:** — · **Needs Q1 answered first** (what happens to designs already saved).
+- **Depends on:** — · **Q1 is ANSWERED — D4: nothing migrates, but the refusal must be legible.**
+  `9268dae` already shipped D4's *condition* (`design.stale_placement`, see §1 item 1); T1 ships the
+  fix the condition was written to make safe. **Nothing gates this task.** It is the first work of
+  the phase.
 - **Verify:** (a) the T16 acceptance order re-run end to end on `nibras_scratch` at sixty units
   produces **60** `vinyl_cut` files and **60** weeding guides, zero orphans — the count is the test;
   (b) a roster row whose substituted ink lands off-panel is **refused at checkout** with its own
   code and its own message, verified by a test that constructs exactly the T16 case
   («إبراهيم الشريف» at the editor's default placement); (c) with Half B in place, a new text object
-  typed `اسم` on the seeded stole's LEFT panel validates instead of returning
-  `design.object_out_of_bounds` — the four-row measurement table in BUILD_STATE becomes four passing
-  assertions; (d) `e2e/class-order.spec.ts` passes **without** its `NAME_POOL` being changed.
+  typed `اسم` on the seeded stole's LEFT panel validates — **pre-fix it now returns
+  `design.stale_placement`, not `design.object_out_of_bounds`** (`9268dae` changed the symptom, not
+  the defect), so the assertion is on validity, and the four-row measurement table in BUILD_STATE
+  becomes four passing assertions; (d) `e2e/class-order.spec.ts` passes **without** its `NAME_POOL`
+  being changed; (e) **`STALE_PLACEMENT_TOLERANCE_MM` still has a test after the fix** — Half B stops
+  *new* designs tripping it, and designs saved before the fix are exactly who it exists for, so it
+  must not be deleted as newly-dead code.
 - **Size note:** this is the phase's largest task and may exceed 400 lines. If it does, the honest
   split is Half A then Half B **in the same session**, not across two — the tree must not be left in
   the state where Half A alone fails the Phase-6 acceptance.
@@ -351,12 +437,20 @@ The parallel order path. An upload line is a **variant line plus an artwork refe
   mirroring `design_id`/`personalization_set_id`), a hand-written additive migration,
   `app/services/cart.py` (accept and re-validate an upload line), `app/services/checkout.py` (freeze
   the artwork reference + the preflight record + the acknowledgement into the item snapshot),
-  `app/schemas/cart.py`, `app/schemas/order.py`, `backend/scripts/seed.py` (variants for the seeded
-  `print-your-design` product — it currently has **none**, so it cannot be priced), tests.
+  `app/schemas/cart.py`, `app/schemas/order.py`, **`app/services/pricing.py:533`**, tests.
+- **What `a4cd438` already did, and the one line it deliberately left.** D3 seeded the three size
+  variants (`PRINT-UPLOAD-A4/A3/A2`, `scripts/seed.py:1331-1333`) — **that half is done, do not
+  redo it.** The product is now correctly *modelled* and still not *purchasable*, because
+  `pricing.py:533` raises `ItemNotPurchasable` for any product whose type is not `standard`. That
+  gate is a deliberate Phase-2 decision (its Q7), and D3 left it standing on purpose: lifting it in
+  the quote path alone would report a price for a line that cannot be added to a cart, and would
+  price artwork-less upload lines. **T5 lifts it in the same change that gives an upload line its
+  `uploaded_asset_id` and its cart-add and checkout re-validation.** One line of the three is in
+  pricing; the other two are the point.
 - **Rule 3 at cart-add and again at checkout:** the asset exists, is owned by this session/user, was
   sniffed to an accepted type, is not `infected`, and its acknowledged warnings match the warnings
   the server computed. Reject with a specific code, never silently correct.
-- **Spec:** §3, §4, §9, §13.1, Rules 2/3. · **Depends on:** T3. · **Needs Q3, Q4.**
+- **Spec:** §3, §4, §9, §13.1, Rules 2/3. · **Depends on:** T3. · **Q3 ANSWERED (D3).** · **Needs Q4.**
 - **Verify:** an upload line prices through `PricingService` from `PriceTier` rows and crosses the
   seeded `20+ → 80` boundary correctly; a tampered client price is rejected; a line referencing
   another session's asset 404s the same way a foreign design does; the frozen `OrderItem` carries
@@ -382,10 +476,16 @@ The parallel order path. An upload line is a **variant line plus an artwork refe
   new `frontend/components/admin/PreflightReport.tsx`, `app/api/admin/orders.py` (the artwork
   download route, guarded `admin | production_staff` and gated on the T4 scan status),
   `frontend/lib/api/admin-orders.ts`, messages, tests.
-- **Spec:** §9, §11. · **Depends on:** T5, T4.
+- **Spec:** §9, §11. · **Depends on:** T5, T4. · **Needs Q24 answered first** — this task extends
+  `AdminOrderDetailOut`, the exact response §1 item 10 is about. If Q24 says `production_staff` must
+  stop seeing customer PII, the response splits into an admin view and a staff view and the artwork
+  panel is added to both; if it says the current behaviour is correct, one response gains one panel.
+  The difference is roughly a hundred lines and a migration of the frontend's Zod mirror, so it is
+  worth knowing before starting rather than after.
 - **Verify:** an admin opens the order from the T6 flow and sees the report with every warning, the
   customer's acknowledgement, the thumbnail and a download link; the download is refused while the
-  scan is not `clean`.
+  scan is not `clean`; whichever way Q24 lands, a test asserts the PII visible to `production_staff`
+  on this route matches the decision **by name**, so the next change cannot widen it silently.
 
 ### T8 — The §15 Phase-7 acceptance as a browser spec (frontend, e2e)
 The §15 acceptance sentence, in the T11 harness, so it is repeatable rather than a one-off run.
@@ -507,9 +607,11 @@ sessions"*.
   `backend/tests/test_reports.py`.
 - **Rule 2 corollary:** reports read **frozen** `OrderItem.price_breakdown` snapshots. A report that
   recomputes revenue from live pricing rules would disagree with what the customer actually paid.
-- **Spec:** §11, Rule 2. · **Depends on:** — · **Needs Q8.** (Q9 and Q10 are answered — see
+- **Spec:** §11, Rule 2. · **Depends on:** — · **Needs Q8**, and **should read Q24's answer** before
+  the response schemas are designed. (Q9 and Q10 are answered — see
   `docs/decisions/phase-7-decisions.md` D1/D2: the `viewer` role is removed, and customer PII is
-  never exposed to a non-admin role.)
+  never exposed to a non-admin role. D2 is binding for this surface *whatever* Q24 decides about
+  `production_staff`, because D2 was written precisely for the new surfaces, of which this is one.)
 - **Verify:** each metric against a seeded fixture set with a hand-computed expected value; no
   report response carries a customer name, phone, email or address (D2); production-file downloads
   and the ZIP route stay `admin | production_staff`.
@@ -566,7 +668,24 @@ has stopped moving.
   product page's JSON-LD validates against schema.org `Product`; editing a product in the admin
   invalidates its cached page.
 
-### T23 — Phase-7 verification + docs + BUILD_STATE
+### T23 — The class-roster resume lookup (backend + frontend)
+Closes §1 item 11 — the gap BUILD_STATE assigned to Phase-6 T14, which T14 did not close, and which
+has had no owner since. **Small: ~80–120 lines.** It is under the phase's size floor and is written
+as its own task anyway, because folding it into a neighbour is exactly how it lost its owner the
+first time; a session with room may take it alongside another frontend task, but it keeps its number
+and its verification either way.
+- **Files:** `app/api/personalization.py` (`GET /personalization-sets?master_design_id=…`,
+  owner-scoped, the same generic-404 boundary the sibling routes use),
+  `app/services/personalization.py`, `app/schemas/personalization.py`,
+  `frontend/components/configurator/DesignActions.tsx:125-134` (resolve before creating, instead of
+  reading `useConfiguratorStore.personalizationSetId` alone),
+  `frontend/lib/api/personalization.ts` + Zod mirror, `backend/tests/test_personalization_api.py`.
+- **Spec:** §7 item 1, §13.1 (ownership), Rule 3. · **Depends on:** — · No open question.
+- **Verify:** open a roster, enter names, **reload the page**, click through again — the same roster
+  opens with the same rows, not an empty second one; a set belonging to another session 404s the way
+  a foreign design does; the existing in-session path (store hit, no request) still short-circuits.
+
+### T24 — Phase-7 verification + docs + BUILD_STATE
 - Run the §15 Phase-7 acceptance live (T8 makes it repeatable), re-run the §15 **Phase-6**
   acceptance to prove T1 (60 cut files, zero orphans), `make test`, `make test-e2e`, `make lint`,
   `make build`, the load check (Q15), and the backup restore.
@@ -574,21 +693,42 @@ has stopped moving.
   section), `docs/CONVENTIONS.md`, `.env.example` key-by-key against `core/config.py`, and
   `docs/BUILD_STATE.md`. **Dispose of every remaining "Known gaps / deferred" entry**: closed, or
   carried with a named trigger — there is no Phase 8 to point at.
+- **Two entries are already known to be mis-stated and must be corrected, not just dispositioned**
+  (§1): the *"Curved text is shaped grapheme by grapheme until T8"* entry is **stale** (Phase-5 T8
+  closed it — `render/scene.py:845-847` shapes the line once and splits it by cluster advance) and
+  the class-roster entry **names T14 as its closer, which it was not** (T23 closes it). A gap ledger
+  that carries a fixed item and a false owner is worse than a short one, and this is the last task
+  that can fix it.
+- **The disposal rule for this task, stated so it cannot be softened:** every entry ends as
+  *closed with evidence*, *carried with a named trigger*, or *an accepted risk with a name against
+  it*. **"Deferred" is not an available outcome** — there is no phase to defer to, and the working
+  agreement already records three entries that sat unbuilt for five phases behind exactly that word.
+  Q19 (the Safari gate) and Q24 (the `production_staff` PII question) must both land in one of the
+  three, and Q19's is a person's name or a dated launch risk, not a task.
 
 ---
 
 ## 4. Open ambiguities (questions + recommended answers)
 
+**Six of these are answered.** Q1, Q3, Q9, Q10, Q19 and Q22 were decided at the 2026-09-04 review
+(`docs/decisions/phase-7-decisions.md` D1–D6) and are marked in place rather than deleted, because
+the reasoning is what a later reader needs. **Q24 is new**, added by the 2026-09-04 re-verification.
+
 **Q1 — T1's placement fix changes where every new text object lands. What happens to designs already
-saved with the old placement?**
-*Recommendation:* **nothing migrates.** The fix is at placement time (a new object) and at
-validation time (the cross-axis check), and every saved design is already re-validated on every
-quote and again at checkout (§13.1) — so an existing design that was silently broken starts failing
-loudly at its next quote, with a message naming the object, which is the correct outcome. A data
-migration that rewrote customers' coordinates would move their artwork without asking. **Cost,
-stated plainly:** a customer who saved a broken design before the fix and returns after it sees a
-new error on a design that "worked" before. That is the truth arriving late, not a regression. This
-is a product-owner call, not an engineering one.
+saved with the old placement? — ANSWERED 2026-09-04.**
+**Nothing migrates** (`docs/decisions/phase-7-decisions.md` D4), **with a condition attached**: the
+failure must be an explicit, catchable error naming the design and telling a non-technical person
+what to do — re-open it in the editor and save it again. Not a traceback, not a silent wrong price,
+not a generic 500. A migration that rewrote saved coordinates would move customers' artwork without
+asking, and every design is already re-validated on every quote and at checkout (§13.1), so the
+truth arrives on its own — it just has to arrive legibly. **The condition is already shipped**
+(`9268dae`: `design.stale_placement`, `STALE_PLACEMENT_TOLERANCE_MM = 1.0`, bilingual message); the
+fix it was written to make safe is T1.
+**The count that was taken before deciding:** zero designs carrying text exist in `nibras_dev`,
+`nibras_test` or `nibras_scratch`, and there is no production database — **but** `nibras_scratch`'s
+zero is a `make scratch-reset` that destroyed the T16 acceptance data an hour earlier, not a
+never-had-any. D4 was taken on the principle, and the count confirms there is no volume argument on
+the other side either. Do not cite the scratch zero as evidence of anything.
 
 **Q2 — AI and EPS: separate types, or aliases?**
 *Recommendation:* **sniff AI as PDF and accept it under its own label; sniff EPS separately.** A
@@ -598,13 +738,17 @@ nothing and tells the operator what they are opening. EPS is a genuinely differe
 (`%!PS-Adobe` header, optional binary DOS preview) and needs its own predicate and its own —
 narrower — set of computable preflight checks.
 
-**Q3 — Does an upload line reference a `ProductVariant`, or the `Product` directly?**
-*Recommendation:* **a `ProductVariant`, exactly like a standard line.** `PricingService` resolves a
-unit base through `VariantPricing` (`services/pricing.py:446`) and inventory hangs off variants; a
-product-level line would need a second pricing path for no gain. Consequence: **the seeded
-`print-your-design` product must gain variants** (size × stock, e.g. A4/A3/A2) — it has none today
-(`scripts/seed.py:1306-1327` calls `_replace_images` and `_replace_tiers` only), which is why it
-cannot be priced or added to a cart even if the UI existed. That seeding belongs in **T5**.
+**Q3 — Does an upload line reference a `ProductVariant`, or the `Product` directly? — ANSWERED
+2026-09-04.**
+**A `ProductVariant`, exactly like a standard line** (D3). `PricingService` resolves a unit base
+through `VariantPricing` (`services/pricing.py:446`) and inventory hangs off variants; a
+product-level line would need a second pricing path for no gain. **Half of it is already built:**
+`a4cd438` seeded `PRINT-UPLOAD-A4/A3/A2` (`scripts/seed.py:1331-1333`) using the existing
+`_replace_variants` and `price_delta` shapes, with no schema change and no second pricing
+mechanism. **The remaining half is T5's**, and it is a line the review deliberately did not touch:
+`pricing.py:533` still raises `ItemNotPurchasable` for any non-`standard` product type, so the
+product is correctly modelled and not yet purchasable. Verified against `nibras_scratch` through
+the real `pricing_service.quote` at qty 1 and qty 20 — both refused. See T5.
 
 **Q4 — Where does the artwork attach, and where does the acknowledgement live?**
 *Recommendation:* a new nullable `uploaded_asset_id` FK on `CartItem` and on `OrderItem`, mirroring
@@ -763,13 +907,39 @@ closure. **Trigger that reopens it:** sublimation photo uploads appearing in rea
 
 **Q23 — The npm advisories (`node-tar` critical, `postcss`/`sharp`/`fabric` high, `next-intl`
 moderate) that Phase 1 parked "for Phase 7 hardening": bump them now?**
-*Recommendation:* **yes, as part of T23's verification, not as its own task** — with the hard
+*Recommendation:* **yes, as part of T24's verification, not as its own task** — with the hard
 constraint that the exact Fabric v6 pin and the framework majors do not move (`npm audit fix
 --force` would break both, which is why this was parked). Re-check the Fabric advisories
 specifically: they were dormant when recorded because nothing used Fabric yet, and the configurator
 has been live since Phase 3, so "dormant" is no longer the right word. If a bump cannot be made
 without breaking the pin, record the residual advisory and why, rather than leaving `npm audit`
 noisy and unread.
+
+**Q24 — Does D2's "no non-admin role sees customer PII" bind `production_staff`, or only future
+read-only roles? (NEW, 2026-09-04.)**
+This is the finding D2's own schema audit reported and deliberately did not fix. Today
+`production_staff` — a non-admin role — sees `customer_name`, `customer_email`, `customer_phone`
+and `shipping_address` on `AdminOrderDetailOut` (`schemas/admin_order.py:99`), a customer name on
+the order queue (`:33`), and sixty graduates' names on `AdminUnitOut` (`:65`). Under D2 as written,
+that is a violation; under D2's own second sentence ("a *future read-only role* gets order volumes,
+statuses…"), read-only roles were the subject and `production_staff` sits outside it.
+
+*Recommendation:* **`production_staff` keeps the delivery address and the customer name, and loses
+the email; the phone is the product owner's call.** Reasoning, and the reason this is a question
+rather than a decision: a shop floor that cannot read a delivery address cannot dispatch a parcel,
+so a blanket application of D2 would stop the shop fulfilling orders — the redaction has to be drawn
+where the work is, not where the rule reads most cleanly. The email is never used on the press floor
+and is the cheapest thing to remove. The phone is genuinely contested: `schemas/admin_order.py:71`
+documents staff using it to match a row against a directory on the press-floor machine, which is a
+real workflow, and §13.7 redacts it from the *customer-facing* tracking view for a different reason.
+
+**What is not in question either way:** D2 binds every **new** surface unconditionally — T17/T18's
+reporting schemas carry no identity field regardless of this answer — and production-file downloads
+stay `admin | production_staff`. **Answer this before T7 starts**, because T7 extends the exact
+response in question. If the answer is "keep it as it is", say so explicitly and record it: the
+current behaviour is deliberate and documented, and confirming it costs one line in BUILD_STATE,
+whereas leaving it unanswered leaves a documented rule and a documented violation standing side by
+side.
 
 ---
 
