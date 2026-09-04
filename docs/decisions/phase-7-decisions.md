@@ -64,9 +64,48 @@ before they design the response schemas, not after.
 `admin | production_staff`. §11 scopes `production_staff` to "order queue and files only"; a
 read-only observer has no business pulling cut files and transfers.
 
-**Audit performed 2026-09-04 — result: no violations.** Every response model carrying customer
-identity is reachable only from an admin-guarded route or from the customer's own authenticated /
-verified route. Detail in the Task 2 findings below.
+### Audit of the existing order and quote response schemas (2026-09-04)
+
+Every Pydantic response model carrying a customer identity field, traced to the route that returns
+it and the guard on that route. **Nothing was changed** — a public contract is not altered silently
+to satisfy a rule written after it.
+
+| Response model | Identity fields | Route | Guard | Verdict |
+|---|---|---|---|---|
+| `PriceBreakdown`, `QuoteLineOut` (`schemas/pricing.py`) | **none** | `POST /pricing/quote` | public, rate-limited | **clean** — the quote surface carries no identity field at all |
+| `ProofOut` (`schemas/proof.py`) | **none** | `GET /proof/{token}` | opaque token | **clean** — deliberately carries order number, status and stole facts only |
+| `OrderDetailOut` (`schemas/order.py:99`) | `customer_name`, `shipping_address` | `POST /orders/lookup`, `GET /orders/{n}` | ownership: own `user_id`, or a phone-verified lookup grant (§13.8); generic 404 otherwise | **clean** — the customer's own data, and the schema already omits the stored phone and email (§13.7) |
+| `UserOut` (`schemas/auth.py`) | `full_name`, `phone` | `/auth/*` | own session | **clean** — own profile |
+| `AdminOrderListItem` (`schemas/admin_order.py:33`) | `customer_name` | `GET /admin/orders` | `admin \| production_staff` | **FINDING** |
+| `AdminOrderDetailOut` (`schemas/admin_order.py:99`) | `customer_name`, `customer_email`, `customer_phone`, `shipping_address` | `GET /admin/orders/{n}` + the two mutation routes | `admin \| production_staff` | **FINDING** |
+| `AdminUnitOut` (`schemas/admin_order.py:65`) | `field_values` — graduates' names, i.e. **third parties'** PII | same router | `admin \| production_staff` | **FINDING (weaker)** |
+
+**The finding, stated plainly: `production_staff` is a non-admin role and it currently sees full
+customer PII** — name, email, phone and delivery address — on order detail, and a customer name on
+the queue. Under D2 as written, that is a violation.
+
+**It was not changed, and it should not be changed without a decision, for three reasons.**
+
+1. **It is deliberate, not an oversight.** `schemas/admin_order.py:71` documents it in as many
+   words: staff *"see the phone number the §13.7 tracking view redacts"*, because they match a
+   table row against a directory on the press-floor machine. The `AdminOrderDetailOut` field group
+   carries its own comment saying the same.
+2. **§11 is ambiguous here, in the same way it was ambiguous about `viewer`.** It scopes
+   `production_staff` to "order queue and files only" without saying whether the queue includes the
+   name and address needed to actually ship the parcel. A shop floor that cannot read a delivery
+   address cannot dispatch an order.
+3. **Changing it is a product decision with an operational cost**, not a lint fix. It would mean
+   either splitting `AdminOrderDetailOut` into an admin view and a staff view, or giving
+   `production_staff` a redacted detail route — real work, and work that could stop the shop
+   fulfilling orders if the redaction is drawn in the wrong place.
+
+**The open question for the product owner, therefore:** *does D2's "non-admin role" mean
+`production_staff` too, or only future read-only roles?* D2's own second sentence ("future
+read-only roles get order volumes, statuses, and production queues — not identities") reads as
+though read-only roles were the subject, which would leave `production_staff` outside the rule and
+the current behaviour correct. Until that is answered, the rule is unambiguous and binding for any
+**new** surface — which is what it was written for, and which the unbuilt T17/T18 reporting
+dashboard must follow.
 
 ---
 
