@@ -486,9 +486,9 @@ async def _render_context(
         raise RenderFailed(str(exc)) from exc
     canvas_width_mm, canvas_height_mm = canvas_size(layout)
 
-    # Unioned across the master **and** every derived canvas. `derive_canvas` rewrites only `text`
-    # and `fontSize`, so in practice the sets are identical — the union is one cheap pass that makes
-    # the render independent of that invariant instead of quietly assuming it.
+    # Unioned across the master **and** every derived canvas. `derive_canvas` rewrites only `text`,
+    # `fontSize` and `width`, so in practice the sets are identical — the union is one cheap pass
+    # that makes the render independent of that invariant instead of quietly assuming it.
     families: set[str] = set()
     clip_art_ids: set[int] = set()
     image_ids: set[uuid.UUID] = set()

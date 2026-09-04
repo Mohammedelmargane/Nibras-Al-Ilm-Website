@@ -58,6 +58,9 @@ export const classEntrySchema = z.object({
   // grow). Mirrored because it is the wire contract; the confirmation reads the verdicts, which
   // already carry the fitted millimetres in a form a person can read.
   fitted_sizes: z.record(z.string(), z.number()),
+  // The box width that object gets for this row (T16) — mirrored for the same reason, and used by
+  // the confirmation's own preview of the person's stole.
+  fitted_widths: z.record(z.string(), z.number()),
 });
 
 export type ClassEntry = z.infer<typeof classEntrySchema>;

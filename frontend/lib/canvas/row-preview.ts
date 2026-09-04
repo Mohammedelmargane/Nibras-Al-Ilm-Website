@@ -54,7 +54,7 @@ export function canvasObjects(canvas: CanvasDocument): DesignObject[] {
   );
 }
 
-// `fitted_sizes` off the wire, keyed by number.
+// A `fitted_sizes` / `fitted_widths` map off the wire, keyed by number.
 //
 // JSON object keys are strings even where the server keys them by integer index, so the row's
 // `fitted_sizes` arrives as `{"3": 6.2}`. Anything that is not a plain non-negative integer key is
@@ -83,11 +83,17 @@ export function fittedSizesByIndex(sizes: Record<string, number>): Map<number, n
 //    (`design.field_on_non_text`); the guard keeps that true by construction on any canvas that has
 //    not been through it.
 //
-// Then phase-6 Q10's **auto-shrink, never grow**: `fittedSizes` maps a master object index to the
-// size that object is pressed at for this row. **Only `fontSize` moves** — the Textbox's `width`
-// stays as the master drew it, because that is what the derived design carries and therefore what
-// the renderer wraps against. A preview that widened the box would draw a single line where the
-// press will print two.
+// Then the two numbers the server solved for this row, each keyed by master object index:
+// `fittedSizes` is phase-6 Q10's **auto-shrink, never grow**, and `fittedWidths` is T16's box
+// re-fit — the width the graduate's name is given, hugged to its shaped advance and capped at the
+// run its panel offers, the same way the editor sizes a box while the customer types.
+//
+// **Both are applied here because both are in the derived design.** The width used to be left at
+// whatever the master's placeholder needed, and this comment used to explain why: a preview that
+// widened the box would draw one line where the press printed two. That was right about the
+// principle and wrong about the fact — the press was printing three, mid-word, and the preview
+// faithfully drew it. Now `derive_canvas` sizes the box server-side and this draws what it made.
+// Neither number is computed here (Rule 3); this file only puts them on the object.
 //
 // The master is deep-copied, never mutated: one master feeds every row in the table, and a shallow
 // copy would let the row being previewed edit the roster's own master.
@@ -95,6 +101,7 @@ export function deriveRowCanvas(
   master: CanvasDocument,
   values: Record<string, string>,
   fittedSizes: Map<number, number> = new Map(),
+  fittedWidths: Map<number, number> = new Map(),
 ): CanvasDocument {
   const derived = structuredClone(master);
   const objects = canvasObjects(derived);
@@ -106,12 +113,19 @@ export function deriveRowCanvas(
     object.text = values[key];
   }
 
+  // A non-finite or non-positive number is ignored rather than written, for either property: an
+  // object that inks nothing is a case the renderer already has, and it should not be created here
+  // by a bad float.
   for (const [index, size] of fittedSizes) {
     const object = objects[index];
-    // A non-finite or non-positive size is ignored rather than written: an object that inks nothing
-    // is a case the renderer already has, and it should not be created here by a bad float.
     if (object === undefined || !Number.isFinite(size) || size <= 0) continue;
     object.fontSize = size;
+  }
+
+  for (const [index, width] of fittedWidths) {
+    const object = objects[index];
+    if (object === undefined || !Number.isFinite(width) || width <= 0) continue;
+    object.width = width;
   }
 
   return derived;

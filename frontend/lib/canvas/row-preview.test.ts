@@ -43,12 +43,9 @@ describe("isTextObject", () => {
     expect(isTextObject({ type: "IText" })).toBe(true);
   });
 
-  it.each([{ type: "Path" }, { type: "Image" }, { type: "Group" }, {}])(
-    "rejects %o",
-    (object) => {
-      expect(isTextObject(object)).toBe(false);
-    },
-  );
+  it.each([{ type: "Path" }, { type: "Image" }, { type: "Group" }, {}])("rejects %o", (object) => {
+    expect(isTextObject(object)).toBe(false);
+  });
 });
 
 describe("canvasObjects", () => {
@@ -179,12 +176,45 @@ describe("deriveRowCanvas", () => {
       expect(canvasObjects(derived).map((object) => object.fontSize)).toEqual([40, 6.2, 40]);
     });
 
-    it("leaves the box width alone, so the preview wraps where the renderer wraps", () => {
-      // `derive_canvas` moves `fontSize` and nothing else — the width the master was drawn at is
-      // what the server's `_lines_of` breaks against, so widening it here would draw one line
-      // where the press prints two.
+    it("leaves the box width alone when the row solved none", () => {
+      // No entry means the server decided not to re-fit this field — a hand-sized box, a wrapping
+      // panel, a curved run. The preview must not invent a width the derived design will not have.
       const derived = deriveRowCanvas(master(), SARA, new Map([[0, 6.2]]));
       expect(canvasObjects(derived)[0].width).toBe(120);
+    });
+
+    it("applies the box width the row solved, so the preview wraps where the renderer wraps", () => {
+      // T16. The width the master was drawn at hugs the *placeholder*, and `derive_canvas` now
+      // replaces it with the width this graduate's name needs — so drawing the master's width here
+      // would show two lines where the press prints one.
+      const derived = deriveRowCanvas(master(), SARA, new Map(), new Map([[0, 268.55]]));
+      expect(canvasObjects(derived)[0].width).toBe(268.55);
+      expect(canvasObjects(derived)[1].width).toBe(120);
+    });
+
+    it.each([
+      ["an index no object has", new Map([[9, 268.55]])],
+      ["a width that is not a number", new Map([[0, Number.NaN]])],
+      ["an infinite width", new Map([[0, Number.POSITIVE_INFINITY]])],
+      ["zero", new Map([[0, 0]])],
+      ["a negative width", new Map([[0, -268.55]])],
+    ])("ignores %s rather than drawing a box that holds nothing", (_label, widths) => {
+      const derived = deriveRowCanvas(master(), SARA, new Map(), widths);
+      expect(canvasObjects(derived).map((object) => object.width)).toEqual([120, 120, undefined]);
+    });
+
+    it("takes the widths straight off a row, string keys and all", () => {
+      const derived = deriveRowCanvas(
+        master(),
+        SARA,
+        new Map(),
+        fittedSizesByIndex({ "0": 268.55, "1": 268.55 }),
+      );
+      expect(canvasObjects(derived).map((object) => object.width)).toEqual([
+        268.55,
+        268.55,
+        undefined,
+      ]);
     });
 
     it.each([

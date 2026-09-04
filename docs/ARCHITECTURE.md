@@ -226,6 +226,83 @@ from `md` up, a fixed bottom sheet below it, rendering `children` exactly once s
 written twice. It mirrors with `dir`; the canvas inside it does not — that asymmetry is §12's known
 bug source, and a phone is where it bites.
 
+## Bulk personalisation (Phase 6)
+
+Phases 1–5 built a pipeline on one assumption nobody had to state: **one order line is one design**.
+Phase 6 breaks it in three places at once — the cart line becomes a *set* of N, the §4 pricing
+formula finally needs its two missing terms, and the production pipeline stops emitting one folder
+per order item and starts emitting one per graduate.
+
+### The set is the second kind of cart line
+A `CartItem` now points at either a `design_id` (one stole) or a `personalization_set_id` (a class).
+`PersonalizationSet` is a master `Design` plus N `PersonalizationEntry` rows, each holding one
+graduate's `{field key: value}` map — **values, not designs**. The N derived designs do not exist
+until checkout materialises them, once, inside the transaction that freezes the order (Q6):
+generating them earlier would leave sixty rows behind every abandoned cart and a staleness problem
+on every master edit, bought for nothing.
+
+The consequence that matters most is a **quantity that is not a number the client sends**. A
+personalised line's quantity *is* its row count (Q5), derived server-side on every read;
+`update_item` refuses to change it, and the cart shows "60 names" rather than a stepper. A quantity
+and a row count that disagree is not a state with a correct interpretation, so it is not
+representable. §4's two never-built terms land here too: `apply_quantity_tier` resolves through a
+new nullable `StoleStyle.product_id` so tiers stay `PriceTier` rows (Q2), and it moves the *garment*
+term only — ink area, press passes and labour are per-unit consumption and are never discounted
+(Q3). `personalization_fee` is a per-unit `Setting`.
+
+### Substitution happens on the server, and that is the whole security story
+A master's canvas carries a **field key** on a text object (`personalizationField`), never the
+substituted text — the same Rule-3 shape as `clipArtId` and `curvature`. `services/personalization`
+turns a master plus one row's values into that graduate's canvas, and it is the only thing that
+does. A class link is a URL a hundred strangers hold (§7's shareable link), so every one of them is
+an untrusted string that ends up on fabric: the client cannot inject a sixty-first design, or a
+design whose text came from anywhere but a validated row, because the client never builds one. Each
+derived design is then re-validated through the ordinary `validate_design` before it can be priced
+or ordered.
+
+`frontend/lib/canvas/row-preview.ts` performs the same substitution a second time for one purpose —
+drawing a row on screen. Its output is never uploaded, quoted or printed (Rule 1). The parity
+between the two is pinned by a test that reads the TypeScript source, because a preview that derives
+a *different* canvas from the one the shop presses is worse than no preview: it is a picture the
+customer approves of something else.
+
+### A name that will not fit is a manufacturing fact, measured with harfbuzz
+`services/personalization_rows` decides three of §7 item 3's four checks — empty cells, characters
+the font cannot draw, and fit — never with `len()`, which for Arabic is not even monotonic in the
+printed width. Fit has **two tiers** (Q9), which is what reconciles §7's "warnings" with §5.4's
+*"impossible to submit"*: a name that fits only by shrinking, but stays at or above
+`configurator.min_text_height_mm`, is a warning the representative may accept; one that cannot fit
+even at that minimum is a row error that blocks checkout.
+
+The room a field has is **not** its Textbox's `width`. The editor's `autoFitWidth` hugs a field's
+box around its own *placeholder*, so that width is a consequence of the sample text; measuring
+against it would flag every name longer than the placeholder. The room is the panel's run length at
+the object's angle (`core/textfit.platen_run_length`, the twin of the editor's own cap — 1600 mm
+down a side strip, 450 mm across a back yoke), bounded by how far the run can still travel before
+it leaves the panel, and by where the box starts.
+
+**And the same measurement sizes the derived box.** Not keeping the master's width was the other
+half of the same fact, and it took the §15 acceptance run to see it: a derived canvas that inherited
+the placeholder's width had the renderer wrap every longer name at it — mid-word, because side-panel
+text carries `splitByGrapheme` — on rows the server had called `ok`. So a verdict answers two
+questions per field, the size and the box, both solved with harfbuzz, both baked into the derived
+canvas by `derive_canvas`, and both shipped to the client as numbers it only draws with. Capping the
+box at the same room the *name* was judged against is what keeps a widened box from putting ink
+anywhere the row was not already measured to have space for.
+
+### One order, sixty artefact sets
+Production output nests: `{index}_{name}/…` per graduate, plus one proof, one job sheet and one
+master index at order level (Q14/Q15). The folder name is a zero-padded 1-based index plus the
+primary field's value **kept in Arabic** and sanitised — the press operator reads Arabic, and
+transliterating would make the folder harder to match against the garment; the master index PDF
+carries the full unsanitised value and is the authoritative mapping. §6 already specified the proof
+as carrying a per-unit personalisation list, so **one approval gates all sixty** (§8).
+
+Sixty units across two panels each is the largest render job the pipeline has faced, which is why
+generation commits incrementally and the ZIP download streams rather than being assembled whole in
+memory. Storage keys keep their existing `production/{order_number}/…` namespace: §7's nested shape
+is the **ZIP member path**, which is what the acceptance opens.
+
 ## Backend shape (brief)
 Routers (`api/`) stay thin; business logic lives in `services/`; Pydantic `schemas/` are the wire
 contract; domain errors surface as machine `{"code": …}` keys the client localizes. Rules that gate the
@@ -235,11 +312,11 @@ colour or rewording a disabled-method reason is a row change with no deploy. Con
 interface.
 
 ## Not yet built
-- **Bulk personalisation (Phase 6)** and **upload orders + hardening (Phase 7)**. Model-based
-  **background removal** is deferred to Phase 7 (Phase-5 Q8): Phase 5 ships a plain white-background
-  threshold removal instead, because whether customers put photographs on stoles at all is the
-  least-validated assumption in the product, and an ML dependency for unproven demand is the wrong
-  trade. If the threshold starts failing on real uploads, that is the evidence that justifies the
-  model.
+- **Upload orders + hardening (Phase 7).** Model-based **background removal** is deferred there
+  (Phase-5 Q8): Phase 5 ships a plain white-background threshold removal instead, because whether
+  customers put photographs on stoles at all is the least-validated assumption in the product, and
+  an ML dependency for unproven demand is the wrong trade. If the threshold starts failing on real
+  uploads, that is the evidence that justifies the model. §11's production-day view and low-stock
+  alerting UI, and the configurator-inventory admin pages, are Phase 7 too — their routers exist.
 - **Deployment deliverables still outstanding (§16, Phase 7):** the `nibras-api`/`nibras-web` systemd
   units, the `Caddyfile`, and `scripts/backup_db.sh`. The worker + proof-reminder units ship today.

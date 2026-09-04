@@ -56,7 +56,12 @@ import {
 import { createDesignHistory } from "../../lib/canvas/history";
 import { addMissing, restackScene } from "../../lib/canvas/scene-stack";
 import { migrateDesign, type DesignObject } from "../../lib/canvas/style-switch";
-import { fitBoxWidth, platenRunLength } from "../../lib/canvas/text-fit";
+import {
+  CARET_SLACK_MM,
+  MIN_TEXT_BOX_MM,
+  fitBoxWidth,
+  platenRunLength,
+} from "../../lib/canvas/text-fit";
 import { createShapedTextbox, invalidateShapedRuns } from "../../lib/canvas/shaped-textbox";
 import type { CanvasController } from "../../lib/canvas/controller";
 import { isArabic, measureRunMetrics } from "../../lib/arabic";
@@ -207,11 +212,6 @@ function applyEditorControls(object: FabricObject): void {
   object.cornerSize = TOUCH_CORNER_DRAW_SIZE;
   object.touchCornerSize = TOUCH_CORNER_SIZE;
 }
-// Minimum auto-fit box width (mm) — an empty box still needs somewhere to put the caret.
-const MIN_TEXT_BOX_MM = 20;
-// Slack (mm) added to the measured text so the caret and the final glyph are not clipped by the box
-// edge, and so a sub-pixel rounding difference cannot re-trigger a wrap.
-const CARET_SLACK_MM = 2;
 // Transient stroke flashed on the print-area rect when an object is snapped back (§5.4).
 const WARNING_STROKE = "#dc2626";
 const WARNING_FLASH_MS = 600;

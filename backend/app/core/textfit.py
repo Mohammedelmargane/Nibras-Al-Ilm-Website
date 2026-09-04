@@ -12,8 +12,12 @@ would be a name the editor drew comfortably and the class table then refused, or
 *1600 mm height*, not its 250 mm width. Capping at the width wraps a rotated line six times too
 early. The angle decides which axis bounds the run, which is what this module works out.
 
-Only :func:`platen_run_length` is ported. The twin's ``fitBoxWidth`` sizes an editor box, and the
-server does not size boxes in T3: baking the derived canvas is T7's job (phase-6 Q10).
+Both halves of the twin are ported. :func:`platen_run_length` is the room; :func:`fit_box_width`
+is the box that goes in it. The second arrived at **phase-6 T16**, when the acceptance run showed
+what leaving it out cost: a field's box hugs the *placeholder* the master was drawn with, and a
+derived canvas that kept that width had the renderer wrap every longer name at it — mid-word, on a
+row the verdict had called ``ok``. The editor sizes the box to the text as the customer types it;
+the server has to do the same when it types the name in for them.
 """
 
 from __future__ import annotations
@@ -58,3 +62,39 @@ def platen_run_length(
     horizontal = math.inf if cos < _EPSILON else (width_mm - cross_axis_mm * sin) / cos
     vertical = math.inf if sin < _EPSILON else (height_mm - cross_axis_mm * cos) / sin
     return max(0.0, min(horizontal, vertical))
+
+
+# The floor and the padding an auto-fit uses, in millimetres — the twin's ``MIN_TEXT_BOX_MM`` and
+# ``CARET_SLACK_MM`` (``frontend/lib/canvas/text-fit.ts``). Not ``Setting`` rows (Rule 4): neither
+# is a business rule the shop would configure. One is the width of a caret; the other a floor so an
+# empty box stays clickable in the editor — and both must be the *same* numbers on both tiers, or
+# the box the customer drew and the box the press wraps against are different widths.
+MIN_TEXT_BOX_MM = 20.0
+CARET_SLACK_MM = 2.0
+
+
+def fit_box_width(
+    *,
+    line_width_mm: float,
+    max_width_mm: float,
+    min_width_mm: float = MIN_TEXT_BOX_MM,
+    slack_mm: float = CARET_SLACK_MM,
+) -> float:
+    """The width to give an auto-fitting text box: hug the line, floored, then capped.
+
+    The backend twin of ``fitBoxWidth``, character for character — including the order of the two
+    clamps, which is not cosmetic: the floor is applied *before* the cap and the cap is itself
+    floored (``max(max_width_mm, min_width_mm)``), so a field with less room than the minimum still
+    gets a usable box instead of a zero-width one. Divergence here would be a box the editor drew
+    at one width and the renderer wrapped at another.
+
+    ``line_width_mm`` is the **shaped advance** of the text in the object's local millimetres —
+    Fabric's ``getLineWidth`` in the editor, harfbuzz's pen advance on the server. A zero or
+    negative advance means there is nothing to hug, so the floor stands on its own.
+
+    At the cap the text genuinely no longer fits on one line, and the wrap takes over and breaks it
+    where the ink runs out. That is the correct outcome, not a failure: it is the same line the
+    editor would have shown.
+    """
+    hugged = line_width_mm + slack_mm if line_width_mm > 0 else min_width_mm
+    return min(max(hugged, min_width_mm), max(max_width_mm, min_width_mm))

@@ -90,6 +90,7 @@ from app.core.fabric import (
     is_clip_art,
     is_image,
     is_text,
+    is_textbox,
     normalise_hex_fill,
     normalise_hex_stroke,
     object_type,
@@ -108,8 +109,6 @@ from app.services.render.stroke import stroke_outline
 FABRIC_FONT_SIZE_MULT = 1.13
 FABRIC_DEFAULT_LINE_HEIGHT = 1.16
 FABRIC_DEFAULT_FONT_SIZE = 40.0
-
-_TEXTBOX_TYPE = "textbox"  # the only Fabric text type that wraps at its box width
 
 # Fabric splits words on these (`Textbox._wordJoiners`) and re-joins with a single space.
 _WORD_JOINERS = re.compile(r"[ \t\r]")
@@ -583,13 +582,55 @@ def _wrap(
     return lines
 
 
+def single_line_width_mm(
+    text: str,
+    font: ResolvedFont,
+    *,
+    font_size_mm: float,
+    direction: Direction,
+    letter_spacing_mm: float,
+    split_by_grapheme: bool,
+) -> float:
+    """The narrowest box width at which :func:`_wrap` keeps ``text`` on one line.
+
+    **Not the same number as the run's advance, and the difference is a shaping fact.**
+    :func:`_wrap` is greedy: it measures each *candidate prefix* as a joined run and breaks when one
+    exceeds the box. A shaped Arabic advance is not monotonic in prefix length — adding a letter
+    changes the preceding letter's joining form, and a ligature the full word forms can be narrower
+    than the prefix that precedes it. Measured on the seeded Amiri at 50 mm: «فاطمة القذافي» shapes
+    to 219.8 mm as a whole, while its widest prefix reaches past 221.8 mm — so a box hugged to the
+    whole run wraps it anyway, mid-word, one letter from the end.
+
+    So "how wide must the box be" is a question about the widest prefix, and it belongs here, beside
+    the loop that asks it. Exported because :mod:`app.services.personalization_rows` sizes a
+    graduate's derived box with it (§7, T16) and must not re-derive the wrap's own rule.
+
+    Costs one shaping advance per token, the same order :func:`_wrap` itself costs; the advance is
+    measured without building outlines.
+    """
+    tokens = _grapheme_clusters(text) if split_by_grapheme else _WORD_JOINERS.split(text)
+    if not tokens:
+        return 0.0
+    infix = "" if split_by_grapheme else " "
+    return max(
+        advance_mm(
+            infix.join(tokens[:count]),
+            font,
+            font_size_mm=font_size_mm,
+            direction=direction,
+            letter_spacing_mm=letter_spacing_mm,
+        )
+        for count in range(1, len(tokens) + 1)
+    )
+
+
 def _lines_of(
     obj: dict, font: ResolvedFont, *, font_size_mm: float, letter_spacing_mm: float
 ) -> list[str]:
     """The object's rendered lines: hard breaks, then box wrapping for a Textbox (§5.3)."""
     text = str(obj.get("text") or "")
     paragraphs = text.split("\n")
-    if object_type(obj) != _TEXTBOX_TYPE:
+    if not is_textbox(obj):
         return paragraphs  # Text/IText never wrap
 
     box_width_mm = fnum(obj, "width", 0.0)

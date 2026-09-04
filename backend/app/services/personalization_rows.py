@@ -19,6 +19,15 @@ including ones the shop prints without noticing. The room is therefore the run l
 the number the editor already caps the box at: 1600 mm down a side strip, 450 mm across a back yoke.
 Decided with the product owner, 2026-08-30.
 
+**The same measurement also sizes the derived box** (phase-6 T16). Not measuring against the
+master's ``width`` was right; *keeping* it was not. A derived canvas that inherited the
+placeholder-hugging width had the renderer wrap every longer name at it — mid-word on a side panel,
+because ``splitByGrapheme`` is on there — on rows this module had called ``ok``. So a verdict now
+also answers "how wide is this graduate's box", with :func:`~app.core.textfit.fit_box_width`, the
+twin of the editor's own auto-fit. The cap is the same ``run_length_mm``, which is what makes the
+widening safe: a box that cannot exceed the room its field was measured against cannot push ink off
+the panel that room was measured from.
+
 **Two overflow tiers** (phase-6 Q9), which is what reconciles §7's "warnings" with §5.4's *"must be
 impossible to submit"*. A name that fits only by shrinking, but stays at or above
 ``configurator.min_text_height_mm``, is a **warning** the representative may accept. One that cannot
@@ -49,7 +58,14 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from app.core import panels, textfit
-from app.core.fabric import canvas_objects, fnum, is_text, personalization_field
+from app.core.fabric import (
+    canvas_objects,
+    curvature,
+    fnum,
+    is_text,
+    is_textbox,
+    personalization_field,
+)
 from app.services import design_metrics
 from app.services.render import scene
 from app.services.render.fonts import ResolvedFont
@@ -103,6 +119,12 @@ class FieldSlot:
     char_spacing: float
     declared_direction: str
     run_length_mm: float
+    # Whether this field's box is re-sized to the graduate's name in the derived canvas (T16).
+    # Resolved in :func:`field_slots`; see there for the four things that turn it off.
+    refits_box: bool = False
+    # Whether the master breaks this field's lines by grapheme (a side panel's §5.4 single-line
+    # auto-fit) or by word. The renderer's wrap tokenises by it, so the box width must too.
+    split_by_grapheme: bool = False
 
 
 @dataclass(frozen=True)
@@ -132,11 +154,18 @@ class RowVerdict:
     this row (phase-6 Q10 — auto-shrink, never grow). Only objects whose size actually changed
     appear; an absent index means the master's own size stands. T7 bakes these into the derived
     canvas, so the preview, the proof and the cut file all carry one number.
+
+    ``fitted_widths`` maps the same index space to the **box width** that object gets for this row
+    (T16), which is what stops the renderer wrapping a name at the width the master's placeholder
+    happened to need. Unlike ``fitted_sizes`` it is present whenever the field re-fits and the row
+    has a value, including when nothing shrank — a name that fits at full size is exactly the case
+    that used to come off the press on three lines.
     """
 
     row_index: int
     issues: tuple[RowIssue, ...] = ()
     fitted_sizes: Mapping[int, float] = field(default_factory=dict)
+    fitted_widths: Mapping[int, float] = field(default_factory=dict)
 
     @property
     def status(self) -> RowStatus:
@@ -189,6 +218,18 @@ def field_slots(
     1600 mm strip, and the row would pass the table only for T7's validator to refuse the derived
     design with ``design.object_out_of_bounds`` — a checkout blocked by a message about the design
     when the fact is about the row.
+
+    **And by where the box starts** — a third term, added at T16 with the box re-fit. The headroom
+    above is measured forward from the master's *ink*, on the assumption that the ink's run is the
+    advance :func:`_master_run_mm` measures. That assumption fails for a placeholder long enough to
+    wrap in its own box: the wrapped ink is only one line long down the run while the advance counts
+    the whole string, and the difference is room the field does not have. Taking the headroom from
+    the object's **anchor** as well bounds it from the other side — the box starts there whatever
+    the ink does. The two agree to within a glyph's bearing on any field the editor drew (the
+    anchored term is the tighter by that bearing, so the room is conservative by a couple of
+    millimetres rather than optimistic by thirty). It matters because the same number now sizes the
+    derived box: without it, a name shrunk to fill an overstated run was measured ending 1630.9 mm
+    down a 1600 mm strip.
     """
     width_mm, height_mm = panels.canvas_size(layout)
     metrics = design_metrics.measure_design(
@@ -220,6 +261,7 @@ def field_slots(
         )
         spent = _master_run_mm(obj, fonts.get(family), font_size_mm, scale_x)
         headroom = _forward_headroom(obj, boxes.get(index), panel, angle_deg)
+        anchored = _forward_headroom(obj, None, panel, angle_deg)
         slots.append(
             FieldSlot(
                 object_index=index,
@@ -230,10 +272,41 @@ def field_slots(
                 scale_x=scale_x,
                 char_spacing=fnum(obj, "charSpacing", 0.0),
                 declared_direction=str(obj.get("direction") or "").lower(),
-                run_length_mm=min(ceiling, spent + headroom),
+                run_length_mm=min(ceiling, spent + headroom, anchored),
+                refits_box=_refits_box(obj, panel),
+                split_by_grapheme=bool(obj.get("splitByGrapheme")),
             )
         )
     return tuple(slots)
+
+
+def _refits_box(obj: dict, panel: panels.Panel) -> bool:
+    """Whether this field's box is re-sized to the graduate's name (T16).
+
+    The editor's own auto-fit rule, read off the master rather than re-decided
+    (``components/configurator/StoleCanvas.tsx``, ``autoFitWidth``). Four things turn it off, and
+    each of them is a case where the master's ``width`` is a **choice** rather than a leftover:
+
+    * **Not a ``Textbox``.** ``Text`` and ``IText`` never wrap, so ``width`` does not bound a line;
+      writing one would only move an alignment offset.
+    * **``autoFitWidth`` is ``False``.** Dragging the ml/mr handle is the editor's deliberate
+      "I want this width" gesture, and it is serialized precisely so it survives to here.
+    * **The panel wraps** (the back yoke). There the editor sets the box to the panel's *whole* run
+      and lets the text break at word boundaries, which is the intended layout for a wide centred
+      panel; hugging would defeat it and turn a two-line inscription into one long line.
+    * **The text is curved.** An arc's length *is* the box width
+      (:func:`~app.services.render.curve.arc_for`), so re-sizing the box moves every glyph onto a
+      different circle — and this module's run-length model describes a straight line, not an arc.
+      Curved fields therefore keep exactly the behaviour they had before T16. (Curve is Latin-only,
+      §5.8-4, so this is rare rather than theoretical.)
+    """
+    if not is_textbox(obj):
+        return False
+    if obj.get("autoFitWidth") is False:
+        return False
+    if panel.wraps:
+        return False
+    return curvature(obj) == 0
 
 
 def _master_run_mm(
@@ -360,6 +433,7 @@ def verdict_for_row(
     """
     issues: list[RowIssue] = []
     fitted: dict[int, float] = {}
+    widths: dict[int, float] = {}
 
     for slot in slots:
         value = str(values.get(slot.key, "") or "").strip()
@@ -401,8 +475,8 @@ def verdict_for_row(
 
         size = _fitted_size(slot, value, font)
         if size is None:
-            continue  # fits as drawn
-        if size >= min_text_height_mm:
+            pressed_size = slot.font_size_mm  # fits as drawn
+        elif size >= min_text_height_mm:
             issues.append(
                 RowIssue(
                     code=ROW_TEXT_SHRUNK,
@@ -413,6 +487,7 @@ def verdict_for_row(
                 )
             )
             fitted[slot.object_index] = size
+            pressed_size = size
         else:
             issues.append(
                 RowIssue(
@@ -427,8 +502,23 @@ def verdict_for_row(
             # nothing will be pressed from it, and a preview (T13) should show the smallest legible
             # type rather than something no press could hold.
             fitted[slot.object_index] = min_text_height_mm
+            pressed_size = min_text_height_mm
 
-    return RowVerdict(row_index=row_index, issues=tuple(issues), fitted_sizes=fitted)
+        # **The box, not just the type** (T16). Solved at the size that will actually be pressed —
+        # the shrink above, or the master's own — because a box hugging the name at one size is the
+        # wrong width at another. Computed for every row that has a value, including the ones with
+        # no issue at all: a name longer than the placeholder but well inside its panel is precisely
+        # the row that used to press on three lines with a clean verdict beside it.
+        box = _fitted_width(slot, value, font, pressed_size)
+        if box is not None:
+            widths[slot.object_index] = box
+
+    return RowVerdict(
+        row_index=row_index,
+        issues=tuple(issues),
+        fitted_sizes=fitted,
+        fitted_widths=widths,
+    )
 
 
 def verdicts_for_rows(
@@ -477,6 +567,50 @@ def _fitted_size(slot: FieldSlot, value: str, font: ResolvedFont) -> float | Non
             break
         size *= _VERIFY_SHRINK
     return size
+
+
+def _fitted_width(
+    slot: FieldSlot, value: str, font: ResolvedFont, font_size_mm: float
+) -> float | None:
+    """The box width this value gets in the derived canvas, or ``None`` to leave the master's (T16).
+
+    :func:`~app.core.textfit.fit_box_width` over the width the name needs to stay on one line —
+    the same call the editor makes while the customer types, on the same two constants, so a name
+    typed into the editor and a name substituted from a spreadsheet produce the same box.
+
+    **That width is :func:`~app.services.render.scene.single_line_width_mm`, not the run's
+    advance.** The renderer's wrap is greedy and measures prefixes, and a shaped Arabic advance is
+    not monotonic in prefix length, so a box hugged to the whole run can still break one letter from
+    the end. Asking the module that owns the wrap is what keeps the two from disagreeing.
+
+    **Capped at the field's own room, which is what makes widening safe.** It is the same
+    ``run_length_mm`` the *name* was judged against, and using one number for both is the point: a
+    box that cannot exceed the room its content was measured against cannot carry ink past the
+    panel edge either, so T7's re-validation of the derived design
+    (``design.object_out_of_bounds``) sees nothing new. That is also why :func:`field_slots` bounds
+    that room by the anchor as well as by the ink — see there. The slack sits between the last
+    glyph and the box edge and inks nothing, so it does not enter the bounds check at all.
+
+    ``None`` in the two degenerate cases: a field the caller has already decided not to re-fit, and
+    a field with no room at all — the latter is a design whose own bounds check is failing, and
+    clamping its box to the 20 mm floor would be this module answering a question it was not asked.
+    """
+    if not slot.refits_box:
+        return None
+    room = slot.run_length_mm / slot.scale_x
+    if room <= 0:
+        return None
+    return textfit.fit_box_width(
+        line_width_mm=scene.single_line_width_mm(
+            value,
+            font,
+            font_size_mm=font_size_mm,
+            direction=scene.resolve_direction(value, slot.declared_direction),
+            letter_spacing_mm=scene.tracking_mm(slot.char_spacing, font_size_mm),
+            split_by_grapheme=slot.split_by_grapheme,
+        ),
+        max_width_mm=room,
+    )
 
 
 def _advance(slot: FieldSlot, value: str, font: ResolvedFont, font_size_mm: float) -> float:

@@ -1,103 +1,135 @@
 # BUILD_STATE
 
 ## Current position
-Phase: **6 — Bulk Personalisation, IN PROGRESS** (planned in `docs/phases/phase-6.md`; 16 tasks,
-**15 built**). Phases 1–5 complete. **The §15 Phase-5 acceptance was run live on `nibras_scratch`
-(2026-08-29, T15) and passes**: a stole designed entirely by touch at a 393 × 727 phone viewport —
-clip art, rotated Arabic text typed on the canvas, two vinyl colours — then ordered, proof-approved
-by the customer on the token alone, and **manufactured** into two 250 × 1600 mm cut files, one per
-colour, measured out of the downloaded ZIP. 20/20 editor checks + 16/16 shop checks. `make lint`
-green (now including `tsc --noEmit`), `make test` **743** backend + **190** frontend green,
-`make build` green and inside the §14 bundle budget.
-Last completed task: **T15 (Phase 6) — admin: the §11 personalisation table + per-unit production
+Phase: **6 — Bulk Personalisation, COMPLETE** (planned in `docs/phases/phase-6.md`; 16 tasks, all
+built). Phases 1–6 complete. **The §15 Phase-6 acceptance was run live on `nibras_scratch`
+(2026-09-04, T16)**: a class representative pasted sixty names, saw the three that overflow flagged
+with the millimetres they would be shrunk to, corrected them, and checked out as **one** order of
+sixty — `NB-2026-0003` — whose production ZIP was re-opened with `zipfile` and found to carry
+**sixty `{index}_{name}` folders in Arabic plus a master index**, no empty member, no corrupt one.
+`make lint` green, `make test` **1071** backend + **280** frontend green, `make test-e2e` green at
+**6 desktop + 2 mobile**, `make build` green and inside the §14 bundle budget.
+
+**Two things to read before starting Phase 7.**
+
+1. **Six of those sixty stoles cannot be pressed, and nothing says so.** Every derived unit whose
+   name contains «إ» inks to x = −0.104 mm against a panel starting at x = 0, so the renderer emits
+   no cut file for it: the ZIP carries 54 `vinyl_cut` files and 60 `weeding_guide`s, six of them
+   orphans. It is the alef overshoot recorded at T12 as a Phase-7 placement bug — but on the bulk
+   path the *graduate's name* is the ink, so there is no non-alef sample to work around it with, and
+   `materialise_units` drops the unit **silently** despite its own docstring promising it never
+   would. **T16 was asked to confirm that gap does not affect the §15 acceptance; it does, and the
+   confirmation is withdrawn.** It is a launch blocker for the class flow, both halves are one
+   Phase-7 task, and the full measurements are under "Known gaps / deferred".
+2. **The T13 box defect is fixed, and it was worse than recorded.** A derived canvas kept the
+   master's placeholder-hugging box, so the renderer wrapped every longer name at it. Measured on
+   the frozen units before the fix: «سارة المبروك» inked to x = −110.6 mm and
+   «محمد بن إبراهيم الورفلي» to x = −326.4 mm — off the platen, on no panel, no cut file. Before
+   T16 this order was almost entirely unfulfillable; the fix is what makes 54 of the 60 real.
+
+Last completed task: **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04) —
+the acceptance run, `e2e/class-order.spec.ts` so it is repeatable rather than a one-off script,
+`derive_canvas` sizing the derived box (product owner: *hug, both directions*),
+`docs/ARCHITECTURE.md` through Phase 6, `docs/CONVENTIONS.md` §9, and `.env.example` verified key by
+key against `core/config.py` (41/41, zero drift). Recorded with it: **a failed `make test-e2e` used
+to turn `make lint` red** — Playwright's report and trace artefacts are gitignored, but eslint and
+prettier walk the working tree, so a failing browser run left hundreds of `no-undef` errors in a
+vendored minified bundle.
+Previous task: **T15 (Phase 6) — admin: the §11 personalisation table + per-unit production
 files** (2026-09-04) — the surface T8 handed forward. Staff open a class order and read every
 graduate with the `{index}_{name}` folder their stole will be pressed under, and the production
 panel groups the artefacts the way the ZIP groups them instead of listing "Vinyl cut file" sixty
-times. `make lint` green, `make test` **1051** backend + **273** frontend green, and the whole
-surface run live on `nibras_scratch` in a headless Chromium at both 1280 and 393 px. Recorded with
-it: **`master_index` had been a `ProductionFileKind` since T8 with no label in either message file**
-— the staff panel showed the §7 master index as the raw string `master_index` for two tasks, and
-`test_message_parity` now fails until a new kind can be named in both locales.
-Previous task: **T14 (Phase 6) — the class link page + cart / checkout / group-status
-display** (2026-09-03) — §7's two supporting features and §7 item 5's way into the cart. A graduate
-opens a forwarded link with no session, no login and no shop navigation, types their own name, and
-sees their own row and nobody else's; the representative copies that link out of the class table and
-orders the whole class as **one** line whose quantity is not editable; and the order tracks on the
-§13.8 order-number-plus-phone page with every graduate listed off the **frozen** snapshot. Every
-storefront route moved into an `app/[locale]/(shop)/` route group so the class link can render
-without the site header — URLs unchanged, and the class route first-loads 152 kB against the shop's
-161 kB. `make lint` green, `make test` **1036** backend + **273** frontend green, `make test-e2e`
-green at **5 desktop + 2 mobile**. Recorded with it: the API's `cors_allow_origins` defaults to
-`http://localhost:3000` alone, so a harness moved to another port fails every request with a
-permanently disabled "add to cart" button as the only symptom.
-Earlier task: **T13 (Phase 6) — the per-row preview**
-(2026-09-03) — §7 item 3 is now complete: selecting a row draws that graduate's stole, at the size
-the server measured for them, on a surface that touches neither the editor's Fabric instance nor its
-store. `make lint` green, `make test` **1032** backend + **273** frontend green, `make test-e2e`
-green at 3 desktop + 2 mobile. **The preview found a real defect in what the shop presses on its
-first live run**: a substituted name is wrapped by the renderer at the master's placeholder-hugging
-box width, mid-word — «سارة المبروك» comes out of `_lines_of` as three lines on a row the server
-called `ok`. Recorded under "Known gaps / deferred" and **assigned to T16**, because §15's Phase-6
-acceptance is this exact flow.
-Earlier task: **T12 (Phase 6) — the class table: inline entry, import, per-row warnings**
-(2026-09-03) — §7 items 2/3 now have a surface: a representative opens a marked master, pastes or
-imports the names, and reads the server's verdict per row. `make lint` green, `make test` **1031**
-backend + **240** frontend green and unchanged, `make test-e2e` green at **3 desktop + 2 mobile**
-from a reset `nibras_scratch`. Found and recorded while building it, both pre-existing and neither
-about class lists: **the editor's default placement puts a tall initial glyph 0.1 mm off the
-platen** (an Arabic word beginning with alef is refused `design.object_out_of_bounds` at a placement
-the customer never touched), and a click-after-reload can still open a second empty roster.
-Earlier task: **T11 (Phase 6) — Playwright harness + the existing happy paths**
-(2026-09-02) — §14's Playwright clause, which had never existed, now covers the checkout and
-configurator happy paths in a real browser. `make test-e2e` green at 2 desktop + 1 mobile.
-Recorded with it: **reverting the Phase-5 T15 fix in `frontend/lib/api/cart.ts` fails the
-configurator spec at add-to-cart while the checkout spec still passes** — the asymmetry that let
-that defect live through two phases.
-Earlier: **T10 (Phase 6) — editor: marking a text object as a personalised field**
-(2026-09-01) — `make lint` green, `make test` **1012** backend + **233** frontend green, and the
-control run live on `nibras_scratch` in a headless Chromium against the **request bytes**: a marked
-box reaches the server as `personalizationField`, the reuse chip puts one key on both side panels,
-an unmark deletes the property rather than blanking it, undo/redo and a `?design=` resume both keep
-the mark, and a sixth distinct key trips `design.too_many_fields` with its own localized message.
-Earlier: **T9 (Phase 6) — the class link: self-service name entry**
-(2026-09-01) — `make lint` green, `make test` **1012** backend + **215** frontend green, and the
-whole public surface run live on `nibras_scratch`: a shell holding **no cookie jar and sending no
-CSRF header** opened the link, saw the field list and the stole but no roster, appended two rows
-(one `ok`, one shrunk to 20.7 mm), and was refused — with a distinct code each time — an unknown
-field, an empty submission, a value over the cell cap, an unknown token, a 31st request in the
-minute, and a link that checkout had closed.
-Since T10, three **audit fixes** landed outside the task sequence, from the same 2026-09-01 spec
-audit. **§13.5** (2026-09-01): the whole local storage root was mounted at `/media`, which made every
-order's production artefacts fetchable by order number with no session; `/media` now serves only
-`core.storage.PUBLIC_STORAGE_PREFIXES`, and production files are read through the admin role check or
-the §8 proof token. **§5.1 + §13.1** (2026-09-01): the vinyl colour cap warned instead of blocking,
-and 15 of the 27 `design.*` refusals reached the customer as "Something went wrong"; the palette now
-blocks a would-be fifth colour against the live canvas, and a shared `DesignErrors` bag gives every
-validator code a message in both locales. **Rule 4 + Rule 5 + §13.1** (2026-09-02): the audit's
-remaining code findings — a bare `"vinyl"` literal, a silent `"#ffffff"` stole default, and a
-Rule-5 lint rule that only looked inside `className`. **The audit is now fully dispositioned:** its
-three remaining findings are product decisions rather than defects and are recorded under
-"Known gaps / deferred" (§11's configurator admin UI, §11's undefined `viewer` scope, §10's
-`weight_based` shipping), and its one informational note (the `StoleCanvas` backdrop effect) was
-confirmed as the documented Rule-6 exception it already was. See the entries at the top of
-"Completed tasks".
-**Next: T16 (Phase 6)** — Phase-6 verification + docs + BUILD_STATE (deps: all). Do not begin
-unprompted.
-Phase-5 closing task: **T15 (Phase 5) — Phase-5 verification + docs + BUILD_STATE**. The live
-acceptance run, **Q16's admin order-queue print-method filter** (the one piece of feature code the
-phase plan assigned to this task), `docs/ARCHITECTURE.md` extended through Phase 5,
-`docs/CONVENTIONS.md` §8 "Rich design tools — realised patterns" added, ADR-001 updated, `SETUP.md`
-corrected. **Two live defects the verification pass found and fixed** — see the T15 entry. deps: all.
+times. Recorded with it: **`master_index` had been a `ProductionFileKind` since T8 with no label in
+either message file**, and `test_message_parity` now fails until a new kind can be named in both
+locales.
+Earlier task: **T14 (Phase 6) — the class link page + cart / checkout / group-status display**
+(2026-09-03) — §7's two supporting features and §7 item 5's way into the cart. A graduate opens a
+forwarded link with no session, no login and no shop navigation, types their own name, and sees
+their own row and nobody else's; the representative copies that link out of the class table and
+orders the whole class as **one** line whose quantity is not editable. Every storefront route moved
+into an `app/[locale]/(shop)/` route group so the class link can render without the site header —
+URLs unchanged. Recorded with it: the API's `cors_allow_origins` defaults to `http://localhost:3000`
+alone, so a harness moved to another port fails every request with a permanently disabled "add to
+cart" button as the only symptom.
+Earlier task: **T13 (Phase 6) — the per-row preview** (2026-09-03) — §7 item 3 complete: selecting a
+row draws that graduate's stole, at the size the server measured for them, on a surface that touches
+neither the editor's Fabric instance nor its store. **The preview found a real defect in what the
+shop presses on its first live run** — the box gap above, closed at T16.
+Earlier tasks: **T12** the class table (inline entry, import, per-row warnings); **T11** the
+Playwright harness and §14's never-built browser gate; **T10** marking a text object as a
+personalised field; **T9** the class link's self-service name entry. Three **audit fixes** from the
+2026-09-01 spec audit landed outside the task sequence (§13.5 storage mount, §5.1 + §13.1 colour cap
+and `design.*` messages, Rule 4 + Rule 5 + §13.1 literals); **the audit is now fully dispositioned**
+— see the entries in "Completed tasks".
+**Next: Phase 7 — Upload Orders and Hardening** (SPEC §15). Plan it with `/phase` before writing
+code. It inherits one **launch blocker** (the silent six-unit loss above), the still-open ADR-001
+**Safari desktop + iOS** shaping gate, §11's unbuilt admin surfaces (configurator inventory, the
+production-day view, low-stock alerting), the admin design-font resolution gap, guest asset
+sweeping and virus scanning, and the §16 deployment deliverables (`nibras-api`/`nibras-web` systemd
+units, `Caddyfile`, `scripts/backup_db.sh`). Do not begin unprompted.
 **Phase 6 — Bulk Personalisation** (SPEC §7, §15). **Planned 2026-08-30** in
-`docs/phases/phase-6.md`: Phase 5 re-verified green (743 + 190 tests, lint, build, bundle budget),
-**16 tasks**, and **§4 Q1–Q20 adopted at their recommended answers by the product owner** — see
-"Phase 6 decisions" below. Two things the phase inherits as debt it must clear, because §7 item 5
-stood on them: **§4's `apply_quantity_tier` had never existed for a configured stole** and
-**`personalization_fee` had never existed** — **both cleared in T6** (2026-08-31).
-**§14's Playwright gate is closed as of T11** (2026-09-02). One launch gate stays open and is not
-this phase's to close: the ADR-001 **Safari desktop + iOS** shaping check.
+`docs/phases/phase-6.md`: **16 tasks**, and **§4 Q1–Q20 adopted at their recommended answers by the
+product owner** — see "Phase 6 decisions" below. Two things the phase inherited as debt because §7
+item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a configured stole** and
+**`personalization_fee` had never existed** — **both cleared in T6** (2026-08-31). **§14's Playwright
+gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04). The closing task:
+  the §15 acceptance run live at sixty units, the acceptance made repeatable in the T11 harness, the
+  one defect earlier tasks assigned here, and the docs brought through the phase.
+  - **The §15 Phase-6 acceptance, clause by clause.** Run on `nibras_scratch` (`make scratch-reset`,
+    `make dev-api-scratch` + `make dev-worker-scratch`), the browser half in a headless Chromium at
+    1280 px and the shop half over the API as staff.
+
+    | §15 clause | State | Evidence |
+    |---|---|---|
+    | a class representative **uploads 60 names** | **PASS** | `PUT /personalization-sets/{id}/rows` returns `row_count: 60`; the table shows the server's count, not its own |
+    | **sees warnings for three that overflow the field** | **PASS** | exactly 3 rows flagged, each carrying `personalization.row_text_shrunk`, on the 3 rows the long names went into — measured at 1215.6 / 1216.5 / 1318.8 mm against 960.0 mm of run |
+    | **corrects them** | **PASS** | re-saving the three shortened names returns `flagged_count: 0` |
+    | **checks out as one order** | **PASS** | one cart line, quantity 60, no stepper (Q5); `NB-2026-0003`, one order number for sixty stoles |
+    | the production ZIP contains **60 correctly named subfolders plus a master index** | **PASS as written; see the defect below** | the archive re-opened with `zipfile`: 117 members, 60 `{index}_{name}` folders in Arabic, order-level `master_index.pdf` + `proof_left.pdf` + `job_sheet_left.pdf`, no empty member, `testzip()` clean |
+
+    The last clause passes as written and **six of the sixty units are nevertheless
+    unmanufacturable** — 54 `vinyl_cut` files, not 60. That is the pre-existing alef overshoot, it
+    is a launch blocker for the class flow, and it is written up in full under "Known gaps /
+    deferred" with the measurements. T16 was asked to confirm that gap "does not affect the §15
+    acceptance"; **it does, and the confirmation is withdrawn.**
+  - **The defect T13 assigned here is fixed, and fixing it is what made the acceptance
+    manufacturable at all.** A derived canvas used to keep the master's placeholder-hugging box, so
+    the renderer wrapped every longer name at it. Measured before and after, through
+    `design_metrics` on the frozen units: **before**, «سارة المبروك» inked to x = −110.6 mm and
+    «محمد بن إبراهيم الورفلي» to x = −326.4 mm — off the platen, on no panel, no cut file. **After**,
+    54 of 60 land on the panel and the remaining six fail for the unrelated 0.104 mm reason. The
+    order used to be almost entirely unfulfillable and nothing said so.
+  - **Two things the fix turned up that its one-line description did not predict** — the room had to
+    be bounded by the box's anchor as well as by the ink (a wrapped placeholder overstated it, and a
+    name shrunk to fill the overstatement measured 1630.9 mm down a 1600 mm strip), and hugging to
+    the run's advance is not sufficient because the renderer's wrap measures *prefixes* and a shaped
+    Arabic advance is not monotonic in prefix length. Both are written up under the resolved T13
+    entry. `render/scene.single_line_width_mm` is new and exported for the second.
+  - **The acceptance is now repeatable** — `e2e/class-order.spec.ts`, the mistake T15 recorded,
+    closed. It carries the millimetres its three overflowing names were measured at and the margin
+    that makes them robust, and it deliberately does **not** work around the alef gap, so the
+    six-unit loss reproduces on demand. It stops at the order: generating production files needs the
+    §8 proof approved, and the proof token is not exposed on any admin response by design, so a
+    browser cannot reach it. That clause is covered by `tests/test_admin_production_api.py` and by
+    the live run.
+  - **Found while running the gates, and fixed:** a failed `make test-e2e` used to turn `make lint`
+    red. Playwright writes `playwright-report/` and `test-results/` into the working tree; they are
+    gitignored, but eslint and prettier walk the tree rather than the index, so a failing browser run
+    left hundreds of `no-undef` errors in a vendored minified CodeMirror and no way back but deleting
+    a directory. Both are now ignored by `eslint.config.mjs` and by a new `frontend/.prettierignore`.
+  - **Docs:** `docs/ARCHITECTURE.md` gains a Phase-6 section (the set as the second kind of cart
+    line; why substitution is server-side; how room is measured and why it now also sizes the box;
+    the nested artefact layout) and its "Not yet built" is corrected. `docs/CONVENTIONS.md` gains
+    **§9 "Bulk personalisation (Phase 6) — realised patterns"**, with the old §9/§10 renumbered to
+    §10/§11. `.env.example` was checked key by key against `core/config.py` — **41 settings, 41
+    keys, zero drift in either direction**, so it is recorded rather than edited. `SETUP.md`'s
+    Playwright prerequisites were verified as written at T11 and needed no change.
+  - **Gates:** `make lint` green (ruff + `ruff format --check` + eslint + `tsc --noEmit`),
+    `make test` **1071** backend + **280** frontend green, `make test-e2e` green at **6 desktop +
+    2 mobile**, `make build` green and inside the §14 bundle budget.
 - **T15 (Phase 6) — Admin: the §11 personalisation table and per-unit production files**
   (2026-09-04). §11 lists what an order detail carries — *"customer info, rendered proof, itemised
   price breakdown, **personalisation table**, one-click production file generation and ZIP
@@ -5759,6 +5791,37 @@ this phase's to close: the ADR-001 **Safari desktop + iOS** shaping check.
 
 ## Decisions made
 
+### Phase 6 decisions (2026-09-04, during T16)
+
+Two taken with the product owner before the code, plus one disposition taken after the acceptance
+run found something the phase plan did not anticipate.
+
+- **A derived box hugs the graduate's name in both directions.** The T13 gap entry noted that
+  fixing `derive_canvas` needed "a decision on whether a shrink may also widen". It may, and it may
+  also narrow. **Why:** the editor's `autoFitWidth` sizes a box to the text as the customer types,
+  and the derived canvas is meant to be what the editor would have drawn had that graduate typed
+  their own name — so the box tracks the name in both directions, and the rule is *ported* from
+  `lib/canvas/text-fit.fitBoxWidth` rather than reinvented (`core/textfit.fit_box_width`, with
+  `MIN_TEXT_BOX_MM` and `CARET_SLACK_MM` moved out of `StoleCanvas.tsx` so the numbers have one
+  definition per tier). Rejected: **widen only** — it fixes the wrapping but leaves a centred or
+  right-aligned field sitting differently for a short name than a long one, because the box stops
+  tracking the text; and **widen only flagged rows** — which does not fix the acceptance's own first
+  row, «سارة المبروك», whose verdict is `ok` and which is exactly the name that came off the press
+  on three lines. **Cheap to revisit:** it is one function, and the four cases where it is skipped
+  are one predicate (`_refits_box`).
+- **The box re-fit is skipped on a curved field, and that is deliberate.** An arc's length *is* the
+  box width (`render/curve.arc_for`), so re-sizing the box moves every glyph onto a different
+  circle, and `personalization_rows`' run-length model describes a straight line rather than an arc.
+  A curved field therefore keeps exactly the behaviour it had before T16. **Why not solve it:**
+  curve is Latin-only (§5.8-4) and a curved *personalised* field is a combination nobody has asked
+  for; guessing at its geometry would be inventing a rule to cover a case that may never exist.
+  **Cheap to revisit:** one clause of one predicate, once there is an arc-aware run model to point
+  it at.
+- **The six-unit silent loss the acceptance found is recorded, not fixed** (product owner,
+  2026-09-04). It is the pre-existing alef overshoot, and closing it properly means fixing the
+  editor's placement *and* making `materialise_units` refuse rather than drop — one Phase-7 task,
+  because either half alone is worse than both together. See "Known gaps / deferred".
+
 ### Phase 6 decisions (2026-09-03, during T14)
 
 Two the phase plan's T14 verify clause left open, taken before the code.
@@ -6386,9 +6449,11 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
-- **A substituted name wraps at the master's placeholder-hugging box, mid-word** (found 2026-09-03
-  during T13's live run, by the preview itself; **the defect is in what the shop presses, not in the
-  preview**). A field's Textbox hugs its own placeholder — the editor's `autoFitWidth` — and
+- **A substituted name wraps at the master's placeholder-hugging box, mid-word** — **RESOLVED at
+  T16** (2026-09-04); the entry is kept because what the fix uncovered is worth more than the fix.
+  Found 2026-09-03 during T13's live run, by the preview itself; **the defect was in what the shop
+  presses, not in the preview**. A field's Textbox hugs its own placeholder — the editor's
+  `autoFitWidth` — and
   `derive_canvas` deliberately leaves `width` as the master drew it, so every graduate whose name is
   longer than the placeholder is wrapped by the renderer at that width. Side-panel text also carries
   `splitByGrapheme: true` (the §5.4 single-line auto-fit), so the break is **mid-word**.
@@ -6418,8 +6483,33 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     decision on whether a shrink may also widen. **ASSIGNED to T16**, which runs the §15 acceptance
     end to end and would otherwise ship sixty stoles with broken names; it must not be left to
     Phase 7, because §15's Phase-6 acceptance is exactly this flow.
-  - Nothing about T13 changes when it is fixed: the preview draws whatever `derive_canvas` produces,
-    which is the property that made it visible in the first place.
+  - Nothing about T13 changed when it was fixed: the preview draws whatever `derive_canvas`
+    produces, which is the property that made it visible in the first place.
+  - **How T16 closed it** (decided with the product owner 2026-09-04: *hug, both directions*).
+    `derive_canvas` now writes `width` beside `fontSize`, from a number the verdict solves —
+    `core/textfit.fit_box_width`, the ported twin of the editor's own `fitBoxWidth`, so a name
+    substituted from a spreadsheet gets the box the editor would have drawn had that graduate typed
+    it. It widens for a long name and narrows for a short one. It is **skipped** where the master's
+    width is a choice rather than a leftover: a hand-sized box (`autoFitWidth: false`), a wrapping
+    back yoke, a non-Textbox, or a curved run (an arc's length *is* the box width, and the run model
+    describes a straight line).
+  - **Two things the fix turned up that the one-line description did not predict.**
+    1. **The room had to be bounded by the box's anchor as well as by the ink.** `run_length_mm` was
+       `min(ceiling, master ink run + forward headroom)`, measured forward from where the master's
+       ink sits. A placeholder long enough to wrap in its own box makes `_master_run_mm` count the
+       whole string as one run and overstate that — harmless while nothing used the number to size a
+       box, and not harmless afterwards: a name shrunk to fill the overstated run measured **1630.9
+       mm down a 1600 mm strip**. `field_slots` now takes the headroom from the object's anchor too
+       and keeps the tighter. The two agree to within a glyph's bearing on any field the editor
+       drew, so the room is now conservative by a couple of millimetres rather than optimistic by
+       thirty.
+    2. **Hugging to the run's advance is not enough, because the wrap measures prefixes.** A shaped
+       Arabic advance is not monotonic in prefix length — adding a letter changes the preceding
+       letter's joining form, and a ligature the full word forms can be narrower than a prefix of
+       it. Measured on the seeded Amiri at 50 mm: «فاطمة القذافي» shapes to 219.8 mm whole, while
+       one of its own prefixes passes 221.8 mm, so a box hugged to 221.8 still broke it one letter
+       from the end. The width now comes from `render/scene.single_line_width_mm`, exported from the
+       module that owns the wrap so the rule is not re-derived beside it.
 - **The editor's default placement leaves an alef 0.1 mm off the platen** (found 2026-09-03 while
   writing T12's browser spec; **pre-existing, Phase-3/Phase-5 territory, nothing to do with class
   lists**). Add a text object to a side panel of the seeded stole, accept the placement the editor
@@ -6448,12 +6538,44 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     exact failure CONVENTIONS §8 already warns about in another form: *"Curve is bounds-checked
     against the path, not the box… the same applies to any future object whose ink and box
     disagree."* Fabric's box and the renderer's ink disagree here, and the editor places by the box.
-  - **ASSIGNED to Phase 7 hardening**, with T16 to confirm it does not affect the §15 acceptance
-    (it does not: the acceptance's own strings clear the edge). The fix is a placement inset derived
-    from the renderer's measured extent rather than Fabric's `height`, and it changes where **every**
-    new text object lands — too broad to fold into a task about class tables, and it needs a decision
-    about existing saved designs. **Worked around in `e2e/class-table.spec.ts`**, which types a
-    non-alef sample and says in a comment exactly why.
+  - **T16 was asked to confirm this does not affect the §15 acceptance. It does, and the
+    confirmation is withdrawn** (2026-09-04, measured on `nibras_scratch` at sixty units). The
+    earlier note was written about the *master's* placeholder, which the class-table spec works
+    around by typing a non-alef sample. The bulk path does not get that choice: **the graduate's
+    name is the ink**, and it is substituted into a box the editor placed for a shorter,
+    lower-ascender placeholder. Every derived unit whose name contains «إ» inks to **x = −0.104 mm**
+    against a panel starting at x = 0 — the same tenth of a millimetre — so `panels.panel_of`
+    answers `None` and the renderer emits nothing for it.
+    | | |
+    |---|---|
+    | units in the acceptance order | 60 |
+    | units whose ink lands on no panel | **6** (indices 18, 28, 29, 38, 48, 58) |
+    | `vinyl_cut` files in the ZIP | **54** |
+    | `weeding_guide` files in the ZIP | 60 — six of them orphans, named `weeding_guide.pdf` with no panel suffix and no cut file beside them |
+
+    It is not only alef-**initial**: «محمد بن إبراهيم الورفلي» overshoots by the identical 0.104 mm,
+    because in a 90°-rotated run the cross axis is x and the **tallest glyph anywhere in the line**
+    sets `min_x`. Any name containing the glyph is affected, wherever it sits.
+  - **And the unit is dropped silently, which is the worse half.** `materialise_units` states in its
+    own docstring that a row which cannot be pressed is refused — *"Never a silent drop: a name that
+    cannot be pressed is the customer's to fix, and a class of sixty arriving fifty-nine strong is
+    the failure this refusal exists to prevent"* — but the refusal it runs is the **row verdict**,
+    which measures the run the name grows along and not the cross axis it is tall in. So the order
+    is accepted, paid for, proof-approved and filed, and the shop opens a ZIP with six graduates
+    missing and nothing anywhere saying which or why. **This is a launch blocker for the class
+    flow**, not a cosmetic placement bug, and it is recorded here as its own defect rather than as a
+    footnote to the 0.1 mm one.
+  - **ASSIGNED to Phase 7 hardening, both halves together, and they are one task.** Making the loss
+    loud without fixing the placement blocks the §15 acceptance outright on seeded data; fixing the
+    placement without making the loss loud leaves the next ink/box disagreement silent. The
+    placement fix is a per-object inset derived from the renderer's measured extent rather than
+    Fabric's `height`, and it changes where **every** new text object lands and needs a decision
+    about existing saved designs — the reason it was called too broad for a neighbouring task, which
+    did not stop being true because T16 found it from a different direction (product owner,
+    2026-09-04: record it, fix nothing more).
+  - **Worked around in `e2e/class-table.spec.ts`**, which types a non-alef sample and says in a
+    comment exactly why. `e2e/class-order.spec.ts` does **not** work around it — its `NAME_POOL`
+    carries «إبراهيم الشريف», so the harness reproduces the six-unit loss on demand.
 - **A click-after-reload can open a second, empty class roster** (recorded 2026-09-03 with T12).
   `POST /personalization-sets` creates; `GET /personalization-sets/{id}` reads one by id; there is
   **no lookup by master design**. T12's entry point remembers the set it created in

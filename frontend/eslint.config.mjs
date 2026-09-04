@@ -36,7 +36,18 @@ const RULE5_MESSAGE =
 
 export default tseslint.config(
   {
-    ignores: [".next/**", "node_modules/**", "next-env.d.ts"],
+    // `playwright-report/` and `test-results/` are Playwright's own output: a bundled CodeMirror
+    // and a trace viewer, minified, neither of them this project's code. They are gitignored, but
+    // eslint walks the working tree rather than the index — so **a failed `make test-e2e` used to
+    // turn `make lint` red**, with hundreds of `no-undef` errors in a vendored bundle and no way
+    // back but deleting a directory. Found at T16, running exactly that sequence.
+    ignores: [
+      ".next/**",
+      "node_modules/**",
+      "next-env.d.ts",
+      "playwright-report/**",
+      "test-results/**",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

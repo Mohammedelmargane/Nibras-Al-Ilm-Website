@@ -57,7 +57,7 @@ _CSRF = settings.csrf_header_name
 # what makes these two responses safe is everything they do **not** carry (phase-6 Q12) — a
 # field-by-field check would pass happily the day someone adds `row_count` back.
 _LINK_KEYS = {"fields", "stole_name_ar", "stole_name_en", "thumbnail_url", "entries_open"}
-_ENTRY_KEYS = {"values", "status", "blocks_checkout", "issues", "fitted_sizes"}
+_ENTRY_KEYS = {"values", "status", "blocks_checkout", "issues", "fitted_sizes", "fitted_widths"}
 
 
 @dataclass

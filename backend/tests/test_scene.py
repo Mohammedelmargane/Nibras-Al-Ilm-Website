@@ -24,6 +24,7 @@ from app.services.render.scene import (
     Scene,
     SceneError,
     build_scene,
+    single_line_width_mm,
 )
 from app.services.render.shaping import text_extent
 from app.services.render.stroke import stroke_outline
@@ -285,6 +286,66 @@ def test_arabic_wraps_on_its_shaped_width_not_on_its_isolated_glyphs(fonts: dict
     )
 
     assert [path.text for path in scene.paths] == [text]
+
+
+def test_the_one_line_width_is_the_widest_prefix_not_the_whole_run(fonts: dict) -> None:
+    """What :func:`single_line_width_mm` exists to answer, and why it is not the run's advance.
+
+    The wrap is greedy and measures **prefixes**, and a shaped Arabic advance is not monotonic in
+    prefix length: «فاطمة القذافي» in the seeded Amiri shapes narrower as a whole than one of its
+    own prefixes, because the final letter changes the joining form before it. A box hugged to the
+    whole run therefore breaks the line one letter from its end — which is exactly what a
+    graduate's stole did before T16 sized the derived box with this function.
+    """
+    text, font_size = "فاطمة القذافي", 50.0
+    font = fonts["Amiri"]
+    whole = text_extent(text, font, font_size_mm=font_size, direction="rtl").advance_mm
+    needed = single_line_width_mm(
+        text,
+        font,
+        font_size_mm=font_size,
+        direction="rtl",
+        letter_spacing_mm=0.0,
+        split_by_grapheme=True,
+    )
+
+    # The claim, measured rather than asserted in prose: a prefix really is wider than the whole.
+    assert needed > whole
+
+    # And the number it returns is sufficient: at that width the renderer keeps one line, while at
+    # the whole run's advance — the obvious wrong answer — it does not.
+    def lines(box_width: float) -> list[str]:
+        scene = _scene(
+            fonts,
+            _text_object(
+                text=text,
+                fontFamily="Amiri",
+                fontSize=font_size,
+                width=box_width,
+                direction="rtl",
+                textAlign="right",
+                splitByGrapheme=True,
+            ),
+        )
+        return [path.text for path in scene.paths]
+
+    assert lines(needed) == [text]
+    assert lines(whole) != [text]
+
+
+def test_the_one_line_width_of_an_empty_string_is_zero(fonts: dict) -> None:
+    """There is nothing to hold, and the caller's own floor is what makes the box usable."""
+    assert (
+        single_line_width_mm(
+            "",
+            fonts["Amiri"],
+            font_size_mm=50.0,
+            direction="rtl",
+            letter_spacing_mm=0.0,
+            split_by_grapheme=True,
+        )
+        == 0.0
+    )
 
 
 def test_subset_by_panel_re_origins_one_pressing(fonts: dict) -> None:

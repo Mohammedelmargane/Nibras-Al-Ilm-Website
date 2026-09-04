@@ -356,7 +356,63 @@ asset / template surfaces, or the configurator canvas must follow these; the ful
 
 ---
 
-## 9. Working agreement (process)
+## 9. Bulk personalisation (Phase 6) — realised patterns
+
+The conventions the class-order flow established. A change to `services/personalization*.py`,
+`models/personalization.py`, the personalisation API surface, the class table or the class link must
+follow these; the fuller picture is `docs/ARCHITECTURE.md`.
+
+- **The unit of trust is the row, not the table.** A class link is a URL a hundred strangers hold,
+  so every value arriving through it is untrusted input that ends up on fabric. The row cap, the
+  per-cell length cap, the field-key allowlist and the fit verdict are enforced at **every** entry
+  point — import, inline edit, public form — because there are three doors into one roster and a
+  check on two of them is a check on none.
+- **Substitution happens server-side, or it has not happened.** The canvas carries a field *key*; the
+  server turns a master plus a validated row into a graduate's canvas. A client never builds a
+  derived design, which is what makes "a sixty-first design" and "text from somewhere other than a
+  row" unrepresentable rather than merely rejected (Rule 3). The frontend twin
+  (`lib/canvas/row-preview.ts`) exists only to put one on a screen; its output is never sent
+  anywhere, and a test pins it to the backend's behaviour.
+- **A derived quantity is never a client field.** A personalised line's quantity *is* its row count
+  (Q5): derived on read, refused by `update_item`, shown as "60 names" and not as a stepper. Where
+  two representations of one fact could disagree, only one of them is stored.
+- **Fit is measured with harfbuzz, never with `len()`.** For Arabic, character count is not even
+  monotonic in printed width. Every overflow verdict goes through
+  `services/design_metrics` / `render/shaping`, at the size the text will actually be pressed at.
+- **Room is a panel fact, not a box fact.** A field's Textbox hugs its own placeholder
+  (`autoFitWidth`), so its `width` describes the sample text, not the field. The room is the panel's
+  run at the object's angle (`core/textfit.platen_run_length`), bounded by the headroom the field
+  has from where its ink sits *and* from where its box starts. Anything measuring a name against the
+  master's `width` is measuring the placeholder.
+- **The same solve that sizes the type sizes the box.** A verdict answers two questions per field —
+  the font size (auto-shrink, never grow) and the box width — and `derive_canvas` bakes both in, so
+  the preview, the proof and the cut file carry one number rather than three re-derived ones. Both
+  are capped by the same room, which is what keeps a widened box from putting ink where the row was
+  never measured to have space.
+- **Ask the module that owns a rule what the rule is.** The box width is
+  `render/scene.single_line_width_mm`, not a locally re-derived advance, because the renderer's wrap
+  is greedy over *prefixes* and a shaped Arabic advance is not monotonic in prefix length — a box
+  hugged to the whole run still breaks one letter from the end. A second copy of a rule is a second
+  copy that drifts.
+- **Two tokens, two capabilities.** A `Design.share_token` opens the editor on a design; a
+  `PersonalizationSet.share_token` opens a name form (Q11). Revoking one must not revoke the other,
+  and the public endpoint returns the field list and the stole — never the roster (Q12).
+- **A refusal names the thing the person can change.** An import that cannot resolve a column says
+  *which column*; a cell over the cap says which row and which column; a classmate who arrives after
+  checkout is told the link is closed rather than that it does not exist. §13.1's "reject, never
+  silently correct" applied to a person who is not the customer.
+- **Browser specs address the UI by message key and read facts off the API's bytes.** `e2e/` never
+  hardcodes copy (a reworded button would silently stop testing anything) and never scrapes a number
+  it can await from a response. Fixtures name no stole, colour, method or field key — the shop's
+  rows decide those, and a fixture that assumed one would assert a rule the code does not have.
+- **A number a spec depends on is measured and recorded, not guessed.** `e2e/class-order.spec.ts`
+  carries the millimetres its three overflowing names were measured at, and the margin that makes
+  them robust, in the comment beside them. A threshold string chosen by eye passes for the wrong
+  reason the day a font is replaced.
+
+---
+
+## 10. Working agreement (process)
 
 - **One task per session.** Do not start the next task unprompted (`CLAUDE.md`).
 - Never scaffold placeholder files or tables for future phases.
@@ -370,7 +426,7 @@ asset / template surfaces, or the configurator canvas must follow these; the ful
 
 ---
 
-## 10. Commands
+## 11. Commands
 
 - API dev: `make dev-api` (scratch: `make dev-api-scratch`)
 - Worker: `make dev-worker` (scratch: `make dev-worker-scratch` — pair it with the scratch API)

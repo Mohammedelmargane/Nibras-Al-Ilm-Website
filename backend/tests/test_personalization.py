@@ -23,7 +23,7 @@ from app.core.fabric import (
     is_field_key,
     personalization_field,
 )
-from app.services.personalization import fields_in, substitute
+from app.services.personalization import derive_canvas, fields_in, substitute
 
 _FIELD = PERSONALIZATION_FIELD_KEY
 
@@ -225,6 +225,73 @@ def test_substitution_is_deep_so_a_row_cannot_reach_into_the_master() -> None:
 def test_substituting_nothing_reproduces_the_master() -> None:
     master = _canvas(_text("الاسم", **{_FIELD: "name"}), _text("2026"))
     assert substitute(master, {}) == master
+
+
+# --- derive_canvas: the size and the box the verdict solved (T16) -------------------------------
+
+
+def test_the_derived_canvas_carries_both_solved_numbers() -> None:
+    """A graduate's canvas is the master, substituted, at their size **and** their box width.
+
+    The width half arrived at T16. Until then a derived canvas kept the master's ``width`` — which
+    the editor's ``autoFitWidth`` had hugged around the *placeholder* — so the renderer wrapped
+    every longer name at it. Asserted by diff, like the substitution above: exactly three
+    properties of exactly the marked object may differ from the master.
+    """
+    master = _canvas(
+        _text("سارة", **{_FIELD: "name", "width": 80.375}),
+        _text("دفعة 2026", width=120.0),
+    )
+    before = copy.deepcopy(master)
+
+    derived = derive_canvas(master, {"name": "سارة المبروك"}, {0: 31.5}, {0: 132.0})
+
+    expected = copy.deepcopy(before)
+    expected["objects"][0].update({"text": "سارة المبروك", "fontSize": 31.5, "width": 132.0})
+    assert derived == expected
+    assert master == before
+
+
+def test_a_solved_width_may_narrow_the_box_as_well_as_widen_it() -> None:
+    """Hug, both directions (decided with the product owner, 2026-09-04).
+
+    The derived box is what the editor would have drawn had this graduate typed their own name, so
+    a name shorter than the placeholder gets a *shorter* box. Keeping the placeholder's width for
+    short names would leave a centred or right-aligned field sitting differently from row to row.
+    """
+    master = _canvas(_text("سارة المبروك", **{_FIELD: "name", "width": 132.0}))
+    derived = derive_canvas(master, {"name": "نور"}, {}, {0: 41.0})
+    assert derived["objects"][0]["width"] == 41.0
+
+
+def test_a_field_the_verdict_did_not_solve_keeps_the_masters_box() -> None:
+    """No entry means no change: the verdict omits a field it decided not to re-fit."""
+    master = _canvas(_text("سارة", **{_FIELD: "name", "width": 80.375, "autoFitWidth": False}))
+    derived = derive_canvas(master, {"name": "سارة المبروك"}, {}, {})
+    assert derived["objects"][0]["width"] == 80.375
+    assert derived["objects"][0]["text"] == "سارة المبروك"
+
+
+@pytest.mark.parametrize("bad", [0.0, -12.0, float("nan"), float("inf")])
+def test_an_unusable_number_is_ignored_rather_than_written(bad: float) -> None:
+    """For either property. An object that inks nothing is the renderer's existing case; it must
+    not become one here by way of a bad float."""
+    master = _canvas(_text("سارة", **{_FIELD: "name", "width": 80.375, "fontSize": 50}))
+    derived = derive_canvas(master, {"name": "أحمد"}, {0: bad}, {0: bad})
+    assert derived["objects"][0]["fontSize"] == 50
+    assert derived["objects"][0]["width"] == 80.375
+
+
+def test_an_index_outside_the_canvas_is_ignored() -> None:
+    """The two maps are keyed by master object index, and a stale key must not write anywhere."""
+    master = _canvas(_text("سارة", **{_FIELD: "name", "width": 80.375}))
+    derived = derive_canvas(master, {"name": "أحمد"}, {7: 20.0}, {-1: 300.0, 7: 300.0})
+    assert derived == _canvas(_text("أحمد", **{_FIELD: "name", "width": 80.375}))
+
+
+def test_deriving_with_no_solved_numbers_is_exactly_substitution() -> None:
+    master = _canvas(_text("سارة", **{_FIELD: "name", "width": 80.375}), _text("2026"))
+    assert derive_canvas(master, {"name": "أحمد"}) == substitute(master, {"name": "أحمد"})
 
 
 # --- Two-tier parity --------------------------------------------------------------------------

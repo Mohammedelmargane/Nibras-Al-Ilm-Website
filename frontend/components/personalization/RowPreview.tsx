@@ -102,11 +102,12 @@ export function RowPreview({
         design.canvas_json,
         row.values,
         fittedSizesByIndex(row.fitted_sizes),
+        fittedSizesByIndex(row.fitted_widths),
       ),
       layout: styleLayoutOf(style),
       hex: colour.hex,
     };
-  }, [master.data, stoles.data, row.values, row.fitted_sizes]);
+  }, [master.data, stoles.data, row.values, row.fitted_sizes, row.fitted_widths]);
 
   useEffect(() => {
     const element = canvasElementRef.current;

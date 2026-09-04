@@ -129,35 +129,46 @@ def derive_canvas(
     canvas_json: dict,
     values: Mapping[str, str],
     fitted_sizes: Mapping[int, float] | None = None,
+    fitted_widths: Mapping[int, float] | None = None,
 ) -> dict:
-    """One graduate's canvas: the master, substituted, at the size their name actually fits at.
+    """One graduate's canvas: the master, substituted, at the size and width their name needs.
 
-    :func:`substitute` plus phase-6 Q10's **auto-shrink, never grow**. ``fitted_sizes`` maps a
-    *master object index* to the font size that object must be pressed at for this row — the number
+    :func:`substitute` plus phase-6 Q10's **auto-shrink, never grow** and T16's box re-fit. Both
+    maps are keyed by *master object index* and both carry numbers
     :func:`app.services.personalization_rows.verdict_for_row` solved by shaping the value with
-    harfbuzz. Baking it in here is what makes the preview, the proof and the cut file carry one
-    number instead of three independently re-derived ones.
+    harfbuzz: ``fitted_sizes`` the font size the object must be pressed at, ``fitted_widths`` the
+    width its box must have. Baking them in here is what makes the preview, the proof and the cut
+    file carry one number instead of three independently re-derived ones.
 
     The index space is :func:`~app.core.fabric.canvas_objects`' — the same one
     :func:`~app.services.personalization_rows.field_slots` indexes its slots by, and the one
     :func:`substitute` walks — so the two need agree on nothing but a position in that list.
 
-    Only ``fontSize`` moves. The Textbox's ``width`` is left as the master drew it: a shrink can
-    only make the run *shorter*, so a field that was inside its panel stays inside it, and rewriting
-    the box would change where a right-aligned or centred name sits for no gain. A non-finite or
-    non-positive size is ignored rather than written — an object that inks nothing is the renderer's
-    existing case, and it should not become one here by way of a bad float.
+    **Why the width moves too** (T16). It did not, until the §15 acceptance run. A field's Textbox
+    hugs its own *placeholder* (the editor's ``autoFitWidth``), so a derived canvas that kept that
+    width had the renderer wrap every longer name at it — and side-panel text carries
+    ``splitByGrapheme``, so the break was mid-word. Measured through the renderer's own
+    ``render/scene._lines_of``: a master drawn with «سارة» in an 80.4 mm box pressed
+    «سارة المبروك» as three lines, `سارة` / ` الم` / `بروك`, on a row this pipeline had called
+    ``ok``. The verdict now solves the box the same way the editor does while the customer types,
+    capped at the room it already measured the *name* against — which is why a wider box cannot put
+    ink anywhere the row was not already judged to have room for.
+
+    A non-finite or non-positive value is ignored rather than written, for either map — an object
+    that inks nothing is the renderer's existing case, and it should not become one here by way of
+    a bad float.
     """
     result = substitute(canvas_json, values)
-    if not fitted_sizes:
+    if not fitted_sizes and not fitted_widths:
         return result
     objects = canvas_objects(result)
-    for index, size in fitted_sizes.items():
-        if not 0 <= index < len(objects):
-            continue
-        if not math.isfinite(size) or size <= 0:
-            continue
-        objects[index]["fontSize"] = size
+    for prop, solved in (("fontSize", fitted_sizes), ("width", fitted_widths)):
+        for index, number in (solved or {}).items():
+            if not 0 <= index < len(objects):
+                continue
+            if not math.isfinite(number) or number <= 0:
+                continue
+            objects[index][prop] = number
     return result
 
 
@@ -573,7 +584,12 @@ async def materialise_units(
 
     units: list[DerivedUnit] = []
     for unit_index, (entry, verdict) in enumerate(zip(entries, table.verdicts, strict=True), 1):
-        canvas_json = derive_canvas(master.canvas_json, entry.field_values, verdict.fitted_sizes)
+        canvas_json = derive_canvas(
+            master.canvas_json,
+            entry.field_values,
+            verdict.fitted_sizes,
+            verdict.fitted_widths,
+        )
         design = Design(
             user_id=personalization_set.user_id,
             session_id=personalization_set.session_id,

@@ -196,6 +196,7 @@ def _row_out(
         blocks_checkout=verdict.blocks_checkout,
         issues=_issues_out(verdict),
         fitted_sizes=dict(verdict.fitted_sizes),
+        fitted_widths=dict(verdict.fitted_widths),
         design_id=entry.design_id if entry is not None else None,
     )
 
@@ -499,6 +500,7 @@ async def submit_class_entry(
         blocks_checkout=verdict.blocks_checkout,
         issues=_issues_out(verdict),
         fitted_sizes=dict(verdict.fitted_sizes),
+        fitted_widths=dict(verdict.fitted_widths),
     )
     await db.commit()
     return out

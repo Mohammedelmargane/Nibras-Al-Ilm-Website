@@ -26,6 +26,11 @@ from typing import Any
 # Fabric text-object type tags, lowercased.
 TEXT_TYPES = frozenset({"textbox", "text", "i-text", "itext"})
 
+# The one Fabric text type that **wraps at its box width**. `Text` and `IText` lay a paragraph out
+# at its natural advance and ignore `width` entirely, which is why several rules — the renderer's
+# line breaking, and T16's derived-box re-fit — apply to a `Textbox` and to nothing else.
+TEXTBOX_TYPE = "textbox"
+
 # Fabric type tags a **customer image placement** arrives as (Phase-5 T10). Fabric v6 serializes
 # a raster as "Image"; within this platform an image object *is* a customer upload, because the
 # editor offers no other way to make one — clip art is a `Path` and text is a `Textbox`.
@@ -109,6 +114,11 @@ def object_type(obj: dict[str, Any]) -> str:
 def is_text(obj: dict[str, Any]) -> bool:
     """Return whether a serialized Fabric object is a text object."""
     return object_type(obj) in TEXT_TYPES
+
+
+def is_textbox(obj: dict[str, Any]) -> bool:
+    """Return whether a serialized Fabric object is a ``Textbox`` — the text type that wraps."""
+    return object_type(obj) == TEXTBOX_TYPE
 
 
 def is_clip_art(obj: dict[str, Any]) -> bool:

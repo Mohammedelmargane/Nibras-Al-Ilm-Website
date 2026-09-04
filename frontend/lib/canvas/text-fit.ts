@@ -16,6 +16,19 @@
 //
 // Kept pure and Fabric-free so it is unit-testable off-DOM (CONVENTIONS §Frontend tests).
 
+// The floor and the padding every auto-fit uses, in millimetres.
+//
+// They live here rather than in the editor because they are **inputs to a shared computation, not
+// editor chrome**: `app/core/textfit.py` re-derives the same box width server-side when it bakes a
+// graduate's name into a derived canvas (§7, phase-6 T16), and the two tiers have to agree on the
+// numbers or the box the customer drew and the box the press wraps against are different widths.
+// Same "one definition" discipline as `MAX_CURVATURE` and `core/arabic` ⇄ `lib/arabic.ts`.
+//
+// Not `Setting` rows (Rule 4): neither is a business rule the shop would ever configure. One is the
+// width of a caret and the other is a floor so an empty box remains clickable.
+export const MIN_TEXT_BOX_MM = 20;
+export const CARET_SLACK_MM = 2;
+
 export interface FitInputs {
   // The widest logical line, as Fabric now measures it — the painted advance.
   lineWidth: number;

@@ -45,6 +45,10 @@ export const personalizationRowSchema = z.object({
   // though the server keys them by integer index. Nothing in the table reads this — it is what the
   // per-row preview draws with (T13) — and it is mirrored because this is the wire contract.
   fitted_sizes: z.record(z.string(), z.number()),
+  // Same index space, one dimension over: the box width that object gets for this row (T16). It is
+  // why the preview draws a long name on the line the press will print it on instead of wrapping it
+  // at whatever width the master's placeholder happened to need.
+  fitted_widths: z.record(z.string(), z.number()),
   // Null until checkout materialises the derived design (Q6). A row that has been ordered is not a
   // row the table may still edit.
   design_id: z.string().nullable(),

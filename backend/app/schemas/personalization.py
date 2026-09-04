@@ -131,6 +131,12 @@ class PersonalizationRowOut(BaseModel):
     stands. Keyed by index rather than by field key because one field may sit on both panels of a
     stole at different sizes.
 
+    ``fitted_widths`` is the same index space and the same purpose one dimension over: the box
+    width that object gets for this row (T16), so the preview draws the graduate's name on the
+    number of lines the press will print it on rather than at the width the master's placeholder
+    happened to need. Like ``fitted_sizes`` it is the server's own solve — the client applies it,
+    never computes it (Rule 3).
+
     ``design_id`` is null until checkout materialises the derived design (phase-6 Q6); it is
     exposed because a row that has been ordered is not a row the table may still edit.
     """
@@ -142,6 +148,7 @@ class PersonalizationRowOut(BaseModel):
     blocks_checkout: bool
     issues: list[RowIssueOut] = Field(default_factory=list)
     fitted_sizes: dict[int, float] = Field(default_factory=dict)
+    fitted_widths: dict[int, float] = Field(default_factory=dict)
     design_id: uuid.UUID | None = None
 
 
@@ -238,6 +245,8 @@ class ClassEntryOut(BaseModel):
     ``status`` and ``fitted_sizes`` are the useful half: phase-6 Q9's first tier is a name that
     fits only by shrinking, and this is where the person is told their name will be pressed smaller
     than the design draws it — while it is still their one chance to shorten it (Q13).
+    ``fitted_widths`` rides with it for the same reason it rides on the table's row (T16): the
+    confirmation draws this person's own stole, and it should draw it at the box the press will use.
     """
 
     values: dict[str, str]
@@ -245,3 +254,4 @@ class ClassEntryOut(BaseModel):
     blocks_checkout: bool
     issues: list[RowIssueOut] = Field(default_factory=list)
     fitted_sizes: dict[int, float] = Field(default_factory=dict)
+    fitted_widths: dict[int, float] = Field(default_factory=dict)

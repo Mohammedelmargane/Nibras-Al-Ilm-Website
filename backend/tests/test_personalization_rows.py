@@ -18,10 +18,12 @@ from __future__ import annotations
 import time
 
 import pytest
-from app.core import panels
+from app.core import panels, textfit
 from app.services import design_metrics
 from app.services import personalization_rows as rows
+from app.services.personalization import derive_canvas
 from app.services.render import fonts as render_fonts
+from app.services.render import scene
 from app.services.render.shaping import advance_mm
 
 # The seeded family hashes (tests/test_shaping.py HASHES) — the verified server binaries.
@@ -476,3 +478,177 @@ def test_a_master_with_no_fields_yields_no_verdicts(layout: tuple, fonts: dict) 
     )
 
     assert [verdict.status for verdict in verdicts] == ["ok"]
+
+
+# --- The box, not just the type (T16) -----------------------------------------------------------
+#
+# A verdict decides two things about a graduate's name: the size it is pressed at, and the width of
+# the box it is pressed in. The second half arrived last, after the §15 acceptance run showed what
+# leaving it out cost — so these assertions go all the way through to `render/scene._lines_of`,
+# which is the function that actually breaks a line in a print file.
+
+
+def _editor_field(fonts: dict, *, text: str = "سارة", **over: object) -> dict:
+    """A field as the **editor** leaves it: box hugged to the placeholder, `autoFitWidth` on.
+
+    The hug is the point. `platen_run_length` caps it, `fitBoxWidth` sizes it, and the resulting
+    `width` is therefore a fact about the *placeholder* — which is exactly why a derived canvas may
+    not keep it.
+    """
+    advance = advance_mm(
+        text, fonts["Cairo"], font_size_mm=50.0, direction="rtl", letter_spacing_mm=0.0
+    )
+    obj = _field(text=text, fontSize=50, left=150, top=200, width=advance + 2.0)
+    obj["splitByGrapheme"] = True  # the §5.4 single-line auto-fit, as a side panel carries it
+    obj.update(over)
+    return obj
+
+
+def _lines(canvas: dict, fonts: dict) -> list[str]:
+    """The lines the production renderer would break this canvas's first object into."""
+    obj = canvas["objects"][0]
+    return scene._lines_of(obj, fonts["Cairo"], font_size_mm=obj["fontSize"], letter_spacing_mm=0.0)
+
+
+def _derived(layout: tuple, fonts: dict, master_obj: dict, name: str) -> dict:
+    master = _canvas(master_obj)
+    slots = rows.field_slots(master, layout=layout, fonts=fonts)
+    verdict = rows.verdict_for_row(
+        slots, {"name": name}, fonts=fonts, min_text_height_mm=MIN_TEXT_MM
+    )
+    return derive_canvas(master, {"name": name}, verdict.fitted_sizes, verdict.fitted_widths)
+
+
+def test_a_name_longer_than_the_placeholder_is_pressed_on_one_line(
+    layout: tuple, fonts: dict
+) -> None:
+    """**The defect T13 found, at the renderer.**
+
+    A master drawn with «سارة» hugs its box to «سارة». «سارة المبروك» is a longer name that fits
+    the *panel* comfortably — the verdict says ``ok`` and nothing shrinks — and before T16 the
+    renderer wrapped it at the placeholder's width anyway, mid-word, because a side panel carries
+    ``splitByGrapheme``. Asserted through ``_lines_of`` rather than through the width, because the
+    lines are what gets pressed.
+    """
+    master_obj = _editor_field(fonts)
+    slots = _slots(layout, fonts, master_obj)
+    verdict = _verdict(slots, fonts, "سارة المبروك")
+    assert verdict.status == "ok"  # the row the customer is told is fine
+
+    # What the master's own box would have done to it, had the derived canvas kept it…
+    kept = derive_canvas(_canvas(master_obj), {"name": "سارة المبروك"}, verdict.fitted_sizes)
+    assert len(_lines(kept, fonts)) > 1
+
+    # …and what it does now.
+    assert _lines(_derived(layout, fonts, master_obj, "سارة المبروك"), fonts) == ["سارة المبروك"]
+
+
+def test_a_shrunk_name_is_pressed_on_one_line_too(layout: tuple, fonts: dict) -> None:
+    """Q10's shrink and T16's box are one answer, not two: the box is solved at the shrunk size."""
+    master_obj = _editor_field(fonts)
+    long_name = ("عبد الرحمن محمد المبروك الفيتوري الترهوني " * 3).strip()
+    slots = _slots(layout, fonts, master_obj)
+    verdict = _verdict(slots, fonts, long_name)
+    assert verdict.status == "warning"
+    assert _codes(verdict) == [rows.ROW_TEXT_SHRUNK]
+
+    derived = _derived(layout, fonts, master_obj, long_name)
+    assert derived["objects"][0]["fontSize"] == pytest.approx(verdict.fitted_sizes[0])
+    assert _lines(derived, fonts) == [long_name]
+
+
+def test_a_shorter_name_narrows_the_box(layout: tuple, fonts: dict) -> None:
+    """Hug, both directions — the derived box is what the editor would have drawn for this name."""
+    master_obj = _editor_field(fonts, text="سارة المبروك")
+    derived = _derived(layout, fonts, master_obj, "نور")
+    assert derived["objects"][0]["width"] < master_obj["width"]
+    assert _lines(derived, fonts) == ["نور"]
+
+
+def test_the_widened_box_never_leaves_its_panel(layout: tuple, fonts: dict) -> None:
+    """The cap that makes widening safe, checked where it actually matters — the ink.
+
+    Measured through :func:`~app.services.design_metrics.measure_design` and
+    :func:`~app.core.panels.panel_of`, which is the same pair ``validate_design`` uses, so this is
+    the question T7's re-validation will ask of the derived design at checkout.
+
+    The master here is the adversarial one: its placeholder is **already too wide for its own box**,
+    which is the case that made ``spent + headroom`` overstate the run and pushed a derived name to
+    1630.9 mm down a 1600 mm strip before ``box_run_mm`` existed.
+    """
+    master_obj = _field(text="سارة", fontSize=50, left=150, top=200, width=80.375)
+    master_obj["splitByGrapheme"] = True
+    canvas_w, canvas_h = panels.canvas_size(layout)
+
+    for name in ("سارة المبروك", "نور", "ع" * 95):
+        derived = _derived(layout, fonts, master_obj, name)
+        measured = design_metrics.measure_design(
+            derived, width_mm=canvas_w, height_mm=canvas_h, fonts=fonts, clip_art={}, images={}
+        ).bounds[0]
+        box = panels.Box(measured.min_x_mm, measured.min_y_mm, measured.max_x_mm, measured.max_y_mm)
+        assert panels.panel_of(box, layout) is not None, name
+
+
+def test_a_hand_sized_box_is_left_exactly_as_the_customer_set_it(
+    layout: tuple, fonts: dict
+) -> None:
+    """`autoFitWidth: false` is the ml/mr drag — a deliberate width, not a leftover placeholder."""
+    master_obj = _editor_field(fonts, autoFitWidth=False)
+    slots = _slots(layout, fonts, master_obj)
+
+    assert slots[0].refits_box is False
+    assert _verdict(slots, fonts, "سارة المبروك").fitted_widths == {}
+    derived = _derived(layout, fonts, master_obj, "سارة المبروك")
+    assert derived["objects"][0]["width"] == master_obj["width"]
+
+
+def test_a_field_on_a_wrapping_panel_keeps_the_whole_run(fonts: dict) -> None:
+    """A back yoke is meant to wrap at word boundaries; hugging would flatten it into one line."""
+    back = panels.panel_layout(
+        (
+            panels.PanelSpec(
+                role=panels.PanelRole.back,
+                width_mm=450.0,
+                height_mm=450.0,
+                orientation=panels.TextOrientation.horizontal,
+                line_policy=panels.LinePolicy.multi_line_wrap,
+                default_align=panels.TextAlign.center,
+            ),
+        )
+    )
+    assert back[0].wraps
+    master_obj = _field(text="اسم الخريج", fontSize=30, angle=0, left=20, top=20, width=400)
+    slots = rows.field_slots(_canvas(master_obj), layout=back, fonts=fonts)
+
+    assert slots[0].refits_box is False
+    verdict = rows.verdict_for_row(
+        slots, {"name": "سارة"}, fonts=fonts, min_text_height_mm=MIN_TEXT_MM
+    )
+    assert verdict.fitted_widths == {}
+
+
+def test_a_curved_field_keeps_the_box_its_arc_was_drawn_from(layout: tuple, fonts: dict) -> None:
+    """An arc's length *is* the box width, and this module's run model describes a straight line."""
+    master_obj = _editor_field(fonts, text="Sara", fontFamily="Roboto", direction="ltr")
+    master_obj["curvature"] = 40
+    slots = _slots(layout, fonts, master_obj)
+
+    assert slots[0].refits_box is False
+    assert _verdict(slots, fonts, "Sara Almabrouk").fitted_widths == {}
+
+
+def test_an_empty_cell_solves_no_box(layout: tuple, fonts: dict) -> None:
+    """There is nothing to hug, and the row is blocked anyway (an empty cell is a row error)."""
+    slots = _slots(layout, fonts, _editor_field(fonts))
+    verdict = _verdict(slots, fonts, "   ")
+
+    assert _codes(verdict) == [rows.ROW_FIELD_EMPTY]
+    assert verdict.fitted_widths == {}
+
+
+def test_the_solved_box_is_floored_at_the_editors_minimum(layout: tuple, fonts: dict) -> None:
+    """A three-letter name still gets a box a caret fits in — the twin's `MIN_TEXT_BOX_MM`."""
+    slots = _slots(layout, fonts, _editor_field(fonts))
+    verdict = _verdict(slots, fonts, "أ")
+
+    assert verdict.fitted_widths[0] >= textfit.MIN_TEXT_BOX_MM
