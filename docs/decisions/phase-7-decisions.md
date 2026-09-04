@@ -129,12 +129,26 @@ product one step earlier, at `backend/app/services/pricing.py:532`, which raises
 `ItemNotPurchasable` for any product whose type is not `standard`. That gate is a deliberate
 Phase-2 decision (Q7 of that phase), not an oversight.
 
-So the upload product is now correctly *modelled* and still not *purchasable*, and lifting the gate
-is Phase 7's T5 (`docs/phases/phase-7.md`), which must lift it in the cart and checkout paths at
-the same time and attach the artwork reference the gate currently makes impossible to forget.
-**Lifting it in the quote path alone was deliberately not done**: it would report a price for a
-line that cannot be added to a cart, and it would price artwork-less upload lines, which is exactly
-the Rule-3 surface T5 exists to build. See the Task 3 report for the exact error and reproduction.
+So the upload product is now correctly *modelled* and still not *purchasable*. Verified against
+`nibras_scratch` after a `make scratch-reset`, calling the same `pricing_service.quote` the
+`POST /pricing/quote` route calls:
+
+```
+product type = upload, base_price = 95000
+variants seeded = 3: ['PRINT-UPLOAD-A2', 'PRINT-UPLOAD-A3', 'PRINT-UPLOAD-A4']
+  qty=1   REFUSED: ItemNotPurchasable: upload
+  qty=20  REFUSED: ItemNotPurchasable: upload
+```
+
+**Lifting that gate was deliberately not done, and is the remaining decision.** It belongs to
+Phase 7's T5 (`docs/phases/phase-7.md`), which must lift it in the cart and checkout paths at the
+same time and attach the artwork reference the gate currently makes it impossible to forget.
+Lifting it in the quote path alone would report a price for a line that cannot be added to a cart,
+and would price artwork-less upload lines — exactly the Rule-3 surface T5 exists to build.
+
+**What is left to do, when T5 runs:** admit `ProductType.upload` at `pricing.py:532`, in the same
+change that gives an upload line its `uploaded_asset_id` and its cart-add and checkout
+re-validation. One line of the three is in pricing; the other two are the point.
 
 ---
 

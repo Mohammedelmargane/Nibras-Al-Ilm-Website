@@ -1320,6 +1320,19 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
         upload,
         [("upload-order.webp", "طباعة تصميم جاهز", "Print your uploaded design")],
     )
+    # Sizes, so the upload product is priceable through the same path as every other product
+    # (phase-7 D3 / Q3): `_resolve_unit_base` reads the tier ladder above and adds the variant's
+    # `price_delta`, exactly as it does for the ready-made stole. No second pricing mechanism.
+    # Stock is nominal — a print service is made to order, and nothing decrements an upload line.
+    n_variants += await _replace_variants(
+        db,
+        upload,
+        [
+            ("PRINT-UPLOAD-A4", {"size_ar": "مقاس A4", "size_en": "A4"}, 0, 999),
+            ("PRINT-UPLOAD-A3", {"size_ar": "مقاس A3", "size_en": "A3"}, 25, 999),
+            ("PRINT-UPLOAD-A2", {"size_ar": "مقاس A2", "size_en": "A2"}, 60, 999),
+        ],
+    )
     n_tiers += await _replace_tiers(
         db,
         upload,
