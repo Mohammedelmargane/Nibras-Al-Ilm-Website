@@ -27,6 +27,7 @@ from app.models.personalization import PersonalizationSet
 from app.models.setting import Setting
 from app.schemas.pricing import QuoteDesignLineRequest, QuoteLineRequest, QuoteRequest
 from app.services import assets as asset_service
+from app.services import design_validation
 from app.services import personalization as personalization_service
 from app.services import pricing as pricing_service
 from fakeredis import aioredis as fake_aioredis
@@ -700,6 +701,41 @@ def _design_request(
             )
         ]
     )
+
+
+async def test_a_stale_design_is_refused_at_quote_time_with_an_actionable_code(
+    db_session: AsyncSession, design_seed: DesignSeed
+) -> None:
+    """Phase-7 D4 (Q1): the placement fix migrates nothing, so the failure must be legible.
+
+    A design saved under the old placement is not rewritten — it fails at its next quote, which is
+    the moment the customer is standing in front of it. This asserts the code that reaches them
+    **through the real quote path**, not through the validator in isolation: `pricing_service.quote`
+    is what `POST /pricing/quote` calls.
+
+    ``design.stale_placement`` rather than ``design.object_out_of_bounds`` is the whole point — the
+    second tells them to move an object by a distance they cannot see and did not put there.
+    """
+    canvas = {
+        "version": "6.9.1",
+        # Inks from x = -0.4 against a panel starting at x = 0: sub-millimetre, so it reads as a
+        # stale file rather than as an object the customer dragged out. Measured, see
+        # test_design_validation.
+        "objects": [{**_text_obj(_WHITE), "text": "اسم", "left": -2.4, "fontSize": 50}],
+    }
+    request = QuoteRequest(
+        lines=[
+            QuoteDesignLineRequest(
+                quantity=1,
+                stole_base_id=design_seed.stole_id,
+                method=PrintMethod.vinyl,
+                canvas_json=canvas,
+            )
+        ]
+    )
+    with pytest.raises(design_validation.DesignValidationError) as exc:
+        await pricing_service.quote(db_session, None, request, use_cache=False)
+    assert exc.value.code == design_validation.STALE_PLACEMENT
 
 
 def _component(line, code: str) -> int | None:

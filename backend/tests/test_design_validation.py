@@ -435,6 +435,62 @@ async def test_object_out_of_bounds_rejected(db_session: AsyncSession) -> None:
     assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
 
 
+# --- A design saved under the old placement (phase-7 D4 / Q1) --------------------------------
+#
+# The recorded defect (BUILD_STATE, 2026-09-03): the editor places and clamps by Fabric's **box**,
+# the renderer inks by the **measured extent**, and the two disagree — an alef's ascender reaches
+# ~0.1 mm further across the cross axis than the box says. A design saved before the placement fix
+# is therefore refused for an overshoot no human can see, and the generic message tells the customer
+# to "move it inside and try again": a movement of a tenth of a millimetre they cannot see and did
+# not cause.
+#
+# The refusal is correct and stays a refusal — this is only about which message it carries. The two
+# tests below are the two sides of that split, and both placements are **measured** against this
+# file's two-panel fixture (panel 0 spans x=[0, 250]), not copied from the BUILD_STATE numbers,
+# which were taken against the differently-shaped seeded `StoleBase 1`.
+
+
+async def test_a_sub_millimetre_overshoot_gets_the_stale_placement_code(
+    db_session: AsyncSession,
+) -> None:
+    """Ink escaping the panel by 0.4 mm reads as a stale file, not as a misplaced object.
+
+    «اسم» at ``left=-2.4`` inks from x = **-0.400** against a panel starting at x = 0. The object is
+    visually well inside the platen; only the measured extent is out, and only by four tenths of a
+    millimetre. The customer's only useful action is to re-open the design so it is placed again,
+    which is what this code's message says.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.two_panel_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(text="اسم", left=-2.4, top=10, fontSize=50)),
+        )
+    assert exc.value.code == dv.STALE_PLACEMENT
+
+
+async def test_a_design_dragged_out_of_bounds_keeps_the_original_code(
+    db_session: AsyncSession,
+) -> None:
+    """The discriminator splits the message only for an invisible overshoot.
+
+    The same word at ``left=-20`` inks from x = **-18.000** — 18 mm off the panel, which the
+    customer both caused and can see. Telling them to re-save would be nonsense; "move it inside"
+    is the right instruction, so the original code stands.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.two_panel_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(text="اسم", left=-20, top=10, fontSize=50)),
+        )
+    assert exc.value.code == dv.OBJECT_OUT_OF_BOUNDS
+
+
 # --- Exact bounds: measured, not estimated (§13.1 / §5.8-5, Phase-5 T2) ----------------------
 
 

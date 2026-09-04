@@ -94,6 +94,7 @@ IMAGE_NOT_ALLOWED_FOR_VINYL = "design.image_not_allowed_for_vinyl"
 IMAGE_ASSET_NOT_FOUND = "design.image_asset_not_found"
 IMAGE_RESOLUTION_TOO_LOW = "design.image_resolution_too_low"
 OBJECT_OUT_OF_BOUNDS = "design.object_out_of_bounds"
+STALE_PLACEMENT = "design.stale_placement"
 TEXT_TOO_SMALL = "design.text_too_small"
 VINYL_STROKE_TOO_THIN = "design.vinyl_stroke_too_thin"
 UNRENDERABLE = "design.unrenderable"
@@ -108,6 +109,21 @@ FIELD_ON_NON_TEXT = "design.field_on_non_text"
 FIELD_KEY_INVALID = "design.field_key_invalid"
 FIELD_PER_CHAR_STYLES = "design.field_per_char_styles"
 TOO_MANY_FIELDS = "design.too_many_fields"
+
+# Phase-7 D4 (Q1). How far an object's measured ink may sit outside a panel before the overshoot
+# stops being the editor/renderer disagreement and starts being a customer who dragged it out.
+#
+# The editor places and clamps by Fabric's **box**; the renderer inks by the **measured extent**,
+# and the two disagree — an alef's ascender reaches ~0.1 mm further across the cross axis than the
+# box says. A design saved under the old placement is therefore refused for an overshoot no human
+# can see, and "move it inside and try again" names an action whose required magnitude is invisible.
+#
+# One millimetre is the discriminator because it is roughly the smallest overshoot a customer could
+# have caused *and noticed*: at 1 mm on a 250 mm panel the object is visibly at the edge. Below it,
+# the customer did nothing — the file is stale, and the instruction that helps is "re-open and save
+# it again", which re-places the object under the fixed geometry. It is a heuristic and is written
+# down as one; it decides only **which message** a refusal carries, never whether it refuses.
+STALE_PLACEMENT_TOLERANCE_MM = 1.0
 
 # The Setting that caps distinct vinyl colours per design (Q8, Rule 4). Default when the row is
 # absent, matching the seed.
@@ -292,9 +308,41 @@ def _assign_panels(
             panels.Box(box.min_x_mm, box.min_y_mm, box.max_x_mm, box.max_y_mm), layout
         )
         if panel is None:
-            raise DesignValidationError(OBJECT_OUT_OF_BOUNDS)
+            raise DesignValidationError(_out_of_bounds_code(box, layout))
         assigned[box.object_index] = panel
     return assigned
+
+
+def _panel_overshoot_mm(box: panels.Box, panel: panels.Panel) -> float:
+    """How far ``box`` reaches outside ``panel`` — 0.0 when wholly contained."""
+    return max(
+        0.0,
+        panel.left_mm - box.min_x_mm,
+        panel.top_mm - box.min_y_mm,
+        box.max_x_mm - panel.right_mm,
+        box.max_y_mm - panel.bottom_mm,
+    )
+
+
+def _out_of_bounds_code(box: design_metrics.ObjectBounds, layout: tuple[panels.Panel, ...]) -> str:
+    """Which refusal an off-panel object earns: the customer's, or a stale file's (D4).
+
+    ``panel_of`` has already answered ``None``; this decides only how to say so. An object that
+    misses its nearest panel by less than :data:`STALE_PLACEMENT_TOLERANCE_MM` was not put there by
+    anybody — it is a design saved before the placement fix, whose ink disagrees with the box the
+    editor clamped, and the only action that helps is re-opening it in the editor so it is placed
+    again. Telling that customer to "move it inside" names a movement of a tenth of a millimetre
+    they cannot see and did not cause.
+
+    Anything further out is an ordinary out-of-bounds design and keeps its original code.
+    """
+    if not layout:
+        return OBJECT_OUT_OF_BOUNDS
+    as_box = panels.Box(box.min_x_mm, box.min_y_mm, box.max_x_mm, box.max_y_mm)
+    nearest = min(_panel_overshoot_mm(as_box, panel) for panel in layout)
+    if 0.0 < nearest < STALE_PLACEMENT_TOLERANCE_MM:
+        return STALE_PLACEMENT
+    return OBJECT_OUT_OF_BOUNDS
 
 
 async def _check_minimum_sizes(db: AsyncSession, objects: list[dict], method: str) -> None:

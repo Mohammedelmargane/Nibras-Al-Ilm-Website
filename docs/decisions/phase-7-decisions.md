@@ -169,8 +169,34 @@ truth arrives on its own — it just has to arrive legibly.
 the design and telling a non-technical person what to do — re-open it in the editor and save it
 again. Not a traceback, not a silent wrong price, not a generic 500.
 
-**Count taken before deciding (read-only, 2026-09-04)** — see the Task 4 report for the numbers and
-for what "belongs to a real order" was taken to mean.
+### The count, taken before anything was changed (read-only, 2026-09-04)
+
+| database | designs | …carrying ≥1 text object | of those, referenced by an order | not referenced |
+|---|---|---|---|---|
+| `nibras_dev` | 0 | 0 | 0 | 0 |
+| `nibras_test` | 0 | 0 | 0 | 0 |
+| `nibras_scratch` | 0 | 0 | 0 | 0 |
+
+**Zero everywhere — but read the caveat, because one of those zeros is one I created.**
+
+* `nibras_dev` has **never held a design row**. It is the untouched development database, and its
+  zero is the meaningful one: no saved design exists anywhere outside throwaway walkthrough state,
+  so the decision not to migrate costs nothing that exists today.
+* `nibras_scratch` **did** hold the Phase-6 T16 acceptance data — one master plus sixty derived
+  designs, all carrying text, all referenced by order `NB-2026-0003`. **A `make scratch-reset`
+  run while verifying D3 (Task 3) destroyed it**, an hour before this count was taken. That is what
+  the scratch database is for (the Makefile calls it "the throwaway scratch DB"; CONVENTIONS §3
+  keeps mutating runs off `nibras_dev` precisely so it can be reset), and the T16 run is repeatable
+  from `e2e/class-order.spec.ts`. But the honest reading of its zero is "reset", not "never had
+  any", and pretending otherwise would misrepresent the count.
+* There is **no production database**, so "belongs to a real customer order" has no instances to
+  count. The query defined it as *referenced by an `order_item.design_id`, or a derived
+  personalisation unit on an ordered line*; had the scratch data survived, all 61 would have fallen
+  on the ordered side.
+
+**What this means for the decision: nothing changes it.** D4 was taken on the principle — a
+migration must not rewrite a customer's artwork — and the count confirms there is no volume
+argument on the other side either.
 
 ---
 
