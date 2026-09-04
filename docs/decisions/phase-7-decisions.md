@@ -1,0 +1,185 @@
+# Phase 7 — review decisions
+
+**Date: 2026-09-04.** Decisions taken at the review of `docs/phases/phase-7.md`, which posed
+twenty-three open questions (Q1–Q23). Six were answered; this file records those six and is the
+input to the next session.
+
+Written for someone with no prior context. Each entry gives the question as it was asked, the
+decision, one line of reasoning, and — where it matters — what was actually found in the codebase
+when the decision was applied, which in three cases was not what the question assumed.
+
+The remaining questions in `docs/phases/phase-7.md` §4 are **still open** and are not affected by
+anything here.
+
+---
+
+## D1 (Q10) — Remove the `viewer` role
+
+**Question.** SPEC §11 lists three staff roles: `admin`, `production_staff` (scoped in a
+parenthesis to "order queue and files only"), and `viewer` — which the spec names and never
+defines. `UserRole.viewer` existed in the code and no route accepted it. Keep the role, or remove
+it?
+
+**Decision. Removed.** The role is gone from the enum, from the database CHECK constraint, and from
+the two tests that referenced it.
+
+**Reasoning.** There is no admin user-management router, so a `viewer` account could only ever be
+created by hand-written SQL, and user management is not in Phase 7 — a role that cannot be created
+is not a role.
+
+**What was found when applying it.** **Zero rows** carry `viewer` in any database
+(`nibras_dev` 1 user / `admin`, `nibras_test` 0 users, `nibras_scratch` 1 user / `admin`, counted
+read-only on 2026-09-04). So the migration converts no data. It tightens the `user_role` CHECK
+constraint, which means it will **fail loudly** rather than silently converting if it is ever run
+against a database that does hold a `viewer` row — the safe direction, and a deliberate choice
+rather than an oversight.
+
+**If this is ever reversed:** re-adding a role is a one-line enum change plus a constraint
+migration. The expensive half — the user-management router that would let the shop create such an
+account — does not exist and would be the actual work. See `docs/phases/phase-7.md` §5, which
+carries that router as deferred with its trigger.
+
+---
+
+## D2 (Q9) — Customer PII is admin-only
+
+**Question.** May a read-only staff role see customer PII — name, phone, email, delivery address —
+on order detail, or only order and production data?
+
+**Decision, recorded as a standing rule.**
+
+> **Customer PII (name, phone, email, delivery address) is never exposed to any non-admin role.**
+> A future read-only role gets order volumes, statuses, methods, quantities, line totals and
+> production queues — identities are not part of that surface.
+
+**Reasoning.** Revenue reporting and production scheduling — the work a read-only role would exist
+to do — need no phone numbers, so withholding them costs nothing and removes the question entirely.
+
+**Why it is recorded even though D1 removed the role that prompted it.** The rule is about the
+*shape of any future read-only surface*, not about `viewer` specifically. §11's reporting dashboard
+is still unbuilt (`docs/phases/phase-7.md` T17/T18), and whoever builds it needs this written down
+before they design the response schemas, not after.
+
+**Pinned alongside it, and not subject to revision:** production-file downloads stay
+`admin | production_staff`. §11 scopes `production_staff` to "order queue and files only"; a
+read-only observer has no business pulling cut files and transfers.
+
+**Audit performed 2026-09-04 — result: no violations.** Every response model carrying customer
+identity is reachable only from an admin-guarded route or from the customer's own authenticated /
+verified route. Detail in the Task 2 findings below.
+
+---
+
+## D3 (Q3) — The `print-your-design` product gets variants
+
+**Question.** The seeded `print-your-design` product (`ProductType.upload`) has no
+`ProductVariant` rows, so nothing can price it. Does an upload line hang off a variant, like every
+other product, or off the product directly?
+
+**Decision. Off a variant, like every other product.** Three size variants were seeded (A4/A3/A2)
+using the existing `_replace_variants` shape and the existing `price_delta` mechanism. No second
+pricing mechanism was introduced and the schema was not extended.
+
+**Reasoning.** `PricingService` resolves a unit base through `VariantPricing`
+(`backend/app/services/pricing.py:446`) and inventory hangs off variants; a product-level line would
+need a parallel pricing path for no gain.
+
+**What was found when applying it — this is not yet finished, and the remainder is a decision, not
+work.** Seeding the variants is necessary but **not sufficient**: the quote path refuses the
+product one step earlier, at `backend/app/services/pricing.py:532`, which raises
+`ItemNotPurchasable` for any product whose type is not `standard`. That gate is a deliberate
+Phase-2 decision (Q7 of that phase), not an oversight.
+
+So the upload product is now correctly *modelled* and still not *purchasable*, and lifting the gate
+is Phase 7's T5 (`docs/phases/phase-7.md`), which must lift it in the cart and checkout paths at
+the same time and attach the artwork reference the gate currently makes impossible to forget.
+**Lifting it in the quote path alone was deliberately not done**: it would report a price for a
+line that cannot be added to a cart, and it would price artwork-less upload lines, which is exactly
+the Rule-3 surface T5 exists to build. See the Task 3 report for the exact error and reproduction.
+
+---
+
+## D4 (Q1) — The placement fix migrates nothing, but must fail legibly
+
+**Question.** Phase 7's T1 fixes the default text placement (an alef's ascender overshoots the
+panel by 0.104 mm, so the ink lands off-panel — see `docs/phases/phase-7.md` §1 item 1). The fix
+changes where every new text object lands. What happens to designs already saved under the old
+behaviour?
+
+**Decision. Nothing is migrated.** An affected design fails at its next quote.
+
+**Reasoning.** A migration that rewrote saved coordinates would move customers' artwork without
+asking; every design is already re-validated on every quote and again at checkout (§13.1), so the
+truth arrives on its own — it just has to arrive legibly.
+
+**The condition attached to the decision.** The failure must be an explicit, catchable error naming
+the design and telling a non-technical person what to do — re-open it in the editor and save it
+again. Not a traceback, not a silent wrong price, not a generic 500.
+
+**Count taken before deciding (read-only, 2026-09-04)** — see the Task 4 report for the numbers and
+for what "belongs to a real order" was taken to mean.
+
+---
+
+## D5 (Q22) — Model-based background removal is closed
+
+**Question.** §5.7 offers background removal. Phase 5 shipped a plain white-background threshold
+remover and deferred a model-based one to Phase 7, conditional on "sublimation photo uploads having
+proven to be real demand by then". Build it now?
+
+**Decision. Closed, not deferred a fourth time.** Reason recorded on the roadmap entry:
+*deferred three times; closed rather than carried.*
+
+**Reasoning.** The condition cannot be met before launch — there is no production traffic, so no
+demand evidence can exist — and adding an ML dependency to a no-container VPS deployment for
+unproven demand is the wrong trade, for the same reason it was the wrong trade a phase ago.
+
+**Trigger that would reopen it:** sublimation photo uploads appearing in real orders.
+
+**What was found when applying it — no code was removed, and this is important.** The model-based
+remover was **never built**: there are no stubs, no dead branches, no feature flag and no
+dependency for it (the backend has no ML package of any kind). What does exist is the *threshold*
+remover — `remove_white_background` in `backend/app/services/assets.py:337`, its
+`configurator.background_removal` Setting, and five tests — which is a **working, shipped Phase-5
+feature that §5.7 requires**, not a stub for the model-based one. It was deliberately left
+untouched. Removing it would have deleted a required capability. See the Task 5 report.
+
+---
+
+## D6 (Q19) — ADR-001's Safari desktop + iOS gate stays open
+
+**Question.** SPEC §15 and `docs/decisions/ADR-001-arabic-text.md` make Arabic shaping verified in
+**Chromium, Firefox, Safari desktop and Safari on iOS** a hard Phase-3 acceptance criterion.
+Chromium 151 and Firefox 153 pass; the two Safari engines have never been tested, because no
+session has had Apple hardware. It is now the oldest unmet criterion in the project (open since
+2026-08-13).
+
+**Decision. It stays open.** It is **not** accepted, **not** closed, and **no substitute test was
+written** — a third HarfBuzz engine on Linux answers a different question than CoreText does, and
+recording it as passing would be false.
+
+**Reasoning.** It needs a person with a Mac and an iPhone, not a code change.
+
+### OPEN ITEM — for the product owner to fill in
+
+| | |
+|---|---|
+| **Owner** | _(blank — to be filled in)_ |
+| **Target date** | _(blank — to be filled in)_ |
+| **Status** | **OPEN** — untested on both Safari engines since 2026-08-13 |
+
+**What running it involves.** On a Mac and on an iPhone, open two things:
+
+1. `spike/arabic-canvas.html` — self-contained, needs no server and no network. It prints a results
+   table and a user-agent banner.
+2. The shipped `/configure` editor.
+
+**What must be true to pass.** The four spike strings render with correct joining, ligatures and
+word order; and a design centred with `measureArabicText()` visually matches centre.
+
+**If either Safari engine fails.** Escalate to `HarfbuzzShaper` in the editor **before launch** —
+the `TextShaper` seam (`frontend/lib/shaper/`, `NativeShaper` the only current implementation)
+exists for exactly this drop-in.
+
+**Do not close Phase 7 with this still marked untested.** Either it is run, or it is recorded as an
+accepted launch risk with a name against it.
