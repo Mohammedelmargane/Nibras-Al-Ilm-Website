@@ -73,7 +73,14 @@ _DRAWABLE_TAGS = frozenset({"path", "rect", "circle", "ellipse", "line", "polyli
 _CONTAINER_TAGS = frozenset({"svg", "g", "defs", "title", "desc", "metadata"})
 
 # Elements that can execute, load or animate. These are the reason this module exists.
-_ACTIVE_TAGS = frozenset(
+#
+# ACTIVE_TAGS, ENTITY_DECL, JAVASCRIPT_URI, HREF_ATTRS and `local_tag` are **public** because
+# `core/artworktype` gates a §9 uploaded SVG with the same four threat predicates (phase-7 T2). The
+# threat model is shared; the *manufacturing* constraints below are not — artwork keeps its text,
+# gradients and embedded rasters, so `_DRAWABLE_TAGS` / `_CONTAINER_TAGS` / `_REFERENCE_TAGS` stay
+# private to this module. One copy of "what can execute" is the point: a tag added here must not
+# have to be remembered there.
+ACTIVE_TAGS = frozenset(
     {
         "script",
         "foreignobject",
@@ -94,9 +101,9 @@ _ACTIVE_TAGS = frozenset(
 # Elements whose whole purpose is to pull in content from elsewhere.
 _REFERENCE_TAGS = frozenset({"image", "use"})
 
-_ENTITY_DECL = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
-_JAVASCRIPT_URI = re.compile(r"javascript\s*:", re.IGNORECASE)
-_HREF_ATTRS = frozenset({"href", "{http://www.w3.org/1999/xlink}href"})
+ENTITY_DECL = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
+JAVASCRIPT_URI = re.compile(r"javascript\s*:", re.IGNORECASE)
+HREF_ATTRS = frozenset({"href", "{http://www.w3.org/1999/xlink}href"})
 
 # transform="translate(1 2) scale(3)" — one function name plus its comma/space-separated operands.
 _TRANSFORM_FUNC = re.compile(r"([a-zA-Z]+)\s*\(([^)]*)\)")
@@ -170,7 +177,7 @@ class _ClosingPen:
 # --- Parsing ------------------------------------------------------------------------------------
 
 
-def _local_tag(tag: object) -> str:
+def local_tag(tag: object) -> str:
     """An element's tag without its XML namespace, lowercased (``""`` for comments/PIs)."""
     if not isinstance(tag, str):
         return ""
@@ -192,7 +199,7 @@ def _parse_document(data: bytes) -> ET.Element:
     # this stdlib parser: *internal* entities are expanded (so a billion-laughs document would be
     # expanded here), while external ones raise. Neither is content a mark needs, and rejecting the
     # declaration keeps the guard explicit instead of resting on parser behaviour.
-    if _ENTITY_DECL.search(text):
+    if ENTITY_DECL.search(text):
         raise ClipArtRejected("entity", "XML entity/DOCTYPE declarations are not accepted")
 
     try:
@@ -200,26 +207,26 @@ def _parse_document(data: bytes) -> ET.Element:
     except ET.ParseError as exc:
         raise ClipArtRejected("not_svg", f"not well-formed XML: {exc}") from exc
 
-    if _local_tag(root.tag) != "svg":
-        raise ClipArtRejected("not_svg", f"root element is {_local_tag(root.tag)!r}, not <svg>")
+    if local_tag(root.tag) != "svg":
+        raise ClipArtRejected("not_svg", f"root element is {local_tag(root.tag)!r}, not <svg>")
     return root
 
 
 def _check_element(element: ET.Element) -> str:
     """Vet one element and return its local tag, raising on anything unmanufacturable/unsafe."""
-    tag = _local_tag(element.tag)
+    tag = local_tag(element.tag)
 
     for name, value in element.attrib.items():
         lowered = name.lower()
-        local = _local_tag(name) if "}" in name else lowered
+        local = local_tag(name) if "}" in name else lowered
         if local.startswith("on"):
             raise ClipArtRejected("active_content", f"<{tag}> carries event attribute {name!r}")
-        if lowered in _HREF_ATTRS or local == "href":
+        if lowered in HREF_ATTRS or local == "href":
             raise ClipArtRejected("external_reference", f"<{tag}> carries {name!r}")
-        if _JAVASCRIPT_URI.search(value):
+        if JAVASCRIPT_URI.search(value):
             raise ClipArtRejected("active_content", f"<{tag} {name}> contains a javascript: URI")
 
-    if tag in _ACTIVE_TAGS:
+    if tag in ACTIVE_TAGS:
         raise ClipArtRejected("active_content", f"<{tag}> can execute, load or animate")
     if tag in _REFERENCE_TAGS:
         raise ClipArtRejected("external_reference", f"<{tag}> references external content")

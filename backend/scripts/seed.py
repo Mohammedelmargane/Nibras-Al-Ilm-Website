@@ -28,11 +28,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import os
 import sys
 from dataclasses import dataclass
 from decimal import Decimal
 
+from app.core.artworktype import ALL_FORMATS as ALL_ARTWORK_FORMATS
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.core.panels import (
@@ -328,6 +330,29 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "240",
         "Channel level (0-255) at or above which a pixel counts as background. 240 leaves room for "
         "JPEG ringing and scanner haze around a logo without eating light-grey artwork.",
+    ),
+    # --- §9 upload orders (Phase-7 T2; Rule 4) ---------------------------------------------
+    # THE list of artwork formats the shop accepts, as JSON. Phase-7's plan names this "the trap":
+    # §9's seven formats hardcoded in a Python tuple beside a TypeScript array is precisely the
+    # drift Rule 4 exists to prevent, so there is one server-side source and both tiers read it
+    # (the storefront through GET /meta). A shop that cannot process EPS drops it here, no deploy.
+    #
+    # Seven §9 names, SIX codes: **AI is PDF** (phase-7 D8). A modern .ai file *is* a PDF with a
+    # private Illustrator block, so it sniffs as `pdf` and is merely labelled "ai" for the operator;
+    # it is not separately switchable, and removing "pdf" removes both. A name here with no
+    # predicate in `core/artworktype` is ignored — this row narrows the list, it cannot widen it.
+    (
+        "upload.accepted_types",
+        json.dumps(list(ALL_ARTWORK_FORMATS)),
+        "§9 artwork formats accepted on an upload order, as a JSON array of format codes "
+        "(pdf/eps/png/jpg/svg/tiff). AI is accepted as PDF and is not a separate entry. Narrows "
+        "only: an unknown name is ignored, and an empty or unparseable value means all of them.",
+    ),
+    (
+        "upload.max_bytes",
+        str(50 * 1024 * 1024),
+        "Max accepted size of one uploaded artwork file, in bytes (§9 'max size configurable', "
+        "default 50 MB). Authoritative over the UPLOAD_MAX_BYTES config fallback.",
     ),
     # --- Sublimation output calibration (Phase 4 T7; §6, Rule 4 — data, not code) ----------
     # Every value below ships as an IDENTITY default, so the transfer is correct-by-construction

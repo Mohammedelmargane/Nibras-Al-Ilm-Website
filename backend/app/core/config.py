@@ -114,6 +114,13 @@ class Settings(BaseSettings):
     # an absolute path so it resolves regardless of the working directory, like `_ENV_FILE` above.
     render_fonts_dir: str = str(Path(__file__).resolve().parents[2] / "assets" / "fonts")
 
+    # --- Upload orders (SPEC §9, Phase 7) ------------------------------------
+    # Cap on one uploaded artwork file, in bytes. §9 states the default ("max size configurable,
+    # default 50 MB"). The AUTHORITY is the `upload.max_bytes` Setting row (Rule 4) so a shop can
+    # raise it without a deploy; this is the fallback when no row exists — the same
+    # Setting-first/config-fallback shape `resolve_currency` uses for the currency scale.
+    upload_max_bytes: int = 50 * 1024 * 1024
+
     # --- Currency (money as integer minor units — never floats, SPEC §2) ----
     currency_code: str = "LYD"
     # Minor-unit scale factor: 1 LYD = 1000 dirham. Single source of truth for the

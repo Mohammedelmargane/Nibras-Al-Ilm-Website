@@ -338,3 +338,110 @@ moving the redaction to the wrong field fails: staff get `null` while the order 
 address; staff still get the name, phone and shipping address; and the transition route redacts too,
 because the redaction is applied per call site and a route that rebuilt the response without the
 role would leak on exactly that path.
+
+---
+
+## D8 (Q2) — AI sniffs as PDF and carries its own label; EPS is its own format
+
+**Added 2026-09-05**, during Phase-7 T2, which the plan gated on this question.
+
+**Question.** SPEC §9 lists seven accepted artwork formats: PDF, AI, EPS, PNG, JPG, SVG, TIFF. Are
+AI and EPS separate sniffed types, or aliases of PDF and PostScript?
+
+**Decision. AI *is* PDF and is accepted as PDF, under its own display label. EPS gets its own
+predicate.**
+
+A modern `.ai` file is a PDF with a private Illustrator data block, so `core/artworktype._is_pdf`
+matches it and every §9 preflight check (T3) works on it unchanged with no second code path. The
+customer's `.ai` extension is recorded as `SniffedArtwork.label` — display only, so the operator
+opening the file in the admin view knows it is Illustrator artwork. EPS is a genuinely different
+container (`%!PS-Adobe`, or the DOS binary wrapper `C5 D0 D3 C6`) and gets its own predicate and,
+in T3, its own narrower set of computable checks.
+
+**§13.6 is not weakened by the label, and that is asserted from both directions.** The filename is
+read for exactly one purpose — relabelling bytes that have *already* sniffed as PDF — and it can
+never make an unacceptable file acceptable, never sets the content type and never sets the stored
+extension. `tests/test_artworktype.py` pins a PNG renamed `.ai` as PNG labelled `png`, a PNG renamed
+`.eps` as PNG, and a ZIP renamed `.pdf` as refused.
+
+**The consequence for Rule 4.** The `upload.accepted_types` `Setting` carries **six** format codes
+for §9's seven names, because AI is not independently switchable — removing `pdf` removes both. The
+seed row's description says so, so the next reader does not read the six as a missing format.
+
+**Authorised by:** the product owner, 2026-09-05, choosing the plan's recommendation over an
+AI-specific predicate and over folding AI into PDF with no label at all.
+
+---
+
+## D9 (new) — an uploaded SVG is gated for active content only, not sanitised like clip art
+
+**Added 2026-09-05**, during Phase-7 T2. Not one of the plan's numbered questions; it surfaced when
+T2's note — *"the file must be sanitised the way `core/svgclipart.py` already sanitises clip art"* —
+was held against what `sanitise_clip_art` actually does.
+
+**Question.** An SVG is an executable document format, and the platform already has a sanitiser for
+one. Should §9 artwork go through it?
+
+**Decision. No — a narrower gate.** `core/artworktype` refuses a well-formed `<svg>` document that
+can **execute, animate or fetch**: DOCTYPE/ENTITY declarations, the shared `ACTIVE_TAGS` set
+(`script`, `foreignObject`, `style`, `iframe`, `animate*`, …), `on*` event attributes,
+`javascript:` URIs, and any `href`/`xlink:href` that is not a `data:` URI or a local `#fragment`.
+It **keeps** live `<text>`, gradients, filters and embedded rasters.
+
+**Reasoning.** `sanitise_clip_art` rejects text, gradients and `<image>` outright and reduces what
+survives to a closed-contour path in millimetres. That is correct for a mark a cutter must cut, and
+wrong here: a customer's poster legitimately contains all three, and §9's stated posture is that
+*"print customers frequently know their files are unconventional and want them printed anyway"* —
+results are warnings, not blocks, except for a corrupt file. Running artwork through the clip-art
+sanitiser would refuse most real print files at the door, which is a different product.
+
+The security line is drawn at **what can reach outward or run**, and an external reference is on the
+far side of it: it makes whatever renders the file fetch an address the customer chose. A `data:`
+URI cannot, which is why an embedded raster — refused outright for clip art — passes here.
+
+**One copy of the threat model.** `ACTIVE_TAGS`, `ENTITY_DECL`, `JAVASCRIPT_URI`, `HREF_ATTRS` and
+`local_tag` were made public in `core/svgclipart.py` and are imported by `core/artworktype.py`; the
+*manufacturing* constraints stay private to the clip-art module. A tag added to the executable set
+must not have to be remembered in two places.
+
+**Refusal shape.** `UnsafeArtwork` (code `artwork.unsafe_svg`) is **raised**, where an unaccepted
+format merely returns `None` → `artwork.unsupported_type`. Two refusals, two codes, because §13.1
+wants a specific error and because "we don't take PSDs" and "this file tried to run script in your
+admin panel" need different things said to the customer.
+
+**Authorised by:** the product owner, 2026-09-05, choosing "reject active content only" over full
+clip-art-grade sanitisation and over deferring safety to T10's `Content-Disposition` header.
+
+---
+
+## D10 (Q4) — the artwork hangs off the line; the acknowledgement freezes at checkout
+
+**Added 2026-09-05**, during Phase-7 T2. **Answered now, built in T5** — T2 adds no model. Recorded
+here rather than deferred because the plan gates T2 on it and because T3's result shape is designed
+against it.
+
+**Question.** Where does an §9 uploaded artwork file attach to an order, and where does the
+customer's acknowledgement of the preflight warnings live?
+
+**Decision.** A nullable `uploaded_asset_id` FK on `CartItem` **and** on `OrderItem`, mirroring
+`design_id` and `personalization_set_id` — the shape the model already uses three times. The
+acknowledgement (the warning codes accepted, plus a timestamp) lives on `UploadedAsset` and is
+**frozen into the `OrderItem` snapshot at checkout**.
+
+**Reasoning.** §9 asks for a record of what the customer accepted *at the time they ordered*, and
+the asset row can change afterwards — a re-run preflight, a re-upload, a threshold the shop
+recalibrates. A live foreign-key read would answer "what do the warnings say now", which is a
+different question from the one an order dispute asks. The same freezing discipline already governs
+`OrderItem.price_breakdown` (Rule 2) and the frozen design snapshot (Rule 3).
+
+The acknowledgement lives on the asset as well as in the snapshot so that a customer who
+acknowledges, leaves and comes back to the cart does not lose it — the cart is not a place state can
+be kept, because a cart line is rebuilt on every re-price.
+
+**Not a licence to trust it.** A client-supplied "acknowledged" flag is a record that the customer
+clicked, never a reason to skip a check (Rule 3). Every §9 preflight result is recomputed from the
+file server-side; the acknowledgement only decides whether a *warning* stops the order, and a
+corrupt file is refused regardless of what was ticked.
+
+**Authorised by:** the product owner, 2026-09-05, choosing the plan's recommendation over holding
+the acknowledgement in the snapshot alone and over deferring the question to T5.

@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T2 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,18 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T1 (Phase 7) — the cross-axis overshoot and the silent unit loss**
+Last completed task: **T2 (Phase 7) — artwork type sniffing + the accepted-type and size
+configuration** (2026-09-05) — the identification layer §9's whole vertical slice (T3 preflight, T4
+scan, T5 order line, T6 widget) stands on. `core/artworktype.sniff_artwork` decides which of §9's
+seven formats a byte string is **from its content**, never its name (§13.6); `services/artwork`
+decides which of them *this shop* takes, from a `Setting` row, and `GET /meta` publishes the list
+and the 50 MB cap so the T6 widget builds its file picker with **no format literal in TypeScript** —
+the Rule-4 trap the plan named. Three decisions taken with it: **D8** AI is PDF and carries a
+display label only, **D9** an uploaded SVG is gated for active content and *not* sanitised like clip
+art (which would refuse most real print files), **D10** (Q4) the artwork hangs off the cart/order
+line and the acknowledgement freezes at checkout — answered now, **built in T5**. `make lint` green,
+`make test` **1204** backend + **285** frontend green.
+Previous task: **T1 (Phase 7) — the cross-axis overshoot and the silent unit loss**
 (2026-09-04) — the launch blocker, both halves in one session. The editor reserved a text object's
 cross axis as a *height from its pivot* while the renderer inks a *band offset from it* by
 `fontSize × 1.13 − ascent`; the shared `cross_axis_band` twin fixes the placement, the row verdict
@@ -23,7 +34,7 @@ uncovered** — a unit that inks nothing produced no artefacts at all, which is 
 fifty-nine strong from the other direction, now `personalization.row_no_ink`. `make lint` green,
 `make test` **1154** backend + **285** frontend green, `make test-e2e` green at **6 desktop + 2
 mobile** on an **unchanged** `NAME_POOL`.
-Previous task: **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04) —
+Earlier task: **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04) —
 the acceptance run, `e2e/class-order.spec.ts` so it is repeatable rather than a one-off script,
 `derive_canvas` sizing the derived box (product owner: *hug, both directions*),
 `docs/ARCHITECTURE.md` through Phase 6, `docs/CONVENTIONS.md` §9, and `.env.example` verified key by
@@ -31,7 +42,7 @@ key against `core/config.py` (41/41, zero drift). Recorded with it: **a failed `
 to turn `make lint` red** — Playwright's report and trace artefacts are gitignored, but eslint and
 prettier walk the working tree, so a failing browser run left hundreds of `no-undef` errors in a
 vendored minified bundle.
-Earlier task: **T15 (Phase 6) — admin: the §11 personalisation table + per-unit production
+Before that: **T15 (Phase 6) — admin: the §11 personalisation table + per-unit production
 files** (2026-09-04) — the surface T8 handed forward. Staff open a class order and read every
 graduate with the `{index}_{name}` folder their stole will be pressed under, and the production
 panel groups the artefacts the way the ZIP groups them instead of listing "Vinyl cut file" sixty
@@ -128,6 +139,74 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T2 (Phase 7) — Artwork type sniffing + the accepted-type and size configuration** (2026-09-05).
+  The identification layer §9's whole vertical slice stands on — T3's preflight, T4's scan gate,
+  T5's order line and T6's widget all dispatch on what this decides. Backend only; the task names no
+  UI surface.
+  - **`core/artworktype.sniff_artwork` — what the bytes are.** The third sniffer in the family
+    (`core/imagetype` for configurator photos, `core/fonttype` for admin font binaries) and the
+    first whose input is a customer's *print file*. Returns `SniffedArtwork(format, content_type,
+    extension, label)` or `None`; predicates in a `_CHECKS` tuple modelled on `imagetype._CHECKS`,
+    binary-first with the one text parse (SVG) asked last and only about bytes nothing else claimed.
+    **PNG and JPEG delegate to `imagetype.sniff_image`** rather than re-declaring their magic bytes;
+    its WebP and GIF results fall through to `None`, since §9 names neither.
+  - **AI is PDF, and the filename is read exactly once (D8).** A modern `.ai` *is* a PDF with a
+    private Illustrator block, so the PDF predicate matches it and every T3 check will work on it
+    unchanged. The `.ai` extension sets `label` — display only, so the operator knows what they are
+    opening — and **only on bytes that already sniffed as PDF**. It never sets the format, the
+    content type or the stored extension. Pinned from both directions: a PNG renamed `.ai` is PNG
+    labelled `png`, a PNG renamed `.eps` is PNG, a ZIP renamed `.pdf` is refused (§13.6).
+  - **The SVG gate is narrower than clip art's, deliberately (D9).** The plan's note said to
+    sanitise uploads "the way `core/svgclipart.py` already sanitises clip art"; held against what
+    `sanitise_clip_art` actually does, that would have been wrong. It rejects live `<text>`,
+    gradients and `<image>` outright — correct for a mark a cutter must cut, and a refusal of most
+    real print files, against §9's stated posture that unconventional files still print. So
+    `artworktype` refuses only what can **execute, animate or fetch**: DOCTYPE/ENTITY declarations,
+    `ACTIVE_TAGS`, `on*` attributes, `javascript:` URIs, and any `href`/`xlink:href` that is not a
+    `data:` URI or a `#fragment`. Text, gradients, filters and embedded rasters pass. **The threat
+    model has one copy**: `ACTIVE_TAGS` / `ENTITY_DECL` / `JAVASCRIPT_URI` / `HREF_ATTRS` /
+    `local_tag` were made public in `core/svgclipart.py` and are imported here, while that module's
+    *manufacturing* constraints (`_DRAWABLE_TAGS`, `_CONTAINER_TAGS`, `_REFERENCE_TAGS`) stay
+    private to it.
+  - **Two refusals, two codes.** An unaccepted format returns `None` → `artwork.unsupported_type`;
+    a dangerous SVG **raises** `UnsafeArtwork` → `artwork.unsafe_svg` (the `ClipArtRejected` shape,
+    with a machine `reason`). §13.1 wants a specific error, and "we don't take PSDs" and "this file
+    tried to run script in your admin panel" need different things said to the customer. Asserted
+    both ways round: a non-SVG XML document carrying `<script>` is an *unknown format*, not an
+    unsafe SVG.
+  - **Entity declarations are refused without parsing.** The stdlib parser *expands* internal
+    entities, so handing it a billion-laughs document is the attack rather than the detection.
+    Identity on that path is settled by `_first_element_name`, a regex for the first element
+    start-tag, used only on a document already destined to be refused.
+  - **Rule 4 — the trap the plan named.** §9's format list and cap are `Setting` rows
+    (`upload.accepted_types` as JSON, `upload.max_bytes`), read by `services/artwork` and published
+    by `GET /meta` so the T6 widget builds its `accept` attribute and size check from the response.
+    Verified live: `grep` for `application/pdf|postscript|image/tiff|"eps"` across
+    `frontend/**/*.ts{,x}` returns **nothing**. `services/artwork.accept_artwork` is the **single**
+    decision point T5 will call — without it the row would be decorative, displayed in one place and
+    enforced from another, which is the same drift wearing a database row.
+  - **Six format codes for §9's seven names**, because AI is not independently switchable —
+    removing `pdf` removes both. The seed row's own description says so, so the six do not read as
+    a missing format.
+  - **The fallback direction is a decision, not an accident.** A missing, empty or unparseable
+    `upload.accepted_types` falls back to **all six**, and an unknown name in the row is ignored
+    rather than raising: the row is shop-editable, and a typo must narrow the list, never take the
+    upload product offline. `upload.max_bytes` falls back the same way to
+    `settings.upload_max_bytes` (§9's stated 50 MB) — the Setting-first/`core.config`-fallback shape
+    `resolve_currency` already uses for the currency scale. Both directions are parameterised tests.
+  - **BigTIFF is deliberately not accepted** (version 43, `II+\0` / `MM\0+`). Nothing in the stack
+    can read it, so T3 could not preflight it and the customer would get an accepted file nobody can
+    check. Classic TIFF, both byte orders, is.
+  - **What T2 does not do.** No model change (D10 answers where the artwork attaches; **T5 builds
+    it**), no upload route, and therefore no customer wording for the two `artwork.*` codes — no
+    route can raise them yet, and **T6 owns their message keys** with the widget that first shows
+    them.
+  - **Verified.** `make lint` green; `make test` green at **1204** backend (up from 1154) + **285**
+    frontend. Live on `nibras_scratch` (read-only over HTTP, so no walkthrough data was written):
+    `GET /meta` returns the six formats with `pdf` carrying `["pdf","ai"]` and `max_bytes`
+    52428800; editing the two rows directly then re-reading `/meta` narrowed the list to
+    `["pdf","png"]` and moved the cap to 60000000 with **no restart and no deploy** — Rule 4
+    demonstrated rather than asserted. Scratch reset afterwards.
 - **T1 (Phase 7) — The cross-axis overshoot and the silent unit loss** (2026-09-04). The phase's
   **launch blocker**, both halves in one session as the plan required. Six of the sixty stoles in the
   §15 acceptance order had no cut file and nothing anywhere said so; they do now, and they no longer
@@ -5946,6 +6025,38 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
 
 ## Decisions made
 
+### Phase 7 decisions (2026-09-05, during T2)
+
+Three, all with the product owner, all recorded in full in `docs/decisions/phase-7-decisions.md`
+(D8, D9, D10). Two were the plan's own open questions, which gated the task; the third the task
+surfaced by holding the plan's wording against what the code it pointed at actually does.
+
+- **D8 (Q2) — AI is accepted *as* PDF, under its own display label; EPS gets its own predicate.**
+  A modern `.ai` file is a PDF with a private Illustrator block, so there is no AI predicate and no
+  check-ordering to get wrong. **Why:** every T3 preflight check then works on it unchanged, and the
+  operator still sees what they are opening. **The consequence to remember:** `upload.accepted_types`
+  carries **six** codes for §9's seven names — AI is not independently switchable. Rejected: an
+  AI-specific predicate (the "Adobe Illustrator" marker is neither guaranteed present nor guaranteed
+  early, so it fails open to PDF anyway while adding a second code path), and folding AI in with no
+  label (the operator loses information for nothing).
+- **D9 (new) — an uploaded SVG is gated for active content only, not sanitised like clip art.**
+  The plan said to sanitise §9 uploads "the way `core/svgclipart.py` already sanitises clip art";
+  `sanitise_clip_art` rejects live `<text>`, gradients and `<image>` outright. **Why not:** that is
+  right for a mark a cutter must cut and wrong for a customer's poster, and §9's stated posture is
+  that unconventional files still print — the sanitiser would have refused most real artwork at the
+  door. So the gate refuses what can **execute, animate or fetch** and keeps everything else, and
+  the *threat* predicates are shared with `svgclipart` (made public there) while its manufacturing
+  ones stay private. Rejected: full clip-art sanitisation, and deferring safety to T10's
+  `Content-Disposition` header (which would leave the admin preview undefended in the meantime).
+- **D10 (Q4) — the artwork hangs off the cart/order line; the acknowledgement freezes at checkout.**
+  A nullable `uploaded_asset_id` FK on `CartItem` and `OrderItem`, the shape the model already uses
+  three times; the acknowledgement lives on `UploadedAsset` and is frozen into the `OrderItem`
+  snapshot. **Why:** §9 asks what the customer accepted *at the time they ordered*, and a live FK
+  read answers "what do the warnings say now" — a different question, and the same freezing
+  discipline `price_breakdown` and the frozen design snapshot already follow. **Answered at T2,
+  built at T5** — T2 adds no model. Not a licence to trust the flag: every result is recomputed
+  server-side, and the acknowledgement only decides whether a *warning* stops the order (Rule 3).
+
 ### Phase 6 decisions (2026-09-04, during T16)
 
 Two taken with the product owner before the code, plus one disposition taken after the acceptance
@@ -7052,6 +7163,34 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **§9's TIFF is classic TIFF; BigTIFF is refused** (Phase 7, T2 — `core/artworktype._is_tiff`).
+  §9 names "TIFF" without qualification, and both classic byte orders (`II*\0` / `MM\0*`) are
+  accepted. BigTIFF — the 64-bit variant, version 43, `II+\0` / `MM\0+` — is **not**.
+  **Reason:** nothing in the stack can read it. Pillow does not open it, so T3's preflight could
+  compute no DPI, no colour mode and no page count, and the customer would have an accepted file
+  that nobody can check and no thumbnail can be made of — which is exactly the "clean bill of
+  health" §9's posture forbids (phase-7 Q5: a check that cannot run emits `not_checked`, and a
+  format where *no* check can run should not be accepted at all). A one-line predicate change if a
+  reader is ever added; the refusal is the `artwork.unsupported_type` an unaccepted format gets, so
+  the customer is told plainly rather than failing later.
+- **The §9 accepted-type `Setting` carries six format codes for §9's seven format names** (Phase 7,
+  T2 — `upload.accepted_types`, decided with the product owner 2026-09-05 as
+  `docs/decisions/phase-7-decisions.md` D8). §9 lists PDF, AI, EPS, PNG, JPG, SVG, TIFF. The row
+  lists `pdf`, `eps`, `png`, `jpg`, `svg`, `tiff`. **All seven are accepted** — an `.ai` file
+  uploads, is sniffed, is preflighted and is labelled `ai` for the operator — because a modern
+  Illustrator file *is* a PDF with a private data block, so it has no magic bytes of its own to be
+  sniffed by. The consequence, and the only reason this is written down: AI is **not
+  independently switchable**, so a shop that removes `pdf` from the row removes both. A
+  representation refinement of §9's list, not a narrowing of it.
+- **`GET /meta` carries the §9 upload block, which SPEC names no endpoint for** (Phase 7, T2 —
+  `api/meta.py`). §9 states the rules ("accepted types …", "max size configurable") and §13.6 states
+  the magic-byte discipline; neither names a route that publishes them. **Reason:** Rule 4. The
+  alternative to publishing the list is the T6 widget hardcoding §9's formats in a TypeScript array
+  beside the Python tuple, which the phase plan names as the drift the rule exists to prevent. It is
+  an unauthenticated, side-effect-free read of two `Setting` rows, riding on the call the storefront
+  already makes before rendering a product page; it enforces nothing (`services/artwork.accept_artwork`
+  does, server-side, on the bytes), so a client that never calls it cannot thereby upload a format
+  the shop refuses. An affordance over §9, not a change to it.
 - **A vinyl order that inks nothing gets no weeding guide, and a class unit that inks nothing fails
   the render** (Phase 7, T1). §6's vinyl output lists *"a `weeding_guide.pdf`"* unconditionally
   beside the cut files, and this now emits it only when at least one cut file was emitted.

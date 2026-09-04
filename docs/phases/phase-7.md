@@ -295,10 +295,10 @@ Dependency graph. **`[needs Qn]` means the question is still open**; questions a
 T1  (cross-axis placement + the loud unit loss)      [launch blocker]  [Q1 ✔ D4]
 
 --- §9 upload orders -------------------------------------------------
-T2  (artwork type sniffing + the accepted-type/size config)            [needs Q2,Q4]
+T2  (artwork type sniffing + the accepted-type/size config)       [Q2 ✔ D8] [Q4 ✔ D10]
 T3  (PreflightService: the §9 checks + the raster preview)   ← T2      [needs Q5]
 T4  (VirusScanner interface + ClamAV + the gate)             ← T2      [needs Q6,Q7]
-T5  (the upload order data path: cart line, pricing, freeze) ← T3      [Q3 ✔ D3] [needs Q4]
+T5  (the upload order data path: cart line, pricing, freeze) ← T3 [Q3 ✔ D3] [Q4 ✔ D10]
 T6  (storefront: the upload widget + warning acknowledgement) ← T5     [needs Q5]
 T7  (admin preflight review + the artwork on order detail)   ← T5,T4   [Q24 ✔ D7]
 T8  (e2e: the upload happy path in the T11 harness)          ← T6
@@ -329,7 +329,8 @@ T24 (Phase-7 verification + docs + BUILD_STATE) depends on all.
 
 **Answered at the review and therefore not blocking anything:** Q1 (D4), Q3 (D3), Q9 (D2), Q10 (D1),
 Q19 (D6 — held open deliberately, by the shop, not by a task), Q22 (D5 — closed), and **Q24
-(D7)**. **Still open and blocking the task that names them:** Q2, Q4, Q5, Q6, Q7, Q8, Q11, Q12, Q13,
+(D7)**, plus **Q2 (D8)** and **Q4 (D10)** at the start of T2 on 2026-09-05.
+**Still open and blocking the task that names them:** Q5, Q6, Q7, Q8, Q11, Q12, Q13,
 Q14, Q16, Q18, Q20, Q21. **Open but attached to the closing task rather than a feature:** Q15 (the
 load-check target) and Q23 (the npm advisories), both T24. **Open but resolved as out of scope:**
 Q17 (weight-based shipping — §5, with its trigger). **No open question now sits in front of a task
@@ -392,9 +393,15 @@ silent.
   rather than hardcoding it), `backend/tests/test_artworktype.py`.
 - **Notes:** AI is a PDF internally and EPS is a PostScript text header — both need their own
   predicate and a documented ordering (AI must be checked before generic PDF, or accepted *as* PDF,
-  see **Q2**). SVG is XML, so the sniff is a well-formedness + root-element check, and the file must
-  be sanitised the way `core/svgclipart.py` already sanitises clip art before anything renders it.
-- **Spec:** §9, §13.6, Rule 4. · **Depends on:** — · **Needs Q2, Q4.**
+  see **Q2** — D8 chose accepted-*as*-PDF, so there is no AI predicate and no ordering to get
+  wrong). SVG is XML, so the sniff is a well-formedness + root-element check, ~~and the file must
+  be sanitised the way `core/svgclipart.py` already sanitises clip art before anything renders
+  it~~ — **corrected by D9**: `sanitise_clip_art` refuses live `<text>`, gradients and `<image>`,
+  which is right for a mark a cutter must cut and would refuse most real print files. T2 shares that
+  module's *threat* predicates and none of its manufacturing ones.
+- **Spec:** §9, §13.6, Rule 4. · **Depends on:** — · **Q2 ✔ D8, Q4 ✔ D10** (both answered
+  2026-09-05, at the start of the task). D9 was taken during it: the SVG gate refuses active
+  content only, **not** clip-art-grade sanitisation, which would refuse most real print files.
 - **Verify:** one fixture per accepted format sniffs correctly; a `.pdf`-named ZIP is rejected; a
   PNG renamed `.eps` sniffs as PNG; an SVG carrying a `<script>` element is rejected; the
   accepted-type list appears in the API response and nowhere in TypeScript as a literal.
@@ -715,10 +722,12 @@ and its verification either way.
 
 ## 4. Open ambiguities (questions + recommended answers)
 
-**Six of these are answered.** Q1, Q3, Q9, Q10, Q19 and Q22 were decided at the 2026-09-04 review
+**Nine of these are answered.** Q1, Q3, Q9, Q10, Q19 and Q22 were decided at the 2026-09-04 review
 (`docs/decisions/phase-7-decisions.md` D1–D6) and are marked in place rather than deleted, because
 the reasoning is what a later reader needs. **Q24 was added by the 2026-09-04 re-verification and
-answered the same day** (D7), which makes seven answered and leaves fourteen open.
+answered the same day** (D7). **Q2 and Q4 were answered on 2026-09-05 at the start of T2, which the
+plan gated on them** (D8, D10), along with a tenth decision the task surfaced rather than inherited:
+**D9**, how hard to gate an uploaded SVG. That leaves **twelve open**.
 
 **Q1 — T1's placement fix changes where every new text object lands. What happens to designs already
 saved with the old placement? — ANSWERED 2026-09-04.**
@@ -736,8 +745,11 @@ zero is a `make scratch-reset` that destroyed the T16 acceptance data an hour ea
 never-had-any. D4 was taken on the principle, and the count confirms there is no volume argument on
 the other side either. Do not cite the scratch zero as evidence of anything.
 
-**Q2 — AI and EPS: separate types, or aliases?**
-*Recommendation:* **sniff AI as PDF and accept it under its own label; sniff EPS separately.** A
+**Q2 — AI and EPS: separate types, or aliases? — ANSWERED 2026-09-05.**
+**Sniff AI as PDF and accept it under its own label; sniff EPS separately** — the recommendation
+below, adopted as written (`docs/decisions/phase-7-decisions.md` D8) and **built in T2**. The one
+consequence worth carrying forward: `upload.accepted_types` holds **six** format codes for §9's
+seven names, because AI is not independently switchable. A
 modern `.ai` file is a PDF with a private data block, so the PDF predicate matches it and the
 preflight checks work unchanged; recording the customer's `.ai` extension as a display label costs
 nothing and tells the operator what they are opening. EPS is a genuinely different container
@@ -756,7 +768,10 @@ mechanism. **The remaining half is T5's**, and it is a line the review deliberat
 product is correctly modelled and not yet purchasable. Verified against `nibras_scratch` through
 the real `pricing_service.quote` at qty 1 and qty 20 — both refused. See T5.
 
-**Q4 — Where does the artwork attach, and where does the acknowledgement live?**
+**Q4 — Where does the artwork attach, and where does the acknowledgement live? — ANSWERED
+2026-09-05.**
+**The recommendation below, adopted as written** (`docs/decisions/phase-7-decisions.md` D10).
+Answered at T2 because the plan gated T2 on it; **the model change itself is T5's** — T2 adds none.
 *Recommendation:* a new nullable `uploaded_asset_id` FK on `CartItem` and on `OrderItem`, mirroring
 `design_id` and `personalization_set_id` — the shape the model already uses three times. The
 **acknowledgement** lives on `UploadedAsset` (the codes acknowledged plus a timestamp) and is
