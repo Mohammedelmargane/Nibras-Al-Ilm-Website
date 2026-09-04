@@ -61,6 +61,27 @@ personalised field; **T9** the class link's self-service name entry. Three **aud
 2026-09-01 spec audit landed outside the task sequence (§13.5 storage mount, §5.1 + §13.1 colour cap
 and `design.*` messages, Rule 4 + Rule 5 + §13.1 literals); **the audit is now fully dispositioned**
 — see the entries in "Completed tasks".
+**Phase-7 review decisions applied 2026-09-04, before any Phase-7 task was started**
+(`docs/decisions/phase-7-decisions.md`, D1–D6; six commits `55dcaba`..`45f680f`). No Phase-7 task
+has begun. Two of the six change shipped behaviour and one is **breaking**:
+- **BREAKING — the `viewer` role is removed** (`28efad8`, migration `c8e1b4d7f306`). `UserRole` now
+  has `admin`, `production_staff`, `customer`. Zero rows carried `viewer` (verified twice, and the
+  migration refuses to run if it ever finds one), no route ever accepted it, and no guard was
+  collapsed because none existed to collapse. **This superseded the 2026-09-02 disposition in
+  `087a946`**, which had deferred the scope question with no enum change. Deviation from SPEC §11.
+- **`design.stale_placement`** (`9268dae`) — a design saved under the pre-T1 placement is refused
+  with its own code and an actionable bilingual message ("re-open and save it again") instead of
+  `design.object_out_of_bounds`'s "move it inside", which named a movement of a tenth of a
+  millimetre the customer could not see and did not cause. The T1 placement fix will migrate
+  nothing (D4); this is what makes that decision safe.
+- Model-based background removal is **closed, not deferred** (`45f680f`) — deviation from SPEC §5.7.
+- Seeded variants for `print-your-design` (`a4cd438`) — necessary but **not sufficient**: the quote
+  path still refuses it at `services/pricing.py:532` (`ItemNotPurchasable`), which Phase-7 T5 must
+  lift together with the cart and checkout paths. Verified through the real quote path.
+- **One finding reported, not fixed:** `production_staff` is a non-admin role and sees full customer
+  PII on order detail. Deliberate and documented; §11 is ambiguous. Awaiting a product-owner answer
+  — see "Known gaps / deferred".
+
 **Next: Phase 7 — Upload Orders and Hardening** (SPEC §15). Plan it with `/phase` before writing
 code. It inherits one **launch blocker** (the silent six-unit loss above), the still-open ADR-001
 **Safari desktop + iOS** shaping gate, §11's unbuilt admin surfaces (configurator inventory, the
@@ -6653,35 +6674,58 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   configurator business: a graduation stole is a `configurable` product priced through the stole
   matrix, not through variants, so the gap bites only the `standard` merchandise lines. Re-triage if
   the shop starts selling standard stock in volume before the fix lands.
-- **§11 names a `viewer` role but never defines its scope; the code has not guessed one** (found by
-  the 2026-09-01 spec audit, recorded 2026-09-02). §11's role line reads
-  *"`admin`, `production_staff` (order queue and files only), `viewer`"* — it scopes
-  `production_staff` in a parenthesis and leaves `viewer` bare. `UserRole.viewer` exists
-  (`models/user.py:29`); no route accepts it. **This is spec underspecification, not a wiring
-  oversight:** `api/admin/orders.py:5` documents the exclusion in as many words ("§11 — `viewer` and
-  guests excluded"), so the current guards are a deliberate choice to withhold access until the
-  scope is decided, not omissions to be patched. Adding guards before answering the question below
-  would be inventing policy about customer data in a lint fix.
-  - **The open decision Phase 7 has to answer:** may a viewer see customer PII — name, phone,
-    delivery address — on order detail, or only order and production data (numbers, statuses,
-    methods, quantities, artefact inventories)? Every guard change is downstream of that answer, and
-    it is a shop/privacy decision, not an engineering one. Phase 7 is where it lands because the
-    reporting dashboard is a viewer's actual job.
-  - **Pinned now, whatever the PII answer:** production-file downloads stay
+- **~~§11 names a `viewer` role but never defines its scope~~ — RESOLVED 2026-09-04 by REMOVING
+  the role** (commit `28efad8`, migration `c8e1b4d7f306`). **This supersedes the 2026-09-02
+  disposition** recorded here by commit `087a946`, which was *"record the gap, decide the PII scope
+  in Phase 7, change no guard and no enum"*. That deferral was correct on what was known then; the
+  Phase-7 review took the other branch and instructed removal instead — see
+  `docs/decisions/phase-7-decisions.md` D1.
+  - **What the role was.** §11's role line reads *"`admin`, `production_staff` (order queue and
+    files only), `viewer`"* — it scopes `production_staff` in a parenthesis and leaves `viewer`
+    bare. `UserRole.viewer` existed; **no route ever accepted it**, and `api/admin/orders.py:5`
+    documented the exclusion deliberately. It was spec underspecification, not a wiring oversight,
+    and it failed *closed*.
+  - **Why removal rather than scoping.** There is no admin user-management router and
+    self-registration hardcodes `role=UserRole.customer` (`services/auth.py:48`), so a viewer
+    account could only ever be created by hand-written SQL. A role that cannot be created is not a
+    role. Scoping it would have meant writing customer-data policy to serve an account nobody could
+    open.
+  - **What was removed.** The enum member (`models/user.py`), the `viewer` arm of the `user_role`
+    CHECK constraint (migration `c8e1b4d7f306`), the docstring mention in `api/admin/orders.py:5`,
+    and the two test references (`test_auth_guards.py:43`, `test_admin_production_api.py:123`).
+    **No guard was collapsed, because none existed to collapse** — every production guard is
+    `require_role(admin)` or `require_role(admin, production_staff)`, so nothing was left
+    always-passing. Neither test was deleted: both assert guard behaviour that still exists, with
+    `viewer` only as the vehicle, and were re-pointed at `production_staff` and `customer`.
+  - **Rows carrying the role: zero, verified twice.** Counted read-only before the migration was
+    written (2026-09-04) and again after it was applied: `nibras_dev` 0, `nibras_test` 0,
+    `nibras_scratch` 0, and no row anywhere carries a role outside the three surviving members.
+    **Nobody is locked out**, and no account needed rescuing. The migration also carries the check
+    permanently: it counts `viewer` rows and **refuses to run** if it finds any, rather than
+    silently demoting a staff account to `customer` — the safe direction for a database this
+    session cannot see.
+  - **Pinned, and unaffected by the removal:** production-file downloads stay
     `admin | production_staff`. `GET /admin/orders/{n}/production-files/{id}` and the ZIP route are
-    the shop floor's own surface (§11 scopes `production_staff` to "order queue and files only");
-    a read-only observer has no business pulling cut files and transfers. That half is not ambiguous
-    and does not wait for Phase 7.
-  - **Not a security finding, and it needs no fast fix.** The current state fails *closed*: the role
-    grants nothing, so the failure mode is a locked-out account, never leaked data. A role that
-    reaches nothing is the safe direction to be wrong in.
-  - **Nobody is locked out today.** Checked 2026-09-02: **zero** rows carry `viewer` — the dev
-    database holds one user (`admin`), and no code path can create a viewer at all. Self-registration
-    hardcodes `role=UserRole.customer` (`services/auth.py:48`) and there is no admin user-management
-    router; the only two mentions outside the enum are test fixtures
-    (`test_auth_guards.py:43`, `test_admin_production_api.py:123`). So **removing** the enum member
-    stays as cheap as keeping it — no data migration, no account to rescue — and the choice really is
-    only about scope, not cost. Re-check the count before acting on this in Phase 7.
+    the shop floor's own surface (§11 scopes `production_staff` to "order queue and files only").
+  - **The open PII decision this entry used to carry is VOID** — it asked whether a *viewer* may see
+    customer name, phone and delivery address, and there is no viewer. What replaced it is a
+    standing rule rather than a question (`docs/decisions/phase-7-decisions.md` D2): **customer PII
+    is never exposed to any non-admin role**; a future read-only role gets order volumes, statuses,
+    methods, quantities, line totals and production queues, not identities. It binds any new
+    surface, which is what the unbuilt §11 reporting dashboard needs.
+  - **A separate, still-open finding came out of auditing that rule** (2026-09-04) and is **not**
+    the void one: `production_staff` is a non-admin role and currently sees full customer PII —
+    name, email, phone, delivery address on `AdminOrderDetailOut`, a customer name on the queue,
+    and graduates' names on the §11 personalisation table. It is deliberate and documented in the
+    schema itself (`schemas/admin_order.py:71` — staff match a table row against a press-floor
+    directory), and §11 is ambiguous about whether "order queue and files only" includes the
+    address needed to ship the parcel. **Nothing was changed; it is reported.** The question for
+    the product owner: does "non-admin role" mean `production_staff` too, or only future read-only
+    roles? Full audit table in the decisions file.
+  - **Re-adding a read-only role**, if the shop ever wants one, is an enum line plus a constraint
+    migration. The expensive half is the **admin user-management router** that would let such an
+    account be created at all — it does not exist, and it is carried as deferred in
+    `docs/phases/phase-7.md` §5 with that trigger.
 - **§10's `weight_based` shipping rate is not implemented** (Phase-2 Q9 deferral, surfaced by the
   2026-09-01 spec audit and recorded here 2026-09-02). §10 specifies `ShippingRate` as *"flat,
   weight-based, or free above threshold"*; `models/commerce.py:43-49` implements the first and third
@@ -6843,6 +6887,50 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **SPEC §11's `viewer` role is not implemented — the role was removed** (Phase-7 review,
+  2026-09-04; commit `28efad8`, migration `c8e1b4d7f306`;
+  `docs/decisions/phase-7-decisions.md` D1). §11's role line names three staff roles:
+  *"`admin`, `production_staff` (order queue and files only), `viewer`"*. The codebase now has two,
+  plus `customer`.
+  - **This is a BREAKING CHANGE** — the commit is `feat(auth)!`. `UserRole.viewer` is gone from the
+    enum and `'viewer'` is gone from the `user_role` CHECK constraint, so any external caller or
+    fixture constructing that value now fails at the model or at the database. **Nothing in this
+    repository does**, and no data required conversion.
+  - **Reason.** §11 names the role and never scopes it — it scopes `production_staff` in a
+    parenthesis and leaves `viewer` bare. No route ever accepted it, and there is no admin
+    user-management router; self-registration hardcodes `role=UserRole.customer`
+    (`services/auth.py:48`). A viewer account could therefore only be created by hand-written SQL.
+    Scoping the role would have meant writing customer-data policy to serve an account nobody could
+    open, so the review took removal instead. **This superseded the 2026-09-02 disposition**
+    (commit `087a946`), which recorded the gap and deferred the scope question to Phase 7 with no
+    enum or guard change; that entry is rewritten under "Known gaps / deferred".
+  - **Rows affected: zero**, verified read-only before the migration was written and again after it
+    was applied — `nibras_dev` 0, `nibras_test` 0, `nibras_scratch` 0, and no row anywhere carries a
+    role outside the three surviving members. The migration additionally **refuses to run** if it
+    ever finds one, rather than silently demoting a staff account.
+  - **What replaces the scope question:** a standing rule, not a role — **customer PII is never
+    exposed to any non-admin role** (D2). It binds any new read-only surface, including §11's
+    unbuilt reporting dashboard.
+  - **Reversing it** is an enum line plus a constraint migration; the real work would be the admin
+    user-management router that makes such an account creatable at all, carried as deferred in
+    `docs/phases/phase-7.md` §5.
+- **SPEC §5.7's model-based background removal will not be built — the deferral is now a closure**
+  (Phase-7 review, 2026-09-04; commit `45f680f`; `docs/decisions/phase-7-decisions.md` D5). §5.7
+  says *"Offer background removal … model-based removal is deferred to Phase 7"*, and §15 makes it
+  conditional: *"build it only if sublimation photo uploads have proven to be real demand by
+  then"*.
+  - **Reason.** The condition cannot be met before launch — there is no production traffic, so no
+    demand evidence can exist. Deferred three times; **closed rather than carried a fourth**, since
+    carrying it again would be pretending the condition might resolve. Adding an ML dependency to a
+    no-container VPS deployment for unproven demand is the wrong trade.
+  - **§5.7's requirement itself is still met.** The white-background threshold remover shipped at
+    Phase 5 (`services/assets.remove_white_background`, gated on the
+    `configurator.background_removal` Setting) covers the logos and marks customers actually upload.
+    The deviation is the absence of the *model-based* variant only.
+  - **No code was removed, because none was ever written** — no stub, no dead branch, no feature
+    flag and no dependency (the backend carries no ML package of any kind). Two docstrings in
+    `services/assets.py` that pointed at "Phase 7" were corrected to point at the closure.
+  - **Trigger that reopens it:** sublimation photo uploads appearing in real orders.
 - **A configured stole's quantity tier is a *delta* from the ladder's list band, not the ladder's
   absolute unit price** (Phase 6, T6 — `services/pricing.py` `_configured_tier_adjustment`; decided
   with the product owner 2026-08-31). §4 says `apply_quantity_tier(unit_price, quantity)` and
