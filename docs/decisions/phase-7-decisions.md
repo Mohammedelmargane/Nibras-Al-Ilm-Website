@@ -273,3 +273,68 @@ exists for exactly this drop-in.
 
 **Do not close Phase 7 with this still marked untested.** Either it is run, or it is recorded as an
 accepted launch risk with a name against it.
+
+---
+
+## D7 (Q24) — D2 is scoped: `production_staff` keeps what the shop floor uses, and loses the email
+
+**Added 2026-09-04**, after the Phase-7 plan re-verification raised Q24. D1–D6 above were taken at
+the review; this one answers the question that review's own audit left open.
+
+**Question.** D2 wrote down a standing rule — *"customer PII is never exposed to any non-admin
+role"* — and its audit then found that `production_staff`, a non-admin role, sees `customer_name`,
+`customer_email`, `customer_phone` and `shipping_address` on `AdminOrderDetailOut`, a customer name
+on the order queue, and sixty graduates' names on `AdminUnitOut`. D2's own second sentence reads as
+though *future read-only roles* were its subject, which would leave `production_staff` outside it.
+So: does D2 bind `production_staff`, or only future read-only roles?
+
+**Decision. D2 is scoped to future read-only roles and to every new surface. `production_staff`
+sits outside it, except for the email, which becomes admin-only.**
+
+Concretely, on `/admin/orders/{n}` and the two mutation routes that return the same model:
+
+| field | `admin` | `production_staff` |
+|---|---|---|
+| `customer_name` | visible | **visible** |
+| `customer_phone` | visible | **visible** |
+| `shipping_address` | visible | **visible** |
+| `AdminUnitOut.field_values` (graduates' names) | visible | **visible** |
+| `customer_email` | visible | **redacted — always `null`** |
+
+**Reasoning.** The redaction has to be drawn where the work is, not where the rule reads most
+cleanly. A shop floor that cannot read a delivery address cannot dispatch a parcel, and
+`schemas/admin_order.py` documents the phone as a real workflow — staff match a table row against a
+directory on the press-floor machine. The graduates' names are what each stole is *pressed with*, so
+redacting them would make a class order unfulfillable. The email is the one contact detail no
+shop-floor task uses, so it is the one that goes: the change costs the shop nothing and stops the
+rule and the code contradicting each other.
+
+**Authorised by:** the product owner, 2026-09-04, choosing "keep the phone" against the two
+stricter alternatives put to them (drop the phone; drop the phone and the graduates' names). The
+recommendation on record with the question was keep-address-and-name, drop-email, phone-is-your-call.
+
+**What is unchanged and not subject to this scoping.**
+- **D2 still binds every new surface unconditionally.** T17/T18's reporting schemas carry no
+  identity field, whatever this says about `production_staff`.
+- **Production-file downloads stay `admin | production_staff`** (pinned by D2, not revisited).
+- **The §13.7 customer-facing tracking view still redacts the phone.** That redaction exists for a
+  different reason — a tracking page reachable by order number plus phone must not echo the phone
+  back — and is untouched.
+
+**How it is implemented.** `services/admin_orders.build_detail` takes the caller's `role` and
+withholds `customer_email` unless it is `admin`; the three routes returning `AdminOrderDetailOut`
+pass it down. `role=None` redacts, so a caller that forgets to say who is asking fails closed.
+A single nullable field rather than a second response model, because one field differs — and the
+field was already nullable (a guest need not give an email), so the wire contract did not change and
+the frontend needed no fix: `AdminOrderDetail.tsx:130` already renders nothing for a null.
+
+**The cost, stated plainly.** A `null` email now means *either* "none on file" *or* "you are not an
+admin", and nothing distinguishes them. That is recorded in the schema, the Zod mirror and here.
+It is the right trade at one field; if a second and a third field ever join it, the honest shape
+becomes a separate staff response model, not more nullable fields.
+
+**Pinned by tests** (`tests/test_admin_orders.py`), by field name rather than by schema diff, so
+moving the redaction to the wrong field fails: staff get `null` while the order genuinely carries an
+address; staff still get the name, phone and shipping address; and the transition route redacts too,
+because the redaction is applied per call site and a route that rebuilt the response without the
+role would leak on exactly that path.

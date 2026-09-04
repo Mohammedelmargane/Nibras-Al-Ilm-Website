@@ -108,21 +108,23 @@ async def _place_order(
     return resp.json()["order_number"]
 
 
-async def _login_admin(db: AsyncSession, client: AsyncClient) -> dict[str, str]:
-    """Create an admin, log in (overwriting any guest cookie), return the CSRF header dict."""
-    admin = User(
-        email="admin@nibras.test",
-        full_name="Admin",
+async def _login_admin(
+    db: AsyncSession, client: AsyncClient, *, role: UserRole = UserRole.admin
+) -> dict[str, str]:
+    """Create a staff user, log in (overwriting any guest cookie), return the CSRF header dict."""
+    staff = User(
+        email=f"{role.value}@nibras.test",
+        full_name=role.value,
         phone=None,
         password_hash=hash_password("admin-pw-123"),
-        role=UserRole.admin,
+        role=role,
         is_active=True,
     )
-    db.add(admin)
+    db.add(staff)
     await db.commit()
 
     resp = await client.post(
-        "/auth/login", json={"email": "admin@nibras.test", "password": "admin-pw-123"}
+        "/auth/login", json={"email": f"{role.value}@nibras.test", "password": "admin-pw-123"}
     )
     assert resp.status_code == 200, resp.text
     return {_CSRF: resp.json()["csrf_token"]}
@@ -266,6 +268,70 @@ async def test_detail_exposes_customer_breakdown_and_payment(admin_client, seed,
     assert body["payment"]["method"] == "bank_transfer"
     assert body["payment"]["status"] == "awaiting_verification"
     assert body["payment"]["amount"] == 695_000
+
+
+# --- D7 (Q24): which customer PII each staff role sees ------------------------------------------
+#
+# The rule these pin, so a later change cannot widen the staff surface without a red test:
+# `production_staff` sees the name, the phone, the delivery address and the graduates' names —
+# everything dispatch and the press floor actually use — and **not** the email. Written as
+# assertions on named fields rather than a schema diff, because the point is *which* field, and a
+# diff would pass just as happily if the redaction moved to the wrong one.
+
+
+async def test_production_staff_does_not_see_the_customer_email(admin_client, seed, db_session):
+    """D7: the email is admin-only. It is the one contact detail no shop-floor task uses."""
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    staff = await _login_admin(db_session, admin_client, role=UserRole.production_staff)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=staff)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    # The order really does carry one — this is a redaction, not an absence.
+    assert body["customer_email"] is None
+    order = await admin_orders_service.load_order(db_session, order_number)
+    assert order is not None
+    assert order.customer_email == "buyer@example.com"
+
+
+async def test_production_staff_still_sees_what_dispatch_needs(admin_client, seed, db_session):
+    """D7's other half: §11 scopes the role to the queue, and a parcel needs a name and an address.
+
+    Redacting these would stop the shop fulfilling orders, which is why D2 was scoped rather than
+    applied whole.
+    """
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    staff = await _login_admin(db_session, admin_client, role=UserRole.production_staff)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=staff)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+
+    assert body["customer_name"]
+    assert body["customer_phone"] == _PHONE
+    assert body["shipping_address"] is not None
+
+
+async def test_a_staff_transition_response_redacts_the_email_too(admin_client, seed, db_session):
+    """The mutation routes return the same detail model, so they inherit the same rule.
+
+    Worth its own test: the redaction is applied per call site, and a route that rebuilt the
+    response without passing the role would leak on exactly this path.
+    """
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    staff = await _login_admin(db_session, admin_client, role=UserRole.production_staff)
+
+    resp = await admin_client.post(
+        f"/admin/orders/{order_number}/transition",
+        json={"to_status": "cancelled", "note": "customer changed their mind"},
+        headers=staff,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["customer_email"] is None
 
 
 async def test_detail_reports_composition_and_the_legal_transitions(admin_client, seed, db_session):

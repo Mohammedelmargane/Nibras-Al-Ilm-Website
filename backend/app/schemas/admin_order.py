@@ -1,8 +1,9 @@
 """Admin order management schemas — the wire contract for the staff surface (SPEC §8, §10, §11).
 
 The admin/staff counterpart to the T9 customer read model. It carries **more** than the customer
-sees: the full customer contact details (admin is authorized — unlike the §13.7-redacted tracking
-view), the T6 ``Payment`` sidecar (receipt URL, surcharge, verifier), and the request bodies for
+sees: the customer contact details (staff are authorized — unlike the §13.7-redacted tracking view,
+though the **email is admin-only**, Phase-7 D7), the T6 ``Payment`` sidecar (receipt URL, surcharge,
+verifier), and the request bodies for
 verifying a bank-transfer payment (§10) and driving a §8 status transition (with the
 mandatory-on-cancellation note, §11). Money is integer minor units (dirham, §2); every total is a
 **frozen** value read off the order, never recomputed (Rule 2).
@@ -104,7 +105,16 @@ class AdminOrderDetailOut(BaseModel):
     payment_status: str
     payment_method: str
 
-    # Admin is authorized to see the contact details the §13.7 customer view redacts.
+    # Staff are authorized to see the contact details the §13.7 customer view redacts — with one
+    # exception. **``customer_email`` is admin-only** (Phase-7 D7, resolving Q24): it is ``None``
+    # for ``production_staff`` whatever the order carries, because it is the one contact detail no
+    # shop-floor task uses. The name, phone and delivery address stay, because dispatching a parcel
+    # and matching a row against the press-floor directory are the work the role exists to do.
+    #
+    # A ``None`` here therefore means *either* "no email on file" (guests need not give one) *or*
+    # "you are not an admin". Nothing renders differently between the two, which is why one nullable
+    # field is the right shape rather than a second response model — but do not read a ``None`` as
+    # evidence the customer left no address.
     customer_name: str
     customer_email: str | None = None
     customer_phone: str

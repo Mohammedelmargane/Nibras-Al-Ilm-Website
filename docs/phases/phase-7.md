@@ -9,8 +9,9 @@ Planning document. **No implementation code is written in this session.**
 > say what `9268dae` and `a4cd438` already shipped, so neither is redone; §1 gained **two new
 > findings** (items 10 and 11) and a note on two stale BUILD_STATE gap entries; **T23** is new (the
 > class-roster resume lookup, which lost its owner when Phase-6 T14 did not close it) and the
-> closing task is renumbered **T24**; **Q24** is new (does D2 bind `production_staff`?) and gates
-> T7. Nothing else in the plan was rewritten — the parts that were right are left as they were.
+> closing task is renumbered **T24**; **Q24** is new (does D2 bind `production_staff`?) and was
+> **answered the same day as D7**, which unblocks T7. Nothing else in the plan was rewritten — the
+> parts that were right are left as they were.
 
 Scope reference: SPEC §15 "Phase 7 — Upload Orders and Hardening". Supporting sections: **§9**
 (the whole upload-order flow — accepted types, the preflight checks, warnings-not-blocks with a
@@ -190,10 +191,12 @@ re-verification.
     (`:71` — staff *"see the phone number the §13.7 tracking view redacts"*, because they match a
     row against a directory on the press-floor machine), and §11 is genuinely ambiguous: it scopes
     `production_staff` to "order queue and files only" without saying whether the queue includes the
-    address needed to dispatch a parcel. **This is an open product-owner question — new Q24** — and
-    it **gates T7** (which adds an artwork panel to exactly this response) and **constrains T17/T18**
-    (whose schemas are unbuilt and must follow D2 whichever way Q24 goes). Not launch-blocking on
-    its own; blocking for T7's schema shape.
+    address needed to dispatch a parcel. It was **Q24**, and it is **ANSWERED — D7,
+    2026-09-04**: D2 is scoped to future read-only roles and to every new surface, `production_staff`
+    keeps the name, phone, address and graduates' names, and **`customer_email` becomes admin-only**.
+    Applied in the same change (`build_detail` takes the caller's role and fails closed on `None`;
+    three routes pass it; three tests pin it by field name). **T7 is unblocked**; T17/T18 still follow
+    D2 unconditionally, because D2 was written for exactly those new surfaces.
 11. **The class-roster duplicate-open gap was assigned to Phase-6 T14 and T14 did not close it.**
     BUILD_STATE records it as *"ASSIGNED to T14, which is where it closes without new API surface"*.
     T14 shipped on 2026-09-03 and the gap is intact at `8b066c2`: `POST /personalization-sets`
@@ -222,8 +225,7 @@ commits to weighing the catalogue (see Q17).
 **Conclusion.** The §15 Phase-6 acceptance sentence passes clause by clause and was run live. Item 1
 is the phase's first task and the only thing in this list that makes the shop press the wrong
 material. Items 3 and 4 are §11 debt that this phase exists to close. **Nothing blocks starting
-T1** — but T7 should not start before Q24 is answered, because its schema shape depends on the
-answer.
+T1**, and since D7 answered Q24, **nothing blocks T7 either.**
 
 ---
 
@@ -298,7 +300,7 @@ T3  (PreflightService: the §9 checks + the raster preview)   ← T2      [needs
 T4  (VirusScanner interface + ClamAV + the gate)             ← T2      [needs Q6,Q7]
 T5  (the upload order data path: cart line, pricing, freeze) ← T3      [Q3 ✔ D3] [needs Q4]
 T6  (storefront: the upload widget + warning acknowledgement) ← T5     [needs Q5]
-T7  (admin preflight review + the artwork on order detail)   ← T5,T4   [needs Q24]
+T7  (admin preflight review + the artwork on order detail)   ← T5,T4   [Q24 ✔ D7]
 T8  (e2e: the upload happy path in the T11 harness)          ← T6
 
 --- asset + transport hardening --------------------------------------
@@ -312,7 +314,7 @@ T13 (StoleStyle / StolePanel / StoleColour write API)                  [needs Q1
 T14 (admin UI: the five configurator-inventory screens)      ← T13
 T15 (admin UI: inventory + low-stock alerting)                         [needs Q16]
 T16 (admin UI: product variants)
-T17 (reports: the aggregation service + API)              [Q9,Q10 ✔ D2,D1] [needs Q8,Q24]
+T17 (reports: the aggregation service + API)              [Q9,Q10 ✔ D2,D1] [needs Q8]
 T18 (admin UI: the reporting dashboard)                      ← T17
 
 --- operations -------------------------------------------------------
@@ -326,12 +328,13 @@ T24 (Phase-7 verification + docs + BUILD_STATE) depends on all.
 ```
 
 **Answered at the review and therefore not blocking anything:** Q1 (D4), Q3 (D3), Q9 (D2), Q10 (D1),
-Q19 (D6 — held open deliberately, by the shop, not by a task), Q22 (D5 — closed). **Still open and
-blocking the task that names them:** Q2, Q4, Q5, Q6, Q7, Q8, Q11, Q12, Q13, Q14, Q16, Q18, Q20, Q21,
-Q23, and the new **Q24**. **Open but attached to the closing task rather than a feature:** Q15 (the
+Q19 (D6 — held open deliberately, by the shop, not by a task), Q22 (D5 — closed), and **Q24
+(D7)**. **Still open and blocking the task that names them:** Q2, Q4, Q5, Q6, Q7, Q8, Q11, Q12, Q13,
+Q14, Q16, Q18, Q20, Q21. **Open but attached to the closing task rather than a feature:** Q15 (the
 load-check target) and Q23 (the npm advisories), both T24. **Open but resolved as out of scope:**
-Q17 (weight-based shipping — §5, with its trigger). Only Q24 sits in front of a task that is
-otherwise ready to start; the rest gate their own task and nothing else.
+Q17 (weight-based shipping — §5, with its trigger). **No open question now sits in front of a task
+that is otherwise ready to start** — T1 and T7 are both clear; the rest gate their own task and
+nothing else.
 
 ### T1 — The cross-axis overshoot and the silent unit loss (backend + editor)
 **The launch blocker.** Two halves, shipped together because either alone leaves the tree worse:
@@ -476,16 +479,18 @@ The parallel order path. An upload line is a **variant line plus an artwork refe
   new `frontend/components/admin/PreflightReport.tsx`, `app/api/admin/orders.py` (the artwork
   download route, guarded `admin | production_staff` and gated on the T4 scan status),
   `frontend/lib/api/admin-orders.ts`, messages, tests.
-- **Spec:** §9, §11. · **Depends on:** T5, T4. · **Needs Q24 answered first** — this task extends
-  `AdminOrderDetailOut`, the exact response §1 item 10 is about. If Q24 says `production_staff` must
-  stop seeing customer PII, the response splits into an admin view and a staff view and the artwork
-  panel is added to both; if it says the current behaviour is correct, one response gains one panel.
-  The difference is roughly a hundred lines and a migration of the frontend's Zod mirror, so it is
-  worth knowing before starting rather than after.
+- **Spec:** §9, §11. · **Depends on:** T5, T4. · **Q24 ANSWERED (D7) — this task is unblocked and
+  inherits a pattern rather than a question.** `AdminOrderDetailOut` stays one response model;
+  `build_detail` already takes the caller's `role` and withholds `customer_email` from
+  `production_staff`. **If the artwork panel or its download URL carries anything a non-admin should
+  not see, it is redacted the same way — through `role`, failing closed on `None`** — rather than by
+  adding a second response model. The artwork itself is not PII of this kind: staff must open the
+  customer's file to print it, which is the whole job.
 - **Verify:** an admin opens the order from the T6 flow and sees the report with every warning, the
   customer's acknowledgement, the thumbnail and a download link; the download is refused while the
-  scan is not `clean`; whichever way Q24 lands, a test asserts the PII visible to `production_staff`
-  on this route matches the decision **by name**, so the next change cannot widen it silently.
+  scan is not `clean`; and a `production_staff` session sees the same panel — asserted **by field
+  name**, beside the three D7 tests in `tests/test_admin_orders.py`, so the next change to this
+  response cannot widen the staff surface silently.
 
 ### T8 — The §15 Phase-7 acceptance as a browser spec (frontend, e2e)
 The §15 acceptance sentence, in the T11 harness, so it is repeatable rather than a one-off run.
@@ -607,11 +612,11 @@ sessions"*.
   `backend/tests/test_reports.py`.
 - **Rule 2 corollary:** reports read **frozen** `OrderItem.price_breakdown` snapshots. A report that
   recomputes revenue from live pricing rules would disagree with what the customer actually paid.
-- **Spec:** §11, Rule 2. · **Depends on:** — · **Needs Q8**, and **should read Q24's answer** before
-  the response schemas are designed. (Q9 and Q10 are answered — see
-  `docs/decisions/phase-7-decisions.md` D1/D2: the `viewer` role is removed, and customer PII is
-  never exposed to a non-admin role. D2 is binding for this surface *whatever* Q24 decides about
-  `production_staff`, because D2 was written precisely for the new surfaces, of which this is one.)
+- **Spec:** §11, Rule 2. · **Depends on:** — · **Needs Q8.** (Q9, Q10 and Q24 are answered — see
+  `docs/decisions/phase-7-decisions.md` D1/D2/D7: the `viewer` role is removed, and customer PII is
+  never exposed to a non-admin role. **D7 scoped that rule for `production_staff` on the *existing*
+  order surface and changes nothing here** — D2 binds this one unconditionally, because it was
+  written precisely for the new surfaces, of which this is one. No identity field on a report.)
 - **Verify:** each metric against a seeded fixture set with a hand-computed expected value; no
   report response carries a customer name, phone, email or address (D2); production-file downloads
   and the ZIP route stay `admin | production_staff`.
@@ -703,8 +708,8 @@ and its verification either way.
   *closed with evidence*, *carried with a named trigger*, or *an accepted risk with a name against
   it*. **"Deferred" is not an available outcome** — there is no phase to defer to, and the working
   agreement already records three entries that sat unbuilt for five phases behind exactly that word.
-  Q19 (the Safari gate) and Q24 (the `production_staff` PII question) must both land in one of the
-  three, and Q19's is a person's name or a dated launch risk, not a task.
+  Q19 (the Safari gate) must land in one of the three, and its answer is a person's name or a dated
+  launch risk, not a task. (Q24 already landed: D7, closed with evidence.)
 
 ---
 
@@ -712,7 +717,8 @@ and its verification either way.
 
 **Six of these are answered.** Q1, Q3, Q9, Q10, Q19 and Q22 were decided at the 2026-09-04 review
 (`docs/decisions/phase-7-decisions.md` D1–D6) and are marked in place rather than deleted, because
-the reasoning is what a later reader needs. **Q24 is new**, added by the 2026-09-04 re-verification.
+the reasoning is what a later reader needs. **Q24 was added by the 2026-09-04 re-verification and
+answered the same day** (D7), which makes seven answered and leaves fourteen open.
 
 **Q1 — T1's placement fix changes where every new text object lands. What happens to designs already
 saved with the old placement? — ANSWERED 2026-09-04.**
@@ -916,8 +922,19 @@ without breaking the pin, record the residual advisory and why, rather than leav
 noisy and unread.
 
 **Q24 — Does D2's "no non-admin role sees customer PII" bind `production_staff`, or only future
-read-only roles? (NEW, 2026-09-04.)**
-This is the finding D2's own schema audit reported and deliberately did not fix. Today
+read-only roles? — ANSWERED 2026-09-04 (D7).**
+**D2 is scoped to future read-only roles and to every new surface; `production_staff` sits outside
+it, except for `customer_email`, which is now admin-only.** Staff keep the name, phone, delivery
+address and the graduates' names — dispatching a parcel and matching a press-floor row against a
+directory are the work the role exists to do, and the graduates' names are what each stole is
+pressed with. The email is the one contact detail no shop-floor task uses. **Applied, not just
+recorded:** `build_detail` takes the caller's role and fails closed on `role=None`; three routes
+pass it; three tests pin it by field name. **T7 is unblocked** and inherits the pattern rather than
+the question. Full record, including the cost of a `null` that now means two things:
+`docs/decisions/phase-7-decisions.md` D7.
+
+*The question as it stood, kept because T17/T18 need the reasoning:* this is the finding D2's own
+schema audit reported and deliberately did not fix. At the time,
 `production_staff` — a non-admin role — sees `customer_name`, `customer_email`, `customer_phone`
 and `shipping_address` on `AdminOrderDetailOut` (`schemas/admin_order.py:99`), a customer name on
 the order queue (`:33`), and sixty graduates' names on `AdminUnitOut` (`:65`). Under D2 as written,

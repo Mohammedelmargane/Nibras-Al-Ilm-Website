@@ -37,6 +37,7 @@ from app.models.order import (
     PaymentMethod,
     PaymentStatus,
 )
+from app.models.user import UserRole
 from app.schemas.admin_order import (
     AdminOrderDetailOut,
     AdminOrderItemOut,
@@ -283,12 +284,22 @@ def _admin_item(item: OrderItem, *, locale: str) -> AdminOrderItemOut:
     )
 
 
-def build_detail(order: Order, *, locale: str, currency: CurrencyOut) -> AdminOrderDetailOut:
+def build_detail(
+    order: Order, *, locale: str, currency: CurrencyOut, role: str | None = None
+) -> AdminOrderDetailOut:
     """Assemble the staff detail from the frozen order graph (Rule 2 — nothing recomputed).
 
     The exception to "nothing recomputed" is deliberate: ``allowed_transitions`` and
     ``is_configured`` are *derived* here rather than stored, so the §8 graph the UI renders and the
     graph :func:`transition` enforces are the same object (Phase-4 T12).
+
+    ``role`` is the caller's role, and it decides one field: **``customer_email`` is admin-only**
+    (Phase-7 D7, resolving Q24). Everything else this response carries — the name, the phone, the
+    delivery address, and the graduates' names on a class line — stays visible to
+    ``production_staff``, because dispatching a parcel and matching a press-floor row against a
+    directory are the work the role exists to do. The email is the one contact detail no shop-floor
+    task uses, so it is the one that goes. Passing ``role=None`` redacts, which is the safe
+    direction for a caller that forgot to say who is asking.
     """
     return AdminOrderDetailOut(
         order_number=order.order_number,
@@ -296,7 +307,7 @@ def build_detail(order: Order, *, locale: str, currency: CurrencyOut) -> AdminOr
         payment_status=order.payment_status.value,
         payment_method=order.payment_method.value,
         customer_name=order.customer_name,
-        customer_email=order.customer_email,
+        customer_email=order.customer_email if role == UserRole.admin.value else None,
         customer_phone=order.customer_phone,
         language=order.language,
         shipping_method=order.shipping_method,

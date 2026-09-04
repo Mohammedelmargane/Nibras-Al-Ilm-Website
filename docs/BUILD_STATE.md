@@ -89,9 +89,8 @@ verification against the current tree — `make lint` **green**, `make test` **g
 backend (up from 1071: D1's and D4's new tests) + **280** frontend across 19 files — and re-checked
 every claim in the plan's §1. **All nine original findings still hold; two are new:**
 - **`production_staff` sees full customer PII and D2 says no non-admin role may** — the finding D2's
-  own audit reported and correctly did not fix. Now **Q24** in the plan, and it **gates T7**, which
-  extends the exact response in question. Recommendation on record: keep the delivery address and
-  name, drop the email, the phone is the product owner's call. Answer it before T7 starts.
+  own audit reported and correctly did not fix. Raised as **Q24** and **ANSWERED and APPLIED the
+  same day as D7** (see below). T7 is no longer gated.
 - **The class-roster duplicate-open gap had no owner.** Its entry named Phase-6 T14 as its closer;
   T14 did not close it and the entry was never corrected. Re-assigned to **Phase-7 T23** (new), and
   the entry under "Known gaps / deferred" is corrected in this same change.
@@ -101,7 +100,25 @@ Also corrected here: the *"Curved text is shaped grapheme by grapheme until T8"*
 splits it by cluster advance. Neither correction is a code change; both were making the gap ledger
 untrustworthy, which is the ledger Phase-7 T24 has to hand over with no Phase 8 to point at.
 
-**Nothing blocks starting T1**, and **T7 should not start before Q24 is answered.** Do not begin
+**D7 (Q24) applied 2026-09-04, before any Phase-7 task was started** — the seventh decision on top
+of the review's six, and the only one that changes a shipped response. **`customer_email` is now
+admin-only**; `production_staff` keeps the customer name, the phone, the delivery address and the
+graduates' names on a class order, because dispatching a parcel and matching a press-floor row
+against a directory are the work the role exists to do, and the graduates' names are what each stole
+is pressed with. D2 is thereby **scoped** — it binds future read-only roles and every *new* surface
+(T17/T18's reporting schemas carry no identity field regardless), not `production_staff` on the
+existing order surface. Authorised by the product owner, choosing "keep the phone" against two
+stricter alternatives. Implemented as `services/admin_orders.build_detail(..., role=...)`, which
+**fails closed on `role=None`**, with the three `AdminOrderDetailOut` routes passing it down; three
+tests in `test_admin_orders.py` pin it **by field name** so a later change cannot widen the staff
+surface silently. **Cost recorded rather than hidden:** a `null` email now means either "none on
+file" or "not an admin", and nothing distinguishes them — acceptable at one field, and the signal
+that a second would call for a separate staff response model instead. The frontend needed no change
+(`AdminOrderDetail.tsx:130` already rendered nothing for a null). Deviation from nothing in SPEC;
+§11 was ambiguous and D7 is the disambiguation. Full record: `docs/decisions/phase-7-decisions.md`
+D7.
+
+**Nothing blocks starting T1, and nothing blocks T7.** Do not begin
 unprompted. The phase inherits one **launch blocker** (the silent six-unit loss above), the still-open ADR-001
 **Safari desktop + iOS** shaping gate, §11's unbuilt admin surfaces (configurator inventory, the
 production-day view, low-stock alerting), the admin design-font resolution gap, guest asset

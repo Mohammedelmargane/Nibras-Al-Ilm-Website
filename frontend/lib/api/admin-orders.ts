@@ -109,7 +109,11 @@ export const adminOrderDetailSchema = z.object({
   status: z.string(),
   payment_status: z.string(),
   payment_method: z.string(),
-  // Contact details the §13.7 customer view redacts — admin is authorized to see them.
+  // Contact details the §13.7 customer view redacts — staff are authorized to see them, with one
+  // exception: `customer_email` is **admin-only** (Phase-7 D7), so it arrives null for
+  // `production_staff` whatever the order carries. Already nullable because a guest need not give
+  // one, which is why the redaction needed no wire change — but a null here now means either
+  // "none on file" or "not an admin", and nothing downstream should read it as the former.
   customer_name: z.string(),
   customer_email: z.string().nullable(),
   customer_phone: z.string(),

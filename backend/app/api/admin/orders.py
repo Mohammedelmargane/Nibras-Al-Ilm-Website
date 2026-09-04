@@ -9,6 +9,11 @@ responses the client localizes (no user-facing literals, Rule 5), and commit onc
 
 No pricing math (Rule 2): the queue/detail read the frozen totals + itemised breakdown already on
 the order.
+
+**One field differs by role.** ``customer_email`` is admin-only (Phase-7 D7, resolving Q24); the
+name, phone, delivery address and the graduates' names on a class line stay visible to
+``production_staff``, which is why the three detail routes pass the caller's role down to
+``build_detail`` instead of building the same response for everyone.
 """
 
 from __future__ import annotations
@@ -32,11 +37,17 @@ from app.schemas.catalogue import Locale
 from app.services import admin_orders as service
 from app.services import pricing
 
+# One guard object, referenced both at the router level and by the handlers that need to know
+# *which* staff role is asking. FastAPI caches a dependency by the callable's identity, so reusing
+# this instance means the guard runs once per request; calling `require_role(...)` a second time
+# would build a second closure and run it again.
+_staff = require_role(UserRole.admin, UserRole.production_staff)
+
 router = APIRouter(
     prefix="/admin/orders",
     tags=["admin"],
     dependencies=[
-        Depends(require_role(UserRole.admin, UserRole.production_staff)),
+        Depends(_staff),
         Depends(require_csrf),
     ],
 )
@@ -98,11 +109,14 @@ async def list_orders(
 async def get_order(
     order_number: str,
     locale: Locale = "ar",
+    # The same guard object the router already applies, named here only so the handler can read
+    # *which* role is asking — `build_detail` withholds `customer_email` from staff (D7).
+    staff: SessionData = Depends(_staff),
     db: AsyncSession = Depends(get_session),
 ) -> AdminOrderDetailOut:
     order = await _load_or_404(db, order_number)
     currency = await pricing.resolve_currency(db)
-    return service.build_detail(order, locale=locale, currency=currency)
+    return service.build_detail(order, locale=locale, currency=currency, role=staff.role)
 
 
 # --- Payment verification (§10) ---------------------------------------------
@@ -125,7 +139,7 @@ async def verify_payment(
         raise _http_error(exc) from exc
     await db.commit()
     currency = await pricing.resolve_currency(db)
-    return service.build_detail(order, locale=locale, currency=currency)
+    return service.build_detail(order, locale=locale, currency=currency, role=session.role)
 
 
 # --- Status transitions (§8, §11) -------------------------------------------
@@ -152,4 +166,4 @@ async def transition_order(
         raise _http_error(exc) from exc
     await db.commit()
     currency = await pricing.resolve_currency(db)
-    return service.build_detail(order, locale=locale, currency=currency)
+    return service.build_detail(order, locale=locale, currency=currency, role=session.role)
