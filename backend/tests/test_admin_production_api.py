@@ -120,11 +120,11 @@ async def test_generation_requires_staff(client, db_session) -> None:
     assert resp.status_code == 401, resp.text
     assert resp.json()["detail"]["code"] == "auth.not_authenticated"
 
-    headers = await _login(db_session, client, role=UserRole.viewer)
+    headers = await _login(db_session, client, role=UserRole.customer)
     resp = await client.post(
         f"/admin/orders/{order.order_number}/production-files", headers=headers
     )
-    assert resp.status_code == 403, resp.text  # §11: viewer may look, not manufacture
+    assert resp.status_code == 403, resp.text  # §11: an account is not staff by having logged in
 
 
 async def test_generation_is_refused_until_the_proof_is_approved(

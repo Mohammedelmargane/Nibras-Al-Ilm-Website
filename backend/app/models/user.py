@@ -22,11 +22,17 @@ from app.models.base import TimestampMixin, UUIDPKMixin
 class UserRole(enum.StrEnum):
     """RBAC roles (SPEC §11). A structural enum, not a data-driven business rule — so it
     lives in code like ``ProductType``, unlike colours/methods/prices which are DB rows
-    (Rule 4)."""
+    (Rule 4).
+
+    §11 also names a ``viewer`` role and never scopes it. It was **removed** at the Phase-7
+    review (2026-09-04, ``docs/decisions/phase-7-decisions.md`` D1): no route ever accepted it,
+    and with no admin user-management router a viewer account could only be created by
+    hand-written SQL — a role that cannot be created is not a role. Re-adding it is an enum line
+    plus a constraint migration; the user-management router it would need is the actual work.
+    """
 
     admin = "admin"
     production_staff = "production_staff"
-    viewer = "viewer"
     customer = "customer"
 
 

@@ -40,7 +40,7 @@ async def test_require_role_rejects_wrong_role() -> None:
 
 
 async def test_require_role_rejects_guest() -> None:
-    guard = require_role(UserRole.admin, UserRole.viewer)
+    guard = require_role(UserRole.admin, UserRole.production_staff)
     with pytest.raises(HTTPException) as exc:
         await guard(session=_session(role=None, is_guest=True))
     assert exc.value.status_code == 403

@@ -88,8 +88,10 @@ Rule 6 governs the live canvas. There is no longer any rule you can ignore as "n
   stored URL; never store base64 in the DB or return it in an API response (SPEC §13.3).
 - **Auth (Q1 decision):** httpOnly, SameSite session cookies backed by a Redis session store;
   CSRF tokens on session-cookie routes. No JWT. Passwords hashed with **argon2**. Roles:
-  `admin`, `production_staff`, `viewer`, `customer`; guard admin routes with a role
-  dependency. Guest = a session without an account (SPEC §11, §13).
+  `admin`, `production_staff`, `customer`; guard admin routes with a role
+  dependency. Guest = a session without an account (SPEC §11, §13). SPEC §11 also names a
+  `viewer` role — **removed** at the Phase-7 review, `docs/decisions/phase-7-decisions.md` D1,
+  because no route accepted it and no path could create the account.
 - **Errors:** reject invalid input with a specific, translatable error code — never silently
   correct (SPEC §13.1). Validation messages are keys resolved to message files, not literals.
 - **Backend user-facing strings (notifications):** bilingual notification templates live in

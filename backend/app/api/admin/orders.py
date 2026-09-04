@@ -2,7 +2,7 @@
 
 The staff write surface over orders: a filterable queue, order detail, verifying a bank-transfer
 payment (§10), and driving the §8 status machine. Every route is guarded at the router level by
-``require_role(admin | production_staff)`` (§11 — ``viewer`` and guests excluded) + ``require_csrf``
+``require_role(admin | production_staff)`` (§11 — customers and guests excluded) + ``require_csrf``
 (a no-op on the read GETs). Business logic lives in ``services/admin_orders``; these handlers bind
 requests, resolve the display currency/locale, translate domain errors into machine ``{"code": …}``
 responses the client localizes (no user-facing literals, Rule 5), and commit once per mutation.
