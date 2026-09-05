@@ -7,6 +7,9 @@ import { useRef, useState } from "react";
 import { PreflightReport } from "./PreflightReport";
 import { addCartUploadItem } from "../../lib/api/cart";
 import { getArtwork, uploadArtwork } from "../../lib/api/uploads";
+// Binary megabytes, shared with the staff panel — see `lib/preflight/artwork` for why the divisor
+// is 1024² and what it printed when it was not.
+import { bytesToMegabytes } from "../../lib/preflight/artwork";
 import type { ArtworkAsset } from "../../lib/api/uploads";
 import { cartQuery, metaQuery, sessionQuery } from "../../lib/api/queries";
 import {
@@ -47,13 +50,6 @@ import type { ProductDetail, PublicVariant } from "../../lib/api/catalogue";
 // the line is priced by `PricingService` at cart-add. Rule 4: no format, extension or size cap is
 // named in this file; `accept`, the accepted-formats line and the pre-flight size check all come
 // from `GET /meta`'s Setting rows, and the millimetres come from the variant's own `attributes`.
-
-// Bytes per megabyte, for the two places a cap is shown to a human — **binary**, because the
-// `upload.max_bytes` row is 52 428 800, which is §9's stated 50 MB counted the way file managers
-// and export dialogues count it. Dividing by a million would print "52 MB" for a shop setting of
-// 50, so the customer and the row would disagree about the shop's own rule. Presentation only: the
-// server enforces the cap whatever this says.
-const BYTES_PER_MB = 1024 * 1024;
 
 export function ArtworkUpload({ product }: { product: ProductDetail }) {
   const locale = useLocale() as Locale;
@@ -153,12 +149,12 @@ export function ArtworkUpload({ product }: { product: ProductDetail }) {
     if (maxBytes !== null && file.size > maxBytes) {
       setLocalError(
         t("tooLarge", {
-          size: formatNumber(file.size / BYTES_PER_MB, {
+          size: formatNumber(bytesToMegabytes(file.size), {
             locale,
             numeralSystem,
             maximumFractionDigits: 1,
           }),
-          max: formatNumber(maxBytes / BYTES_PER_MB, {
+          max: formatNumber(bytesToMegabytes(maxBytes), {
             locale,
             numeralSystem,
             maximumFractionDigits: 1,
@@ -246,7 +242,7 @@ export function ArtworkUpload({ product }: { product: ProductDetail }) {
             </p>
             <p className="text-xs text-gray-500">
               {t("maxSize", {
-                size: formatNumber(meta.data.upload.max_bytes / BYTES_PER_MB, {
+                size: formatNumber(bytesToMegabytes(meta.data.upload.max_bytes), {
                   locale,
                   numeralSystem,
                   maximumFractionDigits: 0,

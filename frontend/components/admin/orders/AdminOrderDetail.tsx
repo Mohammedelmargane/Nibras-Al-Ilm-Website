@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
+import { ArtworkPanel } from "./ArtworkPanel";
 import { PersonalizationTable } from "./PersonalizationTable";
 import { ProductionPanel } from "./ProductionPanel";
 import {
@@ -33,6 +34,11 @@ import type { Locale } from "../../../i18n/routing";
 // Phase-6 T15 adds the last §11 item the detail was missing: the **personalisation table**, hung
 // under the line it belongs to, because a roster is a property of one order line rather than of the
 // order — a class order can in principle carry a second, unpersonalised line beside it.
+//
+// Phase-7 T7 hangs §9's **artwork panel** in the same place and for the same reason: the preflight
+// report the order was accepted under, what the customer acknowledged, the preview, and the
+// download the shop prints from. An upload line and a class line never co-occur, so at most one of
+// the two appears under any given line.
 export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
   const t = useTranslations("AdminOrders");
   const tStatus = useTranslations("Orders.status");
@@ -52,6 +58,15 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
     tPayment.has(value) ? tPayment(value) : value;
   const methodLabel = (value: string): string =>
     t.has(`paymentMethod.${value}`) ? t(`paymentMethod.${value}`) : value;
+  // A note written by a human is their own words and is shown as they typed them; a note written by
+  // the system is a **machine key** (§13.1) — today only `virusscan.infected`, the phase-7 T7 flag
+  // §9 asks for when a scan comes back positive — so it is worded from the message files, in the
+  // reader's language, the same way an error code is. Dots become underscores because next-intl
+  // reads a dot as nesting, exactly as `useApiErrorMessage` does.
+  const eventNote = (note: string): string => {
+    const key = `eventNote.${note.replace(/\./g, "_")}`;
+    return t.has(key) ? t(key) : note;
+  };
 
   // Seed the fresh detail into the cache and invalidate the queue so both re-read the new status.
   const onMutated = (fresh: AdminOrderDetailData) => {
@@ -155,6 +170,9 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
               </div>
               {item.personalization && (
                 <PersonalizationTable personalization={item.personalization} />
+              )}
+              {item.artwork && (
+                <ArtworkPanel orderNumber={order.order_number} artwork={item.artwork} />
               )}
             </li>
           ))}
@@ -297,7 +315,7 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
             <li key={index} className="border-s-2 ps-4">
               <p className="font-medium">{statusLabel(event.to_status)}</p>
               <p className="text-sm text-gray-600">{dateTime(event.created_at)}</p>
-              {event.note && <p className="text-sm">{event.note}</p>}
+              {event.note && <p className="text-sm">{eventNote(event.note)}</p>}
             </li>
           ))}
         </ol>

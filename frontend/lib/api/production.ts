@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-import { API_BASE_URL, ApiError, apiFetch, extractCode, queryString } from "./client";
+import { apiFetch, queryString } from "./client";
 import { CSRF_HEADER } from "./auth";
+import { downloadBinary, objectUrlFor } from "./binary";
 
 // Zod mirrors of the T10 production contract (backend/app/schemas/production.py) — the staff side
 // of the §6 manufacturing pipeline: enqueue generation, poll the job, list the stored artefacts,
@@ -98,77 +99,28 @@ export function listProductionFiles(
   );
 }
 
-// Pull the filename out of `Content-Disposition`, falling back to what the caller suggests. Not
-// user-facing copy (it is a file name the backend chose), so it is not a message-file string.
-function filenameFrom(disposition: string | null, fallback: string): string {
-  const match = disposition?.match(/filename="?([^";]+)"?/);
-  return match ? match[1] : fallback;
-}
-
-// Fetch one production artefact with the staff session attached. The shared half of every call
-// below: production files have no public address (§13.5), so the browser cannot reach one with a
-// bare `<a href>` — and would not want to, because `apiFetch` only speaks JSON and a link would
-// render the backend's 404 as a raw JSON page instead of a localized message. Failures stay on the
-// ApiError path with every other call.
-async function fetchArtefact(path: string): Promise<Response> {
-  const response = await fetch(`${API_BASE_URL}${path}`, { credentials: "include" });
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new ApiError(response.status, extractCode(body));
-  }
-  return response;
-}
-
-// Hand a fetched blob to the browser as a download. The object URL is same-origin, so the
-// `download` attribute is honoured even though the API is not.
-function saveBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  try {
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+// The by-id artefact route — the only way a production file reaches a browser on the staff side
+// (§13.5, and the reason nothing above carries a URL).
+function filePath(orderNumber: string, fileId: number): string {
+  return `/admin/orders/${encodeURIComponent(orderNumber)}/production-files/${fileId}`;
 }
 
 // Download every artefact as one ZIP (§6, §11).
-export async function downloadProductionZip(orderNumber: string): Promise<void> {
-  const response = await fetchArtefact(
+export function downloadProductionZip(orderNumber: string): Promise<void> {
+  return downloadBinary(
     `/admin/orders/${encodeURIComponent(orderNumber)}/production-files.zip`,
-  );
-  saveBlob(
-    await response.blob(),
-    filenameFrom(response.headers.get("Content-Disposition"), `${orderNumber}-production.zip`),
+    `${orderNumber}-production.zip`,
   );
 }
 
 // Download one artefact (§11 "open file"). The backend names it after its ZIP member path, so a
 // saved file still says which order, item and graduate it belongs to.
-export async function downloadProductionFile(
-  orderNumber: string,
-  fileId: number,
-): Promise<void> {
-  const response = await fetchArtefact(
-    `/admin/orders/${encodeURIComponent(orderNumber)}/production-files/${fileId}`,
-  );
-  saveBlob(
-    await response.blob(),
-    filenameFrom(response.headers.get("Content-Disposition"), `${orderNumber}-${fileId}`),
-  );
+export function downloadProductionFile(orderNumber: string, fileId: number): Promise<void> {
+  return downloadBinary(filePath(orderNumber, fileId), `${orderNumber}-${fileId}`);
 }
 
 // An object URL for one artefact, for the panel's inline proof preview. The caller **must**
 // `URL.revokeObjectURL` it when the preview goes away, or every poll of the file list leaks a PDF.
-export async function productionFileObjectUrl(
-  orderNumber: string,
-  fileId: number,
-): Promise<string> {
-  const response = await fetchArtefact(
-    `/admin/orders/${encodeURIComponent(orderNumber)}/production-files/${fileId}`,
-  );
-  return URL.createObjectURL(await response.blob());
+export function productionFileObjectUrl(orderNumber: string, fileId: number): Promise<string> {
+  return objectUrlFor(filePath(orderNumber, fileId));
 }

@@ -55,8 +55,9 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 from redis import Redis
-from sqlalchemy import select
+from sqlalchemy import Text, cast, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core import queue
 from app.core.config import settings
@@ -64,11 +65,10 @@ from app.core.fabric import asset_id, is_image
 from app.core.logging import get_logger
 from app.core.storage import StorageBackend, get_storage
 from app.models.asset import UploadedAsset, VirusScanStatus
+from app.models.order import Order, OrderEvent, OrderItem, OrderStatus
 
 if TYPE_CHECKING:
     from rq.job import Job
-
-    from app.models.order import Order
 
 _logger = get_logger(__name__)
 
@@ -282,6 +282,90 @@ def _quarantine_key(asset: UploadedAsset) -> str:
     return f"{QUARANTINE_PREFIX}/{asset.id.hex}{suffix}"
 
 
+# --- Flagging the orders an infected file reached (§9) -------------------------------------------
+
+# §9's sentence is *"quarantine the object and flag the order for manual handling with its own
+# status event"*. The quarantine shipped with T4; the **order-side flag lands here (phase-7 T7)**,
+# because T7 builds the screen a flagged order is actually handled on, and because T4 could not:
+# a scan runs seconds after upload, before any order exists, and until T5 landed
+# `OrderItem.uploaded_asset_id` there was no way to walk from an asset to the orders naming it.
+
+# The actor an event with no human behind it carries — the §3 `actor` column's documented
+# "system" value.
+SYSTEM_ACTOR = "system"
+
+# The note the flag carries: the **machine key**, never a sentence (§13.1). An order's history is
+# read on a screen whose language the reader chooses, so the wording lives in the message files
+# (`AdminOrders.eventNote.virusscan_infected`) exactly as every refusal code in this module does.
+INFECTED_ORDER_NOTE = VIRUS_SCAN_INFECTED
+
+# An order that is finished, cancelled or refunded is not waiting on a decision. The flag exists to
+# stop work that has not happened yet, so a settled order is left as the record it has become.
+_SETTLED_STATUSES = frozenset({OrderStatus.completed, OrderStatus.cancelled, OrderStatus.refunded})
+
+
+async def flag_orders_for_infected_asset(db: AsyncSession, asset: UploadedAsset) -> list[Order]:
+    """Record a §8 status event on every live order that references an infected asset (§9).
+
+    **The event changes no status.** §8's machine has no "flagged" state and inventing one would
+    put a status outside the two transition tables staff drive; what an order needs is to say, in
+    its own timeline, that a file on it failed the scan. So the event is ``status → the same
+    status``, actor ``system``, carrying the machine note the admin timeline localizes. The **hard**
+    stop is already in place either way: :func:`assert_order_assets_clean` refuses the render and
+    the ``in_production`` transition (T4), so this is the *proactive* half — an order nobody has
+    tried to push yet says so on the screen, instead of waiting to fail at a door.
+
+    **Both ways an order can name an asset are covered**: an §9 upload line names it outright on
+    ``OrderItem.uploaded_asset_id`` (T5), and a §5.7 canvas image names it inside the frozen
+    ``design_json``. The SQL narrows to rows that mention the id at all — indexed on one side, a
+    text match on the other — and :func:`order_asset_ids` then confirms it, so a uuid that merely
+    appears somewhere in a snapshot cannot flag an order that does not actually reference the image.
+
+    **One flag per order, not one per infected file.** The note is the same either way, and "this
+    order needs manual handling" is not truer twice; re-running a scan job therefore adds nothing.
+    """
+    reference = str(asset.id)
+    orders = await db.scalars(
+        select(Order)
+        .join(Order.items)
+        .where(
+            Order.status.not_in(_SETTLED_STATUSES),
+            or_(
+                OrderItem.uploaded_asset_id == asset.id,
+                cast(OrderItem.design_json, Text).ilike(f"%{reference}%"),
+            ),
+        )
+        .options(selectinload(Order.items), selectinload(Order.events))
+        .distinct()
+    )
+
+    flagged: list[Order] = []
+    for order in orders.unique():
+        if asset.id not in order_asset_ids(order):
+            continue
+        if any(
+            event.actor == SYSTEM_ACTOR and event.note == INFECTED_ORDER_NOTE
+            for event in order.events
+        ):
+            continue
+        order.events.append(
+            OrderEvent(
+                from_status=order.status,
+                to_status=order.status,
+                actor=SYSTEM_ACTOR,
+                note=INFECTED_ORDER_NOTE,
+            )
+        )
+        flagged.append(order)
+        _logger.error(
+            "virusscan.order_flagged",
+            asset_id=reference,
+            order_number=order.order_number,
+            status=order.status.value,
+        )
+    return flagged
+
+
 async def record_scan(
     db: AsyncSession,
     asset: UploadedAsset,
@@ -293,9 +377,13 @@ async def record_scan(
 
     ``clean`` advances the column. ``infected`` **moves the object out of the public prefix**
     before the column is touched, so the row never says "infected" while the bytes are still
-    reachable. ``error`` writes nothing at all: the asset stays ``pending``, which is the state the
-    gate refuses on, so a scanner that could not answer is treated exactly like a scan that has not
-    happened yet.
+    reachable, and then **flags every live order the file reached** (§9,
+    :func:`flag_orders_for_infected_asset`) — the one place that can, because it is the one place
+    that learns of an infection. ``error`` writes nothing at all: the asset stays ``pending``, which
+    is the state the gate refuses on, so a scanner that could not answer is treated exactly like a
+    scan that has not happened yet.
+
+    The caller commits; nothing here does.
     """
     if result.outcome is ScanOutcome.clean:
         asset.virus_scan_status = VirusScanStatus.clean
@@ -322,6 +410,7 @@ async def record_scan(
             asset.stored_url = storage.url_for(key)
         asset.virus_scan_status = VirusScanStatus.infected
         _logger.error("virusscan.infected", asset_id=str(asset.id), signature=result.signature)
+        await flag_orders_for_infected_asset(db, asset)
         return asset
 
     _logger.warning(

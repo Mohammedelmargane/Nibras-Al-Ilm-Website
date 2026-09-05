@@ -8,6 +8,10 @@ breakdown + payment sidecar; verifying a bank-transfer receipt moves ``payment_s
 an event; an illegal transition and a note-less cancellation are rejected; and each transition fires
 a notification.
 
+Phase-7 T7 adds §9's staff half: the artwork block on an upload line, and the two routes that put
+the customer's file and its preview in front of the shop. The group at the foot of this file is
+where the §9 scan gate and D18 are pinned.
+
 An admin session is established by inserting a ``role=admin`` user and logging in over HTTP (as in
 ``test_admin_products``); the guest checkout runs first on the same client, then the admin login
 overwrites the session cookie.
@@ -25,12 +29,14 @@ from app.core.security import hash_password
 from app.core.session import SessionStore
 from app.db.session import get_session
 from app.main import app
+from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.configurator import PrintMethod
 from app.models.design import Design
 from app.models.order import Order
 from app.models.personalization import EntrySource, PersonalizationEntry, PersonalizationSet
 from app.models.user import User, UserRole
 from app.services import admin_orders as admin_orders_service
+from app.services import preflight, virusscan
 from app.services.notifications.base import NotificationChannelKind
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
@@ -41,6 +47,9 @@ from sqlalchemy.orm import selectinload
 from tests.test_checkout import CheckoutSeed, _add_navy, _checkout_body, _seed
 from tests.test_production import _graduate, _seed_class_order
 from tests.test_production import _seed_order as _seed_configured_order
+from tests.test_upload_orders import SOFT_PNG, UploadSeed, _add, _upload_soft, _warnings
+from tests.test_upload_orders import _checkout_body as _upload_checkout_body
+from tests.test_upload_orders import _seed as _seed_upload
 
 pytestmark = pytest.mark.db
 
@@ -54,8 +63,15 @@ async def seed(db_session: AsyncSession) -> CheckoutSeed:
 
 
 @pytest.fixture
-async def admin_client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
-    """ASGI client sharing one fakeredis so the guest checkout + admin login round-trip."""
+async def admin_client(
+    db_session: AsyncSession, tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[AsyncClient]:
+    """ASGI client sharing one fakeredis so the guest checkout + admin login round-trip.
+
+    Storage is redirected to a temp dir because the §9 artwork tests below upload real files and
+    store a rendered preview beside them; nothing this suite writes belongs in the working tree.
+    """
+    monkeypatch.setattr(settings, "storage_local_root", str(tmp_path))
     fake_redis = fake_aioredis.FakeRedis(decode_responses=True)
 
     async def _override_session() -> AsyncIterator[AsyncSession]:
@@ -709,3 +725,317 @@ async def test_the_print_method_filter_still_works_with_a_class_order_in_the_que
     # And the catalogue order is in neither filtered queue — it is not a print job at all.
     unfiltered = await admin_client.get("/admin/orders", headers=admin)
     assert standard in {row["order_number"] for row in unfiltered.json()["orders"]}
+
+
+# --- §9 artwork on the staff order detail (phase-7 T7) -----------------------------------------
+#
+# The gap this closes: T2–T6 built the file, the six checks, the scan, the line and the customer's
+# widget, and the shop still opened an upload order to a price, a SKU and no way to reach the one
+# artefact the job exists to print. What is pinned here is (a) that the staff block is the frozen
+# report and not a fresh one, (b) that the one live field really is live, (c) §9's scan gate on the
+# file, and (d) **D18** — the preview is not the file and is not gated with it.
+
+
+@pytest.fixture
+async def upload_seed(db_session: AsyncSession) -> UploadSeed:
+    return await _seed_upload(db_session)
+
+
+async def _place_upload_order(
+    client: AsyncClient, headers: dict[str, str], seed: UploadSeed
+) -> tuple[str, str]:
+    """Upload the 96-DPI A4 fixture, acknowledge what it warns about, and buy it.
+
+    Returns ``(order_number, asset_id)``. Deliberately the *soft* file: it warns on resolution and
+    on colour mode, so the staff panel has a real acknowledgement to show rather than six passes.
+    """
+    resp = await _upload_soft(client, headers, seed.a4_variant_id)
+    assert resp.status_code == 201, resp.text
+    asset_id = resp.json()["id"]
+    warnings = _warnings(resp.json())
+    assert warnings, "the fixture is supposed to warn — otherwise this proves nothing"
+
+    added = await _add(
+        client,
+        headers,
+        variant_id=seed.a4_variant_id,
+        asset_id=asset_id,
+        acknowledged=warnings,
+    )
+    assert added.status_code == 201, added.text
+
+    placed = await client.post(
+        "/checkout",
+        json=_upload_checkout_body(rate_id=seed.flat_rate_id, grand_total=110_000),
+        headers=headers,
+    )
+    assert placed.status_code == 201, placed.text
+    return placed.json()["order_number"], asset_id
+
+
+def _artwork_of(body: dict) -> dict:
+    """The one upload line's artwork block."""
+    blocks = [item["artwork"] for item in body["items"] if item["artwork"] is not None]
+    assert len(blocks) == 1, body["items"]
+    return blocks[0]
+
+
+async def _set_scan(db: AsyncSession, asset_id: str, state: VirusScanStatus) -> None:
+    asset = await db.scalar(select(UploadedAsset).where(UploadedAsset.id == uuid.UUID(asset_id)))
+    assert asset is not None
+    asset.virus_scan_status = state
+    await db.flush()
+
+
+async def test_the_order_detail_carries_the_preflight_report_and_the_acknowledgement(
+    admin_client, upload_seed, db_session
+):
+    """§9's review surface: every finding, what the customer accepted, and the handle to the file.
+
+    Asserted **by field name**, the way the three D7 tests above are, so a later change to this
+    response has to walk past a test that says what staff are supposed to see.
+    """
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    staff = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=staff)
+    assert resp.status_code == 200, resp.text
+    artwork = _artwork_of(resp.json())
+
+    assert artwork["asset_id"] == asset_id
+    assert artwork["filename"] == "poster.png"
+    assert artwork["label"]
+    assert artwork["size_bytes"] > 0
+    # Every check, not only the warnings (D11) — an operator has to know what could not be checked.
+    assert len(artwork["findings"]) == len(preflight.ALL_CHECKS)
+    assert [f["code"] for f in artwork["findings"]] == list(preflight.ALL_CHECKS)
+    # §9's "record the customer's acknowledgement of each warning", read back by the shop.
+    warned = [f["code"] for f in artwork["findings"] if f["severity"] == preflight.SEVERITY_WARN]
+    assert warned
+    assert sorted(artwork["acknowledged"]) == sorted(warned)
+    assert artwork["acknowledged_at"] is not None
+    # The size the DPI number is stated against (D12) — a report without it means nothing.
+    assert artwork["ordered_size"] == {"width_mm": 210.0, "height_mm": 297.0}
+    # A PNG rasterises, so §9's admin preview exists; the address does not travel (§13.5).
+    assert artwork["preview_available"] is True
+    assert "storage_key" not in resp.text
+    assert "stored_url" not in resp.text
+
+
+async def test_production_staff_sees_the_whole_artwork_block(admin_client, upload_seed, db_session):
+    """D7's pattern applied, not re-litigated: **nothing** in this block is withheld from staff.
+
+    The email is admin-only because no shop-floor task uses it. The artwork is the opposite case —
+    opening the customer's file *is* the job — so this asserts the staff surface by field name in
+    the same way, and from the other direction: a later redaction here would break this test.
+    """
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    staff = await _login_admin(db_session, admin_client, role=UserRole.production_staff)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=staff)
+    assert resp.status_code == 200, resp.text
+    artwork = _artwork_of(resp.json())
+
+    for field in (
+        "asset_id",
+        "filename",
+        "label",
+        "size_bytes",
+        "findings",
+        "acknowledged",
+        "acknowledged_at",
+        "ordered_size",
+        "virus_scan_status",
+        "preview_available",
+    ):
+        assert artwork[field] is not None, field
+    assert artwork["asset_id"] == asset_id
+    assert len(artwork["findings"]) == len(preflight.ALL_CHECKS)
+
+
+async def test_the_report_is_the_frozen_one_and_not_a_fresh_read(
+    admin_client, upload_seed, db_session
+):
+    """Rule 3 / D10: the asset row keeps changing; what the order was accepted under does not.
+
+    Emptied the live record entirely — the strongest version of "re-preflighted since" — and the
+    staff panel must still show the six findings the customer ticked.
+    """
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+
+    asset = await db_session.scalar(
+        select(UploadedAsset).where(UploadedAsset.id == uuid.UUID(asset_id))
+    )
+    assert asset is not None
+    asset.preflight_result = {"kind": "artwork_preflight", "findings": [], "label": "changed"}
+    await db_session.flush()
+
+    staff = await _login_admin(db_session, admin_client)
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=staff)
+    artwork = _artwork_of(resp.json())
+
+    assert len(artwork["findings"]) == len(preflight.ALL_CHECKS)
+    assert artwork["label"] != "changed"
+    assert artwork["preview_available"] is True
+
+
+async def test_the_scan_status_is_the_only_live_field(admin_client, upload_seed, db_session):
+    """The one thing that must *not* be frozen: "may I open this now" is a question about today.
+
+    A frozen ``pending`` would still read ``pending`` after the worker answered, and the panel would
+    go on refusing a file the gate would now allow.
+    """
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    staff = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=staff)
+    assert _artwork_of(resp.json())["virus_scan_status"] == VirusScanStatus.pending.value
+
+    await _set_scan(db_session, asset_id, VirusScanStatus.clean)
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=staff)
+    assert _artwork_of(resp.json())["virus_scan_status"] == VirusScanStatus.clean.value
+
+
+# --- The download and its §9 gate ---------------------------------------------------------------
+
+
+async def test_the_artwork_download_is_refused_until_the_scan_clears(
+    admin_client, upload_seed, db_session
+):
+    """§9's last sentence, enforced: *"before the file is accessible to staff"* (T4's gate, D15).
+
+    ``pending`` is the refused state, not a neutral one — it also covers a box with no scanner
+    configured, which is why fail-closed is what makes an unconfigured deployment serve nothing
+    rather than serve unscanned bytes silently.
+    """
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    staff = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}/artwork/{asset_id}", headers=staff)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == virusscan.VIRUS_SCAN_PENDING
+
+
+async def test_an_infected_file_is_refused_with_its_own_code(admin_client, upload_seed, db_session):
+    """Terminal, and worded differently: staff must not read "wait" when the answer is "never"."""
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    await _set_scan(db_session, asset_id, VirusScanStatus.infected)
+    staff = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}/artwork/{asset_id}", headers=staff)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == virusscan.VIRUS_SCAN_INFECTED
+
+
+async def test_a_clean_file_is_served_as_a_named_attachment(admin_client, upload_seed, db_session):
+    """The bytes the shop prints, and the §13.6 headers they arrive under.
+
+    An attachment with ``nosniff`` because §9 accepts SVG, which a browser would otherwise render
+    as a document — and named after the order, so a folder of downloaded artwork is not twelve
+    files called ``poster.png``.
+    """
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    await _set_scan(db_session, asset_id, VirusScanStatus.clean)
+    staff = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}/artwork/{asset_id}", headers=staff)
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["x-content-type-options"] == "nosniff"
+    assert resp.headers["content-disposition"] == (
+        f'attachment; filename="{order_number}-poster.png"'
+    )
+    # The customer's own file, byte for byte — not a re-encode and not the preview.
+    assert resp.content == SOFT_PNG
+
+
+async def test_the_download_cannot_reach_another_order(admin_client, upload_seed, db_session):
+    """Resolved within the named order (``production_files``' precedent): a guessed id 404s."""
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    await _set_scan(db_session, asset_id, VirusScanStatus.clean)
+    staff = await _login_admin(db_session, admin_client)
+
+    stranger = uuid.uuid4()
+    resp = await admin_client.get(f"/admin/orders/{order_number}/artwork/{stranger}", headers=staff)
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"]["code"] == "admin_orders.artwork_not_found"
+
+
+async def test_a_customer_cannot_reach_the_artwork_routes(admin_client, upload_seed, db_session):
+    """§11's role check covers the byte-serving routes too — the guard is at the router."""
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    await _set_scan(db_session, asset_id, VirusScanStatus.clean)
+
+    # Still the guest session that placed the order — its own file, and still not this surface.
+    for path in (
+        f"/admin/orders/{order_number}/artwork/{asset_id}",
+        f"/admin/orders/{order_number}/artwork/{asset_id}/preview",
+    ):
+        resp = await admin_client.get(path, headers=headers)
+        assert resp.status_code == 403, path
+
+
+# --- The preview, and D18 -----------------------------------------------------------------------
+
+
+async def test_the_preview_is_served_whatever_the_scan_says(admin_client, upload_seed, db_session):
+    """**D18**: the scan gates *the file*; the preview is not the file.
+
+    It is a PNG this server rendered with Pillow at upload, never the customer's bytes — so it shows
+    while the scan is still running (which is exactly the window §9 asked for a preview to fill) and
+    after an infected file is quarantined, which is what lets staff tell the customer what arrived.
+    """
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    staff = await _login_admin(db_session, admin_client)
+    path = f"/admin/orders/{order_number}/artwork/{asset_id}/preview"
+
+    for state in (VirusScanStatus.pending, VirusScanStatus.infected, VirusScanStatus.clean):
+        await _set_scan(db_session, asset_id, state)
+        resp = await admin_client.get(path, headers=staff)
+        assert resp.status_code == 200, f"{state}: {resp.text}"
+        assert resp.headers["content-type"] == "image/png"
+        assert resp.headers["x-content-type-options"] == "nosniff"
+        # Rendered, not the original: a preview is capped on its longest edge.
+        assert resp.content.startswith(b"\x89PNG")
+        assert resp.content != SOFT_PNG
+
+
+async def test_the_preview_survives_the_asset_row_going_away(admin_client, upload_seed, db_session):
+    """Read off the frozen snapshot, which is why it keeps answering — and the download does not.
+
+    The download needs the live row, because the live row is the only thing that can say the file
+    has cleared the scan; with nothing to prove clean, it fails closed rather than serving bytes.
+    """
+    headers = await _guest(admin_client)
+    order_number, asset_id = await _place_upload_order(admin_client, headers, upload_seed)
+    await _set_scan(db_session, asset_id, VirusScanStatus.clean)
+    staff = await _login_admin(db_session, admin_client)
+
+    asset = await db_session.scalar(
+        select(UploadedAsset).where(UploadedAsset.id == uuid.UUID(asset_id))
+    )
+    await db_session.delete(asset)
+    await db_session.flush()
+
+    preview = await admin_client.get(
+        f"/admin/orders/{order_number}/artwork/{asset_id}/preview", headers=staff
+    )
+    assert preview.status_code == 200, preview.text
+
+    download = await admin_client.get(
+        f"/admin/orders/{order_number}/artwork/{asset_id}", headers=staff
+    )
+    assert download.status_code == 404, download.text
+    assert download.json()["detail"]["code"] == "admin_orders.artwork_not_found"
+    # And the panel says so rather than claiming a status it cannot know.
+    detail = await admin_client.get(f"/admin/orders/{order_number}", headers=staff)
+    assert _artwork_of(detail.json())["virus_scan_status"] is None

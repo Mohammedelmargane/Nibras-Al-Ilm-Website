@@ -672,3 +672,88 @@ staff" apply to them exactly as they apply to a §9 print file. Scanning them co
 path that already exists.
 
 **Authorised by:** the product owner, 2026-09-05.
+
+---
+
+## D18 (new) — The §9 scan gates the customer's **file**, not the preview rendered from it
+
+**Added 2026-09-05**, during Phase-7 T7. Surfaced by the task rather than inherited from the plan.
+
+**Question.** §9 says two things that pull against each other while a scan is unfinished: *"run a
+virus scan (ClamAV) before the file is accessible to staff"*, and *"generate a raster preview
+thumbnail for the admin view"*. During the `pending` window — and forever, on a file that came back
+`infected` — does the preview count as "the file"?
+
+**Decision. The gate covers the download and not the preview.** The customer's original bytes are
+refused until the scan says `clean`, through T4's `assert_clean`, which refuses `pending` as well as
+`infected`. The preview PNG is served at every scan status, behind the same
+`admin | production_staff` role check as everything else on the route.
+
+**Reasoning.** §9's gate names *the file*, and the preview is not it: it is a PNG **this server**
+rendered with Pillow/cairosvg at upload, from bytes the server had already parsed. Gating it would
+leave the admin view blank in exactly the window §9 asked for a preview to fill — the shop opens a
+new upload order, the worker has not answered yet, and the panel shows a report about a picture
+nobody may look at. On an infected file it is worse than blank: quarantine is terminal, so the
+preview would be withheld permanently, and the operator ringing the customer about a rejected file
+is the person who most needs to see what arrived. That is D16's reasoning for keeping quarantined
+bytes rather than deleting them, applied one layer up.
+
+The preview stays behind the staff role check regardless — it is still the customer's artwork at a
+lower resolution, and it never becomes a public object (`artwork/` is deliberately absent from
+`core/storage.PUBLIC_STORAGE_PREFIXES`, §13.5).
+
+**Two consequences worth recording**, because they are what makes the split cheap rather than a
+special case:
+
+* The **preview reads the frozen `OrderItem.artwork_snapshot`**, so it needs no live asset row and
+  keeps answering after one is swept (T11). The **download needs the live row**, because the live row
+  is the only thing that can say the file has cleared — and with nothing to prove clean it fails
+  closed with a 404 rather than serving bytes. `assert_clean([])` succeeds vacuously, so the absent
+  row is checked explicitly rather than being allowed to pass through the gate.
+* This is the reason the admin artwork block carries **one live field among frozen ones**.
+  `virus_scan_status` answers "may I open this now", which is a question about today; everything
+  beside it answers "what was this order accepted under", which is Rule 3's question.
+
+**Authorised by:** the product owner, 2026-09-05, choosing this against gating both and against
+gating the preview only while `pending`.
+
+---
+
+## D19 (new) — An infected file **flags** its orders; it does not move them
+
+**Added 2026-09-05**, during Phase-7 T7, closing the gap T4 recorded and owned to this task.
+
+**Question.** §9's plan entry asks, on a positive scan, to *"quarantine the object and flag the
+order for manual handling with its own status event"*. T4 shipped the quarantine but not the flag —
+a scan runs seconds after upload, before any order exists, and no forward link from an asset to the
+orders naming it existed until T5 added `OrderItem.uploaded_asset_id`. What should "flag" mean now
+that it can be built?
+
+**Decision. A §8 event that changes nothing.** `virusscan.flag_orders_for_infected_asset` appends an
+`OrderEvent` with `from_status == to_status == the order's current status`, actor `system`, and the
+machine note `virusscan.infected`, to every **live** order that references the asset. No status
+moves, no new status is invented, and no notification is sent.
+
+**Reasoning.** §8's machine has exactly twelve states and two transition tables; a "flagged" state
+would be a thirteenth that neither table can leave, so an order carrying an infected file would be
+stuck rather than handled. What the shop actually needs is for the order to *say so* on the screen
+where it is worked, which is what the timeline is for. The **hard** stop already exists and is
+unchanged: `assert_order_assets_clean` refuses the production render and the `in_production`
+transition (T4), so this is the proactive half — an order nobody has tried to push yet announces the
+problem instead of waiting to fail at a door.
+
+Three details worth recording:
+
+* **Both ways an order can name an asset are covered** — an §9 upload line names it on
+  `OrderItem.uploaded_asset_id`, a §5.7 canvas image names it inside the frozen `design_json`. SQL
+  narrows to rows that mention the id; `order_asset_ids` — the one parser for that question —
+  confirms it, so a uuid that merely appears somewhere in a snapshot flags nothing.
+* **Settled orders are left alone.** `completed`, `cancelled` and `refunded` are not waiting on a
+  decision, and a flag on a finished order is noise on a record.
+* **One flag per order, not one per file**, and the note is a machine key rather than a sentence
+  (§13.1) — the admin timeline words it from `AdminOrders.eventNote.*` in the reader's language,
+  the same way every refusal code is worded.
+
+**Authorised by:** implemented under §9's own words; the *shape* above (a same-status event rather
+than a new status or a notification) is T7's reading and is recorded here for the product owner to
+confirm or redirect.

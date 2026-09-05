@@ -2,7 +2,8 @@
 
 The admin counterpart to the T9 customer read: a filterable queue, a full detail view (including
 §11's personalisation table — every graduate on a class line with the folder their artefacts are
-filed under), verifying a bank-transfer payment (§10), and driving the §8 status machine.
+filed under, and §9's artwork block on an upload line), verifying a bank-transfer payment (§10),
+and driving the §8 status machine.
 Web-agnostic — the router owns HTTP, maps these domain errors to ``{"code": …}`` and commits once.
 Nothing here recomputes money; the queue/detail read the **frozen** totals + itemised breakdown
 already on the order (Rule 2).
@@ -22,12 +23,14 @@ Two data-driven tables encode the policy (Rule 4):
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import uuid
+from collections.abc import Mapping, Sequence
 
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.asset import UploadedAsset
 from app.models.configurator import PrintMethod
 from app.models.order import (
     Order,
@@ -39,6 +42,7 @@ from app.models.order import (
 )
 from app.models.user import UserRole
 from app.schemas.admin_order import (
+    AdminOrderArtworkOut,
     AdminOrderDetailOut,
     AdminOrderItemOut,
     AdminOrderListItem,
@@ -46,9 +50,9 @@ from app.schemas.admin_order import (
     AdminPersonalizationOut,
     AdminUnitOut,
 )
-from app.schemas.order import OrderEventOut
+from app.schemas.order import OrderArtworkOut, OrderEventOut
 from app.schemas.pricing import CurrencyOut
-from app.services import production, virusscan
+from app.services import preflight, production, virusscan
 from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.orders import _item_detail
 from app.services.payments import PaymentContext, get_payment_provider
@@ -146,6 +150,18 @@ class ArtworkInfected(AdminOrderError):
     """§9's staff-access gate: artwork on this order was found infected and is quarantined (T4)."""
 
     code = virusscan.VIRUS_SCAN_INFECTED
+
+
+class ArtworkNotFound(AdminOrderError):
+    """This order names no such artwork, or the object behind it is gone (phase-7 T7).
+
+    One error for four situations on purpose — the order has no upload line, the id belongs to
+    *another* order, the ``UploadedAsset`` row has been swept, or the bytes are unreadable — because
+    they are one answer to staff: *this file is not there*. The ``production_files`` download says
+    the same thing the same way, and for the same reason: a staff member does not need to be told
+    which of the four it was, and a distinguishing answer would let a guessed id confirm that some
+    other order owns it.
+    """
 
 
 async def load_order(db: AsyncSession, order_number: str) -> Order | None:
@@ -259,7 +275,128 @@ def _payment_out(order: Order) -> AdminPaymentOut | None:
     )
 
 
-def _admin_item(item: OrderItem, *, locale: str) -> AdminOrderItemOut:
+# --- §9 artwork on a staff order line (phase-7 T7) ----------------------------------------------
+
+
+async def artwork_scan_states(db: AsyncSession, order: Order) -> dict[uuid.UUID, str]:
+    """The **live** virus-scan status of every §9 artwork this order's lines name (T4, T7).
+
+    The one thing on the staff artwork block that is not read off the frozen snapshot, and it is
+    read separately rather than through a relationship because ``OrderItem.uploaded_asset_id``
+    carries no FK by design (T5: an order is a record of what was bought and outlives every row it
+    names). An id the table no longer has is simply absent from the mapping, which the block reports
+    as ``None`` rather than inventing a status for.
+
+    Kept out of :func:`build_detail` so that stays synchronous over an already-loaded graph.
+    """
+    ids = {item.uploaded_asset_id for item in order.items if item.uploaded_asset_id is not None}
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(UploadedAsset.id, UploadedAsset.virus_scan_status).where(UploadedAsset.id.in_(ids))
+    )
+    return {asset_id: state.value for asset_id, state in rows.all()}
+
+
+def _thumbnail(snapshot: object) -> dict:
+    """The §9 preview record inside a frozen artwork snapshot, or an empty dict.
+
+    Walked defensively at every hop: this is a JSONB column written by a task that may have shipped
+    a different shape, and a staff panel is not the place to raise on one.
+    """
+    record = snapshot.get("preflight") if isinstance(snapshot, dict) else None
+    thumbnail = record.get("thumbnail") if isinstance(record, dict) else None
+    return thumbnail if isinstance(thumbnail, dict) else {}
+
+
+def preview_key(item: OrderItem) -> str | None:
+    """Where this line's §9 preview PNG is stored, or ``None`` if it has none (T3's D11).
+
+    Read off the **frozen** snapshot, not the live asset row, which is what lets the preview keep
+    answering after the row is swept — and is the same Rule-3 reason the rest of the block is
+    frozen. A PDF or an EPS has no preview at all: T3 declined to take Ghostscript or poppler as a
+    dependency, and records ``status: unavailable`` with its reason instead.
+    """
+    thumbnail = _thumbnail(item.artwork_snapshot)
+    if thumbnail.get("status") != preflight.THUMBNAIL_STORED:
+        return None
+    key = thumbnail.get("storage_key")
+    return key if isinstance(key, str) and key else None
+
+
+def _admin_artwork(
+    base: OrderArtworkOut, item: OrderItem, *, scan_states: Mapping[uuid.UUID, str]
+) -> AdminOrderArtworkOut:
+    """The customer's §9 block widened for the shop — see :class:`AdminOrderArtworkOut`.
+
+    Built **on top of** the customer's block (``services.orders._artwork_detail``) rather than
+    beside it, so there stays exactly one reader of ``OrderItem.artwork_snapshot`` and the staff
+    panel can never describe a different report than the customer's tracking page does.
+    """
+    snapshot = item.artwork_snapshot if isinstance(item.artwork_snapshot, dict) else {}
+    record = snapshot.get("preflight")
+    label = record.get("label", "") if isinstance(record, dict) else ""
+    asset_id = item.uploaded_asset_id
+    return AdminOrderArtworkOut(
+        **base.model_dump(),
+        asset_id=str(asset_id) if asset_id is not None else None,
+        label=label if isinstance(label, str) else "",
+        size_bytes=snapshot.get("size_bytes") or 0,
+        virus_scan_status=scan_states.get(asset_id) if asset_id is not None else None,
+        preview_available=preview_key(item) is not None,
+    )
+
+
+def find_artwork_item(order: Order, asset_id: uuid.UUID) -> OrderItem:
+    """The line of **this order** that names ``asset_id``, or raise :class:`ArtworkNotFound`.
+
+    Resolved within the named order rather than by id alone — the ``production_files`` precedent —
+    so a guessed id cannot reach across to another order's artwork, and a mismatch answers exactly
+    what a missing one does.
+    """
+    item = next((row for row in order.items if row.uploaded_asset_id == asset_id), None)
+    if item is None:
+        raise ArtworkNotFound(str(asset_id))
+    return item
+
+
+async def load_downloadable_artwork(
+    db: AsyncSession, order: Order, asset_id: uuid.UUID
+) -> UploadedAsset:
+    """The live artwork row for one of this order's lines, **only if staff may open it** (§9).
+
+    §9's last sentence — *"run a virus scan (ClamAV) before the file is accessible to staff"* — and
+    the seam :func:`app.services.virusscan.assert_clean` was written for. ``assert_clean`` refuses
+    ``pending`` as well as ``infected``, which is the whole point: a box with no scanner configured
+    leaves every asset ``pending`` and therefore serves nothing, rather than serving unscanned bytes
+    with no signal that anything was wrong (D15).
+
+    **The absent row is checked explicitly**, because ``assert_clean([])`` succeeds vacuously and
+    would turn "the row is gone" into "you may open it". An order whose asset has been swept cannot
+    be proved clean, so it answers :class:`ArtworkNotFound` — the same wall, failing the same way.
+
+    The **preview** does not come through here (D18): it is a PNG this server rendered, never the
+    customer's bytes, and gating it would empty the admin view in exactly the window §9 asked for a
+    preview to fill.
+    """
+    # Raises if this order does not name it — checked before the row is loaded, so a valid id
+    # belonging to somebody else's order cannot be probed for its scan status either.
+    find_artwork_item(order, asset_id)
+    asset = await db.scalar(select(UploadedAsset).where(UploadedAsset.id == asset_id))
+    if asset is None:
+        raise ArtworkNotFound(str(asset_id))
+    try:
+        virusscan.assert_clean([asset])
+    except virusscan.AssetInfected as exc:
+        raise ArtworkInfected(str(exc)) from exc
+    except virusscan.AssetNotScanned as exc:
+        raise ArtworkNotScanned(str(exc)) from exc
+    return asset
+
+
+def _admin_item(
+    item: OrderItem, *, locale: str, scan_states: Mapping[uuid.UUID, str]
+) -> AdminOrderItemOut:
     """One frozen line as staff read it — the customer's line plus §11's personalisation table.
 
     Built **on top of** ``services.orders._item_detail`` rather than beside it, so there stays
@@ -274,13 +411,24 @@ def _admin_item(item: OrderItem, *, locale: str) -> AdminOrderItemOut:
     **before** anything is generated, and after a regeneration it must still say the same thing.
     """
     base = _item_detail(item, locale=locale)
+    # §9's block, widened. An upload line and a class line never co-occur — a class order prints
+    # designs the customer configured, an upload order prints a file they sent — so this is set on
+    # exactly one of the two branches below and `None` on the other.
+    artwork = (
+        None
+        if base.artwork is None
+        else _admin_artwork(base.artwork, item, scan_states=scan_states)
+    )
+    shared = base.model_dump(exclude={"personalization", "artwork"})
+
     roster = base.personalization
     if roster is None:
-        return AdminOrderItemOut(**base.model_dump(exclude={"personalization"}))
+        return AdminOrderItemOut(**shared, artwork=artwork)
 
     width = production.folder_width(max((unit.unit_index for unit in roster.units), default=0))
     return AdminOrderItemOut(
-        **base.model_dump(exclude={"personalization"}),
+        **shared,
+        artwork=artwork,
         personalization=AdminPersonalizationOut(
             fields=roster.fields,
             unit_count=roster.unit_count,
@@ -301,7 +449,12 @@ def _admin_item(item: OrderItem, *, locale: str) -> AdminOrderItemOut:
 
 
 def build_detail(
-    order: Order, *, locale: str, currency: CurrencyOut, role: str | None = None
+    order: Order,
+    *,
+    locale: str,
+    currency: CurrencyOut,
+    role: str | None = None,
+    scan_states: Mapping[uuid.UUID, str] | None = None,
 ) -> AdminOrderDetailOut:
     """Assemble the staff detail from the frozen order graph (Rule 2 — nothing recomputed).
 
@@ -316,6 +469,11 @@ def build_detail(
     directory are the work the role exists to do. The email is the one contact detail no shop-floor
     task uses, so it is the one that goes. Passing ``role=None`` redacts, which is the safe
     direction for a caller that forgot to say who is asking.
+
+    ``scan_states`` is :func:`artwork_scan_states`' answer — the one value on an §9 upload line that
+    is read live rather than off the frozen snapshot (T7). Omitting it reports every artwork's scan
+    status as ``None``, which the panel shows as "this file is not available", so a caller that
+    forgets it under-promises rather than claiming a file has cleared.
     """
     return AdminOrderDetailOut(
         order_number=order.order_number,
@@ -342,7 +500,9 @@ def build_detail(
         # Sorted for a stable dropdown order; the set itself is the authority (§8).
         allowed_transitions=sorted(target.value for target in _allowed_targets(order)),
         created_at=order.created_at,
-        items=[_admin_item(item, locale=locale) for item in order.items],
+        items=[
+            _admin_item(item, locale=locale, scan_states=scan_states or {}) for item in order.items
+        ],
         events=[
             OrderEventOut(
                 from_status=event.from_status.value if event.from_status is not None else None,

@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T6 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T7 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,28 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T6 (Phase 7) — storefront: the upload widget and the warning
+Last completed task: **T7 (Phase 7) — admin preflight review + the artwork on order
+detail** (2026-09-05) — the shop's half of §9's upload slice, and the end of it. T2–T6 built the
+file, the six checks, the scan, the line and the customer's widget; a staff member opening the
+resulting order saw a price, a SKU and **no way to reach the one artefact the job exists to
+print**. T7 hangs an artwork panel under the line — the frozen preflight report, which of its
+warnings the customer ticked and when, §9's raster preview, and the download — plus two routes
+behind the existing `admin | production_staff` guard. **Everything on the block is read off the
+frozen `OrderItem.artwork_snapshot` except one field**: the virus-scan status, because "what was
+this order accepted under" (Rule 3) and "may I open this now" are different questions and only the
+second one is about today. §9's gate is on the **file** and not on the preview rendered from it
+(**D18**): `pending` and `infected` both refuse the download with the T4 codes, while the preview —
+a PNG this server rendered, never the customer's bytes — is served at every scan status, which is
+what lets an operator ring a customer about a quarantined file and say what actually arrived.
+**The task also closed the two gaps T4 left it**: the staff download route (which inherits
+`assert_clean` rather than restating it) and, new here, **§9's order-side flag** — an infected scan
+now walks to every live order naming the asset and records a §8 event that changes no status
+(**D19**). One thing found in the browser and fixed: the API never exposed `Content-Disposition`
+across origins, so **every** staff download — §6 production artefacts included, which are named
+after the graduate whose stole they are — had been saving under the client's fallback name.
+`make lint` green, `make test` **1389** backend + **312** frontend green; live walkthrough on
+`dev-api-scratch` in `ar` desktop, `ar` 393 px and `en` desktop below.
+Previous task: **T6 (Phase 7) — storefront: the upload widget and the warning
 acknowledgement** (2026-09-05) — the sixth of §9's six-task vertical slice, and the one that puts a
 customer in front of it. T2–T5 built the file, the checks, the scan and the line, and **not one of
 them could be reached from a browser**: `print-your-design` rendered as a price, three SKUs and no
@@ -30,7 +51,7 @@ rendering, and the pure half of it (`lib/preflight/findings.ts`) is 17 vitest ca
 taken with it, both about what a tick means. `make lint` green, `make test` **1373** backend +
 **302** frontend green; browser walkthrough on `dev-api-scratch` in `ar` desktop, `ar` 393 px and
 `en` desktop below.
-Previous task: **T5 (Phase 7) — the upload order data path: cart line, pricing, frozen
+Earlier task: **T5 (Phase 7) — the upload order data path: cart line, pricing, frozen
 snapshot** (2026-09-05) — the fifth of §9's six-task vertical slice, and the one that makes the
 `print-your-design` product **purchasable**. T2–T4 built everything about the *file*; T5 builds the
 **line**. An upload line is a variant line plus an artwork reference (D3/D10), so the Phase-2
@@ -50,7 +71,7 @@ add and checkout are strict). `make lint` green, `make test` **1373** backend + 
 green; migration `d4f6a8c1b3e5` round-trips; live walkthrough on `dev-api-scratch` below. A
 review of the finished task added a third decision — an upload line is **not** gated by its
 variant's nominal `stock_qty`, because a print service is made to order.
-Earlier task: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
+Task before that: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
 (2026-09-05) — the fourth of §9's six-task vertical slice, and the one that closes a line the
 platform had carried unhonoured since Phase 5: `virus_scan_status` had existed for two phases and
 had only ever held `pending`. `services/virusscan` is an interface, a real ClamAV client speaking
@@ -65,7 +86,7 @@ hole** (D16) — `assets/` is a public, unauthenticated prefix, so an infected o
 (Q7), which the plan had left open and which gated the task, plus **D16** and **D17**, which the
 code forced. Two gaps recorded, both owned by **T7**. `make lint` green, `make test` **1333**
 backend + **285** frontend green.
-Task before that: **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview**
+Before that: **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview**
 (2026-09-05) — the first code in the platform that reads *inside* a customer's print file, and the
 third of §9's six-task vertical slice. `services/preflight` is three separable layers: `read_profile`
 turns bytes into facts (no thresholds, no verdicts), `run_checks` turns facts plus the ordered size
@@ -208,6 +229,92 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T7 (Phase 7) — admin preflight review + the artwork on order detail** (2026-09-05).
+  The last of §9's slice and the one that lets the shop do the job. T2 sniffed the file, T3
+  preflighted it, T4 scanned it, T5 froze it onto a line and T6 sold it — and an upload order
+  opened in the admin still read as a price, a SKU and a line item, with the customer's artwork
+  reachable from nowhere. Backend + frontend; the Playwright acceptance of the whole flow is T8's.
+  - **The staff artwork block is the customer's, widened** (`AdminOrderArtworkOut(OrderArtworkOut)`,
+    mirrored by `adminOrderArtworkSchema.extend`). A subclass rather than a sibling, so a field
+    added to the §9 contract reaches staff too, and there stays exactly one reader of
+    `OrderItem.artwork_snapshot` — the staff panel cannot describe a different report than the
+    customer's tracking page does. Added: `asset_id` (the handle the two routes take), `label`,
+    `size_bytes`, `virus_scan_status`, `preview_available`. **Still no URL and no storage key**: an
+    artwork object and its preview live under the non-public `artwork/` prefix (§13.5), so the
+    response carries an id and no address, the `ProductionFileOut` precedent.
+  - **One live field among frozen ones, and that is the design** (D18). Everything on the block is
+    read off the frozen snapshot because a dispute asks what the order was accepted under (Rule 3,
+    D10); `virus_scan_status` is read from the live `UploadedAsset` row because it answers *may I
+    open this now*. A frozen `pending` would be a lie the moment the worker answered. Omitting
+    `scan_states` reports `None`, which the panel renders as "not available" — a caller that forgets
+    it under-promises rather than claiming a file has cleared.
+  - **§9's gate is on the file, not on the preview rendered from it** (**D18**, new). The download
+    runs `virusscan.assert_clean` on the **live** row, so `pending` and `infected` both refuse with
+    the T4 codes — a box with no scanner configured serves nothing (D15, fail closed) — and the
+    absent row is checked explicitly, because `assert_clean([])` succeeds vacuously and would turn
+    "the row is gone" into "you may open it". The preview is served at **every** scan status: it is
+    a PNG this server rendered with Pillow/cairosvg at upload, never the customer's bytes, and
+    withholding it would leave the admin view blank in exactly the window §9 asked for a preview to
+    fill — and permanently blank on the quarantined file whose customer most needs telling what
+    arrived. It reads the frozen snapshot, so it keeps answering after the asset row is swept (T11).
+  - **D7's pattern applied rather than re-litigated** (Q24). Nothing on the artwork block is withheld
+    from `production_staff` — staff open the customer's file to print it, which is the whole job —
+    and `test_production_staff_sees_the_whole_artwork_block` asserts it **by field name**, beside
+    the three D7 tests, so the next change to this response cannot widen the staff surface silently.
+  - **§9's order-side flag, the gap T4 owned to this task** (**D19**, new).
+    `virusscan.flag_orders_for_infected_asset` walks from an infected asset to every **live** order
+    naming it — an upload line through `OrderItem.uploaded_asset_id`, a canvas image through the
+    frozen `design_json`, both confirmed against `order_asset_ids` — and appends a §8 event that
+    **changes no status** (`status → the same status`, actor `system`, note `virusscan.infected`).
+    §8 has no "flagged" state, and a thirteenth one would be a state neither transition table can
+    leave; the hard stop stays `assert_order_assets_clean` at the two staff doors, and this is the
+    proactive half. Settled orders are left alone; the flag is written once however often the scan
+    re-runs. The admin timeline words the machine note from `AdminOrders.eventNote.*` (§13.1) —
+    a system note is a code, a human's note is their own words and is still shown as typed.
+  - **`lib/api/binary.ts`, extracted at the second caller.** Production artefacts (§6) and customer
+    artwork (§9) both live under prefixes `app.main` does not serve, so neither can be an `<a href>`
+    and both need the staff session attached; `fetchBinary` / `downloadBinary` / `objectUrlFor` are
+    now shared, and `lib/api/production` lost 46 lines to the move. `apiFetch` is deliberately not
+    the seam they share — it exists to parse and validate JSON, which is what a PDF is not.
+  - **Two things found by looking at the rendered page**, both fixed here. (1) The API never set
+    `expose_headers`, so `Content-Disposition` was invisible to the browser across origins and
+    **every** staff download saved under the client's fallback name — including §6 artefacts named
+    after the graduate whose stole they are. Verified in Chromium: the file saved as
+    `NB-2026-0001-artwork.png` before and `NB-2026-0001-graduation-poster.png` after. (2) A file's
+    size printed in megabytes to one decimal reads **"0 MB"** for a 5 KB SVG, so `lib/preflight/
+    artwork.fileSize` picks the unit and the panel picks the message key (Rule 5); the binary
+    divisor T6 fixed for the cap moved here with it and is now under a test rather than a constant
+    beside each caller.
+  - **Rule 5 throughout**: logical properties only, every string from the message files, and the
+    panel's own `AdminOrders.artwork.*` wording rather than the customer's — `Upload.widget.*` is
+    deliberately soft ("we'll print it as it is") because §9's warnings are not blocks, and what the
+    shop needs is the operational reading ("do not print it").
+  - **Tests.** `tests/test_admin_orders.py` — **11 new** (the frozen report and the acknowledgement,
+    the whole block for `production_staff` by field name, the report is the frozen one and not a
+    fresh read, the scan status is the only live field, the download refused at `pending` and at
+    `infected` with their own codes, a clean file served byte-for-byte as a named attachment, the
+    download that cannot reach another order, the customer who cannot reach the routes at all, the
+    preview served whatever the scan says, and the preview surviving the asset row going away);
+    `tests/test_virusscan.py` — **5 new** on the flag (it lands on the live order, an upload line is
+    reached through its own column, a settled order is left alone, one flag however often the scan
+    runs, and a uuid that merely appears in a snapshot flags nothing);
+    `frontend/lib/preflight/artwork.test.ts` — the pure half (`fileSize`, and
+    `artworkDownloadState` **failing closed on an unknown status**, which is the property worth
+    pinning). `make lint` green, `make test` **1389** backend + **312** frontend green.
+  - **Live walkthrough** (fresh `make scratch-reset`, mutations via `make dev-api-scratch`, per
+    CONVENTIONS §3; Chromium against `make dev-web`): guest → A4 → a 794×1123 RGB PNG → two
+    warnings ticked → cart → checkout **`NB-2026-0001`** (190 000 + 15 000 + 3 000 COD = 208 000) →
+    admin opens the order and the panel reads the file name, `png · 4.9 KB`, "checked at 210 × 297
+    mm", the preview, all six findings with ✓ against the two acknowledged, the acknowledgement
+    timestamp and the frozen-report note. Then the gate, at each status: `pending` → **409
+    `virusscan.pending`** with the preview still **200 image/png**; `clean` → **200**, 5 005 bytes,
+    byte-identical to the upload, `attachment; filename="NB-2026-0001-graduation-poster.png"`,
+    `nosniff`; `infected` (a real `record_scan`, EICAR signature) → **409 `virusscan.infected`**,
+    the preview still served, the panel's status flipping live each time. Refusals: another order's
+    number → **404**, an unknown asset id → **404**, a customer session → **403**. The flag: the
+    infected scan wrote `awaiting_payment → awaiting_payment`, actor `system`, and the timeline
+    rendered it in Arabic with the order still `awaiting_payment`. All of it walked in `ar` desktop,
+    `ar` at 393 px and `en` desktop, `dir` asserted `rtl`/`ltr` per lane.
 - **T6 (Phase 7) — storefront: the upload widget and the warning acknowledgement** (2026-09-05).
   The sixth and last of §9's vertical slice, and the only one a customer can see. T2 sniffed the
   file, T3 preflighted it, T4 scanned it and T5 made the line purchasable — and the seeded
@@ -6416,6 +6523,31 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
 
 ## Decisions made
 
+### Phase 7 decisions (2026-09-05, during T7)
+Two decisions, both about what §9's scan gate is a gate on. Full text in
+`docs/decisions/phase-7-decisions.md` D18–D19.
+
+- **D18 — the scan gates the customer's *file*, not the preview rendered from it.** §9 says both
+  "run a virus scan before the file is accessible to staff" and "generate a raster preview thumbnail
+  for the admin view", and during the `pending` window they pull against each other. The download is
+  refused until `clean`; the preview is served at every status, behind the same
+  `admin | production_staff` guard. The preview is a PNG **this server** rendered from bytes it had
+  already parsed — gating it would leave the admin view blank in exactly the window §9 asked for a
+  preview to fill, and permanently blank on a quarantined file, whose customer is the one most in
+  need of being told what arrived. Consequence worth naming: the preview reads the **frozen**
+  snapshot and needs no live row, while the download needs the live row because the live row is the
+  only thing that can say the file has cleared — so an absent row fails closed with a 404 rather
+  than passing `assert_clean([])` vacuously.
+- **D19 — an infected file flags its orders; it does not move them.** §9 asks for "a status event"
+  on a positive scan. The event written changes **no status** (`status → the same status`, actor
+  `system`, machine note `virusscan.infected`): §8 has twelve states and two transition tables, and
+  a "flagged" thirteenth would be one that neither table can leave, so an order carrying an infected
+  file would be stuck rather than handled. The hard stop already exists at both staff doors (T4);
+  this is the proactive half, on the screen where the order is actually worked. Settled orders are
+  left alone, the flag is written once per order, and it reaches an order both ways an asset can be
+  named — the upload column and the frozen canvas. **Recorded for the product owner to confirm or
+  redirect**: §9's words are implemented, but the *shape* is T7's reading.
+
 ### Phase 7 decisions (2026-09-05, during T6)
 Two decisions, both about what a tick means. Neither was in the plan; both were forced by the
 widget.
@@ -7231,9 +7363,14 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   §6's pipeline renders configured stoles from canvas JSON, and printing a customer-supplied file is
   a different operation the spec does not describe. What T5 guarantees is that everything the
   pipeline would need is frozen and reachable: `OrderItem.uploaded_asset_id` plus
-  `artwork_snapshot.storage_key`, and the §9 scan gate already covers the asset. **Trigger:** T7,
-  which builds the admin artwork surface and is where "what does the shop actually do with this
-  file" gets answered. **Owner: T7.**
+  `artwork_snapshot.storage_key`, and the §9 scan gate already covers the asset. **T7 answered the
+  question this was waiting on** (2026-09-05): the shop opens the order, reads the frozen preflight
+  report, looks at the §9 preview and **downloads the customer's file to print it** — an upload
+  order walks the *standard* §8 graph (`_allowed_targets` picks the configured graph only for a
+  design line), so it never reaches `proof_sent` or `in_production` and has no §6 artefact to
+  generate. What remains is therefore **not a gap but a shape**: an upload order's "production file"
+  is the customer's own file, served by the T7 route. If the shop later wants a job sheet or a
+  ZIP for upload lines, that is new scope for a phase to pick up, not an unbuilt piece of this one.
 - **The §11 low-stock surface will show three upload variants that can never run out** — phase-7
   T5, 2026-09-05. The seeded `PRINT-UPLOAD-*` variants carry a nominal `stock_qty`; `services/
   inventory` moves stock only for design lines, so an upload order consumes nothing on
@@ -7243,23 +7380,22 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   question: a low-stock report that lists rows with no stock to be low on is noise. **Trigger:**
   T15, which builds that surface and should either exclude upload variants from it or give them a
   meaningful unit. **Owner: T15.**
-- **An infected asset does not flag the order it is on** — phase-7 T4, 2026-09-05. §9's plan entry
-  says an `infected` result should "quarantine the object and flag the order for manual handling
-  with its own status event". The quarantine ships; the **order-side flag does not**. Two reasons,
-  both structural: a scan runs seconds after upload, **before any order exists** for the asset to be
-  flagged on, and until T5 lands `OrderItem.uploaded_asset_id` there is no forward link from an
-  asset to the orders that reference it — only the reverse walk `order_asset_ids` does. What ships
-  instead is the **gate**: an order carrying an infected asset is refused at both staff doors with
-  `virusscan.infected`, so nothing proceeds silently; what is missing is the *proactive* signal on
-  an order already placed. **Trigger:** T7, unconditionally — it builds the admin review screen where
-  a flagged order is actually handled, and the reverse walk plus an `OrderEvent` is a small addition
-  beside it. **Owner: T7.**
-- **There is no admin route that serves a customer's artwork bytes yet** — phase-7 T4, 2026-09-05.
-  §9's "before the file is accessible to staff" is enforced at the two staff surfaces that exist
-  today (the manufacturing render and the `in_production` transition). The *direct* staff download
-  of an uploaded file does not exist to be gated, because T7 has not built it. `virusscan.assert_clean(assets)`
-  is written as a plain function over rows precisely so that route calls it and inherits the rule
-  rather than restating it. **Trigger:** T7. **Owner: T7.**
+- ~~**An infected asset does not flag the order it is on**~~ — phase-7 T4, **CLOSED at T7,
+  2026-09-05** (`virusscan.flag_orders_for_infected_asset`, **D19**). `record_scan` now walks from
+  the infected asset to every **live** order naming it — an §9 upload line through
+  `OrderItem.uploaded_asset_id`, a §5.7 canvas image through the frozen `design_json`, both
+  confirmed against `order_asset_ids` — and appends a §8 event that **changes no status**
+  (`status → the same status`, actor `system`, note `virusscan.infected`). §8 has no "flagged"
+  state and a thirteenth one would be a state neither transition table can leave; the hard stop
+  stays `assert_order_assets_clean` at the two staff doors. Settled orders are left alone and the
+  flag is written once however often the scan re-runs. Walked live: an infected result on
+  `NB-2026-0001` put the row on the timeline, in Arabic, with the order still `awaiting_payment`.
+- ~~**There is no admin route that serves a customer's artwork bytes yet**~~ — phase-7 T4,
+  **CLOSED at T7, 2026-09-05**. `GET /admin/orders/{order_number}/artwork/{asset_id}` serves the
+  file and calls `virusscan.assert_clean` on the **live** row, exactly as the gap predicted: the
+  route inherited the rule rather than restating it. Walked at each scan status — `pending` → 409
+  `virusscan.pending`, `infected` → 409 `virusscan.infected`, `clean` → the customer's own bytes as
+  a named attachment.
 - **The §9 preflight has no PDF or EPS preview** — phase-7 T3, **D11**, 2026-09-05. §9 asks for "a
   raster preview thumbnail for the admin view"; it ships for PNG/JPG/TIFF and SVG and is
   `{"status": "unavailable", "reason": "no_rasterizer_for_format"}` for PDF and EPS, because

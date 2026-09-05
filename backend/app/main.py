@@ -61,6 +61,15 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # The one **response** header the browser must be allowed to read back. Every binary the staff
+    # side downloads — §6 production artefacts (phase-6 T13) and §9 customer artwork (phase-7 T7) —
+    # is named by the server, after the order and the graduate whose stole it is, and `lib/api/
+    # binary.filenameFrom` reads that name out of `Content-Disposition`. CORS hides every response
+    # header but a safelisted handful, so without this the API and the web app being different
+    # origins silently turned every saved file into the client's fallback name. Found in the
+    # browser at T7, on a file that saved as `NB-2026-0001-artwork.png` while the server had called
+    # it `NB-2026-0001-graduation-poster.png`.
+    expose_headers=["Content-Disposition"],
 )
 
 

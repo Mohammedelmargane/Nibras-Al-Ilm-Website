@@ -462,6 +462,36 @@
       "orderLevel": "Whole order",
       "unitsTitle": "By graduate"
     },
+    "eventNote": {
+      "virusscan_infected": "A file on this order failed the virus scan and has been quarantined. Handle it by hand: contact the customer for a replacement, and do not print it."
+    },
+    "artwork": {
+      "title": "Customer artwork",
+      "filename": "File",
+      "fileSummary": {
+        "kb": "{label} · {size} KB",
+        "mb": "{label} · {size} MB"
+      },
+      "checkedAt": "Checked at {width} × {height} mm",
+      "previewTitle": "Preview",
+      "previewUnavailable": "No preview could be rendered for this format. Download the file to see it.",
+      "previewFailed": "The preview could not be loaded.",
+      "findingsTitle": "Preflight report",
+      "frozenNote": "This is the report the order was accepted under, not a re-check of the file today.",
+      "acknowledged": "The customer confirmed this",
+      "acknowledgedAt": "Confirmed by the customer on {when}",
+      "acknowledgedNone": "Nothing in this file needed the customer's confirmation.",
+      "severity": {
+        "ok": "Pass",
+        "warn": "Warning",
+        "not_checked": "Not checked"
+      },
+      "download": "Download the artwork",
+      "downloading": "Preparing the file…",
+      "scanPending": "The virus scan has not cleared this file yet, so it cannot be opened. It will become available once the scan finishes.",
+      "scanInfected": "This file failed the virus scan and has been quarantined. Contact the customer for a replacement — do not print it.",
+      "scanUnavailable": "This file is no longer available. Contact the customer for a replacement."
+    },
     "paymentMethod": {
       "bank_transfer": "Bank transfer",
       "cash_on_delivery": "Cash on delivery",
@@ -487,7 +517,8 @@
       "production_file_not_found": "This file is no longer available. Try generating the production files again.",
       "production_order_not_found": "Order not found.",
       "virusscan_pending": "The customer's artwork has not cleared the virus scan yet. It cannot be sent to production until it does.",
-      "virusscan_infected": "The customer's artwork failed the virus scan and has been quarantined. Contact the customer for a replacement file."
+      "virusscan_infected": "The customer's artwork failed the virus scan and has been quarantined. Contact the customer for a replacement file.",
+      "admin_orders_artwork_not_found": "That artwork file could not be found for this order."
     }
   },
   "Configurator": {

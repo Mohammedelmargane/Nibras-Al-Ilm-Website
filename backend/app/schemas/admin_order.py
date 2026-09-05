@@ -11,6 +11,10 @@ mandatory-on-cancellation note, §11). Money is integer minor units (dirham, §2
 It also carries §11's **personalisation table** (phase-6 T15): on a class line, every graduate with
 the ``{index}_{name}`` folder their artefacts are filed under, read off the frozen snapshot the
 order was placed with and not the live roster, which stays editable afterwards (Rule 3).
+
+And §9's **artwork block** (phase-7 T7): on an upload line, the preflight report the order was
+accepted under, what the customer acknowledged, and the handle staff open the file with — the
+customer's own block widened, not a second one.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.models.order import OrderStatus
-from app.schemas.order import OrderEventOut, OrderItemOut
+from app.schemas.order import OrderArtworkOut, OrderEventOut, OrderItemOut
 from app.schemas.pricing import CurrencyOut
 
 
@@ -91,10 +95,52 @@ class AdminPersonalizationOut(BaseModel):
     units: list[AdminUnitOut] = Field(default_factory=list)
 
 
+class AdminOrderArtworkOut(OrderArtworkOut):
+    """§9's uploaded artwork as the **shop** reads it (phase-7 T7).
+
+    A subclass rather than a sibling, so a field added to the customer's §9 block reaches staff
+    too — the same reasoning :class:`AdminOrderItemOut` already applies to the line it hangs on.
+    What is added is the handle for the two artwork routes and the three things a press operator
+    needs that a customer does not.
+
+    **Nothing here is withheld from ``production_staff``** (D7's pattern, applied rather than
+    re-litigated): staff have to open the customer's file to print it, which is the whole job. The
+    D7 redaction is about contact details no shop-floor task uses, and this is the opposite case.
+
+    **Still absent, as on the customer's block:** the stored URL and the storage key. An artwork
+    object and its preview both live under the non-public ``artwork/`` prefix (§13.5), and the two
+    routes below read them back through the ``StorageBackend`` behind this router's role check —
+    the ``ProductionFileOut`` precedent, which returns an id and no address for the same reason.
+    """
+
+    # The handle the two artwork routes take. A row id behind a staff session is not a secret (the
+    # `production-files/{file_id}` precedent) — it is useless without the session, and it is
+    # resolved *within the named order*, so it cannot reach another order's file. ``None`` only for
+    # a snapshot written before the id was recorded.
+    asset_id: str | None = None
+    # The sniffed format's human name. An `.ai` is a PDF carrying its own name (D8), and an
+    # operator about to open it must be told which of the two they are getting.
+    label: str = ""
+    size_bytes: int = 0
+
+    # **The one field here that is deliberately not frozen.** Everything else on this block is read
+    # off ``OrderItem.artwork_snapshot`` because a dispute asks what the order was accepted under
+    # (Rule 3, D10). The scan status is the opposite question — *may I open this now?* — so it is
+    # read from the live ``UploadedAsset`` row. A frozen ``pending`` would be a lie the moment the
+    # worker answers. ``None`` means the order names an asset the table no longer has.
+    virus_scan_status: str | None = None
+    # Whether §9's raster preview exists for this file, as a boolean and never as its URL (§13.5).
+    # ``False`` for the formats T3 has no rasteriser for — a PDF or an EPS (D11).
+    preview_available: bool = False
+
+
 class AdminOrderItemOut(OrderItemOut):
     """A frozen order line as staff read it: the customer's line plus the §11 roster table."""
 
     personalization: AdminPersonalizationOut | None = None
+    # Narrowed from the customer's block to the staff one; ``None`` on every line that is not an
+    # §9 upload.
+    artwork: AdminOrderArtworkOut | None = None
 
 
 class AdminOrderDetailOut(BaseModel):

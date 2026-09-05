@@ -32,7 +32,14 @@ import pytest
 from app.core.config import settings
 from app.core.storage import LocalStorageBackend, is_public_key
 from app.models.asset import UploadedAsset, VirusScanStatus
-from app.models.order import Order, OrderItem, OrderStatus, PaymentMethod, PaymentStatus
+from app.models.order import (
+    Order,
+    OrderEvent,
+    OrderItem,
+    OrderStatus,
+    PaymentMethod,
+    PaymentStatus,
+)
 from app.services import admin_orders, production, virusscan
 from PIL import Image
 from sqlalchemy import select
@@ -480,6 +487,134 @@ async def _seed_order_with_image(
     )
     assert loaded is not None
     return loaded
+
+
+# --- The order-side flag (§9, phase-7 T7) ---------------------------------------------------------
+
+# §9 asks for two things when a scan comes back positive: quarantine the object, and "flag the
+# order for manual handling with its own status event". T4 could only build the first — a scan runs
+# seconds after upload, before any order exists to flag. These pin the second.
+
+
+def _flag_events(order: Order) -> list[OrderEvent]:
+    return [
+        event
+        for event in order.events
+        if event.actor == virusscan.SYSTEM_ACTOR and event.note == virusscan.INFECTED_ORDER_NOTE
+    ]
+
+
+async def _infect(db: AsyncSession, storage: LocalStorageBackend, asset: UploadedAsset) -> None:
+    await virusscan.record_scan(
+        db,
+        asset,
+        virusscan.ScanResult(virusscan.ScanOutcome.infected, signature="Eicar-Test-Signature"),
+        storage=storage,
+    )
+
+
+@pytest.mark.db
+async def test_an_infected_file_flags_the_live_order_it_reached(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """The proactive half of the §9 rule: the order says so before anyone tries to push it.
+
+    The event moves **no status** — §8 has no "flagged" state, and inventing one would put an order
+    somewhere the two transition tables cannot reach — so it is ``status → the same status`` with
+    the machine note the admin timeline localizes.
+    """
+    order = await _seed_order_with_image(db_session, storage, status=VirusScanStatus.pending)
+    asset = await db_session.scalar(
+        select(UploadedAsset).where(UploadedAsset.id.in_(virusscan.order_asset_ids(order)))
+    )
+    assert asset is not None
+    before = order.status
+
+    await _infect(db_session, storage, asset)
+    await db_session.refresh(order, ["events"])
+
+    flags = _flag_events(order)
+    assert len(flags) == 1, "the order it reached carries the flag"
+    assert flags[0].from_status is before and flags[0].to_status is before
+    assert order.status is before, "flagging is not a transition"
+
+
+@pytest.mark.db
+async def test_an_upload_line_is_flagged_through_its_own_column(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """The §9 half: an upload line names its artwork outright (T5) rather than inside a canvas."""
+    order = await _seed_order_with_image(db_session, storage, status=VirusScanStatus.pending)
+    asset = await _seed_asset(db_session, storage)
+    item = order.items[0]
+    item.design_id = None
+    item.design_json = None
+    item.uploaded_asset_id = asset.id
+    await db_session.flush()
+
+    await _infect(db_session, storage, asset)
+    await db_session.refresh(order, ["events"])
+
+    assert len(_flag_events(order)) == 1
+
+
+@pytest.mark.db
+async def test_a_settled_order_is_left_alone(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """A cancelled order is not waiting on a decision. The flag exists to stop work that has not
+    happened yet, so what it has become is left as the record it is."""
+    order = await _seed_order_with_image(db_session, storage, status=VirusScanStatus.pending)
+    order.status = OrderStatus.cancelled
+    await db_session.flush()
+    asset = await db_session.scalar(
+        select(UploadedAsset).where(UploadedAsset.id.in_(virusscan.order_asset_ids(order)))
+    )
+    assert asset is not None
+
+    await _infect(db_session, storage, asset)
+    await db_session.refresh(order, ["events"])
+
+    assert _flag_events(order) == []
+
+
+@pytest.mark.db
+async def test_the_flag_is_written_once_however_often_the_scan_runs(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """A re-enqueued job must not stack a second identical row onto the timeline."""
+    order = await _seed_order_with_image(db_session, storage, status=VirusScanStatus.pending)
+    asset = await db_session.scalar(
+        select(UploadedAsset).where(UploadedAsset.id.in_(virusscan.order_asset_ids(order)))
+    )
+    assert asset is not None
+
+    await _infect(db_session, storage, asset)
+    await _infect(db_session, storage, asset)
+    await db_session.refresh(order, ["events"])
+
+    assert len(_flag_events(order)) == 1
+
+
+@pytest.mark.db
+async def test_an_order_that_does_not_reference_the_file_is_not_flagged(
+    db_session: AsyncSession, storage: LocalStorageBackend
+) -> None:
+    """The walk is confirmed against `order_asset_ids`, not left at the SQL text match — a uuid
+    that merely appears somewhere in a snapshot is not a reference to an image."""
+    order = await _seed_order_with_image(db_session, storage, status=VirusScanStatus.pending)
+    stranger = await _seed_asset(db_session, storage)
+    order.items[0].design_json = {
+        "canvas_json": {"objects": []},
+        "method": "sublimation",
+        "note": str(stranger.id),
+    }
+    await db_session.flush()
+
+    await _infect(db_session, storage, stranger)
+    await db_session.refresh(order, ["events"])
+
+    assert _flag_events(order) == []
 
 
 @pytest.mark.db

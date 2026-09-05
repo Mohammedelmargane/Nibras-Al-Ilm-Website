@@ -2,8 +2,9 @@ import { z } from "zod";
 
 import { apiFetch, queryString } from "./client";
 import { CSRF_HEADER } from "./auth";
+import { downloadBinary, objectUrlFor } from "./binary";
 import { currencySchema } from "./cart";
-import { orderEventSchema, orderItemSchema } from "./orders";
+import { orderArtworkSchema, orderEventSchema, orderItemSchema } from "./orders";
 import type { Locale } from "../../i18n/routing";
 
 // Zod mirrors of the T10 admin order contract (backend/app/schemas/admin_order.py). The staff
@@ -98,10 +99,40 @@ export const adminPersonalizationSchema = z.object({
   units: z.array(adminUnitSchema),
 });
 
-// The customer's frozen line, with the roster widened for staff. `.extend` rather than a second
-// object literal, so a field added to the shared order contract reaches this one too.
+// §9's artwork block as the **shop** reads it (phase-7 T7): the customer's own block plus the
+// handle staff open the file with and the three things a press operator needs that a customer does
+// not. `.extend` for the same reason as the line below — a field added to the shared §9 contract
+// reaches this one too.
+//
+// **Nothing here is withheld from `production_staff`.** Staff have to open the customer's file to
+// print it, which is the whole job; D7's redaction is about contact details no shop-floor task
+// uses, and this is the opposite case.
+//
+// Still no URL and no storage key: an artwork object and its preview both live under the
+// non-public `artwork/` prefix (§13.5), and the two `/artwork/…` routes below read them back
+// through the staff role check. An id and no address, exactly like a production file.
+export const adminOrderArtworkSchema = orderArtworkSchema.extend({
+  // Null only for a snapshot written before the id was recorded; without it there is no download.
+  asset_id: z.string().nullable(),
+  // The sniffed format's human name — an `.ai` is a PDF carrying its own name, and an operator
+  // about to open it must be told which of the two they are getting.
+  label: z.string(),
+  size_bytes: z.number().int(),
+  // **The one field on this block that is not frozen.** Everything else describes what the order
+  // was accepted under (Rule 3); this answers "may I open it now", so it is read off the live
+  // `UploadedAsset` row. Null means the order names a row the table no longer has — which
+  // `artworkDownloadState` treats as a refusal, not as a missing opinion.
+  virus_scan_status: z.string().nullable(),
+  // Whether §9's raster preview exists, as a boolean and never as its address. False for the
+  // formats T3 has no rasteriser for (a PDF, an EPS).
+  preview_available: z.boolean(),
+});
+
+// The customer's frozen line, with the roster and the artwork widened for staff. `.extend` rather
+// than a second object literal, so a field added to the shared order contract reaches this one too.
 export const adminOrderItemSchema = orderItemSchema.extend({
   personalization: adminPersonalizationSchema.nullable(),
+  artwork: adminOrderArtworkSchema.nullable(),
 });
 
 export const adminOrderDetailSchema = z.object({
@@ -152,6 +183,7 @@ export type AdminOrderQueue = z.infer<typeof adminOrderQueueSchema>;
 export type AdminPayment = z.infer<typeof adminPaymentSchema>;
 export type AdminUnit = z.infer<typeof adminUnitSchema>;
 export type AdminPersonalization = z.infer<typeof adminPersonalizationSchema>;
+export type AdminOrderArtwork = z.infer<typeof adminOrderArtworkSchema>;
 export type AdminOrderItem = z.infer<typeof adminOrderItemSchema>;
 export type AdminOrderDetail = z.infer<typeof adminOrderDetailSchema>;
 
@@ -215,4 +247,30 @@ export function transitionOrder(
     adminOrderDetailSchema,
     jsonInit("POST", csrfToken, { to_status: toStatus, note }),
   );
+}
+
+
+// --- §9 artwork (phase-7 T7) ------------------------------------------------
+
+function artworkPath(orderNumber: string, assetId: string): string {
+  return `/admin/orders/${encodeURIComponent(orderNumber)}/artwork/${encodeURIComponent(assetId)}`;
+}
+
+// Download the customer's own print file — the artefact an upload order exists to produce.
+// **Gated server-side on the §9 virus scan**: `pending` and `infected` both come back 409 with
+// `virusscan.pending` / `virusscan.infected`, which `AdminOrders.errors` already words from T4.
+// The panel disables the button on the same condition, but the server is the authority (Rule 3).
+export function downloadOrderArtwork(orderNumber: string, assetId: string): Promise<void> {
+  return downloadBinary(artworkPath(orderNumber, assetId), `${orderNumber}-artwork`);
+}
+
+// An object URL for §9's raster preview — *"a preview thumbnail for the admin view"*. **Not gated
+// on the scan** (D18): it is a PNG the server rendered, never the customer's bytes, so the panel
+// can show what arrived while the scan is still running and after an infected file is quarantined.
+// The caller must `URL.revokeObjectURL` it when the preview goes away.
+export function orderArtworkPreviewObjectUrl(
+  orderNumber: string,
+  assetId: string,
+): Promise<string> {
+  return objectUrlFor(`${artworkPath(orderNumber, assetId)}/preview`);
 }

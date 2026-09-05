@@ -1,7 +1,8 @@
 """Admin order management routes (SPEC §8, §10, §11).
 
 The staff write surface over orders: a filterable queue, order detail, verifying a bank-transfer
-payment (§10), and driving the §8 status machine. Every route is guarded at the router level by
+payment (§10), driving the §8 status machine, and — since phase-7 T7 — serving §9's uploaded
+artwork and its preview to the shop floor. Every route is guarded at the router level by
 ``require_role(admin | production_staff)`` (§11 — customers and guests excluded) + ``require_csrf``
 (a no-op on the read GETs). Business logic lives in ``services/admin_orders``; these handlers bind
 requests, resolve the display currency/locale, translate domain errors into machine ``{"code": …}``
@@ -18,14 +19,19 @@ name, phone, delivery address and the graduates' names on a class line stay visi
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+import mimetypes
+import uuid
+from pathlib import PurePosixPath
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_csrf, require_role
 from app.core.session import SessionData
+from app.core.storage import get_storage
 from app.db.session import get_session
 from app.models.configurator import PrintMethod
-from app.models.order import OrderStatus, PaymentMethod
+from app.models.order import Order, OrderStatus, PaymentMethod
 from app.models.user import UserRole
 from app.schemas.admin_order import (
     AdminOrderDetailOut,
@@ -71,6 +77,7 @@ _ERROR_STATUS: dict[type[service.AdminOrderError], tuple[int, str]] = {
     # not have to learn that one wall has two names.
     service.ArtworkNotScanned: (status.HTTP_409_CONFLICT, virusscan.VIRUS_SCAN_PENDING),
     service.ArtworkInfected: (status.HTTP_409_CONFLICT, virusscan.VIRUS_SCAN_INFECTED),
+    service.ArtworkNotFound: (status.HTTP_404_NOT_FOUND, "admin_orders.artwork_not_found"),
 }
 
 
@@ -79,7 +86,7 @@ def _http_error(exc: service.AdminOrderError) -> HTTPException:
     return HTTPException(status_code=code, detail={"code": detail})
 
 
-async def _load_or_404(db: AsyncSession, order_number: str) -> object:
+async def _load_or_404(db: AsyncSession, order_number: str) -> Order:
     order = await service.load_order(db, order_number)
     if order is None:
         raise _http_error(service.OrderNotFound(order_number))
@@ -121,7 +128,120 @@ async def get_order(
 ) -> AdminOrderDetailOut:
     order = await _load_or_404(db, order_number)
     currency = await pricing.resolve_currency(db)
-    return service.build_detail(order, locale=locale, currency=currency, role=staff.role)
+    return service.build_detail(
+        order,
+        locale=locale,
+        currency=currency,
+        role=staff.role,
+        scan_states=await service.artwork_scan_states(db, order),
+    )
+
+
+# --- §9 artwork (phase-7 T7) ------------------------------------------------
+
+# What the shop is handed when it opens a customer's print file. Both routes read the bytes back
+# through the `StorageBackend` rather than answering with an address, because the `artwork/` prefix
+# is deliberately absent from `core.storage.PUBLIC_STORAGE_PREFIXES` (§13.5) — the same shape
+# `admin/production.download_file` uses for the same reason, and the reason the response models
+# carry an id and no URL.
+
+
+def _artwork_headers(disposition: str) -> dict[str, str]:
+    """``nosniff`` on everything we hand staff (§13.6), plus how the browser should treat it.
+
+    §9 accepts SVG, which a browser renders as a document, and PDF, which it renders inline. The
+    file itself is therefore always an **attachment**: staff are downloading a print file, not
+    browsing one, and the panel does not depend on inline rendering — it builds its own object URL.
+    """
+    return {"Content-Disposition": disposition, "X-Content-Type-Options": "nosniff"}
+
+
+def _read_or_404(storage_key: str) -> bytes:
+    """The stored bytes, or the same 404 a missing row answers.
+
+    A key whose object is gone (pruned, unresolvable, moved by hand) is *"this file is not there"*
+    to a staff member — never a stack trace naming a storage path.
+    """
+    try:
+        return get_storage().read(storage_key)
+    except (OSError, ValueError) as exc:
+        raise _http_error(service.ArtworkNotFound(storage_key)) from exc
+
+
+@router.get("/{order_number}/artwork/{asset_id}")
+async def download_artwork(
+    order_number: str,
+    asset_id: uuid.UUID,
+    db: AsyncSession = Depends(get_session),
+) -> Response:
+    """Stream one order's §9 artwork to staff — the file the job actually prints (§9, §11, §13.5).
+
+    **Gated on the scan** (§9's last sentence): ``pending`` and ``infected`` both refuse, with
+    ``virusscan.pending`` / ``virusscan.infected`` and a 409 — the same codes and the same wall the
+    production render and the ``in_production`` transition put up, because it is the same wall.
+    A box with no scanner configured leaves everything ``pending`` and therefore serves nothing
+    (D15, fail closed).
+
+    Read from the **live** asset row's key rather than the frozen snapshot's, because quarantine
+    moves the object and the live row is the only thing that knows where the bytes are now. The two
+    agree in every case this route actually serves.
+
+    Named for the order it belongs to, so a folder of downloaded artwork does not become twelve
+    files called ``poster.pdf``.
+    """
+    order = await _load_or_404(db, order_number)
+    try:
+        asset = await service.load_downloadable_artwork(db, order, asset_id)
+    except service.AdminOrderError as exc:
+        raise _http_error(exc) from exc
+
+    data = _read_or_404(asset.storage_key)
+    # The customer's own filename, kept: it is what they will name it when the shop asks about it.
+    # `PurePosixPath(...).name` strips any path a client managed to smuggle into the upload.
+    filename = f"{order.order_number}-{PurePosixPath(asset.original_filename).name}"
+    return Response(
+        content=data,
+        media_type=asset.mime or "application/octet-stream",
+        headers=_artwork_headers(f'attachment; filename="{filename}"'),
+    )
+
+
+@router.get("/{order_number}/artwork/{asset_id}/preview")
+async def artwork_preview(
+    order_number: str,
+    asset_id: uuid.UUID,
+    db: AsyncSession = Depends(get_session),
+) -> Response:
+    """§9's *"raster preview thumbnail for the admin view"* — the picture the panel shows.
+
+    **Not gated on the scan** (D18). §9's gate names *the file*, and this is not the file: it is a
+    PNG this server rendered with Pillow/cairosvg at upload, never the customer's bytes. Gating it
+    would leave the admin view blank in exactly the window §9 asked for a preview to fill, and on an
+    infected file the preview beside a quarantine notice is what lets an operator tell the customer
+    what they sent. It stays behind this router's ``admin | production_staff`` guard — a preview is
+    still the customer's artwork at a lower resolution, and it never becomes a public object.
+
+    Read off the **frozen** snapshot (Rule 3), which is also what lets it keep answering after the
+    live asset row is swept. A format T3 has no rasteriser for — a PDF or an EPS (D11) — has no
+    preview at all, and that is a 404 rather than a placeholder image the panel would have to
+    interpret; ``preview_available`` on the response model says so ahead of the request.
+    """
+    order = await _load_or_404(db, order_number)
+    try:
+        item = service.find_artwork_item(order, asset_id)
+    except service.AdminOrderError as exc:
+        raise _http_error(exc) from exc
+
+    key = service.preview_key(item)
+    if key is None:
+        raise _http_error(service.ArtworkNotFound(str(asset_id)))
+    return Response(
+        content=_read_or_404(key),
+        # Always a PNG — `preflight.render_thumbnail` emits nothing else — but guessed rather than
+        # asserted, so a future rasteriser that emits something better is served correctly.
+        media_type=mimetypes.guess_type(key)[0] or "image/png",
+        headers=_artwork_headers("inline"),
+    )
 
 
 # --- Payment verification (§10) ---------------------------------------------
@@ -144,7 +264,13 @@ async def verify_payment(
         raise _http_error(exc) from exc
     await db.commit()
     currency = await pricing.resolve_currency(db)
-    return service.build_detail(order, locale=locale, currency=currency, role=session.role)
+    return service.build_detail(
+        order,
+        locale=locale,
+        currency=currency,
+        role=session.role,
+        scan_states=await service.artwork_scan_states(db, order),
+    )
 
 
 # --- Status transitions (§8, §11) -------------------------------------------
@@ -171,4 +297,10 @@ async def transition_order(
         raise _http_error(exc) from exc
     await db.commit()
     currency = await pricing.resolve_currency(db)
-    return service.build_detail(order, locale=locale, currency=currency, role=session.role)
+    return service.build_detail(
+        order,
+        locale=locale,
+        currency=currency,
+        role=session.role,
+        scan_states=await service.artwork_scan_states(db, order),
+    )
