@@ -898,7 +898,9 @@ async def _seed_asset(db: AsyncSession, storage: LocalStorageBackend) -> uuid.UU
             "width_px": _IMAGE_PX[0],
             "height_px": _IMAGE_PX[1],
         },
-        virus_scan_status=VirusScanStatus.pending,
+        # Cleared, because these fixtures render: §9's gate (T4) refuses production for an
+        # order whose artwork has not passed the scan, which `test_virusscan.py` asserts directly.
+        virus_scan_status=VirusScanStatus.clean,
     )
     db.add(asset)
     await db.flush()

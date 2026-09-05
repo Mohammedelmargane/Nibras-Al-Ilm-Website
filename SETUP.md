@@ -47,6 +47,20 @@ shared by every checkout on the machine. `--with-deps` installs the shared libra
 Chromium needs and will ask for sudo; drop it if you already have them. Skip this only if you never
 run `make test-e2e` — nothing else in the project uses a browser.
 
+**ClamAV, if you want to exercise the full order flow locally.** SPEC §9 requires a virus scan
+before an uploaded file reaches staff, and the gate **fails closed**: with no scanner, every asset
+stays `virus_scan_status = pending` and an order carrying a customer image cannot generate
+production files or advance to `in_production`. The test suite does not need it (it drives a fake
+clamd over a unix socket), and neither does anything text-only — but a local walkthrough of an
+order with a placed image does:
+
+```bash
+sudo apt-get install -y clamav clamav-daemon    # then set VIRUS_SCAN_ENABLED=true in backend/.env
+```
+
+Full install, `StreamMaxLength`, and the systemd wiring are in `deploy/clamav.md`. Production is
+**required** to run it.
+
 ## 2. Create the database and role
 
 Postgres role `nibras` and database `nibras_dev` (matches `DATABASE_URL` in `backend/.env.example`):

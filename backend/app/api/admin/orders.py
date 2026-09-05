@@ -35,7 +35,7 @@ from app.schemas.admin_order import (
 )
 from app.schemas.catalogue import Locale
 from app.services import admin_orders as service
-from app.services import pricing
+from app.services import pricing, virusscan
 
 # One guard object, referenced both at the router level and by the handlers that need to know
 # *which* staff role is asking. FastAPI caches a dependency by the callable's identity, so reusing
@@ -66,6 +66,11 @@ _ERROR_STATUS: dict[type[service.AdminOrderError], tuple[int, str]] = {
         status.HTTP_409_CONFLICT,
         "admin_orders.payment_not_verifiable",
     ),
+    # §9's staff-access gate (T4). The codes come from `services/virusscan`, not from this module's
+    # `admin_orders.*` namespace: the same condition refuses the production render, and staff should
+    # not have to learn that one wall has two names.
+    service.ArtworkNotScanned: (status.HTTP_409_CONFLICT, virusscan.VIRUS_SCAN_PENDING),
+    service.ArtworkInfected: (status.HTTP_409_CONFLICT, virusscan.VIRUS_SCAN_INFECTED),
 }
 
 

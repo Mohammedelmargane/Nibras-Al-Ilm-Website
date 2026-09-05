@@ -466,7 +466,9 @@
       "production_render_failed": "The files for this design could not be rendered. Please review the design.",
       "production_no_files": "There are no files to download yet.",
       "production_file_not_found": "This file is no longer available. Try generating the production files again.",
-      "production_order_not_found": "Order not found."
+      "production_order_not_found": "Order not found.",
+      "virusscan_pending": "The customer's artwork has not cleared the virus scan yet. It cannot be sent to production until it does.",
+      "virusscan_infected": "The customer's artwork failed the virus scan and has been quarantined. Contact the customer for a replacement file."
     }
   },
   "Configurator": {

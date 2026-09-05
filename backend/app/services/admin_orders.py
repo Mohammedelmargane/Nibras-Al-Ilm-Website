@@ -48,7 +48,7 @@ from app.schemas.admin_order import (
 )
 from app.schemas.order import OrderEventOut
 from app.schemas.pricing import CurrencyOut
-from app.services import production
+from app.services import production, virusscan
 from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.orders import _item_detail
 from app.services.payments import PaymentContext, get_payment_provider
@@ -130,6 +130,22 @@ class CancellationNoteRequired(AdminOrderError):
 
 class PaymentNotVerifiable(AdminOrderError):
     """The order has no payment awaiting verification (not a bank-transfer pending-admin state)."""
+
+
+class ArtworkNotScanned(AdminOrderError):
+    """§9's staff-access gate: artwork on this order has not cleared the virus scan (T4).
+
+    Carries ``services/virusscan``'s own code, so this refusal and the production-render one read as
+    the same condition to a staff member, because they are.
+    """
+
+    code = virusscan.VIRUS_SCAN_PENDING
+
+
+class ArtworkInfected(AdminOrderError):
+    """§9's staff-access gate: artwork on this order was found infected and is quarantined (T4)."""
+
+    code = virusscan.VIRUS_SCAN_INFECTED
 
 
 async def load_order(db: AsyncSession, order_number: str) -> Order | None:
@@ -436,6 +452,17 @@ async def transition_order(
         raise IllegalTransition(f"{order.status.value} -> {to_status.value}")
     if to_status == OrderStatus.cancelled and not (note and note.strip()):
         raise CancellationNoteRequired(order.order_number)
+    # §9's staff-access gate (T4): production is where the shop floor picks the job up, so an order
+    # whose artwork has not cleared the scan does not start. Checked **before** the event is written
+    # and before `consume_for_order`, so a refused transition consumes no material and leaves no
+    # audit row claiming production began.
+    if to_status == OrderStatus.in_production:
+        try:
+            await virusscan.assert_order_assets_clean(db, order)
+        except virusscan.AssetInfected as exc:
+            raise ArtworkInfected(str(exc)) from exc
+        except virusscan.AssetNotScanned as exc:
+            raise ArtworkNotScanned(str(exc)) from exc
 
     # `proof_sent` is not a plain status change: it renders the proof, mints the token and sends the
     # §8 link. The proof service owns the event + notification for that edge (T11).

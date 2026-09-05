@@ -192,7 +192,8 @@ async def _seed_stole(db: AsyncSession) -> int:
                 "width_px": ASSET_PX[0],
                 "height_px": ASSET_PX[1],
             },
-            virus_scan_status=VirusScanStatus.pending,
+            # Cleared: §9's gate (T4) blocks the render otherwise; see test_virusscan.py.
+            virus_scan_status=VirusScanStatus.clean,
         )
     )
     await db.flush()

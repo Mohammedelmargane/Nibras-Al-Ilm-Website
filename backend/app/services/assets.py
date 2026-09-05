@@ -450,7 +450,9 @@ async def create_asset(
 
     Order matters: the cap is checked before anything parses the bytes, the type is decided by
     magic bytes (§13.6), and only then does anything touch storage — so a refused upload never
-    leaves an object behind. ``virus_scan_status`` is left ``pending``: ClamAV is Phase 7 (§9).
+    leaves an object behind. ``virus_scan_status`` is recorded ``pending`` and advanced by the §9
+    scan job, which the **route** enqueues after its commit (``api/assets``): this function may be
+    called inside a transaction that has not committed, and the job opens its own session.
     """
     cap = await max_image_bytes(db)
     if len(data) > cap:

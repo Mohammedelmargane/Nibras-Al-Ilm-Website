@@ -58,6 +58,10 @@ _ERROR_STATUS: dict[type[service.ProductionError], int] = {
     service.ProofNotApproved: status.HTTP_409_CONFLICT,
     service.NoConfiguredItems: status.HTTP_422_UNPROCESSABLE_CONTENT,
     service.RenderFailed: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    # §9's staff-access gate (T4). A *state* conflict, like ProofNotApproved above: the request and
+    # the order are both fine, the artwork has simply not cleared the scan yet.
+    service.ArtworkNotScanned: status.HTTP_409_CONFLICT,
+    service.ArtworkInfected: status.HTTP_409_CONFLICT,
 }
 
 
@@ -163,6 +167,13 @@ async def enqueue_generation(
         raise _http_error(service.ProofNotApproved())
     if not any(item.design_id is not None for item in order.items):
         raise _http_error(service.NoConfiguredItems())
+    # The §9 scan gate, double-checked exactly like the §8 gate above and for the same reason:
+    # staff get an immediate, specific 409 instead of a job that fails in the worker with nothing
+    # on screen to say why. `generate_for_order` re-checks it, and that check is the guarantee.
+    try:
+        await service.assert_artwork_scanned(db, order)
+    except service.ProductionError as exc:
+        raise _http_error(exc) from exc
 
     job = queue.enqueue(service.generate_production_files_job, str(order.id))
     return ProductionJobOut(

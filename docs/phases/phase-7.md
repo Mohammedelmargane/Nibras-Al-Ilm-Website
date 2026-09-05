@@ -297,7 +297,7 @@ T1  (cross-axis placement + the loud unit loss)      [launch blocker]  [Q1 ✔ D
 --- §9 upload orders -------------------------------------------------
 T2  (artwork type sniffing + the accepted-type/size config)       [Q2 ✔ D8] [Q4 ✔ D10]
 T3  (PreflightService: the §9 checks + the raster preview)   ← T2      [Q5 ✔ D11]
-T4  (VirusScanner interface + ClamAV + the gate)             ← T2      [needs Q6,Q7]
+T4  (VirusScanner interface + ClamAV + the gate)             ← T2   [Q6 ✔ D14] [Q7 ✔ D15]
 T5  (the upload order data path: cart line, pricing, freeze) ← T3 [Q3 ✔ D3] [Q4 ✔ D10]
 T6  (storefront: the upload widget + warning acknowledgement) ← T5     [Q5 ✔ D11]
 T7  (admin preflight review + the artwork on order detail)   ← T5,T4   [Q24 ✔ D7]
@@ -332,7 +332,7 @@ Q19 (D6 — held open deliberately, by the shop, not by a task), Q22 (D5 — clo
 (D7)**, plus **Q2 (D8)** and **Q4 (D10)** at the start of T2 on 2026-09-05, and **Q5 (D11)** at the
 start of T3 the same day. T3 also took **D12** (the ordered size is variant data) and **D13** (the
 §9 wording ships with the backend that emits it), neither of which the plan had asked.
-**Still open and blocking the task that names them:** Q6, Q7, Q8, Q11, Q12, Q13,
+**Still open and blocking the task that names them:** Q8, Q11, Q12, Q13,
 Q14, Q16, Q18, Q20, Q21. **Open but attached to the closing task rather than a feature:** Q15 (the
 load-check target) and Q23 (the npm advisories), both T24. **Open but resolved as out of scope:**
 Q17 (weight-based shipping — §5, with its trigger). **No open question now sits in front of a task
@@ -437,11 +437,23 @@ silent.
 - **The gate (§9: "before the file is accessible to staff"):** staff download refused while not
   `clean`; the order cannot advance to `in_production`; the customer is not blocked from checking
   out while `pending`. See **Q6**.
-- **Spec:** §9, §13.6, Rule 4. · **Depends on:** T2. · **Needs Q6, Q7.**
+- **Spec:** §9, §13.6, Rule 4. · **Depends on:** T2. · **Q6 ✔ D14, Q7 ✔ D15** (both answered
+  2026-09-05, at the start of the task; both recommendations adopted as written). Two more were
+  taken during it: **D16** — an infected object is *moved* to a non-public `quarantine/` prefix, not
+  deleted, because `assets/` is publicly served and marking the row alone would leave the file one
+  anonymous GET away; and **D17** — every `UploadedAsset` is scanned, not only §9 artwork.
 - **Verify:** the EICAR test string is detected and quarantined and the order flagged; with the
   scanner disabled the `NullScanner` leaves `pending` and staff download is refused with a specific
   code, not a 500; a `clean` asset downloads; `consume_for_order` cannot run on an order with an
   unscanned asset.
+- **BUILT 2026-09-05.** All four verifications hold, with one honest amendment: *"and the order
+  flagged"* did **not** ship. A scan runs seconds after upload, before any order exists to flag, and
+  until T5 lands `uploaded_asset_id` there is no forward link from an asset to its orders. What
+  ships is the **refusal** — both staff doors return 409 `virusscan.infected` — and the proactive
+  order-side event is recorded in "Known gaps" with **T7** as its named owner. There is also no
+  direct staff *download* of artwork to gate yet (T7 builds it); `virusscan.assert_clean` is written
+  as a plain function over rows so that route inherits the rule. The clamd client speaks INSTREAM on
+  the standard library — no new dependency — and the tests drive a real `AF_UNIX` fake clamd.
 
 ### T5 — The upload order data path: cart line, pricing, frozen snapshot (backend)
 The parallel order path. An upload line is a **variant line plus an artwork reference**.
@@ -724,13 +736,16 @@ and its verification either way.
 
 ## 4. Open ambiguities (questions + recommended answers)
 
-**Ten of these are answered.** Q1, Q3, Q9, Q10, Q19 and Q22 were decided at the 2026-09-04 review
+**Twelve of these are answered.** Q1, Q3, Q9, Q10, Q19 and Q22 were decided at the 2026-09-04 review
 (`docs/decisions/phase-7-decisions.md` D1–D6) and are marked in place rather than deleted, because
 the reasoning is what a later reader needs. **Q24 was added by the 2026-09-04 re-verification and
 answered the same day** (D7). **Q2 and Q4 were answered on 2026-09-05 at the start of T2, which the
 plan gated on them** (D8, D10), along with a tenth decision the task surfaced rather than inherited:
 **D9**, how hard to gate an uploaded SVG. **Q5 was answered the same day at the start of T3** (D11),
-with two more the task surfaced: **D12** and **D13**. That leaves **eleven open**.
+with two more the task surfaced: **D12** and **D13**. **Q6 and Q7 were answered on 2026-09-05 at the
+start of T4, which the plan gated on both** (D14, D15), with two more that task surfaced: **D16**
+(quarantine to a non-public prefix) and **D17** (everything in the asset table is scanned). That
+leaves **nine open**.
 
 **Q1 — T1's placement fix changes where every new text object lands. What happens to designs already
 saved with the old placement? — ANSWERED 2026-09-04.**
@@ -805,14 +820,28 @@ silence — a warning list that omits what it could not inspect reads as a clean
 (no Ghostscript, no ImageMagick) without a product-owner decision: this is a Libyan VPS deployment
 with no containers, and each one is an install-and-maintain obligation.
 
-**Q6 — Does an unfinished virus scan block checkout, or only staff access?**
+**Q6 — Does an unfinished virus scan block checkout, or only staff access? — ANSWERED 2026-09-05.**
+**The recommendation below, adopted as written** (`docs/decisions/phase-7-decisions.md` D14) and
+**built in T4**. The one thing the task added that the recommendation did not anticipate: the
+**customer's proof is also outside the gate**. `services/proof.render_proof` renders through
+`production._item_artefacts`, so gating the shared image-resolution step would have blocked
+`proof_sent` — a customer-facing step showing the customer their own file, which is this question's
+rejected answer arriving through the side door. The gate therefore sits on `generate_for_order`, the
+manufacturing artefacts staff actually download.
 *Recommendation:* **only staff access.** §9's words are "before the file is accessible to staff".
 The customer completes checkout while the scan is `pending`; the order **cannot advance to
 `in_production`** until `clean`; staff download is refused until `clean`; an `infected` file
 quarantines the object and flags the order for manual handling with its own status event. Blocking
 checkout on an async scan would make a slow scanner into a lost sale.
 
-**Q7 — Is ClamAV a hard deployment dependency?**
+**Q7 — Is ClamAV a hard deployment dependency? — ANSWERED 2026-09-05.**
+**The recommendation below, adopted as written** (`docs/decisions/phase-7-decisions.md` D15) and
+**built in T4**, including its fail-closed clause, which turned out to be the module's load-bearing
+property rather than a detail. Two things the recommendation did not cover, both settled during the
+task: the clamd client speaks INSTREAM on the **standard library** (no pip dependency, consistent
+with D11), and clamd's `StreamMaxLength` default of **25 MB** sits below §9's **50 MB** upload cap —
+so that answer is reported as its own *non-retryable* reason and `deploy/clamav.md` raises it to
+64M. The accepted cost: with no scanner, no order carrying a customer image can reach production.
 *Recommendation:* **required in production, optional in development.** A `VirusScanner` interface
 with `ClamdScanner` (unix socket) and `NullScanner`, selected by config — the same shape as
 `PaymentProvider` and `NotificationChannel`. `NullScanner` leaves status `pending`, which means the

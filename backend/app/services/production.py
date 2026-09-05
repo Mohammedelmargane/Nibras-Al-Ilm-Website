@@ -46,14 +46,14 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
-from app.core.fabric import asset_id, clip_art_id, is_clip_art, is_image
+from app.core.fabric import clip_art_id, is_clip_art
 from app.core.panels import Box, Panel, canvas_size
 from app.core.storage import StorageBackend, get_storage
 from app.models.asset import UploadedAsset
 from app.models.configurator import ClipArt, DesignFont, PrintMethod
 from app.models.order import Order, OrderItem
 from app.models.production import ProductionFile, ProductionFileKind
-from app.services import stole_layout
+from app.services import stole_layout, virusscan
 from app.services.render.document import OrderFacts
 from app.services.render.fonts import ResolvedFont, resolve_design_font
 from app.services.render.index_sheet import IndexUnit, render_master_index_pdf
@@ -124,6 +124,27 @@ class RenderFailed(ProductionError):
 
     def __init__(self, detail: str) -> None:
         super().__init__(RENDER_FAILED)
+        self.detail = detail
+
+
+class ArtworkNotScanned(ProductionError):
+    """§9's staff-access gate: an asset on this order has not cleared the virus scan (T4).
+
+    Carries ``virusscan``'s own code rather than a production-flavoured one, so the *same* two keys
+    answer here and on the ``in_production`` transition — staff read one message, not two for the
+    same condition.
+    """
+
+    def __init__(self, detail: str = "") -> None:
+        super().__init__(virusscan.VIRUS_SCAN_PENDING)
+        self.detail = detail
+
+
+class ArtworkInfected(ProductionError):
+    """§9's staff-access gate: an asset on this order was found infected and is quarantined (T4)."""
+
+    def __init__(self, detail: str = "") -> None:
+        super().__init__(virusscan.VIRUS_SCAN_INFECTED)
         self.detail = detail
 
 
@@ -293,12 +314,13 @@ async def _resolve_clip_art(db: AsyncSession, ids: set[int]) -> dict[int, str]:
 
 
 def _images_in(canvas_json: dict) -> set[uuid.UUID]:
-    """The ``UploadedAsset`` ids a frozen canvas references (§5.7, Phase-5 T10)."""
-    objects = canvas_json.get("objects") if isinstance(canvas_json, dict) else None
-    if not isinstance(objects, list):
-        return set()
-    ids = {asset_id(obj) for obj in objects if isinstance(obj, dict) and is_image(obj)}
-    return {reference for reference in ids if reference is not None}
+    """The ``UploadedAsset`` ids a frozen canvas references (§5.7, Phase-5 T10).
+
+    Delegates to ``services/virusscan.asset_ids_in``, which the §9 gate also reads (T4). One parser
+    rather than two: the render and the gate must agree exactly on which assets an order references,
+    or the gate would be checking a different set from the one about to be embedded.
+    """
+    return virusscan.asset_ids_in(canvas_json)
 
 
 async def _resolve_images(
@@ -815,6 +837,20 @@ async def _replace_previous(
     await db.flush()
 
 
+async def assert_artwork_scanned(db: AsyncSession, order: Order) -> None:
+    """Translate the §9 gate's refusal into this module's error family (T4).
+
+    ``services/virusscan`` owns the rule and the two machine codes; ``ProductionError`` is what this
+    module's callers catch and what ``api/admin/production`` maps. Same codes, local exception type.
+    """
+    try:
+        await virusscan.assert_order_assets_clean(db, order)
+    except virusscan.AssetInfected as exc:
+        raise ArtworkInfected(str(exc)) from exc
+    except virusscan.AssetNotScanned as exc:
+        raise ArtworkNotScanned(str(exc)) from exc
+
+
 async def generate_for_order(
     db: AsyncSession,
     order_id: uuid.UUID | str,
@@ -845,6 +881,13 @@ async def generate_for_order(
     items = [item for item in order.items if item.design_id is not None]
     if not items:
         raise NoConfiguredItems()
+    # §9's staff-access gate (T4). Manufacturing artefacts are what the shop floor downloads, and
+    # they embed the customer's uploaded bytes — so this is where "before the file is accessible to
+    # staff" actually bites. Checked here, after the §8 gate and before a single byte is rendered.
+    # The **customer's proof is deliberately outside this**: `services/proof` renders it through
+    # `_item_artefacts` directly, and refusing to show a customer their own file would be Q6's
+    # rejected "block checkout" in another costume.
+    await assert_artwork_scanned(db, order)
 
     backend = storage if storage is not None else get_storage()
     created: list[ProductionFile] = []

@@ -20,9 +20,11 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
+import fakeredis
 import pytest
 from alembic import command
 from alembic.config import Config
+from app.core import queue as queue_module
 from app.core.config import settings
 from app.core.session import SessionStore
 from app.db.session import get_session
@@ -33,6 +35,21 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def rq_broker(monkeypatch: pytest.MonkeyPatch) -> fakeredis.FakeStrictRedis:
+    """Point the RQ broker at a fresh in-memory Redis for every test.
+
+    The request path enqueues real jobs — notification dispatch (Phase-4 T3) and the §9 virus scan
+    (Phase-7 T4) — so without this a plain route test reaches for a live Redis. ``queue_is_async``
+    stays true, so jobs are **stored and not executed**: the assertion a test wants is that the work
+    was handed off, and running a DB-touching job inline would use a second session that cannot see
+    this test's uncommitted transaction anyway.
+    """
+    connection = fakeredis.FakeStrictRedis()
+    monkeypatch.setattr(queue_module, "get_queue_connection", lambda: connection)
+    return connection
 
 
 def _database_name(url: str) -> str:

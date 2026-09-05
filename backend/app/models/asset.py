@@ -38,8 +38,11 @@ reference one as a design image must fail rather than be judged by a rule writte
 else. ``preflight.findings_for`` raises ``CorruptArtwork`` in the mirror case, for the mirror
 reason — an asset whose preflight cannot be read must never be reported as clean.
 
-``virus_scan_status`` is recorded as ``pending`` and stays there: ClamAV is Phase 7 (§9). The column
-exists now so the scanner has somewhere to write when it lands, not because anything scans yet.
+``virus_scan_status`` is written by ``services/virusscan`` (Phase-7 T4, §9), which is the **only**
+writer. A fresh upload is recorded ``pending`` and an RQ job advances it; ``pending`` therefore
+means "not cleared", covering both "not scanned yet" and "no scanner is configured", and the §9
+staff-access gate refuses on it either way. An ``infected`` row's object has been moved out of the
+public ``assets/`` prefix and under ``quarantine/`` before the column was set.
 """
 
 from __future__ import annotations
@@ -57,7 +60,12 @@ from app.models.user import User
 
 
 class VirusScanStatus(enum.StrEnum):
-    """Where an asset stands with the §9 virus scan. Phase 5 only ever writes ``pending``."""
+    """Where an asset stands with the §9 virus scan.
+
+    ``pending`` is the **refused** state, not a neutral one: it covers "the job has not run yet"
+    *and* "this deployment has no scanner", and the §9 gate treats both the same way (fail closed,
+    phase-7 Q7/D15). Only ``clean`` opens it. Written solely by ``services/virusscan.record_scan``.
+    """
 
     pending = "pending"
     clean = "clean"

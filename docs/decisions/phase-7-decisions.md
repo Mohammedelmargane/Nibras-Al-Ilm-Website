@@ -558,3 +558,117 @@ staff panel for two tasks. The same failure was available here, with a customer 
 it instead of an operator.
 
 **Authorised by:** the product owner, 2026-09-05.
+
+---
+
+## D14 (Q6) — A pending virus scan gates staff access, never checkout
+
+**Added 2026-09-05**, during Phase-7 T4. Answers the plan's Q6, which gated T4.
+
+**Question.** §9 says *"run a virus scan before the file is accessible to staff."* Does an unfinished
+scan also block the customer from checking out?
+
+**Decision. Only staff access.** A customer completes checkout while their artwork is still
+`pending`. What is refused is the **manufacturing render** and the **`in_production` transition** —
+the two places today where those bytes reach the shop floor. `infected` quarantines the object and
+refuses both permanently.
+
+**Reasoning.** §9's own words draw the line at staff, and the scan is asynchronous by design (it
+runs in the RQ worker, because a 50 MB PDF through a signature database is not a thing to do while a
+customer waits). Blocking checkout on it would turn a slow scanner — or a worker that is briefly
+down — into a lost sale, for no security gain: nothing has been handed to anyone yet at the moment
+of checkout.
+
+**What is deliberately outside the gate: the customer's proof.** `services/proof.render_proof`
+renders through `production._item_artefacts`, so gating the shared image-resolution step would block
+the §8 `proof_sent` transition too. That is a customer-facing step showing the customer their own
+file, and refusing it would be this question's rejected answer arriving through the side door. The
+gate therefore sits on `generate_for_order` — the manufacturing artefacts, which are what staff
+download — and not on `_resolve_images`.
+
+**Authorised by:** the product owner, 2026-09-05.
+
+---
+
+## D15 (Q7) — ClamAV is required in production, optional in development, and absent means *fail closed*
+
+**Added 2026-09-05**, during Phase-7 T4. Answers the plan's Q7, which gated T4.
+
+**Question.** Is ClamAV a hard deployment dependency?
+
+**Decision. Required in production, optional in development.** A `VirusScanner` ABC with
+`ClamdScanner` and `NullScanner`, selected by `VIRUS_SCAN_ENABLED` — the same shape as
+`PaymentProvider` and `NotificationChannel`. **`NullScanner` does not mark files clean.** It reports
+a non-retryable error, the asset stays `pending`, and the §9 gate refuses `pending`.
+
+**Reasoning.** The whole value of a default is which way it fails. A `NullScanner` that passed files
+would make a production box whose flag was never set serve unscanned bytes with nothing anywhere
+saying so — the failure is invisible precisely when it matters. Refusing instead makes the
+misconfiguration loud and harmless.
+
+**The cost, accepted rather than softened.** With no scanner, **no order carrying a customer image
+can reach production**: the asset stays `pending` and both staff doors are shut. That is felt on
+every dev machine without `clamav-daemon`, and it is the direct price of the paragraph above. It is
+documented in `.env.example`, `SETUP.md` and `deploy/clamav.md`, and the escape is one apt install
+plus one flag. The test suite is unaffected — it drives a fake clamd over a unix socket.
+
+**No new dependency** (consistent with D11). clamd's INSTREAM protocol is a length-prefixed byte
+stream over a unix socket, so `ClamdScanner` speaks it with the standard library rather than adding
+a pip client to an install-and-maintain list on a no-container VPS.
+
+**One operational edge worth naming.** clamd's `StreamMaxLength` defaults to **25 MB** and §9's
+upload cap is **50 MB**, so a large legitimate print file returns `INSTREAM size limit exceeded`
+unless the deployment raises it. That answer is reported as its own **non-retryable** reason
+(`stream_size_limit_exceeded`) rather than as a generic failure, so it shows in the logs as the
+configuration problem it is instead of retrying forever. `deploy/clamav.md` sets it to 64M.
+
+**Authorised by:** the product owner, 2026-09-05.
+
+---
+
+## D16 (new) — An infected object is moved to a non-public prefix, not deleted
+
+**Added 2026-09-05**, during Phase-7 T4. Surfaced by the task rather than inherited from the plan.
+
+**Question.** When a scan comes back `infected`, what happens to the stored bytes?
+
+**Decision. Moved to `quarantine/{id}`, which is not a public prefix.** The row keeps pointing at the
+new location and `virus_scan_status` becomes `infected`. Nothing is deleted.
+
+**Reasoning.** This is not a preference, it is a hole. Uploads land under `assets/`, which **is** in
+`core/storage.PUBLIC_STORAGE_PREFIXES` and **is** mounted unauthenticated in `app.main` — the browser
+fetches it directly to draw the bitmap (§5.7). Setting a column to `infected` and leaving the object
+where it landed would record an infection while the file stayed one anonymous GET away. So
+`record_scan` moves the bytes **before** it marks the row, and `quarantine` is deliberately absent
+from that prefix list — the same reasoning that keeps `production` and `artwork` off it.
+
+Keeping the object rather than deleting it is the cheaper half of the choice: an operator ringing a
+customer about a rejected file benefits from being able to see what was uploaded, and a file nothing
+can reach is not a risk worth destroying evidence over. Pruning quarantine stays a manual decision.
+
+**Verified live** on `nibras_scratch` (2026-09-05): the real `scan_asset_job` against a stub clamd
+answering `FOUND` moved the object, and both the old `assets/` URL and the new `quarantine/` URL
+answer **404** over HTTP.
+
+**Authorised by:** the product owner, 2026-09-05.
+
+---
+
+## D17 (new) — Every `UploadedAsset` is scanned, not only §9 upload-order artwork
+
+**Added 2026-09-05**, during Phase-7 T4. Surfaced by the task rather than inherited from the plan.
+
+**Question.** §9's scan sentence is in the *upload orders* section. Does it cover §5.7 configurator
+images, which live in the same table?
+
+**Decision. Every `UploadedAsset`.** One table, one `virus_scan_status` column, one `create_asset`
+path, one job. The background-removed derivative is scanned too — re-encoding bytes does not vouch
+for them.
+
+**Reasoning.** The narrow reading would leave configurator images unscanned in a table whose column
+says `pending` forever, and those images are customer-supplied bytes that are **served from a public
+prefix** and **embedded into the production artefacts staff open**. Both halves of "accessible to
+staff" apply to them exactly as they apply to a §9 print file. Scanning them costs one enqueue on a
+path that already exists.
+
+**Authorised by:** the product owner, 2026-09-05.

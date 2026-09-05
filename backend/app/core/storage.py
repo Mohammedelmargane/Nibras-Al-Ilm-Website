@@ -33,6 +33,12 @@ from app.core.config import settings
 # names. It reaches a browser through T7's admin route, which checks a session and a role, and never
 # as a public object. Same reasoning as ``production`` one paragraph up.
 #
+# **``quarantine`` is deliberately absent** (phase-7 T4, §9/§13.5/§13.6). An asset the §9 scan
+# found infected is moved out of ``assets/`` and under ``quarantine/{id}`` by
+# ``services/virusscan.record_scan`` — and the move is only worth making because this list does not
+# name the destination, so ``app.main`` never mounts it and no browser can fetch the object. The row
+# keeps pointing at it so an operator can still see what was uploaded; nothing serves it.
+#
 # The prefixes that *are* listed still owe §13.5's signed, expiring URLs and §13.6's separate
 # domain — Phase-7 hardening, recorded in BUILD_STATE. This list narrows the mount to the
 # uploaded-content case that deviation actually covers; it does not discharge it.

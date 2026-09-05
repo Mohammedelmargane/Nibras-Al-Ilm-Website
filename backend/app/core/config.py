@@ -121,6 +121,21 @@ class Settings(BaseSettings):
     # Setting-first/config-fallback shape `resolve_currency` uses for the currency scale.
     upload_max_bytes: int = 50 * 1024 * 1024
 
+    # --- Virus scanning (SPEC §9, Phase-7 T4 / Q7 D15) -----------------------
+    # Whether a real scanner is wired. **Off by default, and off means FAIL CLOSED**: the
+    # `NullScanner` leaves every asset `virus_scan_status = pending`, and the §9 staff-access gate
+    # (`services/virusscan`) refuses on `pending` — so a production box whose flag was never set
+    # serves nothing rather than serving unscanned bytes. The local cost is real and deliberate:
+    # with this off, no order carrying a customer image can reach production. See deploy/clamav.md.
+    virus_scan_enabled: bool = False
+    # clamd's unix socket. Debian/Ubuntu's clamav-daemon package puts it here.
+    virus_scan_socket: str = "/run/clamav/clamd.ctl"
+    # Socket timeout for one INSTREAM round-trip. A 50 MB file through a full signature database is
+    # not fast, and this runs in the RQ worker where nobody is waiting.
+    virus_scan_timeout_seconds: int = 60
+    # INSTREAM chunk size. clamd takes length-prefixed chunks; this is only how they are sliced.
+    virus_scan_chunk_bytes: int = 64 * 1024
+
     # --- Currency (money as integer minor units — never floats, SPEC §2) ----
     currency_code: str = "LYD"
     # Minor-unit scale factor: 1 LYD = 1000 dirham. Single source of truth for the

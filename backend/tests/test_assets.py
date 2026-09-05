@@ -5,8 +5,8 @@ a file's type is decided by its **magic bytes** in both directions — a PNG ren
 accepted, a text file renamed ``.png`` is rejected; the byte cap is a ``Setting`` row, so changing
 the row changes the answer (Rule 4 asserted, not assumed); the DPI report says *fail* below 150 and
 *warn* between 150 and 300 **at the placed size**; an asset is readable only by its owner, with the
-same ``404`` for foreign as for missing; and ``virus_scan_status`` is recorded ``pending`` because
-ClamAV is Phase 7 (§9).
+same ``404`` for foreign as for missing; and ``virus_scan_status`` is recorded ``pending`` while
+the §9 scan job — enqueued by the route after its commit (T4) — has not answered yet.
 
 A guest session is established over HTTP so the cookie + CSRF token round-trip like a browser's;
 ``get_redis_client`` and ``get_session_store`` share one ``fakeredis``. Storage is redirected at a
@@ -24,6 +24,7 @@ from io import BytesIO
 
 import pytest
 from app.api.deps import get_redis_client, get_session_store
+from app.core import queue
 from app.core.config import settings
 from app.core.session import SessionStore
 from app.db.session import get_session
@@ -288,13 +289,21 @@ async def test_the_preflight_record_carries_the_pixels_and_the_placement_limits(
 # --- §3 / §9 / §13.3: what the row records ------------------------------------------------------
 
 
-async def test_a_fresh_upload_is_recorded_as_pending_a_virus_scan(
-    asset_client: AsyncClient,
+async def test_a_fresh_upload_is_recorded_as_pending_and_enqueues_the_scan(
+    asset_client: AsyncClient, rq_broker
 ) -> None:
-    """ClamAV is Phase 7 (§9); the column exists now so the scanner has somewhere to write."""
+    """§9: the upload is accepted immediately and the scan is handed to the worker (T4).
+
+    ``pending`` is the response the customer gets — the scan does not run on the request path — and
+    the job is on the queue, which is the half that used never to exist.
+    """
     headers = await _guest(asset_client)
     resp = await _upload(asset_client, headers, filename="photo.png", data=png_bytes(64, 64))
     assert resp.json()["virus_scan_status"] == "pending"
+
+    queued = queue.get_queue(connection=rq_broker).jobs
+    assert [job.func_name for job in queued] == ["app.services.virusscan.scan_asset_job"]
+    assert queued[0].args == (resp.json()["id"],)
 
 
 async def test_the_response_carries_a_url_and_no_bytes(asset_client: AsyncClient) -> None:
@@ -558,7 +567,9 @@ async def test_a_removed_asset_is_re_measured_not_inherited(
     )
     preflight = resp.json()["preflight_result"]
     assert (preflight["width_px"], preflight["height_px"]) == (600, 300)
-    assert resp.json()["virus_scan_status"] == "pending", "ClamAV is still Phase 7 (§9)"
+    # A derived copy is an ordinary asset, so it is scanned like one: the knock-out re-encodes the
+    # bytes, it does not vouch for them.
+    assert resp.json()["virus_scan_status"] == "pending"
 
 
 async def test_another_sessions_asset_cannot_be_processed(asset_client: AsyncClient) -> None:

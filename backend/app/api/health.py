@@ -6,7 +6,13 @@ with a short detail rather than raising, so the endpoint always returns a struct
 Dependencies are classified by criticality (see docs/CONVENTIONS.md):
 
 * **critical** — the app cannot serve requests without it. Database.
-* **non-critical** — a degraded-but-serving concern. Redis, storage.
+* **non-critical** — a degraded-but-serving concern. Redis, storage, the virus scanner.
+
+The ``virus_scan`` probe is reported **only when a scanner is configured** (``VIRUS_SCAN_ENABLED``).
+A deployment that deliberately runs without ClamAV has no such dependency, and listing it as "up"
+would say the opposite of what is true; listing it as "down" would make every dev machine
+permanently degraded. It is non-critical because uploads still succeed when clamd is unreachable —
+they stay ``pending``, and the §9 gate refuses them downstream (fail closed, phase-7 D15).
 
 The overall status and HTTP code follow from that:
 
@@ -22,9 +28,11 @@ from typing import Any
 from fastapi import APIRouter, Response, status
 from sqlalchemy import text
 
+from app.core.config import settings
 from app.core.storage import get_storage
 from app.db.redis import get_redis
 from app.db.session import engine
+from app.services.virusscan import get_virus_scanner
 
 router = APIRouter(tags=["health"])
 
@@ -37,6 +45,7 @@ _CRITICAL: dict[str, bool] = {
     "database": True,
     "redis": False,
     "storage": False,
+    "virus_scan": False,
 }
 
 
@@ -67,6 +76,13 @@ def _check_storage() -> dict[str, Any]:
         return {"status": _DOWN, "detail": str(exc)}
 
 
+def _check_virus_scan() -> dict[str, Any]:
+    try:
+        return {"status": _UP if get_virus_scanner().ping() else _DOWN}
+    except Exception as exc:  # noqa: BLE001 — a probe must report, not propagate
+        return {"status": _DOWN, "detail": str(exc)}
+
+
 @router.get("/health")
 async def health(response: Response) -> dict[str, Any]:
     checks = {
@@ -74,6 +90,8 @@ async def health(response: Response) -> dict[str, Any]:
         "redis": await _check_redis(),
         "storage": _check_storage(),
     }
+    if settings.virus_scan_enabled:
+        checks["virus_scan"] = _check_virus_scan()
     dependencies = {
         name: {**result, "critical": _CRITICAL[name]} for name, result in checks.items()
     }

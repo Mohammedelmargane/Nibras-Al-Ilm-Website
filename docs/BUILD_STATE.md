@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T3 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T4 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,22 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview**
+Last completed task: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
+(2026-09-05) — the fourth of §9's six-task vertical slice, and the one that closes a line the
+platform had carried unhonoured since Phase 5: `virus_scan_status` had existed for two phases and
+had only ever held `pending`. `services/virusscan` is an interface, a real ClamAV client speaking
+clamd's INSTREAM protocol on the **standard library** (no new dependency), and the §9 staff-access
+gate. **The load-bearing property is that it fails closed**: `NullScanner` — a box with no ClamAV
+configured — does *not* mark files clean, so a misconfigured production deployment serves nothing
+rather than serving unscanned bytes. The gate is **staff-only** (D14): a customer checks out on
+`pending`, but the manufacturing render and the `in_production` transition both refuse with a
+specific 409, before any stock is consumed or any audit row written. **Quarantine closes an actual
+hole** (D16) — `assets/` is a public, unauthenticated prefix, so an infected object is moved to
+`quarantine/` *before* the row is marked. Four decisions taken with it: **D14** (Q6) and **D15**
+(Q7), which the plan had left open and which gated the task, plus **D16** and **D17**, which the
+code forced. Two gaps recorded, both owned by **T7**. `make lint` green, `make test` **1333**
+backend + **285** frontend green.
+Previous task: **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview**
 (2026-09-05) — the first code in the platform that reads *inside* a customer's print file, and the
 third of §9's six-task vertical slice. `services/preflight` is three separable layers: `read_profile`
 turns bytes into facts (no thresholds, no verdicts), `run_checks` turns facts plus the ordered size
@@ -28,7 +43,7 @@ stated — PDF is the commonest upload, and its admin view is text-only), **D12*
 variant data, **D13** the Arabic wording ships with the backend that emits it. Three gaps recorded
 with triggers and named owners. `make lint` green, `make test` **1312** backend + **285** frontend
 green.
-Previous task: **T2 (Phase 7) — artwork type sniffing + the accepted-type and size
+Earlier task: **T2 (Phase 7) — artwork type sniffing + the accepted-type and size
 configuration** (2026-09-05) — the identification layer §9's whole vertical slice (T3 preflight, T4
 scan, T5 order line, T6 widget) stands on. `core/artworktype.sniff_artwork` decides which of §9's
 seven formats a byte string is **from its content**, never its name (§13.6); `services/artwork`
@@ -39,7 +54,7 @@ display label only, **D9** an uploaded SVG is gated for active content and *not*
 art (which would refuse most real print files), **D10** (Q4) the artwork hangs off the cart/order
 line and the acknowledgement freezes at checkout — answered now, **built in T5**. `make lint` green,
 `make test` **1204** backend + **285** frontend green.
-Earlier task: **T1 (Phase 7) — the cross-axis overshoot and the silent unit loss**
+Before that: **T1 (Phase 7) — the cross-axis overshoot and the silent unit loss**
 (2026-09-04) — the launch blocker, both halves in one session. The editor reserved a text object's
 cross axis as a *height from its pivot* while the renderer inks a *band offset from it* by
 `fontSize × 1.13 − ascent`; the shared `cross_axis_band` twin fixes the placement, the row verdict
@@ -50,7 +65,7 @@ uncovered** — a unit that inks nothing produced no artefacts at all, which is 
 fifty-nine strong from the other direction, now `personalization.row_no_ink`. `make lint` green,
 `make test` **1154** backend + **285** frontend green, `make test-e2e` green at **6 desktop + 2
 mobile** on an **unchanged** `NAME_POOL`.
-Before that: **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04) —
+Earlier still: **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04) —
 the acceptance run, `e2e/class-order.spec.ts` so it is repeatable rather than a one-off script,
 `derive_canvas` sizing the derived box (product owner: *hug, both directions*),
 `docs/ARCHITECTURE.md` through Phase 6, `docs/CONVENTIONS.md` §9, and `.env.example` verified key by
@@ -155,6 +170,85 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate** (2026-09-05).
+  SPEC §9's last line — *"run a virus scan (ClamAV) before the file is accessible to staff"* — had
+  never been honoured. Since Phase 5 `uploaded_asset.virus_scan_status` had existed and had **only
+  ever held `pending`**; three source comments said so. Nothing scanned, and nothing checked. T4 is
+  both halves. Backend only; the task names no UI surface, and the admin review of a flagged file is
+  T7's by the plan's own breakdown.
+  - **The interface first, the daemon second** (`app/services/virusscan.py`), the shape
+    `services/payments` and `services/notifications` already set: a `VirusScanner` ABC, two concrete
+    implementations, and a config selector. Scanners are web-agnostic and **never raise for a scan
+    that could not run** — that is `ScanOutcome.error`, so every caller has one thing to reason
+    about. `ScanResult` carries `retryable`, which separates *"the scanner was busy"* from *"there
+    is no scanner"*: both leave the asset `pending`, but only the first is worth queueing again.
+  - **`ClamdScanner` speaks clamd's INSTREAM protocol on the standard library** — `zINSTREAM\0`,
+    `>I`-length-prefixed chunks, a zero terminator, one null-terminated reply. **No new dependency**
+    (consistent with D11): a scanner client is not an install-and-maintain obligation worth taking
+    on a no-container VPS for a length-prefixed byte stream. `zPING` backs the `/health` probe.
+  - **Fail closed is the load-bearing property** (**D15**, answering the plan's Q7). `NullScanner` —
+    what a box with no ClamAV configured gets — **does not mark files clean**. It reports a
+    non-retryable error, the asset stays `pending`, and the gate refuses `pending`. A production box
+    whose `VIRUS_SCAN_ENABLED` was never set therefore serves **nothing** rather than serving
+    unscanned bytes with no signal that anything was wrong.
+  - **The gate is staff-only, never checkout** (**D14**, answering Q6). A customer checks out on
+    `pending`; what is refused is `generate_for_order` and the `in_production` transition — the two
+    places today where customer bytes reach the shop floor, both returning **409** with
+    `virusscan.pending` / `virusscan.infected`. The `in_production` check runs **before**
+    `_apply_transition` and `consume_for_order`, so a refusal decrements no stock and writes no
+    audit row claiming production began. **The customer's proof is deliberately outside the gate**:
+    `services/proof` renders through `production._item_artefacts`, so gating the shared image
+    resolution would block `proof_sent` — a customer-facing step, on the customer's own file, which
+    is Q6's rejected answer arriving through the side door.
+  - **Quarantine closes a hole rather than expressing a preference** (**D16**, taken during the
+    task). Uploads land under `assets/`, which **is** in `PUBLIC_STORAGE_PREFIXES` and **is** mounted
+    unauthenticated — the browser fetches it to draw the bitmap (§5.7). Marking a row `infected` and
+    leaving the object there would record an infection while the file stayed one anonymous GET away.
+    So `record_scan` moves the bytes to `quarantine/{id}` **before** it marks the row, and
+    `quarantine` is deliberately absent from that prefix list. The object is kept, not deleted: an
+    operator ringing a customer about a rejected file benefits from seeing what was uploaded, and a
+    file nothing can reach is not worth destroying evidence over.
+  - **Everything in the table is scanned** (**D17**, taken during the task), including §5.7
+    configurator images and the background-removed derivative — they are customer bytes served from
+    a public prefix and embedded into artefacts staff open, so both halves of "accessible to staff"
+    apply to them exactly as to a §9 print file.
+  - **`_images_in` now delegates to `virusscan.asset_ids_in`.** One parser, because the render and
+    the gate must agree *exactly* on which assets an order references — a gate checking a different
+    set from the one about to be embedded is not a gate. `order_asset_ids` reads the master canvas
+    **and every frozen §7 unit canvas**; reading only the master would let sixty graduates' worth of
+    unscanned artwork through, which is Phase-6's orphan-weeding-guide shape of miss from a new
+    direction. It reads tolerantly: a snapshot too malformed to walk is the renderer's subject, and
+    answering "unscanned" for it would be the wrong error at the wrong layer.
+  - **The enqueue is in the route, not the service** (`api/assets.py`, after `db.commit()`): the job
+    opens its own session and cannot see an uncommitted row, the same reason `admin/production`
+    places the render job from the router. T5's artwork upload inherits the one-liner.
+  - **`/health` gained a `virus_scan` probe**, non-critical (an unreachable clamd degrades the shop
+    without stopping it serving), **omitted entirely when `VIRUS_SCAN_ENABLED` is false** — a
+    scanner this deployment does not run is not a dependency it has, and reporting it "up" would say
+    the opposite of what is true.
+  - **Tests: a fake clamd, not a mock.** There is no ClamAV on the build machine, so
+    `tests/test_virusscan.py` runs a real `AF_UNIX` server in a thread speaking the actual wire
+    format — the length prefixes, the null-terminated reply, the EICAR `FOUND` line. It asserts the
+    daemon received the payload **byte-identical across chunk boundaries**, because a scanner
+    inspecting a prefix of the file and reporting the rest clean by omission is a pass that means
+    nothing. Also pinned: an unrecognised reply is an `error` and **never** a clean, and
+    `NullScanner` refuses to vouch for EICAR.
+  - **One operational edge named rather than discovered later.** clamd's `StreamMaxLength` defaults
+    to **25 MB** against §9's **50 MB** upload cap, so a large legitimate print file returns
+    `INSTREAM size limit exceeded` unless the deployment raises it. Reported as its own
+    **non-retryable** reason so it reads as the configuration problem it is instead of retrying
+    forever; `deploy/clamav.md` sets 64M.
+  - **The cost, stated rather than softened:** with no scanner, no order carrying a customer image
+    can reach production. That is the direct price of fail-closed, it is felt on every dev machine
+    without `clamav-daemon`, and the escape is one apt install plus one flag —
+    `.env.example`, `SETUP.md` and `deploy/clamav.md` all say so. The test suite is unaffected.
+  - **Verified live on `nibras_scratch`** (2026-09-05, scratch API per CONVENTIONS §3): upload →
+    `pending` + the job on the queue; both staff routes **409** with `virusscan.pending`; the asset
+    flipped to `clean` and both **200**; the real `scan_asset_job` against a stub clamd answering
+    `FOUND` moved the object out of `assets/` to `quarantine/` and both URLs answer **404**; the
+    gate then refused with `virusscan.infected`. `/health` shows no `virus_scan` key disabled, and
+    `{"status": "up", "critical": false}` against a reachable socket.
+  - `make lint` green, `make test` **1333** backend + **285** frontend green.
 - **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview** (2026-09-05).
   The first code in the platform that reads *inside* a customer's print file. T2 decided what the
   bytes are and whether the shop takes them; neither opened the document. This answers §9's six
@@ -6125,6 +6219,30 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
 
 ## Decisions made
 
+### Phase 7 decisions (2026-09-05, during T4)
+Full record with the reasoning: `docs/decisions/phase-7-decisions.md` D14-D17.
+- **D14 (Q6) — a pending virus scan gates staff access, never checkout.** §9's line is drawn at
+  staff, and the scan is asynchronous by design; blocking checkout on it would turn a briefly-down
+  worker into a lost sale for no gain, since nothing has been handed to anyone at that moment. The
+  **customer's proof is deliberately outside the gate** — it renders through the same
+  `production._item_artefacts`, so gating there would block `proof_sent`, which is Q6's rejected
+  answer arriving through the side door.
+- **D15 (Q7) — ClamAV required in production, optional in development, and absent means fail
+  closed.** `NullScanner` does **not** mark files clean; the asset stays `pending` and the gate
+  refuses it. The whole value of a default is which way it fails, and a scanner that passed files
+  when unconfigured would be invisible exactly when it mattered. No new pip dependency: clamd's
+  INSTREAM protocol is spoken on the standard library (consistent with D11). The cost is accepted
+  rather than softened — with no scanner, no order carrying a customer image reaches production.
+- **D16 (new) — an infected object is moved to a non-public `quarantine/` prefix, not deleted.**
+  Not a preference, a hole: uploads land under `assets/`, which is public and unauthenticated, so
+  marking a row `infected` and leaving the object there would record an infection while the file
+  stayed one anonymous GET away. The bytes move **before** the row is marked. Kept rather than
+  deleted so an operator can see what was uploaded.
+- **D17 (new) — every `UploadedAsset` is scanned, not only §9 upload-order artwork.** §5.7
+  configurator images live in the same table, are served from a public prefix, and are embedded into
+  the artefacts staff open; both halves of "accessible to staff" apply to them identically.
+
+
 ### Phase 7 decisions (2026-09-05, during T3)
 
 Three with the product owner, at the start of the task. Q5 — the plan's own open question, which
@@ -6853,6 +6971,23 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **An infected asset does not flag the order it is on** — phase-7 T4, 2026-09-05. §9's plan entry
+  says an `infected` result should "quarantine the object and flag the order for manual handling
+  with its own status event". The quarantine ships; the **order-side flag does not**. Two reasons,
+  both structural: a scan runs seconds after upload, **before any order exists** for the asset to be
+  flagged on, and until T5 lands `OrderItem.uploaded_asset_id` there is no forward link from an
+  asset to the orders that reference it — only the reverse walk `order_asset_ids` does. What ships
+  instead is the **gate**: an order carrying an infected asset is refused at both staff doors with
+  `virusscan.infected`, so nothing proceeds silently; what is missing is the *proactive* signal on
+  an order already placed. **Trigger:** T7, unconditionally — it builds the admin review screen where
+  a flagged order is actually handled, and the reverse walk plus an `OrderEvent` is a small addition
+  beside it. **Owner: T7.**
+- **There is no admin route that serves a customer's artwork bytes yet** — phase-7 T4, 2026-09-05.
+  §9's "before the file is accessible to staff" is enforced at the two staff surfaces that exist
+  today (the manufacturing render and the `in_production` transition). The *direct* staff download
+  of an uploaded file does not exist to be gated, because T7 has not built it. `virusscan.assert_clean(assets)`
+  is written as a plain function over rows precisely so that route calls it and inherits the rule
+  rather than restating it. **Trigger:** T7. **Owner: T7.**
 - **The §9 preflight has no PDF or EPS preview** — phase-7 T3, **D11**, 2026-09-05. §9 asks for "a
   raster preview thumbnail for the admin view"; it ships for PNG/JPG/TIFF and SVG and is
   `{"status": "unavailable", "reason": "no_rasterizer_for_format"}` for PDF and EPS, because

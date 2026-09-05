@@ -33,6 +33,7 @@ from app.db.session import get_session
 from app.models.asset import UploadedAsset
 from app.schemas.design import DpiReportOut, UploadedAssetOut
 from app.services import assets as asset_service
+from app.services import virusscan
 from app.services.assets import AssetOwner
 
 router = APIRouter(prefix="/assets", tags=["assets"], dependencies=[Depends(require_csrf)])
@@ -123,6 +124,10 @@ async def upload_asset(
     except asset_service.AssetError as exc:
         raise _http_error(exc) from exc
     await db.commit()
+    # §9's scan, off the request path (T4). Enqueued **after** the commit and from the route rather
+    # than the service, because the job opens its own session and would not see an uncommitted row
+    # — the same reason `admin/production` places the render job here rather than in the service.
+    virusscan.enqueue_scan(asset.id)
     return _to_out(asset)
 
 
@@ -166,6 +171,9 @@ async def remove_background(
     except asset_service.AssetError as exc:
         raise _http_error(exc) from exc
     await db.commit()
+    # The derived copy is an ordinary asset (see the service docstring), so it is scanned like one:
+    # the knock-out reads and re-encodes the bytes, it does not vouch for them.
+    virusscan.enqueue_scan(derived.id)
     return _to_out(derived)
 
 
