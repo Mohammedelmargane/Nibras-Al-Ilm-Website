@@ -56,6 +56,15 @@ export function formatDateTime(value: string, { locale, numeralSystem }: FormatO
   }).format(new Date(value));
 }
 
+// Joins a list for display in the reader's language — "A, B and C" / "أ وب وج". The §9 preflight
+// report interpolates one of these into a single ICU placeholder (the fonts finding carries an
+// array of names behind `{missing}`), and the separator and conjunction are locale conventions, not
+// punctuation a component should be choosing. Same reason as every function above it: no component
+// formats anything itself (§12).
+export function formatList(values: readonly string[], { locale }: { locale: Locale }): string {
+  return new Intl.ListFormat(bcp47(locale), { style: "long", type: "conjunction" }).format(values);
+}
+
 // Formats integer minor units (dirham) for display only. Dividing by the scale is presentation,
 // not pricing math (Rule 2) — the server owns every real price. LYD carries three fraction
 // digits, matching the 1/1000 minor unit.

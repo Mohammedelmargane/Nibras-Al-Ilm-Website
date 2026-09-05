@@ -4,6 +4,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 
 import { AddToCartControl } from "./cart/AddToCartControl";
+import { ArtworkUpload } from "./upload/ArtworkUpload";
 import { productQuery } from "../lib/api/queries";
 import { formatMoney, formatNumber, numeralSystemForLocale } from "../lib/format/numerals";
 import type { Locale } from "../i18n/routing";
@@ -42,10 +43,18 @@ export function ProductDetailView({ slug }: { slug: string }) {
 
       {product.description && <p>{product.description}</p>}
 
-      {/* Purchasable standard products (Q7) get an add-to-cart control; other types (upload,
-          configurable) get their own flows in later phases. */}
+      {/* Two purchasable shapes, and they are bought differently. A **standard** product is a
+          variant and a quantity (Phase-2 Q7). An **upload** product is a variant plus the §9
+          artwork it prints (phase-7 D3), so it gets the widget that takes the file, shows the
+          preflight report and takes the customer's acknowledgement of each warning before the line
+          may be added. A **configurable** product is bought as a *design* line and its flow is
+          `/configure`, not this page. */}
       {product.type === "standard" && product.variants.length > 0 && (
         <AddToCartControl product={product} />
+      )}
+
+      {product.type === "upload" && product.variants.length > 0 && (
+        <ArtworkUpload product={product} />
       )}
 
       {product.variants.length > 0 && (

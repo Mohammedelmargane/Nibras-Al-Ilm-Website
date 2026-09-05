@@ -12,6 +12,7 @@ import { getPersonalizationRows, getPersonalizationSet } from "./personalization
 import { ensureSession, getMe } from "./auth";
 import { getCart } from "./cart";
 import { getCategories, getCategoryProducts, getProduct } from "./catalogue";
+import { getMeta } from "./meta";
 import {
   getClipArt,
   getConfig,
@@ -46,6 +47,17 @@ export function productQuery(slug: string, locale: Locale) {
   return queryOptions({
     queryKey: ["product", slug, locale] as const,
     queryFn: () => getProduct(slug, locale),
+  });
+}
+
+// Site metadata (currency + the §9 upload rules). Unauthenticated, identical for every visitor and
+// changed only when the shop edits a Setting row, so it is cached broadly and not keyed on locale —
+// nothing in it is locale-resolved. The upload widget reads `upload.accepted_types` and
+// `upload.max_bytes` from here rather than naming a format in TypeScript (Rule 4).
+export function metaQuery() {
+  return queryOptions({
+    queryKey: ["meta"] as const,
+    queryFn: getMeta,
   });
 }
 

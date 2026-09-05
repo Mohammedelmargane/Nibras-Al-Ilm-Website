@@ -253,6 +253,14 @@
       "orders_not_found": "We couldn't match that order and phone number.",
       "orders_rate_limited": "Too many attempts. Please wait and try again.",
       "auth_csrf_invalid": "Your session expired. Please refresh and try again."
+    },
+    "artwork": {
+      "heading": "Your artwork",
+      "filename": "File",
+      "checkedAt": "Checked at {width} × {height} mm",
+      "acknowledgedAt": "You confirmed these notes on {when}",
+      "acknowledgedNone": "No notes needed confirming for this file.",
+      "frozenNote": "This is the report your order was accepted under. It does not change if we re-check the file later."
     }
   },
   "Proof": {
@@ -857,7 +865,37 @@
       "artwork_unsafe_svg": "That SVG contains scripts or external links, so we can't accept it. Export it again as a plain SVG or a PDF.",
       "artwork_rate_limited": "Too many uploads just now. Please wait a moment and try again.",
       "preflight_corrupt": "We could not open this file — it looks damaged or incomplete. Export it again from your design app and upload it once more.",
-      "asset_not_found": "That artwork file could not be found. It may have been removed — upload it again."
+      "asset_not_found": "That artwork file could not be found. It may have been removed — upload it again.",
+      "generic": "Something went wrong with that upload. Please try again."
+    },
+    "widget": {
+      "title": "Upload your artwork",
+      "intro": "Choose the print size first — we check your file at the size you order — then upload it. We will tell you what we found and print it once you are happy.",
+      "sizeLabel": "Print size",
+      "sizeDimensions": "{width} × {height} mm",
+      "chooseFile": "Your artwork file",
+      "acceptedTypes": "We accept: {formats}",
+      "maxSize": "Up to {size} MB per file.",
+      "uploading": "Checking your file…",
+      "replaceFile": "Choose a different file",
+      "fileSummary": "{filename} — {format}",
+      "reportHeading": "What we found in your file",
+      "reportAtSize": "Checked at {width} × {height} mm.",
+      "acknowledgePrompt": "These are notes, not problems — we will print your file as it is. Please confirm you have read each one.",
+      "acknowledgeLabel": "I have read this and want to print anyway",
+      "acknowledgeRemaining": "{count} note(s) still to confirm.",
+      "noWarnings": "Nothing to flag — your file is ready to print.",
+      "severity": {
+        "ok": "Fine",
+        "warn": "Note",
+        "not_checked": "Not checked"
+      },
+      "quantity": "Quantity",
+      "addToCart": "Add to cart",
+      "added": "Added to your cart.",
+      "viewCart": "View cart",
+      "needFile": "Upload your artwork to continue.",
+      "tooLarge": "That file is {size} MB and we accept up to {max} MB. Try exporting it smaller."
     }
   }
 }

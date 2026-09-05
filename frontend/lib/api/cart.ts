@@ -51,6 +51,14 @@ export const cartItemSchema = z.object({
   // row count rather than something a customer chose (phase-6 Q5), which is why the cart shows
   // "60 names" on this line and no stepper.
   personalization_set_id: z.string().nullable(),
+  // Upload lines (§9, phase-7 T5) — set *on top of* the variant fields above, because the size
+  // variant is what carries the price and the ordered dimensions. `artwork_acknowledged` is the
+  // acknowledgement recorded on the asset — the server's computed warning set, never the client's
+  // list (Rule 3) — so a customer returning to their cart sees what they actually accepted; null
+  // means the file has never been acknowledged.
+  uploaded_asset_id: z.string().nullable(),
+  artwork_filename: z.string().nullable(),
+  artwork_acknowledged: z.array(z.string()).nullable(),
 });
 
 export const cartSchema = z.object({
@@ -127,6 +135,42 @@ export function addPersonalizationSetToCart(
     `/cart/items${queryString({ locale })}`,
     cartSchema,
     jsonInit("POST", csrfToken, { personalization_set_id: setId }),
+  );
+}
+
+// Add an §9 upload line (phase-7 T5): a **variant line plus an artwork reference** (D3/D10). The
+// size variant prices it through the same tier ladder as any other variant (Rule 2/4) and the
+// artwork is what makes it an upload line at all.
+//
+// `acknowledgedWarnings` is the customer's tick list, and it decides only whether the line is
+// *accepted*. What gets recorded against the file is the warning set the **server** recomputes from
+// the stored profile at the size actually ordered (Rule 3, §9) — a client that ticks a code the
+// server never raised does not get it recorded. The same gate runs again inside the checkout
+// transaction, so a file found infected or a threshold the shop moved in between is caught there.
+//
+// Six refusals, each with its own code: `cart.artwork_required`, `cart.artwork_not_allowed`,
+// `cart.artwork_unavailable` (missing **or** another session's — the same generic 404 a foreign
+// design answers), `cart.artwork_unreadable`, `cart.artwork_warnings_unacknowledged`, and
+// `virusscan.infected`. All are worded in `Cart.errors`.
+export function addCartUploadItem(
+  params: {
+    variantId: number;
+    quantity: number;
+    uploadedAssetId: string;
+    acknowledgedWarnings: string[];
+  },
+  csrfToken: string,
+  locale: Locale,
+): Promise<Cart> {
+  return apiFetch(
+    `/cart/items${queryString({ locale })}`,
+    cartSchema,
+    jsonInit("POST", csrfToken, {
+      variant_id: params.variantId,
+      quantity: params.quantity,
+      uploaded_asset_id: params.uploadedAssetId,
+      acknowledged_warnings: params.acknowledgedWarnings,
+    }),
   );
 }
 

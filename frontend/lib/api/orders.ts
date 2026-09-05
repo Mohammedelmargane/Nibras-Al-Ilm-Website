@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { apiFetch, queryString } from "./client";
 import { currencySchema, priceComponentSchema } from "./cart";
+import { checkedAtSizeSchema, preflightFindingSchema } from "./uploads";
 import type { Locale } from "../../i18n/routing";
 
 // Zod schemas mirroring the T9 order-tracking contract (backend/app/schemas/order.py). The tracked
@@ -28,6 +29,25 @@ export const orderPersonalizationSchema = z.object({
   units: z.array(orderUnitSchema),
 });
 
+// The §9 file an upload line prints, as the customer's own tracking page shows it (phase-7 T5).
+// Read entirely off the **frozen** `OrderItem.artwork_snapshot` (Rule 3, D10): the asset row can be
+// re-preflighted, or judged against a threshold the shop moves next month, and a page that
+// dereferenced it would show verdicts that are not the ones this order was accepted under.
+//
+// **No URL and no storage key, by contract.** An artwork object lives under the non-public
+// `artwork/` prefix (§13.5); the customer already has their own file, and a link they cannot follow
+// is worse than none. Signed, expiring URLs are T9/T10's subject.
+export const orderArtworkSchema = z.object({
+  filename: z.string(),
+  // Every finding, `ok` and `not_checked` included — a list that kept only the warnings would read
+  // as a clean bill of health for what could not be inspected.
+  findings: z.array(preflightFindingSchema),
+  // Which of them the customer accepted, and when (§9's "record the customer's acknowledgement").
+  acknowledged: z.array(z.string()),
+  acknowledged_at: z.string().nullable(),
+  ordered_size: checkedAtSizeSchema.nullable(),
+});
+
 export const orderItemSchema = z.object({
   product_name: z.string(),
   product_slug: z.string(),
@@ -40,6 +60,9 @@ export const orderItemSchema = z.object({
   // Set on a §7 class line, null on every other kind. On a class line `quantity` and
   // `personalization.unit_count` are two names for the same number (phase-6 Q5).
   personalization: orderPersonalizationSchema.nullable(),
+  // Set on an §9 upload line, null on every other kind. The two never appear together: a class
+  // order prints designs the customer configured, an upload order prints a file they sent.
+  artwork: orderArtworkSchema.nullable(),
 });
 
 // One entry in the §8 status timeline. `actor` is carried by the API but is not surfaced to the
@@ -76,6 +99,7 @@ export const orderDetailSchema = z.object({
 
 export type OrderUnit = z.infer<typeof orderUnitSchema>;
 export type OrderPersonalization = z.infer<typeof orderPersonalizationSchema>;
+export type OrderArtwork = z.infer<typeof orderArtworkSchema>;
 export type OrderItem = z.infer<typeof orderItemSchema>;
 export type OrderEvent = z.infer<typeof orderEventSchema>;
 export type OrderDetail = z.infer<typeof orderDetailSchema>;

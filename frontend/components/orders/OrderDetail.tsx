@@ -3,15 +3,18 @@
 import { useLocale, useTranslations } from "next-intl";
 
 import type {
+  OrderArtwork,
   OrderDetail as OrderDetailData,
   OrderPersonalization,
 } from "../../lib/api/orders";
+import { findingMessageKey, findingValues } from "../../lib/preflight/findings";
 import {
   formatDateTime,
   formatMoney,
   formatNumber,
   numeralSystemForLocale,
 } from "../../lib/format/numerals";
+import type { NumeralSystem } from "../../lib/format/numerals";
 import type { Locale } from "../../i18n/routing";
 
 // The tracked order (SPEC §8, §11, §13.8). Renders the frozen totals, itemised lines and the
@@ -27,6 +30,77 @@ import type { Locale } from "../../i18n/routing";
 // was bought (Rule 3); the numbering is the one the production ZIP's folders carry. Collapsed by
 // default, because sixty graduates is the normal size of one and the §8 timeline is what the
 // customer opened the page for.
+
+// The §9 artwork block on an upload line (phase-7 T5's `OrderItemOut.artwork`, rendered here at
+// T6). Read entirely off the **frozen** `OrderItem.artwork_snapshot`: the asset row keeps changing
+// after the order — a re-run preflight, a recalibrated `upload.warn_dpi`, a quarantine — and "what
+// do the warnings say now" is a different question from the one this page answers, which is what
+// the order was accepted under (Rule 3, D10).
+//
+// Every finding is shown, not only the warnings, for the reason D11 made structural: a list that
+// omitted what could not be inspected would read as a clean bill of health. The acknowledgement is
+// §9's record of what the customer accepted and when.
+//
+// **No download link**, by contract: an artwork object lives under the non-public `artwork/` prefix
+// (§13.5), the customer already has their own file, and a link they cannot follow is worse than
+// none. Signed, expiring URLs are T9/T10's subject.
+function ArtworkBlock({
+  artwork,
+  locale,
+  numeralSystem,
+}: {
+  artwork: OrderArtwork;
+  locale: Locale;
+  numeralSystem: NumeralSystem;
+}) {
+  const t = useTranslations("Orders.artwork");
+  const tPreflight = useTranslations("Preflight");
+  const acknowledged = new Set(artwork.acknowledged);
+  // Millimetres to one decimal place, the way the backend reports them (`preflight._round`).
+  const mm = (value: number) =>
+    formatNumber(value, { locale, numeralSystem, maximumFractionDigits: 1 });
+
+  return (
+    <section className="space-y-2 rounded border border-neutral-200 p-3 text-sm">
+      <h3 className="font-medium">{t("heading")}</h3>
+      <p className="text-gray-600">
+        {t("filename")}: <span dir="auto">{artwork.filename}</span>
+      </p>
+      {artwork.ordered_size && (
+        <p className="text-xs text-gray-500">
+          {t("checkedAt", {
+            width: mm(artwork.ordered_size.width_mm),
+            height: mm(artwork.ordered_size.height_mm),
+          })}
+        </p>
+      )}
+      <ul className="space-y-1">
+        {artwork.findings.map((finding) => (
+          <li key={finding.code} className="flex gap-2">
+            <span aria-hidden className="shrink-0 text-gray-400">
+              {acknowledged.has(finding.code) ? "✓" : "·"}
+            </span>
+            <span>
+              {tPreflight(
+                findingMessageKey(finding),
+                findingValues(finding, { locale, numeralSystem }),
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-gray-500">
+        {artwork.acknowledged.length > 0 && artwork.acknowledged_at
+          ? t("acknowledgedAt", {
+              when: formatDateTime(artwork.acknowledged_at, { locale, numeralSystem }),
+            })
+          : t("acknowledgedNone")}
+      </p>
+      <p className="text-xs text-gray-500">{t("frozenNote")}</p>
+    </section>
+  );
+}
+
 // §7's per-unit list, collapsed. Its own component so the narrowed `personalization` is a value
 // rather than a `!` on every use inside the map — and so the row rendering stays one screen.
 function UnitList({
@@ -127,6 +201,13 @@ export function OrderDetail({ order }: { order: OrderDetailData }) {
                 </span>
                 <span className="font-medium">{money(item.line_total)}</span>
               </div>
+              {item.artwork && (
+                <ArtworkBlock
+                  artwork={item.artwork}
+                  locale={locale}
+                  numeralSystem={numeralSystem}
+                />
+              )}
               {item.personalization && (
                 <UnitList
                   personalization={item.personalization}

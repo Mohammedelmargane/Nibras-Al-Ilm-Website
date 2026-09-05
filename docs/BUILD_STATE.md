@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T5 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T6 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,25 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T5 (Phase 7) — the upload order data path: cart line, pricing, frozen
+Last completed task: **T6 (Phase 7) — storefront: the upload widget and the warning
+acknowledgement** (2026-09-05) — the sixth of §9's six-task vertical slice, and the one that puts a
+customer in front of it. T2–T5 built the file, the checks, the scan and the line, and **not one of
+them could be reached from a browser**: `print-your-design` rendered as a price, three SKUs and no
+way to buy it. T6 is the storefront half, and its centre is the interaction §9 names in so many
+words — *"record the customer's acknowledgement of each warning"*. Warnings are shown **per issue**,
+in the customer's language, with the real numbers in the sentence ("96 DPI at 210×297 mm, and sharp
+printing wants 300"), and each one is ticked before the line may be added. **Size is chosen before
+the file, and that is a rule rather than a layout choice**: §9's headline check is stated *at the
+ordered size*, and the same PNG measures 96 DPI at A4 and 48 at A2 — so the size select is above the
+picker, rides on the upload as `?variant_id=`, and switching it re-asks `GET /uploads/artwork/{id}`
+rather than re-uploading (D12). **All six findings are rendered, not just the two that warn** (D11):
+a report that hid what it could not inspect would read as a clean bill of health. The copy was
+already there — D13 had T3 ship the `Preflight` bag in both locales — so this task is pure
+rendering, and the pure half of it (`lib/preflight/findings.ts`) is 17 vitest cases. Two decisions
+taken with it, both about what a tick means. `make lint` green, `make test` **1373** backend +
+**302** frontend green; browser walkthrough on `dev-api-scratch` in `ar` desktop, `ar` 393 px and
+`en` desktop below.
+Previous task: **T5 (Phase 7) — the upload order data path: cart line, pricing, frozen
 snapshot** (2026-09-05) — the fifth of §9's six-task vertical slice, and the one that makes the
 `print-your-design` product **purchasable**. T2–T4 built everything about the *file*; T5 builds the
 **line**. An upload line is a variant line plus an artwork reference (D3/D10), so the Phase-2
@@ -32,7 +50,7 @@ add and checkout are strict). `make lint` green, `make test` **1373** backend + 
 green; migration `d4f6a8c1b3e5` round-trips; live walkthrough on `dev-api-scratch` below. A
 review of the finished task added a third decision — an upload line is **not** gated by its
 variant's nominal `stock_qty`, because a print service is made to order.
-Previous task: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
+Earlier task: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
 (2026-09-05) — the fourth of §9's six-task vertical slice, and the one that closes a line the
 platform had carried unhonoured since Phase 5: `virus_scan_status` had existed for two phases and
 had only ever held `pending`. `services/virusscan` is an interface, a real ClamAV client speaking
@@ -47,7 +65,7 @@ hole** (D16) — `assets/` is a public, unauthenticated prefix, so an infected o
 (Q7), which the plan had left open and which gated the task, plus **D16** and **D17**, which the
 code forced. Two gaps recorded, both owned by **T7**. `make lint` green, `make test` **1333**
 backend + **285** frontend green.
-Earlier task: **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview**
+Task before that: **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview**
 (2026-09-05) — the first code in the platform that reads *inside* a customer's print file, and the
 third of §9's six-task vertical slice. `services/preflight` is three separable layers: `read_profile`
 turns bytes into facts (no thresholds, no verdicts), `run_checks` turns facts plus the ordered size
@@ -190,6 +208,68 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T6 (Phase 7) — storefront: the upload widget and the warning acknowledgement** (2026-09-05).
+  The sixth and last of §9's vertical slice, and the only one a customer can see. T2 sniffed the
+  file, T3 preflighted it, T4 scanned it and T5 made the line purchasable — and the seeded
+  `print-your-design` product still rendered as a price, three SKUs and **no way to buy it**, because
+  `ProductDetailView.tsx:47` gated add-to-cart on `product.type === "standard"` and its comment named
+  this phase. Frontend only; the admin review of the same report is T7's, the Playwright acceptance
+  of this flow is T8's.
+  - **The acknowledgement is the task** (§9). `components/upload/PreflightReport.tsx` renders one row
+    per finding — chip, the localized sentence with its numbers interpolated, and on a `warn` a
+    checkbox — and `ArtworkUpload.tsx` holds the button shut until every warning is ticked. **All six
+    findings are shown, not only the warnings** (D11): the server was careful to emit one per check
+    with a reason on the ones it could not run, and listing only the warnings would have thrown that
+    away at the last step and read as a clean bill of health. The copy came free — D13 had T3 ship
+    the `Preflight` bag in both locales precisely so this task would be pure rendering — and
+    `test_message_parity` guards it.
+  - **Size before file, because §9's check is stated "at the ordered size"** (D12). The select sits
+    above the picker, is defaulted so the question is always answerable, and rides on the upload as
+    `?variant_id=`. Switching it re-asks `GET /uploads/artwork/{id}?variant_id=` — no re-upload, the
+    `assets/dpi-report` precedent the route was built on. Live: the same PNG reports **96.0 DPI at
+    210×297** and **48.0 at 420×594**.
+  - **Nothing here is authoritative** (Rule 3). The button's gate is a preview of the server's
+    answer: `cart._validate_upload_line` recomputes all six findings at cart-add and again inside the
+    checkout transaction, and what is recorded is the server's warning set, never this list.
+    Confirmed by defeating the gate over HTTP — no ticks → **422 `cart.artwork_warnings_unacknowledged`**,
+    one of two ticks → **422**, both → **201**.
+  - **No format, extension or cap is named in TypeScript** (Rule 4). `accept`, the "we accept …" line
+    and the pre-upload size check all read `GET /meta`'s `upload.accepted_types` / `upload.max_bytes`
+    Setting rows, which T2 put there for exactly this; the ordered millimetres come from the
+    variant's own `attributes`, the same pair `preflight.ordered_size` reads. The frontend mirror had
+    never carried the `upload` block the backend has served since T2 — added here.
+  - **Rule 5 throughout**: logical properties only (the eslint rule is the gate), every string from
+    the message files, and the report verified in `ar` at 1280 px and at **393 px**, and in `en`.
+  - **The customer's own order page now shows the frozen artwork block.** T5 shipped
+    `OrderItemOut.artwork` and recorded that the tracking page showed it; no Zod mirror and no UI
+    were ever built, and T7 covers the *admin* order. `OrderDetail.tsx` renders it off the snapshot —
+    filename, ordered size, all six findings with a ✓ against the acknowledged ones, the timestamp,
+    and a line saying the report is the one the order was accepted under. **No download link**, by
+    contract: the object is under the non-public `artwork/` prefix (§13.5) and a link the customer
+    cannot follow is worse than none — signed URLs are T9/T10's.
+  - **Pure parts, tested** (`lib/preflight/findings.ts` + 17 vitest cases, node env, no DOM). What is
+    pinned is the four ways the report can lie: the `dpi.ok_vector` branch (a vector file has no DPI
+    to quote, and the generic sentence would have printed the literal `{dpi}`), a warning set that is
+    exactly the tickable list, a gate that a tick on an unraised code does not open, and
+    `variantOrderedSize` answering **null** rather than `NaN` millimetres for the stole variants that
+    carry no dimensions. `formatList` was added to `lib/format/numerals` for the fonts finding's
+    `{missing}` array — the separator and conjunction are locale conventions, not punctuation a
+    component picks (§12).
+  - **Two things found by looking at the rendered page**, both fixed here: the MB divisor was decimal,
+    so a `upload.max_bytes` of 52 428 800 printed as *"up to 52 MB"* against a shop rule of 50; and
+    `Upload.errors` had no `generic`, so `useApiErrorMessage` would have thrown on any code the bag
+    does not word rather than showing a message.
+  - **Tests.** `frontend/lib/preflight/findings.test.ts` — **17 new**; `make lint` green, `make test`
+    **1373** backend + **302** frontend green.
+  - **Live walkthrough** (fresh `make scratch-reset`, mutations via `make dev-api-scratch`, per
+    CONVENTIONS §3; browser driven through Chromium against `make dev-web`): guest session → A4 →
+    upload a 794×1123 RGB PNG → six findings, two `warn` with real numbers, one `not_checked` with
+    its reason → **add-to-cart disabled**; one tick → still disabled; both → enabled → added, the
+    line reads `upload` / `PRINT-UPLOAD-A4` / 95 000 a unit and names the file → switch to A2 → the
+    DPI redraws at **48**, **the ticks clear and the button locks again** → back to A4, re-tick, add
+    → checkout **`NB-2026-0001`** (380 000 + 15 000 = 395 000) → the tracking page renders the frozen
+    block with both acknowledged codes, the A4 ordered size and the timestamp. Same three steps in
+    `ar` desktop, `ar` at 393 px and `en` desktop; `dir` asserted `rtl`/`ltr` per lane.
 - **T5 (Phase 7) — the upload order data path: cart line, pricing, frozen snapshot** (2026-09-05).
   T2–T4 built everything about the uploaded *file*: what it is (§13.6 magic bytes), what it says
   (§9's six checks), and whether it is safe (§9's scan). None of it could be **bought**. The
@@ -6335,6 +6415,25 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
   belong to T2/T3/T8. Verified: `make install`, `make lint`, `make test` all green.
 
 ## Decisions made
+
+### Phase 7 decisions (2026-09-05, during T6)
+Two decisions, both about what a tick means. Neither was in the plan; both were forced by the
+widget.
+
+- **A tick is consent to a statement, so the acknowledgement clears when the report changes.**
+  Switching the print size re-measures every finding, and the same file that reads *"96 DPI at
+  210×297 mm"* at A4 reads *"48 DPI at 420×594 mm"* at A2. Carrying a tick across that would record
+  the customer accepting a claim they were never shown — §9 asks for a record of what they accepted,
+  and a stale tick is the wrong record rather than a convenient one. Ticks therefore reset on a size
+  change **and** on a new file. Rejected: keeping per-code ticks where the code still warns, which
+  saves a click on the size-independent findings and silently re-consents nothing when the DPI
+  number gets worse. The cost is a re-tick after a size change the customer may have made idly; the
+  server is unaffected either way, since it recomputes and records its own set (Rule 3).
+- **The customer's own order page renders the frozen artwork block, and T6 owns it.** T5 shipped
+  `OrderItemOut.artwork` and its BUILD_STATE entry said the tracking page showed it; no Zod mirror
+  and no component existed, and T7 by the plan's own breakdown covers the **admin** order. The
+  working agreement calls a backend surface with no UI partial delivery, and this is a storefront
+  surface in the storefront task. ~40 lines rather than a fifth entry in "Known gaps".
 
 ### Phase 7 decisions (2026-09-05, during T5)
 Three decisions the plan did not ask for, all taken with the product owner. The third came out of
