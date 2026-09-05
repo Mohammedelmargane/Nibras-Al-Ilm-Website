@@ -296,10 +296,10 @@ T1  (cross-axis placement + the loud unit loss)      [launch blocker]  [Q1 ✔ D
 
 --- §9 upload orders -------------------------------------------------
 T2  (artwork type sniffing + the accepted-type/size config)       [Q2 ✔ D8] [Q4 ✔ D10]
-T3  (PreflightService: the §9 checks + the raster preview)   ← T2      [needs Q5]
+T3  (PreflightService: the §9 checks + the raster preview)   ← T2      [Q5 ✔ D11]
 T4  (VirusScanner interface + ClamAV + the gate)             ← T2      [needs Q6,Q7]
 T5  (the upload order data path: cart line, pricing, freeze) ← T3 [Q3 ✔ D3] [Q4 ✔ D10]
-T6  (storefront: the upload widget + warning acknowledgement) ← T5     [needs Q5]
+T6  (storefront: the upload widget + warning acknowledgement) ← T5     [Q5 ✔ D11]
 T7  (admin preflight review + the artwork on order detail)   ← T5,T4   [Q24 ✔ D7]
 T8  (e2e: the upload happy path in the T11 harness)          ← T6
 
@@ -329,8 +329,10 @@ T24 (Phase-7 verification + docs + BUILD_STATE) depends on all.
 
 **Answered at the review and therefore not blocking anything:** Q1 (D4), Q3 (D3), Q9 (D2), Q10 (D1),
 Q19 (D6 — held open deliberately, by the shop, not by a task), Q22 (D5 — closed), and **Q24
-(D7)**, plus **Q2 (D8)** and **Q4 (D10)** at the start of T2 on 2026-09-05.
-**Still open and blocking the task that names them:** Q5, Q6, Q7, Q8, Q11, Q12, Q13,
+(D7)**, plus **Q2 (D8)** and **Q4 (D10)** at the start of T2 on 2026-09-05, and **Q5 (D11)** at the
+start of T3 the same day. T3 also took **D12** (the ordered size is variant data) and **D13** (the
+§9 wording ships with the backend that emits it), neither of which the plan had asked.
+**Still open and blocking the task that names them:** Q6, Q7, Q8, Q11, Q12, Q13,
 Q14, Q16, Q18, Q20, Q21. **Open but attached to the closing task rather than a feature:** Q15 (the
 load-check target) and Q23 (the npm advisories), both T24. **Open but resolved as out of scope:**
 Q17 (weight-based shipping — §5, with its trigger). **No open question now sits in front of a task
@@ -722,12 +724,13 @@ and its verification either way.
 
 ## 4. Open ambiguities (questions + recommended answers)
 
-**Nine of these are answered.** Q1, Q3, Q9, Q10, Q19 and Q22 were decided at the 2026-09-04 review
+**Ten of these are answered.** Q1, Q3, Q9, Q10, Q19 and Q22 were decided at the 2026-09-04 review
 (`docs/decisions/phase-7-decisions.md` D1–D6) and are marked in place rather than deleted, because
 the reasoning is what a later reader needs. **Q24 was added by the 2026-09-04 re-verification and
 answered the same day** (D7). **Q2 and Q4 were answered on 2026-09-05 at the start of T2, which the
 plan gated on them** (D8, D10), along with a tenth decision the task surfaced rather than inherited:
-**D9**, how hard to gate an uploaded SVG. That leaves **twelve open**.
+**D9**, how hard to gate an uploaded SVG. **Q5 was answered the same day at the start of T3** (D11),
+with two more the task surfaced: **D12** and **D13**. That leaves **eleven open**.
 
 **Q1 — T1's placement fix changes where every new text object lands. What happens to designs already
 saved with the old placement? — ANSWERED 2026-09-04.**
@@ -779,8 +782,21 @@ Answered at T2 because the plan gated T2 on it; **the model change itself is T5'
 customer accepted *at the time they ordered*, and the asset row can change afterwards.
 
 **Q5 — Which §9 preflight checks are computable without adding a dependency, and which are we
-prepared to add one for?**
-*Recommendation:* the backend already carries `pypdf`-class and image tooling for the render
+prepared to add one for? — ANSWERED 2026-09-05.**
+**The recommendation below held, and was better than it guessed** (`docs/decisions/phase-7-decisions.md`
+D11). Audited rather than estimated: `pypdf`, `Pillow`, `cairosvg` and `fontTools` are already
+carried by the render pipeline, and between them **every one of the six checks is computable for
+PDF**, four for raster, four for SVG and three for EPS — including bleed and embedded fonts for PDF,
+and effective DPI via a content-stream CTM walk, which the recommendation did not anticipate being
+available. **The one thing that costs a dependency is the preview**: rasterising a PDF or an EPS
+page needs Ghostscript, poppler or pdfium and none is installed, so PDF and EPS record
+`{"status": "unavailable", "reason": "no_rasterizer_for_format"}` and T7 shows format · pages · page
+size · colour mode instead. The cost is that PDF is the commonest upload format, so the admin view
+is text-only for the common case; the trigger and the one-function owner are in "Known gaps".
+`pypdfium2` (a pip wheel, not a system package) was offered and declined before launch.
+**The `not_checked` rule was adopted as stated and is now structural**: every result carries exactly
+one finding per check, and a check that cannot run says so with a reason.
+*The recommendation as it stood:* the backend already carries `pypdf`-class and image tooling for the render
 pipeline — audit before deciding, but plan on: **DPI at ordered size, page count, colour mode and
 transparency computable for PDF and raster; bleed and embedded-font detection computable for PDF
 only.** For a format where a check cannot run, emit an explicit `not_checked` record rather than

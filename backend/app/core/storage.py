@@ -26,6 +26,13 @@ from app.core.config import settings
 # route that checks something: the admin download endpoints (session + role), or the customer's
 # tokenised proof link.
 #
+# **``artwork`` is deliberately absent too** (phase-7 T3, §9/§13.5). §9's preflight preview
+# thumbnail
+# lives under ``artwork/{uuid}.png``, and a preview of a customer's print file is that customer's
+# artwork at a lower resolution — a poster nobody has bought yet, a logo under embargo, a class's
+# names. It reaches a browser through T7's admin route, which checks a session and a role, and never
+# as a public object. Same reasoning as ``production`` one paragraph up.
+#
 # The prefixes that *are* listed still owe §13.5's signed, expiring URLs and §13.6's separate
 # domain — Phase-7 hardening, recorded in BUILD_STATE. This list narrows the mount to the
 # uploaded-content case that deviation actually covers; it does not discharge it.

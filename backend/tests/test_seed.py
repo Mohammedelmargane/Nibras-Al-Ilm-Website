@@ -33,7 +33,7 @@ from app.models.configurator import ClipArt, DesignFont, StoleBase, StoleColour,
 from app.models.setting import Setting
 from app.models.template import DesignTemplate
 from app.models.user import User, UserRole
-from app.services import design_validation
+from app.services import design_validation, preflight
 from app.services.catalogue import LOW_STOCK_THRESHOLD_SETTING
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.recordingPen import RecordingPen
@@ -349,3 +349,52 @@ async def test_seeded_templates_are_loadable_designs(db_session: AsyncSession) -
             method=template.method,
             canvas_json=template.canvas_json,
         )
+
+
+async def test_seeded_upload_variants_carry_their_printed_size(db_session: AsyncSession) -> None:
+    """§9's "effective DPI **at the ordered size**" needs millimetres, and they live on the row.
+
+    Phase-7 D12: the printed size is a property of the variant that names it, carried in the
+    existing ``attributes`` JSONB. This test is the thing standing between that and a Rule-4
+    violation — the moment the dimensions are not readable here, the only way ``PreflightService``
+    can know that A4 is 210×297 is a hardcoded SKU branch, which is exactly what Rule 4 forbids.
+
+    It also pins the *reader*, not just the data: ``preflight.ordered_size`` is what the DPI check
+    actually calls, so a seed that stored the numbers under different keys would still fail.
+    """
+    await seed_all(db_session)
+
+    variants = (
+        await db_session.scalars(
+            select(ProductVariant).where(ProductVariant.sku.like("PRINT-UPLOAD-%"))
+        )
+    ).all()
+    assert len(variants) == 3
+
+    sizes = {v.sku: preflight.ordered_size(v) for v in variants}
+    assert sizes == {
+        "PRINT-UPLOAD-A4": (210.0, 297.0),
+        "PRINT-UPLOAD-A3": (297.0, 420.0),
+        "PRINT-UPLOAD-A2": (420.0, 594.0),
+    }
+    # The display labels the storefront already rendered are untouched — the numbers were added
+    # beside them, not instead of them (§12).
+    assert all(v.attributes.get("size_ar") and v.attributes.get("size_en") for v in variants)
+
+
+async def test_seed_creates_the_preflight_thresholds(db_session: AsyncSession) -> None:
+    """Rule 4: every §9 threshold is a row, so the shop recalibrates without a deploy."""
+    await seed_all(db_session)
+    keys = {
+        preflight.WARN_DPI_SETTING,
+        preflight.EXPECTED_PAGES_SETTING,
+        preflight.THUMBNAIL_MAX_PX_SETTING,
+    }
+    rows = (await db_session.scalars(select(Setting).where(Setting.key.in_(keys)))).all()
+    assert {row.key for row in rows} == keys
+    # Every row carries a description: these are edited by shop staff, not by whoever wrote them.
+    assert all(row.description for row in rows)
+    # And the seeded values are the ones the code falls back to, so a fresh database and a database
+    # whose rows were deleted behave identically.
+    assert await preflight.warn_dpi(db_session) == 300.0
+    assert await preflight.expected_pages(db_session) == 1

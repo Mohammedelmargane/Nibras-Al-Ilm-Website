@@ -354,6 +354,37 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "Max accepted size of one uploaded artwork file, in bytes (§9 'max size configurable', "
         "default 50 MB). Authoritative over the UPLOAD_MAX_BYTES config fallback.",
     ),
+    # --- §9 preflight thresholds (Phase-7 T3; Rule 4) --------------------------------------
+    # §9 names the DPI check but no number, so this one is the shop's rather than the spec's. 300
+    # is the print trade's standard and is the same figure §5.7 already warns at for a placed
+    # configurator image, which keeps both DPI conversations in the product using one number.
+    # Below it the customer gets a warning naming the actual and the required figure — never a
+    # block: §9 is explicit that preflight results are advisory and only an unreadable file is
+    # refused.
+    (
+        "upload.warn_dpi",
+        "300",
+        "§9 preflight warns when artwork resolves below this DPI at the ordered size. A warning, "
+        "never a block — only a corrupt or unreadable file is refused.",
+    ),
+    # §9's "page count versus expected". One artwork on one sheet unless the shop sells something
+    # else; a shop printing a folded programme sets 4 and the warning follows it with no deploy.
+    (
+        "upload.expected_pages",
+        "1",
+        "How many pages an upload order expects (§9 'page count versus expected'). A file with a "
+        "different count warns; it is never refused.",
+    ),
+    # The longest edge of the §9 admin preview. A screen affordance, so this is a resource choice
+    # rather than a manufacturing one — but still a row, because what an operator needs to see on a
+    # press-floor monitor is not a thing to redeploy for. NOTE: PDF and EPS get no preview at all
+    # (phase-7 D11) — rasterising them needs Ghostscript/poppler/pdfium and none is installed.
+    (
+        "upload.thumbnail_max_px",
+        "1024",
+        "Longest edge in pixels of the §9 preflight preview stored for the admin view. PDF and EPS "
+        "produce no preview (no rasterizer — phase-7 D11).",
+    ),
     # --- Sublimation output calibration (Phase 4 T7; §6, Rule 4 — data, not code) ----------
     # Every value below ships as an IDENTITY default, so the transfer is correct-by-construction
     # before anyone calibrates. §6 requires the correction table to be calibrated against a
@@ -1349,13 +1380,35 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
     # (phase-7 D3 / Q3): `_resolve_unit_base` reads the tier ladder above and adds the variant's
     # `price_delta`, exactly as it does for the ready-made stole. No second pricing mechanism.
     # Stock is nominal — a print service is made to order, and nothing decrements an upload line.
+    # `width_mm`/`height_mm` are what §9's "effective DPI **at the ordered size**" is measured
+    # against (phase-7 T3/D12). They live here, on the variant that names the size, because that is
+    # what they are a property of — a Rule-4 `if sku == "PRINT-UPLOAD-A4": 210, 297` in the
+    # preflight service would be exactly the hardcoded rule the rule forbids. `attributes` is
+    # already free-form JSONB serialised straight to the storefront, so `schemas/catalogue` needed
+    # no change and T6's widget reads the same numbers the DPI check uses, with nothing to drift.
+    # ISO 216 dimensions: a physical paper standard, not a shop rule.
     n_variants += await _replace_variants(
         db,
         upload,
         [
-            ("PRINT-UPLOAD-A4", {"size_ar": "مقاس A4", "size_en": "A4"}, 0, 999),
-            ("PRINT-UPLOAD-A3", {"size_ar": "مقاس A3", "size_en": "A3"}, 25, 999),
-            ("PRINT-UPLOAD-A2", {"size_ar": "مقاس A2", "size_en": "A2"}, 60, 999),
+            (
+                "PRINT-UPLOAD-A4",
+                {"size_ar": "مقاس A4", "size_en": "A4", "width_mm": 210, "height_mm": 297},
+                0,
+                999,
+            ),
+            (
+                "PRINT-UPLOAD-A3",
+                {"size_ar": "مقاس A3", "size_en": "A3", "width_mm": 297, "height_mm": 420},
+                25,
+                999,
+            ),
+            (
+                "PRINT-UPLOAD-A2",
+                {"size_ar": "مقاس A2", "size_en": "A2", "width_mm": 420, "height_mm": 594},
+                60,
+                999,
+            ),
         ],
     )
     n_tiers += await _replace_tiers(

@@ -36,7 +36,7 @@ from pathlib import Path
 
 import pytest
 from app.models.production import ProductionFileKind
-from app.services import design_validation, personalization_rows
+from app.services import design_validation, personalization_rows, preflight
 
 # frontend/messages/{ar,en}.json, from backend/tests/.
 MESSAGES_DIR = Path(__file__).resolve().parents[2] / "frontend" / "messages"
@@ -50,6 +50,18 @@ KIND_BAG = ("AdminOrders", "production", "kind")
 # Where the §7 class table reads a row verdict's wording from (`components/personalization/
 # RowVerdicts.tsx`), keyed on the machine code with dots turned to underscores.
 ROW_BAG = ("Personalization", "rowIssues")
+# Where the §9 preflight results read their wording from, keyed on the check's code suffix and then
+# on the severity. These are **customer-facing** ("your file is 96 DPI at the size ordered"), not an
+# admin label, which is why Rule 5 puts them here rather than trusting them to read acceptably as
+# translated engineering strings.
+PREFLIGHT_BAG = "Preflight"
+# Every severity `run_checks` can emit. A check that gains a seventh code, or a severity that gains
+# a fourth member, fails this file until both locales can say what it means.
+PREFLIGHT_SEVERITIES = (
+    preflight.SEVERITY_OK,
+    preflight.SEVERITY_WARN,
+    preflight.SEVERITY_NOT_CHECKED,
+)
 
 
 def _codes() -> set[str]:
@@ -163,3 +175,70 @@ def test_every_row_code_has_wording(locale: str) -> None:
 def test_both_locales_word_the_same_row_codes() -> None:
     """The class table is the §7 surface a representative reads in Arabic first (Rule 5)."""
     assert set(_row_bag("ar")) == set(_row_bag("en"))
+
+
+# --- §9 preflight checks ⇄ the customer's wording (phase-7 T3) ----------------------------------
+
+
+def _preflight_bag(locale: str) -> dict[str, object]:
+    data = json.loads((MESSAGES_DIR / f"{locale}.json").read_text(encoding="utf-8"))
+    assert PREFLIGHT_BAG in data, f"{locale}.json has no {PREFLIGHT_BAG} bag"
+    return data[PREFLIGHT_BAG]
+
+
+def test_preflight_actually_defines_checks() -> None:
+    """Guards this guard: an empty ALL_CHECKS would pass everything below."""
+    assert len(preflight.ALL_CHECKS) == 6
+
+
+@pytest.mark.parametrize("locale", LOCALES)
+def test_every_preflight_check_can_be_worded_at_every_severity(locale: str) -> None:
+    """§9 records the customer's acknowledgement of each warning — so each must be *sayable*.
+
+    A finding whose code has no wording reaches the customer as a bare machine key beside a
+    checkbox asking them to accept it, which is worse than no warning at all.
+    """
+    bag = _preflight_bag(locale)
+    missing = [
+        f"{key}.{severity}"
+        for code in preflight.ALL_CHECKS
+        for key in (code.removeprefix("preflight."),)
+        for severity in PREFLIGHT_SEVERITIES
+        if not isinstance(bag.get(key), dict) or severity not in bag[key]  # type: ignore[operator]
+    ]
+    assert not missing, f"{locale}.json is missing preflight wording for: {missing}"
+
+
+@pytest.mark.parametrize("locale", LOCALES)
+def test_the_one_hard_block_has_wording(locale: str) -> None:
+    """`CorruptArtwork` is the only refusal §9 permits; the customer is told what to do about it."""
+    bag = _preflight_bag(locale)
+    key = preflight.PREFLIGHT_CORRUPT.removeprefix("preflight.")
+    assert isinstance(bag.get(key), str) and bag[key].strip()
+
+
+@pytest.mark.parametrize("locale", LOCALES)
+def test_the_preflight_bag_words_no_check_that_cannot_be_emitted(locale: str) -> None:
+    """Wording for a code nothing raises is dead copy a translator maintains forever."""
+    known = {code.removeprefix("preflight.") for code in preflight.ALL_CHECKS}
+    known.add(preflight.PREFLIGHT_CORRUPT.removeprefix("preflight."))
+    assert set(_preflight_bag(locale)) <= known
+
+
+def test_both_locales_word_the_same_preflight_results() -> None:
+    """Arabic-first, and complete in both (Rule 5) — including the optional extra keys."""
+    ar, en = _preflight_bag("ar"), _preflight_bag("en")
+    assert set(ar) == set(en)
+    for key in ar:
+        if isinstance(ar[key], dict):
+            assert set(ar[key]) == set(en[key]), f"{key} differs between locales"  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("locale", LOCALES)
+def test_no_preflight_message_is_blank(locale: str) -> None:
+    for key, value in _preflight_bag(locale).items():
+        if isinstance(value, str):
+            assert value.strip(), f"{locale}.json {PREFLIGHT_BAG}.{key} is blank"
+            continue
+        for severity, message in value.items():  # type: ignore[union-attr]
+            assert message.strip(), f"{locale}.json {PREFLIGHT_BAG}.{key}.{severity} is blank"

@@ -445,3 +445,116 @@ corrupt file is refused regardless of what was ticked.
 
 **Authorised by:** the product owner, 2026-09-05, choosing the plan's recommendation over holding
 the acknowledgement in the snapshot alone and over deferring the question to T5.
+
+
+---
+
+## D11 (Q5) — No PDF or EPS preview, and no new rasterizer
+
+**Added 2026-09-05**, during Phase-7 T3, which the plan gated on Q5.
+
+**Question.** Which §9 preflight checks are computable without adding a dependency, and which are we
+prepared to add one for?
+
+**What was found.** The answer to the first half is *almost all of them*, and it was established by
+probing the installed venv rather than by estimate. The render pipeline already carries `pypdf`,
+`Pillow`, `cairosvg`, `fontTools` and `reportlab`, and between them:
+
+| check | PDF | PNG/JPG/TIFF | SVG | EPS |
+|---|---|---|---|---|
+| effective DPI at ordered size | ✅ content-stream CTM walk | ✅ header | ✅ vector | ⛔ |
+| colour mode | ✅ `/ColorSpace` + colour operators | ✅ `image.mode` | ✅ always RGB | ✅ DSC |
+| bleed | ✅ raw `/TrimBox` vs `/MediaBox` | ⛔ | ⛔ | ⛔ |
+| embedded fonts | ✅ `/FontDescriptor` → `/FontFile*` | ✅ n/a | ✅ never embeddable | ✅ DSC |
+| transparency | ✅ `/Group`, `/ExtGState`, `/SMask` | ✅ alpha mode | ✅ `opacity` | ⛔ |
+| page count | ✅ | ✅ TIFF frames | ✅ always 1 | ✅ DSC |
+
+The **preview** is the one thing that costs something. Rasterising a PDF or an EPS page needs
+Ghostscript, poppler or pdfium; the deployment box has none of them installed.
+
+**Decision.** Ship previews for PNG/JPG/TIFF and SVG. PDF and EPS record
+`{"status": "unavailable", "reason": "no_rasterizer_for_format"}`, and T7's admin view shows
+format · pages · page size · colour mode instead of a picture. **No new dependency.**
+
+**Reasoning.** §9's other five checks all work on a PDF, so a rasterizer would buy the preview and
+nothing else. Each system package is an install-and-maintain obligation on a no-container Libyan
+VPS — the cost Q5 itself names — and Ghostscript in particular carries a real CVE history for a
+process that opens untrusted customer files.
+
+**The cost of this decision, stated plainly.** PDF is the format most upload customers will bring,
+so the admin screen is text-only for the common case. An operator can still open the customer's own
+file; what they lose is the at-a-glance queue view.
+
+**Rejected:** `pypdfium2` — a self-contained pip wheel rather than a system package, and therefore
+genuinely lighter than what Q5 forbids; the product owner declined a new dependency before launch
+regardless. And Ghostscript, which would also cover EPS but is the heaviest option available.
+
+**Trigger that reopens it.** The shop asking for PDF previews. `pypdfium2` is then the cheapest
+route, and `preflight.render_thumbnail` is the single function that changes — the stored record
+already carries a `status`/`reason` shape that becomes `stored` with no change to any caller.
+
+**Also settled by Q5, and applied throughout:** a check a format cannot answer emits an explicit
+`not_checked` finding **with a reason**, never silence. A result always carries exactly one finding
+per check. A warning list that omits what it could not inspect reads as a clean bill of health, and
+§9's whole posture is that the customer is told what is known.
+
+**Authorised by:** the product owner, 2026-09-05.
+
+---
+
+## D12 (new) — The ordered size lives on the variant
+
+**Added 2026-09-05**, during Phase-7 T3. Surfaced by the task rather than inherited from the plan.
+
+**Question.** §9's headline check is "effective DPI **at the ordered size**". The seeded upload
+variants carried only display labels — `{"size_ar": "مقاس A4", "size_en": "A4"}` — and no dimensions
+existed anywhere in the codebase. Where do the millimetres come from?
+
+**Decision.** `width_mm`/`height_mm` on the three `PRINT-UPLOAD-*` variants' existing `attributes`
+JSONB, read by `preflight.ordered_size(variant)`.
+
+**Reasoning.** The ordered size is a property of the variant that names it. `attributes` is already
+a free-form JSONB dict serialised straight through `schemas/catalogue.py` to the storefront, so
+there was no migration and no schema change, and T6's widget reads the same numbers the DPI check
+uses — one source, nothing to drift. The alternative is the preflight service knowing that A4 is
+210×297, which is a hardcoded rule of exactly the kind Rule 4 exists to prevent. (The ISO 216
+dimensions themselves are a physical paper standard, not a shop rule; what Rule 4 forbids is the
+*mapping from a SKU to them* living in code.)
+
+**Rejected:** a `upload.print_sizes` Setting mapping SKU → mm — it splits one fact across two rows
+and breaks silently the moment T16's admin UI renames or adds a variant. And real columns on
+`ProductVariant`, which would be meaningless NULLs on every stole and colour variant in the
+catalogue: the schema paying for one product type.
+
+**Guarded by** `test_seeded_upload_variants_carry_their_printed_size`, which asserts through
+`preflight.ordered_size` rather than against the raw JSON, so a seed that stored the numbers under
+different keys still fails.
+
+**Authorised by:** the product owner, 2026-09-05.
+
+---
+
+## D13 (new) — The §9 warnings' wording ships with the backend that emits it
+
+**Added 2026-09-05**, during Phase-7 T3.
+
+**Question.** T3 is a backend task and T6 builds the widget that renders the findings. Should T3
+also write the Arabic and English wording, or leave it to the task that can see the layout?
+
+**Decision.** T3 writes both. The `Preflight` bag landed in `frontend/messages/{ar,en}.json`, and
+`test_message_parity` grew a third invariant over it: every check × every severity, plus the one
+hard block, answerable in both locales, with no wording for a code nothing can raise.
+
+**Reasoning.** §9 requires *a record of the customer's acknowledgement of each warning*. A finding
+whose code has no wording therefore reaches the customer as a bare machine key beside a checkbox
+asking them to accept it — worse than no warning at all, because they are being asked to consent to
+something unreadable. Rule 5 also asks these to read naturally in Arabic rather than as translated
+engineering strings, and that is easier to get right beside the code computing the numbers than a
+task later. T6 becomes pure rendering.
+
+**The precedent this follows.** `test_message_parity` exists because T8 added a production-file kind
+and both message files stayed as they were, leaving the master index labelled `master_index` on the
+staff panel for two tasks. The same failure was available here, with a customer on the other end of
+it instead of an operator.
+
+**Authorised by:** the product owner, 2026-09-05.

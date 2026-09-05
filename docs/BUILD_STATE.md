@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T2 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T3 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,23 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T2 (Phase 7) — artwork type sniffing + the accepted-type and size
+Last completed task: **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview**
+(2026-09-05) — the first code in the platform that reads *inside* a customer's print file, and the
+third of §9's six-task vertical slice. `services/preflight` is three separable layers: `read_profile`
+turns bytes into facts (no thresholds, no verdicts), `run_checks` turns facts plus the ordered size
+plus the `Setting` thresholds into `{code, severity, detail}` findings, and `preflight_artwork`
+stores the preview and returns the JSONB. **§9's posture is a type, not a comment**: the severity
+vocabulary is `ok`/`warn`/`not_checked` with **no `block` member**, so the only refusal in the module
+is `CorruptArtwork` from the readers — asserted as a property across every format, not as one happy
+case. The DPI verdict is **not frozen at upload**, following `assets.report_for` exactly: the same A4
+file measures 91.9 DPI ordered at A4 and 46.0 at A2. Every result carries **exactly six findings**,
+one per check, because a list that omits what it could not inspect reads as a clean bill of health
+(Q5). Three decisions taken with it: **D11** no PDF/EPS preview and no new rasterizer (the cost is
+stated — PDF is the commonest upload, and its admin view is text-only), **D12** the ordered size is
+variant data, **D13** the Arabic wording ships with the backend that emits it. Three gaps recorded
+with triggers and named owners. `make lint` green, `make test` **1312** backend + **285** frontend
+green.
+Previous task: **T2 (Phase 7) — artwork type sniffing + the accepted-type and size
 configuration** (2026-09-05) — the identification layer §9's whole vertical slice (T3 preflight, T4
 scan, T5 order line, T6 widget) stands on. `core/artworktype.sniff_artwork` decides which of §9's
 seven formats a byte string is **from its content**, never its name (§13.6); `services/artwork`
@@ -23,7 +39,7 @@ display label only, **D9** an uploaded SVG is gated for active content and *not*
 art (which would refuse most real print files), **D10** (Q4) the artwork hangs off the cart/order
 line and the acknowledgement freezes at checkout — answered now, **built in T5**. `make lint` green,
 `make test` **1204** backend + **285** frontend green.
-Previous task: **T1 (Phase 7) — the cross-axis overshoot and the silent unit loss**
+Earlier task: **T1 (Phase 7) — the cross-axis overshoot and the silent unit loss**
 (2026-09-04) — the launch blocker, both halves in one session. The editor reserved a text object's
 cross axis as a *height from its pivot* while the renderer inks a *band offset from it* by
 `fontSize × 1.13 − ascent`; the shared `cross_axis_band` twin fixes the placement, the row verdict
@@ -34,7 +50,7 @@ uncovered** — a unit that inks nothing produced no artefacts at all, which is 
 fifty-nine strong from the other direction, now `personalization.row_no_ink`. `make lint` green,
 `make test` **1154** backend + **285** frontend green, `make test-e2e` green at **6 desktop + 2
 mobile** on an **unchanged** `NAME_POOL`.
-Earlier task: **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04) —
+Before that: **T16 (Phase 6) — Phase-6 verification + docs + BUILD_STATE** (2026-09-04) —
 the acceptance run, `e2e/class-order.spec.ts` so it is repeatable rather than a one-off script,
 `derive_canvas` sizing the derived box (product owner: *hug, both directions*),
 `docs/ARCHITECTURE.md` through Phase 6, `docs/CONVENTIONS.md` §9, and `.env.example` verified key by
@@ -139,6 +155,90 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview** (2026-09-05).
+  The first code in the platform that reads *inside* a customer's print file. T2 decided what the
+  bytes are and whether the shop takes them; neither opened the document. This answers §9's six
+  questions about it. Backend only; the task names no UI surface, and its customer-facing wording
+  shipped with it (D13) so T6 is pure rendering.
+  - **Three layers, deliberately separable** (`app/services/preflight.py`). `read_profile(data,
+    sniffed)` → an `ArtworkProfile`: what the file **is**, with no thresholds and no verdicts in it.
+    `run_checks(profile, ordered_size, warn_dpi, expected_pages)` → `PreflightFinding(code,
+    severity, detail)` records: pure, synchronous, no database and no bytes, so every §9 rule is
+    testable against a hand-built profile and every reader is testable without a threshold.
+    `preflight_artwork` stores the preview and returns the JSONB.
+  - **§9's posture is expressed as a type, not as a comment.** *"Warnings, not hard blocks, except
+    for corrupt or unreadable files."* So the severity vocabulary is `ok` / `warn` / `not_checked`
+    and **there is no `block` member at all** — `run_checks` has no way to refuse anything. The one
+    refusal in the module is `CorruptArtwork` (`preflight.corrupt`), raised by the readers. Asserted
+    as a property over the whole fixture matrix, not as one happy case: a future check that decides
+    to refuse something fails `test_nothing_but_a_corrupt_file_can_block`.
+  - **The verdict is not settled at upload, because it cannot be.** "Effective DPI **at the ordered
+    size**" is a function of the size ordered, exactly as §5.7's rule is a function of the size an
+    image is *placed* at. So this follows `services/assets.build_preflight` / `report_for` one for
+    one: the profile is stored, and `findings_for` recomputes against whatever variant the customer
+    actually chose. Measured on scratch: the same A4 file is **91.9 DPI** ordered at A4 and
+    **46.0 DPI** ordered at A2, `page_scale` 2.0. A customer who uploads for A4 and switches to A2
+    gets the A2 answer, because the answer was never frozen to the upload.
+  - **Silence is not a clean bill of health (Q5).** Every result carries **exactly one finding per
+    code in `ALL_CHECKS` — six, always, for every format**, and a `not_checked` always names its
+    reason. Both are asserted per-format. A warning list that quietly omits what it could not
+    inspect reads as "we looked and it was fine", which is the failure Q5 names.
+  - **The PDF DPI reader is the one piece of real machinery.** An image XObject records its pixel
+    count but not the size it is drawn at — that lives only in the transformation matrix in force
+    when `Do` executes. `pypdf.generic.ContentStream` is walked tracking the CTM through `q`/`Q`/
+    `cm`, and the current matrix's column magnitudes *are* the drawn extents, which makes it
+    rotation-proof. The same walk collects the colour operators (`rg`/`k`/`g`), which is what makes
+    the colour check work on a **vector** PDF: a file with no images has no `/ColorSpace` resources
+    and declares its inks nowhere else.
+  - **Bleed needed its own box lookup.** `page.trimbox` falls back to the MediaBox when the key is
+    absent — right for rendering, wrong here, where the whole question is whether the key was
+    written at all. `_inherited` walks the page then the `/Pages` tree for the raw key, with a hop
+    cap so a malformed cyclic `/Parent` cannot hang a request.
+  - **An O(1) truncation check, because the header reader cannot see one.** Pillow reads a PNG's
+    IHDR and stops (deliberately — `assets.intrinsic_size` refuses to decode, since a few megabytes
+    of PNG can declare a gigapixel canvas and §9 accepts 50 MB), so an upload cut off mid-transfer
+    reports its declared dimensions perfectly and looks healthy. Found by
+    `test_a_corrupt_file_is_the_only_refusal`. Closed by checking the terminator (`IEND…` / `FFD9`).
+    **TIFF has none** and is the stated exception — pinned by its own test so the docstring and the
+    code cannot drift apart.
+  - **A dead branch found and removed rather than kept.** `_profile_svg` originally treated
+    `@font-face` inside a `<style>` as an embedded face. It is unreachable: `svgclipart.ACTIVE_TAGS`
+    lists `style` (CSS can fetch and animate), so T2's D9 gate refuses any SVG carrying one. Live
+    text in an SVG that reaches preflight is therefore **always** a missing font, and that is now
+    what the code says. Pinned from the T2 side too, so removing `style` from `ACTIVE_TAGS` fails
+    this file rather than silently leaving the font reader a case it does not handle.
+  - **Font names are cleaned where they are produced.** `/ABCDEF+Cairo-Bold` → `Cairo-Bold`. The
+    string goes straight into the customer's Arabic warning, and the alternative is every surface
+    that renders a finding re-deriving the same tidy-up and one of them getting it wrong.
+  - **Rule 4 throughout.** `upload.warn_dpi` (300), `upload.expected_pages` (1),
+    `upload.thumbnail_max_px` (1024) are seeded rows whose fallbacks equal the seed, so a fresh
+    database and one whose rows were deleted behave identically; a malformed row falls back rather
+    than raising. The **ordered size** is variant data (D12), read by `preflight.ordered_size` —
+    `test_seeded_upload_variants_carry_their_printed_size` is what stands between that and the
+    `if sku == "PRINT-UPLOAD-A4"` the rule forbids.
+  - **§13.3 / §13.5 on the preview.** Stored through the `StorageBackend`, URL and key persisted,
+    never base64 (asserted). It lands under **`artwork/`, which is deliberately absent from
+    `PUBLIC_STORAGE_PREFIXES`** — a preview of a customer's print file is that customer's artwork at
+    lower resolution, and it reaches a browser through T7's admin route, never as a public object.
+    The omission is now documented in `core/storage.py` beside `production`'s, so T9/T10 do not have
+    to guess it was deliberate.
+  - **`preflight_result` JSONB is reused, as the plan asked us to confirm — no schema change, no
+    migration.** It is now a discriminated record: `kind: "image_dpi"` (§5.7, `assets`) and
+    `kind: "artwork"` (§9, here). The two are read by two different functions and never by each
+    other; `assets.report_for` raises `UnreadableAsset` on an artwork record and `findings_for`
+    raises `CorruptArtwork` on an image one. Both fail closed, which is the safe direction: a §9
+    print file is not a thing to place on a stole, and an asset whose preflight cannot be read must
+    never be reported as clean.
+  - **Q5 answered by probing the venv, not by assumption.** PDF: all six. Raster: DPI, colour,
+    transparency, page count (`not_checked` for bleed). SVG: colour, fonts, transparency, pages
+    (DPI `not_checked` only when it embeds an `<image>` — "vector, therefore fine" would be the
+    exact false clean bill Q5 forbids). EPS: colour, fonts, pages from the DSC header, with DPI,
+    bleed and transparency `not_checked` because reading the PostScript body needs Ghostscript.
+  - **Verified live on `nibras_scratch`** (`make scratch-reset`, no HTTP mutation — the upload route
+    is T5's). A real A4 PDF with a 92-DPI RGB image, Helvetica and no bleed produced four warnings
+    and two passes, each naming its numbers; the same file at A2 dropped to 46 DPI; truncated to 200
+    bytes it raised `preflight.corrupt`. Full findings in the task report.
+  - `make lint` green. `make test` **1312** backend (+108 over T2's 1204) + **285** frontend green.
 - **T2 (Phase 7) — Artwork type sniffing + the accepted-type and size configuration** (2026-09-05).
   The identification layer §9's whole vertical slice stands on — T3's preflight, T4's scan gate,
   T5's order line and T6's widget all dispatch on what this decides. Backend only; the task names no
@@ -6025,6 +6125,44 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
 
 ## Decisions made
 
+### Phase 7 decisions (2026-09-05, during T3)
+
+Three with the product owner, at the start of the task. Q5 — the plan's own open question, which
+gated T3 — was answered by auditing the installed venv rather than by estimate; D11 is the part of
+that answer that cost something and therefore needed a decision rather than a finding.
+
+- **D11 (Q5) — no PDF/EPS preview, and no new rasterizer.** Confirmed on the box: no Ghostscript,
+  no poppler, no pdfium, nothing in the venv. Previews ship for PNG/JPG/TIFF (Pillow) and SVG
+  (cairosvg); PDF and EPS record `{"status": "unavailable", "reason": "no_rasterizer_for_format"}`,
+  and T7's admin view shows format · pages · page size · colour mode instead of a picture.
+  **Why:** §9's other five checks all work on a PDF, so the preview is the only thing a dependency
+  would buy, and each system package is an install-and-maintain obligation on a no-container Libyan
+  VPS — the cost Q5 names. **The cost of the decision, stated plainly:** PDF is the format most
+  upload customers bring, so the admin view is text-only for the common case. Rejected: `pypdfium2`
+  (a self-contained pip wheel, so genuinely lighter than what Q5 forbids — the product owner still
+  declined a new dependency before launch) and Ghostscript (covers EPS too, but is the heaviest
+  option and carries a real CVE history). **Trigger that reopens it:** the shop asking for PDF
+  previews, at which point `pypdfium2` is the cheapest route and `render_thumbnail` is the one
+  function that changes.
+- **D12 (new) — the ordered size lives on the variant.** `width_mm`/`height_mm` on the three seeded
+  `PRINT-UPLOAD-*` variants' existing `attributes` JSONB. **Why:** §9's DPI check is stated *"at the
+  ordered size"*, and the ordered size is a property of the variant that names it. `attributes` is
+  already free-form JSONB serialised straight to the storefront, so there was no migration, no
+  schema change, and T6's widget reads the same numbers the check uses with nothing to drift. The
+  alternative — the preflight service knowing that A4 is 210×297 — is a hardcoded rule, which is
+  what Rule 4 exists to prevent. Rejected: a `upload.print_sizes` Setting mapping SKU → mm (splits
+  one fact across two rows and breaks silently when T16's admin UI renames or adds a variant), and
+  real columns on `ProductVariant` (meaningless NULLs on every stole and colour variant in the
+  catalogue — the schema paying for one product type).
+- **D13 (new) — the §9 warnings' wording ships with the backend that emits it.** The `Preflight` bag
+  landed in both `frontend/messages/{ar,en}.json` in this task, and `test_message_parity` grew a
+  third invariant over it: every check × every severity, plus the one hard block, answerable in both
+  locales. **Why:** §9 records *the customer's acknowledgement of each warning*, so a finding whose
+  code has no wording reaches them as a bare machine key beside a checkbox asking them to accept it
+  — worse than no warning at all. Rule 5 also asks these to read naturally in Arabic rather than as
+  translated engineering strings, which is easier to get right beside the code that computes the
+  numbers than a task later. T6 is now pure rendering.
+
 ### Phase 7 decisions (2026-09-05, during T2)
 
 Three, all with the product owner, all recorded in full in `docs/decisions/phase-7-decisions.md`
@@ -6715,6 +6853,32 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **The §9 preflight has no PDF or EPS preview** — phase-7 T3, **D11**, 2026-09-05. §9 asks for "a
+  raster preview thumbnail for the admin view"; it ships for PNG/JPG/TIFF and SVG and is
+  `{"status": "unavailable", "reason": "no_rasterizer_for_format"}` for PDF and EPS, because
+  rasterising either needs Ghostscript, poppler or pdfium and none is installed. **This matters
+  because PDF is the format most upload customers bring**, so the common case reaches T7's admin
+  screen as text — format · pages · page size · colour mode — rather than a picture. The other five
+  §9 checks all work on a PDF, so nothing else is degraded. **Trigger:** the shop asking for PDF
+  previews *and* accepting a new dependency. **Owner when it fires:** `pypdfium2` (a self-contained
+  pip wheel, no system package) plus `preflight.render_thumbnail`, which is the single function that
+  changes — the record already carries a `status`/`reason` shape that becomes `stored` with no
+  caller change. Not launch-blocking: an operator can open the customer's own file.
+- **A truncated TIFF is not detected as corrupt** — phase-7 T3, 2026-09-05. `_profile_raster` reads
+  headers and never decodes (deliberately: a few megabytes of PNG can declare a gigapixel canvas and
+  §9 accepts 50 MB), so truncation is caught by an O(1) terminator check — `IEND…` for PNG, `FFD9`
+  for JPEG. **TIFF has no terminator**: its IFD chain can legally end anywhere. A TIFF cut off
+  mid-transfer therefore profiles successfully and surfaces only as a missing preview. Pinned by
+  `test_a_truncated_tiff_is_a_known_gap_not_a_guarantee` so the claim and the code cannot drift.
+  **Trigger:** truncated TIFFs actually reaching the press floor. **Owner when it fires:** a bounded
+  `Image.verify()` behind the existing `DecompressionBombError` guard, in `_profile_raster`.
+- **PDF DPI is not measured inside form XObjects** — phase-7 T3, 2026-09-05. The content-stream CTM
+  walk reads image placements at the page level and does not descend into form XObjects, so an image
+  placed inside one contributes no placement. Illustrator, InDesign and Word all place images at the
+  page level, so this is rare. When it happens the DPI check reports on **what it did see** and
+  never a clean bill of health for what it did not. **Trigger:** a customer file whose DPI warning
+  is visibly wrong. **Owner when it fires:** `preflight._pdf_walk_content`, recursing into `/Form`
+  subtypes with a depth cap.
 - **A substituted name wraps at the master's placeholder-hugging box, mid-word** — **RESOLVED at
   T16** (2026-09-04); the entry is kept because what the fix uncovered is worth more than the fix.
   Found 2026-09-03 during T13's live run, by the preview itself; **the defect was in what the shop

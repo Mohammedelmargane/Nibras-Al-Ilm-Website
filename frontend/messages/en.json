@@ -802,5 +802,39 @@
       "personalization_row_off_panel": "That name would not sit inside the printable area of the stole. Please ask whoever shared this link to check the design.",
       "personalization_row_no_ink": "That name would print nothing at all. Please type it again."
     }
+  },
+  "Preflight": {
+    "dpi": {
+      "ok": "Sharp at this size — {dpi} DPI.",
+      "ok_vector": "Vector artwork: it prints sharp at any size.",
+      "warn": "Your file is {dpi} DPI at {ordered_width_mm}×{ordered_height_mm} mm, and sharp printing wants {required}. We will print it as it is if you want, but it may look soft.",
+      "not_checked": "We could not measure resolution for this kind of file."
+    },
+    "colour_mode": {
+      "ok": "The file's colours ({mode}) are right for printing.",
+      "warn": "Your file is {mode}, not CMYK. We will convert it for the press, and some colours may shift slightly from what you see on screen.",
+      "not_checked": "The file does not declare a colour mode, so we could not check it."
+    },
+    "bleed": {
+      "ok": "Bleed present — {bleed_mm} mm.",
+      "warn": "There is no bleed in the file. A thin white line may show along the edge after trimming.",
+      "not_checked": "This kind of file carries no trim information."
+    },
+    "fonts": {
+      "ok": "No missing fonts — your text will print as you designed it.",
+      "warn": "{missing_count} font(s) are not embedded in the file: {missing}. We will substitute the closest available face and your line breaks may move; converting the text to outlines and re-uploading is better.",
+      "not_checked": "We could not check fonts in this kind of file."
+    },
+    "transparency": {
+      "ok": "No transparency that needs flattening.",
+      "warn": "The file contains transparency. We will flatten it before printing, and overlapping areas may differ slightly from your preview.",
+      "not_checked": "We could not check transparency in this kind of file."
+    },
+    "page_count": {
+      "ok": "Page count matches what was expected ({pages}).",
+      "warn": "Your file has {pages} page(s) and this order expects {expected}. We will print the first page unless you tell us otherwise.",
+      "not_checked": "We could not read the page count for this kind of file."
+    },
+    "corrupt": "We could not open this file — it looks damaged or incomplete. Export it again from your design app and upload it once more."
   }
 }

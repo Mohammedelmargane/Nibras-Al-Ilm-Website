@@ -22,6 +22,22 @@ largest printable placement follows. The §5.7 rule is stated **at placed size**
 does not know — so this column records what the file *is*, and the report at a given placed size is
 recomputed on demand (``services/assets.report_for``) and again by the T10 validator on every quote.
 
+**Since Phase-7 T3 the column is a discriminated record, and its ``kind`` says which.** No schema
+change was needed and none was made — the JSONB was already the right shape:
+
+* ``kind = "image_dpi"`` — the §5.7 record above, written by ``services/assets.build_preflight``
+  for a configurator image the customer places on a stole.
+* ``kind = "artwork"`` — the §9 record, written by ``services/preflight.preflight_artwork`` for a
+  finished print file on an upload order: the file's profile (pages, page size, colour mode, bleed,
+  fonts, transparency, embedded raster placements), the stored preview, and the six findings.
+
+The two are read by two different functions and never by each other. ``assets.report_for`` raises
+``UnreadableAsset`` on an artwork record, which ``design_validation`` maps to ``UNRENDERABLE``, and
+that is the **safe direction**: a §9 print file is not a thing to place on a stole, so an attempt to
+reference one as a design image must fail rather than be judged by a rule written for something
+else. ``preflight.findings_for`` raises ``CorruptArtwork`` in the mirror case, for the mirror
+reason — an asset whose preflight cannot be read must never be reported as clean.
+
 ``virus_scan_status`` is recorded as ``pending`` and stays there: ClamAV is Phase 7 (§9). The column
 exists now so the scanner has somewhere to write when it lands, not because anything scans yet.
 """
