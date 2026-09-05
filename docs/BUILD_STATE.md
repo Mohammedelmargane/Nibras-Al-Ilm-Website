@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T4 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T5 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,25 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
+Last completed task: **T5 (Phase 7) — the upload order data path: cart line, pricing, frozen
+snapshot** (2026-09-05) — the fifth of §9's six-task vertical slice, and the one that makes the
+`print-your-design` product **purchasable**. T2–T4 built everything about the *file*; T5 builds the
+**line**. An upload line is a variant line plus an artwork reference (D3/D10), so the Phase-2
+`ItemNotPurchasable` gate is lifted at `pricing.PURCHASABLE_TYPES` — admitting `upload`, still
+refusing `configurable` — in the **same change** that makes the artwork mandatory, owned, scanned
+and re-validated, which is exactly why D3 left it standing. The Rule-3 gate
+(`cart._validate_upload_line`) runs at cart-add **and again at checkout**, recomputing every §9
+finding from the stored profile against the size actually ordered and the thresholds in force now;
+six refusals, each with its own code. **The acknowledgement recorded is the server's computed
+warning set, never the client's list** — a client-supplied tick is a record that the customer
+clicked, not a reason to skip a check. `OrderItem.artwork_snapshot` freezes the file, the preflight,
+the findings at the ordered size and the acknowledgement, so a dispute reads what the order was
+accepted under rather than what the file says today. The route T2 and T3 both named —
+`POST /uploads/artwork` — ships here, storing under the **non-public** `artwork/` prefix. Two
+decisions taken with it (the `artwork_snapshot` column, and the read path staying permissive where
+add and checkout are strict). `make lint` green, `make test` **1371** backend + **285** frontend
+green; migration `d4f6a8c1b3e5` round-trips; live walkthrough on `dev-api-scratch` below.
+Previous task: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
 (2026-09-05) — the fourth of §9's six-task vertical slice, and the one that closes a line the
 platform had carried unhonoured since Phase 5: `virus_scan_status` had existed for two phases and
 had only ever held `pending`. `services/virusscan` is an interface, a real ClamAV client speaking
@@ -27,7 +45,7 @@ hole** (D16) — `assets/` is a public, unauthenticated prefix, so an infected o
 (Q7), which the plan had left open and which gated the task, plus **D16** and **D17**, which the
 code forced. Two gaps recorded, both owned by **T7**. `make lint` green, `make test` **1333**
 backend + **285** frontend green.
-Previous task: **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview**
+Earlier task: **T3 (Phase 7) — `PreflightService`: the §9 checks and the raster preview**
 (2026-09-05) — the first code in the platform that reads *inside* a customer's print file, and the
 third of §9's six-task vertical slice. `services/preflight` is three separable layers: `read_profile`
 turns bytes into facts (no thresholds, no verdicts), `run_checks` turns facts plus the ordered size
@@ -43,7 +61,7 @@ stated — PDF is the commonest upload, and its admin view is text-only), **D12*
 variant data, **D13** the Arabic wording ships with the backend that emits it. Three gaps recorded
 with triggers and named owners. `make lint` green, `make test` **1312** backend + **285** frontend
 green.
-Earlier task: **T2 (Phase 7) — artwork type sniffing + the accepted-type and size
+Before that: **T2 (Phase 7) — artwork type sniffing + the accepted-type and size
 configuration** (2026-09-05) — the identification layer §9's whole vertical slice (T3 preflight, T4
 scan, T5 order line, T6 widget) stands on. `core/artworktype.sniff_artwork` decides which of §9's
 seven formats a byte string is **from its content**, never its name (§13.6); `services/artwork`
@@ -170,6 +188,97 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T5 (Phase 7) — the upload order data path: cart line, pricing, frozen snapshot** (2026-09-05).
+  T2–T4 built everything about the uploaded *file*: what it is (§13.6 magic bytes), what it says
+  (§9's six checks), and whether it is safe (§9's scan). None of it could be **bought**. The
+  `print-your-design` product was correctly modelled and still not purchasable, because
+  `pricing.py:532` refused any product whose type was not `standard` — a deliberate Phase-2 gate
+  (its Q7) that **D3 left standing on purpose**, because lifting it alone would have priced
+  artwork-less upload lines. T5 lifts it in the same change that makes an upload line's artwork
+  mandatory, owned, scanned and re-validated. Backend only; the storefront widget is T6's and the
+  admin review T7's, both named in the plan.
+  - **An upload line is a variant line plus an artwork reference** (D3/D10), which is the shape
+    `design_id` and `personalization_set_id` already have. `cart_item.uploaded_asset_id` carries a
+    real FK with `ON DELETE CASCADE` — a live line whose file is gone is unfulfillable, and SET NULL
+    would silently turn a print job into an empty one — under a CHECK holding the artwork to the
+    variant side of the existing variant⊕design XOR. `order_item` takes the mirror column with
+    **no FK**, like `design_id` beside it: an order is a record of what was bought and outlives
+    every row it names. Migration `d4f6a8c1b3e5`, hand-written, all-nullable, no backfill: every
+    existing row is a non-upload line, which is exactly what NULL means. Round-tripped
+    `downgrade`/`upgrade` against seeded scratch data.
+  - **The gate lifted by exactly one membership test** (`pricing.PURCHASABLE_TYPES`,
+    `{standard, upload}`). No second pricing mechanism: an upload line resolves its unit price
+    through the same `_resolve_unit_base` ladder plus the variant's `price_delta`, so the seeded
+    `PRINT-UPLOAD-*` variants price off `PriceTier` rows like everything else (Rule 4). Live on
+    scratch: qty 5 → 95 000 each; qty 20 crosses the seeded break to **80 000** each. `configurable`
+    is still refused — it is bought as a **design** line, priced by the §4 formula. `QuoteLineOut`
+    now reports the product's own type, so an upload line says `"upload"` rather than a literal.
+  - **`cart._validate_upload_line` is the Rule-3 gate, and it runs twice** — at cart-add and again
+    inside the checkout transaction (§13.1), because between them a file can be found infected and a
+    shop can move `upload.warn_dpi`. Nothing is taken from the request but two ids and the
+    acknowledgement list; every finding is recomputed from the stored profile against the size
+    actually ordered (D12) and the thresholds in force *now*. Six refusals, each with its own code:
+    `cart.artwork_required` (an upload variant with no file), `cart.artwork_not_allowed` (a file on a
+    product that prints none), `cart.artwork_unavailable` (missing **or another session's** — the
+    same generic 404 a foreign design answers, so a cart cannot enumerate other people's uploads),
+    `cart.artwork_unreadable` (a §5.7 configurator image passed off as a print file — the mirror of
+    `assets.report_for` refusing an artwork record, and the same safe direction),
+    `cart.artwork_warnings_unacknowledged`, and `virusscan.infected` (409). Each has a `checkout.`
+    twin so the same failure can be worded differently mid-cart and mid-checkout.
+  - **A `pending` scan never blocks the customer; `infected` always does** (D14). §9's sentence is
+    "before the file is accessible to *staff*", so `virusscan.assert_not_infected` was added beside
+    the existing `assert_clean` rather than reusing it — a scan that has not finished must not stand
+    between a customer and their own order, but a scanner that has already answered must. The staff
+    gate is unchanged and still refuses `pending`.
+  - **The acknowledgement is the server's, not the client's** (§9, D10, Rule 3). The request's
+    `acknowledged_warnings` decides only whether the line is *accepted*; what is written to
+    `uploaded_asset.acknowledged_warnings` is the **warning set the server computed**, with a
+    timestamp. Asserted directly: a client that ticks a code the server never raised does not get it
+    recorded. It lives on the asset as well as in the order snapshot so a customer who acknowledges,
+    leaves and comes back does not lose it — a cart line is rebuilt on every re-price.
+  - **`OrderItem.artwork_snapshot` is the freeze** (D10, Rule 3): the file's URL and storage key, the
+    §9 preflight record as it stood, the findings recomputed at the ordered size, and the
+    acknowledgement with its timestamp. Frozen rather than dereferenced for the reason D10 gives —
+    the asset row keeps changing after the order (a re-run preflight, a recalibrated threshold, a
+    quarantine), and "what do the warnings say now" is a different question from the one a dispute
+    asks. Verified by mutating the asset row after checkout and reading the snapshot back unchanged.
+  - **`POST /uploads/artwork` + `GET /uploads/artwork/{id}`** — the route T2 and T3 both named in
+    their docstrings and that no later task owned (T6 is frontend-only). A sibling of `/assets`, not
+    a branch of it: a different sniffer, a different preflight record, and the **non-public**
+    `artwork/` storage prefix, because a customer's finished print file is not something a browser
+    fetches by URL and nothing has scanned it when it lands (§13.5). Confirmed live: the stored URL
+    returns 404 from the media mount. CSRF-guarded, rate-limited on its own bucket (§13.4 — the
+    helper was promoted out of `api/assets` rather than copied), and the scan enqueued after the
+    commit. The GET re-answers at a different size, the `dpi-report` precedent: a verdict is a file
+    *paired with a size*, so switching A4 → A3 must not require re-uploading.
+  - **The §9 staff gate sees the new reference.** `virusscan.order_asset_ids` reads
+    `OrderItem.uploaded_asset_id`, so an upload order cannot reach `in_production` or render until
+    its file has cleared the scan — the line T4 wrote in anticipation, now connected.
+  - **Read surface + wording.** `OrderItemOut.artwork` shows the customer their own file on the
+    tracking page — filename, findings, what they accepted and when — read entirely off the frozen
+    snapshot, and **without the stored URL**, which is unfetchable until T9/T10's signed URLs.
+    Eleven `Cart.errors` keys and a new `Upload.errors` bag in both locales (D13's rule: the backend
+    ships the wording it emits). The unsupported-type message deliberately does **not** list the
+    accepted formats — that list comes from `/meta`, so copy cannot drift from the row (Rule 4).
+  - **Tests.** `tests/test_upload_orders.py` — **36 new**, the whole slice over ASGI: the route
+    (magic-byte refusal of a `.pdf`-named text file, the size cap, the one hard block, the scan
+    enqueued, no bytes or storage key in the response, another session's 404), pricing (the tier
+    ladder, the 20+ break, the variant delta, `configurable` still refused), the gate (all six
+    refusals, at add *and* at checkout), D14 (`pending` checks out, `infected` does not), the
+    acknowledgement (required, code-specific, recorded as the server's set), and the freeze
+    (survives the asset changing; the order item outlives the asset; the cart line does not). Plus
+    three in `test_pricing.py` (the §14 non-negotiable file) for the admitted type and its break.
+    `make lint` green, `make test` **1371** backend + **285** frontend green.
+  - **Live walkthrough** (fresh `make scratch-reset`, mutations via `make dev-api-scratch`, per
+    CONVENTIONS §3): guest session → `POST /uploads/artwork?variant_id=1` with a 96-DPI A4 PNG →
+    six findings, two `warn` (`preflight.dpi` 96 vs 300 required, `preflight.colour_mode` rgb), one
+    `not_checked` with its reason → cart-add without the acknowledgement **422
+    `cart.artwork_warnings_unacknowledged`** → with it **201**, `item_type` `upload`, 95 000/unit →
+    quantity 20 → **80 000**/unit → tampered `expected_grand_total` **409** with the server's
+    breakdown → honest total **201 `NB-2026-0001`** (1 600 000 + 15 000 = 1 615 000) → `POST
+    /orders/lookup` shows the frozen artwork block with both acknowledged codes and the A4 ordered
+    size → the artwork URL returns **404** from the media mount, and the asset is still `pending`
+    (no worker running), which did not block any of it.
 - **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate** (2026-09-05).
   SPEC §9's last line — *"run a virus scan (ClamAV) before the file is accessible to staff"* — had
   never been honoured. Since Phase 5 `uploaded_asset.virus_scan_status` had existed and had **only
@@ -6219,6 +6328,28 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
 
 ## Decisions made
 
+### Phase 7 decisions (2026-09-05, during T5)
+Two decisions the plan did not ask for, both taken with the product owner before implementation.
+
+- **The §9 artwork freeze gets its own `OrderItem.artwork_snapshot` column**, rather than a key
+  inside `product_snapshot`. The personalisation precedent (a `product_snapshot["personalization"]`
+  summary) argued for the second, and it was rejected: `product_snapshot` is documented as *frozen
+  product+variant catalogue data*, and the artwork record is neither catalogue nor design — it is
+  the file, the preflight the server computed, the findings at the ordered size, and what the
+  customer accepted. Three JSONB columns that each mean one thing beat two where one means two
+  things, and T7's admin panel and any order dispute then read one column. §3 names no such column;
+  logged under "Deviations from spec".
+- **The Rule-3 upload gate runs at cart-add and at checkout, and deliberately *not* on a cart
+  read.** §13.1 names exactly those two moments, and a `GET /cart` that recomputed and refused would
+  hand a customer an unusable cart the moment the shop recalibrated `upload.warn_dpi` — they could
+  not price it, empty it or fix it. The read path resolves the artwork for **display only**
+  (filename and the acknowledgement recorded on the asset); nothing about the money or the order
+  depends on it. The cost is stated plainly: a warning raised after a line was added surfaces at
+  **checkout**, as `checkout.artwork_warnings_unacknowledged`, rather than in the cart — which is
+  the right place for it to be refused, but a later moment than the customer might expect. T6's
+  widget can call `GET /uploads/artwork/{id}` to surface it earlier without a second enforcement
+  point.
+
 ### Phase 7 decisions (2026-09-05, during T4)
 Full record with the reasoning: `docs/decisions/phase-7-decisions.md` D14-D17.
 - **D14 (Q6) — a pending virus scan gates staff access, never checkout.** §9's line is drawn at
@@ -6971,6 +7102,24 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **An upload order gets no proof and no production artefacts** — phase-7 T5, 2026-09-05. Every
+  production path filters on `design_id is not None` (`production.py:881`, `proof.py:108`,
+  `inventory._configured_items`, `api/admin/production.py:168`), so an upload line checks out,
+  freezes and is tracked, and then the shop has an order whose artwork is reachable only through
+  T7's admin panel — no proof PDF, no job sheet, no ZIP. This is **not** an oversight of T5's scope:
+  §6's pipeline renders configured stoles from canvas JSON, and printing a customer-supplied file is
+  a different operation the spec does not describe. What T5 guarantees is that everything the
+  pipeline would need is frozen and reachable: `OrderItem.uploaded_asset_id` plus
+  `artwork_snapshot.storage_key`, and the §9 scan gate already covers the asset. **Trigger:** T7,
+  which builds the admin artwork surface and is where "what does the shop actually do with this
+  file" gets answered. **Owner: T7.**
+- **An upload line's stock is nominal and nothing decrements it** — phase-7 T5, 2026-09-05. The
+  seeded `PRINT-UPLOAD-*` variants carry `stock_qty = 999` and `services/inventory` moves stock only
+  for design lines, so an upload order consumes nothing on `in_production` and restocks nothing on
+  cancellation. That is correct today — a print service is made to order and the variant is a *size*,
+  not a countable item — but it means the §11 low-stock surface will show three variants that can
+  never run out. **Trigger:** T15, which builds that surface and should either exclude upload
+  variants or give them a meaningful unit. **Owner: T15.**
 - **An infected asset does not flag the order it is on** — phase-7 T4, 2026-09-05. §9's plan entry
   says an `infected` result should "quarantine the object and flag the order for manual handling
   with its own status event". The quarantine ships; the **order-side flag does not**. Two reasons,
@@ -7462,6 +7611,18 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **`OrderItem` gains `uploaded_asset_id` + `artwork_snapshot`, `CartItem` gains
+  `uploaded_asset_id`, and `UploadedAsset` gains `acknowledged_warnings` + `acknowledged_at`**
+  (Phase 7, T5 — migration `d4f6a8c1b3e5`; the column choice decided with the product owner
+  2026-09-05). §3 names none of the five. **Reason:** §9 requires an upload order to exist at all
+  (the artwork has to attach to a line, and D10 chose the shape the model already uses three times)
+  and requires *"a record of the customer's acknowledgement of each warning"*, which is a fact about
+  a person's decision and lives nowhere else in the schema. `artwork_snapshot` is the freezing
+  discipline §3 already states for `OrderItem` — *"a frozen copy of the design JSON and the price
+  breakdown"*, applied to the third thing an order line can carry — kept out of `product_snapshot`
+  because that column is catalogue data and this is not. All five are nullable with no backfill and
+  are NULL on every line that is not an §9 upload. A dimensional addition to §3's list in the same
+  sense `personalization_set_id` was, not a new domain concept.
 - **§9's TIFF is classic TIFF; BigTIFF is refused** (Phase 7, T2 — `core/artworktype._is_tiff`).
   §9 names "TIFF" without qualification, and both classic byte orders (`II*\0` / `MM\0*`) are
   accepted. BigTIFF — the 64-bit variant, version 43, `II+\0` / `MM\0+` — is **not**.

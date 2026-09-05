@@ -9,8 +9,18 @@ never taken from the client: :func:`price_cart` re-derives every price through t
 ``CartItem`` only as a display cache (checkout re-prices, T8).
 
 A cart is owned by a registered ``user_id`` or a guest ``session_id`` (Q12). Phase 2 lines are
-variant-based and reference ``standard`` products only (Q1/Q7); Phase 3 added configured-design
-lines and Phase 6 the **personalised** line — one class roster sold N times (§7 item 5).
+variant-based and referenced ``standard`` products only (Q1/Q7); Phase 3 added configured-design
+lines, Phase 6 the **personalised** line — one class roster sold N times (§7 item 5) — and Phase-7
+T5 the §9 **upload** line.
+
+**An upload line is a variant line plus an artwork reference** (D3/D10), and the artwork is the
+whole of what makes it different. :func:`_validate_upload_line` is the Rule-3 gate over it and runs
+in exactly two places — cart-add, and again at checkout (§13.1) — re-deriving from the database
+every time that the file exists, is this session's, is really a §9 artwork record, is not known
+infected, and that every warning the server computes *now* was one the customer accepted. It is
+deliberately **not** run on a plain cart read: the two gates §13.1 names are the two that matter,
+and refusing a cart *read* because the shop recalibrated ``upload.warn_dpi`` would hand a customer
+a cart they cannot empty, price or fix.
 
 **A personalised line's quantity is not a number the cart stores an opinion about.** It *is* the
 roster's row count (phase-6 Q5), re-derived by :func:`sync_personalization_quantities` at the top of
@@ -23,13 +33,16 @@ price (Rule 2).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from redis.asyncio import Redis
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.asset import UploadedAsset
 from app.models.cart import Cart, CartItem
 from app.models.catalogue import ProductType, ProductVariant
 from app.models.commerce import Coupon
@@ -43,7 +56,7 @@ from app.schemas.pricing import (
     QuoteRequest,
 )
 from app.services import assets as asset_service
-from app.services import personalization, pricing
+from app.services import personalization, preflight, pricing, virusscan
 from app.services.catalogue import _pick
 from app.services.design import DesignOwner
 
@@ -69,7 +82,37 @@ class VariantUnavailable(CartError):
 
 
 class ItemNotPurchasable(CartError):
-    """The variant's product cannot be bought in Phase 2 (not a ``standard`` product, Q7)."""
+    """The variant's product is not one a variant line may buy (``pricing.PURCHASABLE_TYPES``)."""
+
+
+class ArtworkUnavailable(CartError):
+    """The artwork does not exist, or is not owned by this cart's owner (Phase-7 T5)."""
+
+
+class ArtworkUnreadable(CartError):
+    """The asset carries no §9 artwork preflight record, so nothing can vouch for the file.
+
+    Raised for a §5.7 configurator image referenced as print artwork, and for a record too damaged
+    to read. Refused rather than passed: an asset whose preflight cannot be read must never be
+    reported as clean (the mirror of ``assets.report_for`` refusing an artwork record).
+    """
+
+
+class ArtworkRequired(CartError):
+    """An §9 upload line was added without artwork — the one thing that line *is* (D3)."""
+
+
+class ArtworkNotAllowed(CartError):
+    """Artwork was attached to a line that does not print a supplied file."""
+
+
+class WarningsNotAcknowledged(CartError):
+    """§9 warnings the server computed were not among the ones the customer accepted.
+
+    §9's results are warnings, not blocks — a print customer may want their unconventional file
+    printed anyway. What is enforced is that they were *told*: the order proceeds once each
+    computed warning is acknowledged, and never before.
+    """
 
 
 class InsufficientStock(CartError):
@@ -110,6 +153,8 @@ async def get_or_create_cart(db: AsyncSession, owner: CartOwner) -> Cart:
             .selectinload(ProductVariant.product),
             # Design lines (Phase 3): the stole resolves the display name + is the pricing input.
             selectinload(Cart.items).selectinload(CartItem.design).selectinload(Design.stole_base),
+            # Upload lines (Phase-7 T5): the filename and the §9 findings the cart displays.
+            selectinload(Cart.items).selectinload(CartItem.uploaded_asset),
             selectinload(Cart.coupon),
         )
         .execution_options(populate_existing=True)
@@ -145,11 +190,91 @@ async def _validate_variant(
     )
     if variant is None or not variant.product.is_active:
         raise VariantUnavailable(str(variant_id))
-    if variant.product.type != ProductType.standard:
+    # One list, read from the module that prices these lines, so the cart and the quote can never
+    # disagree about what is buyable (T5 admitted `upload` there, D3).
+    if variant.product.type.value not in pricing.PURCHASABLE_TYPES:
         raise ItemNotPurchasable(variant.product.type.value)
     if variant.stock_qty < requested_qty:
         raise InsufficientStock(str(variant_id))
     return variant
+
+
+@dataclass(frozen=True)
+class ValidatedArtwork:
+    """The outcome of the §9 gate: the resolved file and the findings computed *just now*.
+
+    ``warnings`` is what the customer is being held to — the codes at ``warn`` severity — and
+    ``findings`` is the whole set, ``ok`` and ``not_checked`` included, because a report that
+    omitted what it could not inspect would read as a clean bill of health (D11).
+    """
+
+    asset: UploadedAsset
+    findings: tuple[preflight.PreflightFinding, ...]
+    ordered: tuple[float, float] | None
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        return tuple(f.code for f in self.findings if f.severity == preflight.SEVERITY_WARN)
+
+
+async def _validate_upload_line(
+    db: AsyncSession,
+    owner: CartOwner,
+    variant: ProductVariant,
+    asset_id: uuid.UUID | None,
+    acknowledged: Sequence[str],
+) -> ValidatedArtwork | None:
+    """The §9 Rule-3 gate over one line's artwork; ``None`` when the line carries none.
+
+    Run at cart-add and again at checkout (§13.1) — never on a cart read (see the module
+    docstring). Nothing is taken from the request but the two ids and the acknowledgement list:
+    every finding is recomputed from the stored file profile against the size actually ordered and
+    the thresholds in force *now* (Rule 4, D12).
+
+    The refusals, each with its own code (§13.1 — reject, never silently correct):
+
+    * the variant prints a supplied file and none was named → :class:`ArtworkRequired`;
+    * artwork was named for a variant that prints no supplied file → :class:`ArtworkNotAllowed`;
+    * the asset is missing **or another owner's** → :class:`ArtworkUnavailable`, the same generic
+      answer a foreign design gets, so a cart cannot enumerate other people's uploads;
+    * it carries no §9 artwork record → :class:`ArtworkUnreadable`;
+    * a scanner has already found it infected → ``virusscan.AssetInfected``. A **pending** scan does
+      not refuse: §9 gates staff access, not checkout (D14).
+    * a computed warning is not among the acknowledged codes → :class:`WarningsNotAcknowledged`.
+
+    On success the acknowledgement is recorded on the asset (D10) — the **server's** computed
+    warning set, never the client's list, because what §9 asks to be recorded is what the customer
+    accepted, and only the server knows what that was.
+    """
+    is_upload = variant.product.type is ProductType.upload
+    if asset_id is None:
+        if is_upload:
+            raise ArtworkRequired(str(variant.id))
+        return None
+    if not is_upload:
+        raise ArtworkNotAllowed(str(variant.id))
+
+    try:
+        asset = await asset_service.get_asset(db, _asset_owner_of(owner), asset_id)
+    except asset_service.AssetNotFound as exc:
+        raise ArtworkUnavailable(str(asset_id)) from exc
+
+    virusscan.assert_not_infected([asset])
+
+    ordered = preflight.ordered_size(variant)
+    try:
+        findings = await preflight.findings_for(db, asset, ordered=ordered)
+    except preflight.CorruptArtwork as exc:
+        raise ArtworkUnreadable(str(asset_id)) from exc
+
+    validated = ValidatedArtwork(asset=asset, findings=findings, ordered=ordered)
+    unacknowledged = [code for code in validated.warnings if code not in set(acknowledged)]
+    if unacknowledged:
+        raise WarningsNotAcknowledged(", ".join(unacknowledged))
+
+    asset.acknowledged_warnings = list(validated.warnings)
+    asset.acknowledged_at = datetime.now(UTC)
+    return validated
 
 
 def _sorted_items(cart: Cart) -> list[CartItem]:
@@ -179,6 +304,15 @@ def _quote_line(item: CartItem) -> QuoteLineRequest | QuoteDesignLineRequest:
     return QuoteLineRequest(variant_id=item.product_variant_id, quantity=item.quantity)
 
 
+def _asset_owner_of(owner: CartOwner) -> asset_service.AssetOwner:
+    """The cart owner as an asset owner — the sibling of :func:`_design_owner_of`.
+
+    Distinct from :func:`asset_owner_of`, which reads the same pair off a **cart row** for the
+    re-price path; this one is for the mutation path, which holds the owner before any row.
+    """
+    return asset_service.AssetOwner(user_id=owner.user_id, session_id=owner.session_id)
+
+
 def asset_owner_of(cart: Cart) -> asset_service.AssetOwner:
     """The §5.7 image-asset owner a cart's design lines are re-validated against (Phase-5 T10).
 
@@ -198,21 +332,49 @@ def _quote_request(cart: Cart, *, coupon_code: str | None) -> QuoteRequest:
     )
 
 
-async def add_item(db: AsyncSession, owner: CartOwner, variant_id: int, quantity: int) -> Cart:
-    """Add a variant line, merging into an existing line for the same variant.
+async def add_item(
+    db: AsyncSession,
+    owner: CartOwner,
+    variant_id: int,
+    quantity: int,
+    *,
+    uploaded_asset_id: uuid.UUID | None = None,
+    acknowledged_warnings: Sequence[str] = (),
+) -> Cart:
+    """Add a variant line — standard, or §9 upload when it names artwork (D3).
 
     The **merged** quantity is validated against stock, so a shopper can't step past stock by
     adding the same variant repeatedly.
+
+    Merging is on the pair **(variant, artwork)**. Two different files ordered at A4 are two lines,
+    not one at quantity two: they are two different print jobs that happen to share a size. A
+    standard line carries ``None`` on the artwork side, so its merge behaviour is exactly what it
+    always was.
     """
     cart = await get_or_create_cart(db, owner)
-    existing = next((item for item in cart.items if item.product_variant_id == variant_id), None)
+    existing = next(
+        (
+            item
+            for item in cart.items
+            if item.product_variant_id == variant_id and item.uploaded_asset_id == uploaded_asset_id
+        ),
+        None,
+    )
     target_qty = (existing.quantity if existing else 0) + quantity
-    await _validate_variant(db, variant_id, target_qty)
+    variant = await _validate_variant(db, variant_id, target_qty)
+    await _validate_upload_line(db, owner, variant, uploaded_asset_id, acknowledged_warnings)
 
     if existing is not None:
         existing.quantity = target_qty
     else:
-        db.add(CartItem(cart_id=cart.id, product_variant_id=variant_id, quantity=quantity))
+        db.add(
+            CartItem(
+                cart_id=cart.id,
+                product_variant_id=variant_id,
+                uploaded_asset_id=uploaded_asset_id,
+                quantity=quantity,
+            )
+        )
     await db.flush()
     return await get_or_create_cart(db, owner)
 
@@ -478,9 +640,13 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
             continue
         variant = item.variant
         product = variant.product
+        artwork = item.uploaded_asset
         items_out.append(
             CartItemOut(
                 id=item.id,
+                # "standard" or, for an §9 upload line, "upload" — the product's own type, taken
+                # from the priced line rather than inferred from the artwork being present.
+                item_type=line.item_type,
                 product_name=_pick(product.name_ar, product.name_en, locale),
                 quantity=item.quantity,
                 unit_price=line.unit_price,
@@ -491,6 +657,17 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
                 product_slug=product.slug,
                 variant_sku=variant.sku,
                 variant_attributes=variant.attributes,
+                uploaded_asset_id=item.uploaded_asset_id,
+                artwork_filename=artwork.original_filename if artwork is not None else None,
+                # Read off the stored record rather than recomputed: this is a **display** path,
+                # and the enforcing copy runs at add and at checkout (module docstring). Fetching
+                # thresholds per line on every cart render would also put six checks × N lines on
+                # the read path for a number nothing decides on.
+                artwork_acknowledged=(
+                    list(artwork.acknowledged_warnings or ())
+                    if artwork is not None and artwork.acknowledged_warnings is not None
+                    else None
+                ),
             )
         )
     await db.flush()

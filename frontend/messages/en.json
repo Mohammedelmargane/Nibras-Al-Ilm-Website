@@ -86,7 +86,18 @@
       "cart_quantity_derived": "This line is a class list — its quantity is the number of names on it. Change the list to change the quantity.",
       "personalization_set_not_found": "That class list could not be found. It may have been removed.",
       "personalization_set_empty": "That class list has no names in it yet.",
-      "personalization_set_in_cart": "That class list is already in your cart."
+      "personalization_set_in_cart": "That class list is already in your cart.",
+      "cart_artwork_unavailable": "That artwork file could not be found. It may have been removed — upload it again.",
+      "cart_artwork_unreadable": "We can't read the preflight report for that file. Please upload it again.",
+      "cart_artwork_required": "This is a print-your-design product — upload your artwork before adding it to the cart.",
+      "cart_artwork_not_allowed": "You can't attach an artwork file to this product.",
+      "cart_artwork_warnings_unacknowledged": "Please confirm you've read each note about your file before adding it to the cart.",
+      "checkout_artwork_unavailable": "That artwork file could not be found. It may have been removed — upload it again.",
+      "checkout_artwork_unreadable": "We can't read the preflight report for that file. Please upload it again.",
+      "checkout_artwork_required": "One of your lines is missing its artwork file. Remove it and add it again with your file.",
+      "checkout_artwork_not_allowed": "One of your lines has an artwork file attached to a product that doesn't take one.",
+      "checkout_artwork_warnings_unacknowledged": "Your file's notes have changed since you added it. Open your cart and confirm them again.",
+      "virusscan_infected": "That file didn't pass our virus check, so we can't print it. Please upload a different file."
     },
     "names": "{count} names"
   },
@@ -838,5 +849,15 @@
       "not_checked": "We could not read the page count for this kind of file."
     },
     "corrupt": "We could not open this file — it looks damaged or incomplete. Export it again from your design app and upload it once more."
+  },
+  "Upload": {
+    "errors": {
+      "artwork_unsupported_type": "We can't print that kind of file. Check the formats we accept and export it again.",
+      "artwork_too_large": "That file is larger than we can accept. Try exporting it at a smaller size.",
+      "artwork_unsafe_svg": "That SVG contains scripts or external links, so we can't accept it. Export it again as a plain SVG or a PDF.",
+      "artwork_rate_limited": "Too many uploads just now. Please wait a moment and try again.",
+      "preflight_corrupt": "We could not open this file — it looks damaged or incomplete. Export it again from your design app and upload it once more.",
+      "asset_not_found": "That artwork file could not be found. It may have been removed — upload it again."
+    }
   }
 }

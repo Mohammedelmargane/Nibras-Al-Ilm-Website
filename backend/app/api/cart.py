@@ -7,9 +7,13 @@ safe ``GET`` passes through), mirroring ``api/admin/products.py``. Business logi
 keys the client localizes, and returns the freshly re-priced cart (Rule 2 — prices are never taken
 from the request).
 
-Three line shapes reach ``POST /items``: a variant, a configured design, and — since Phase 6 — a
-**class roster** (§7 item 5), which names a ``personalization_set_id`` and carries no quantity of
-its own, because that is the roster's row count (phase-6 Q5).
+Four line shapes reach ``POST /items``: a variant, a configured design, a **class roster** (§7
+item 5, Phase 6) which names a ``personalization_set_id`` and carries no quantity of its own
+because that is the roster's row count (phase-6 Q5), and — since Phase-7 T5 — an §9 **upload** line,
+a variant plus the artwork it prints (D3). Each of the upload line's refusals has its own code and
+its own status: a file that is not this session's answers the same 404 a foreign design does, a
+file already found infected is a ``409``, and warnings that were never acknowledged are a ``422``
+naming that specific failure (§13.1 — reject, never silently correct).
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from app.models.cart import Cart
 from app.schemas.cart import AddItemRequest, ApplyCouponRequest, CartOut, UpdateItemRequest
 from app.schemas.catalogue import Locale
 from app.services import cart as cart_service
-from app.services import design_validation, personalization, pricing
+from app.services import design_validation, personalization, pricing, virusscan
 from app.services.cart import CartOwner
 
 router = APIRouter(prefix="/cart", tags=["cart"], dependencies=[Depends(require_csrf)])
@@ -82,6 +86,40 @@ async def _respond(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "cart.design_unavailable"},
+        ) from exc
+    except cart_service.ArtworkUnavailable as exc:
+        # Missing or another session's — indistinguishable on purpose (anti-enumeration), exactly
+        # as `cart.design_unavailable` above.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "cart.artwork_unavailable"},
+        ) from exc
+    except cart_service.ArtworkUnreadable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "cart.artwork_unreadable"},
+        ) from exc
+    except cart_service.ArtworkRequired as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "cart.artwork_required"},
+        ) from exc
+    except cart_service.ArtworkNotAllowed as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "cart.artwork_not_allowed"},
+        ) from exc
+    except cart_service.WarningsNotAcknowledged as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "cart.artwork_warnings_unacknowledged"},
+        ) from exc
+    except virusscan.AssetInfected as exc:
+        # A state conflict, not a bad request: the line is well-formed and the file is the problem
+        # (§9). The scan's own code, so the staff surfaces and this one say the same thing.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": exc.code},
         ) from exc
     except personalization.SetNotFound as exc:
         # A roster that does not exist, or belongs to another session: the same generic 404
@@ -152,7 +190,14 @@ async def add_item(
     elif payload.design_id is not None:
         load_cart = cart_service.add_design_item(db, owner, payload.design_id, payload.quantity)
     else:
-        load_cart = cart_service.add_item(db, owner, payload.variant_id, payload.quantity)
+        load_cart = cart_service.add_item(
+            db,
+            owner,
+            payload.variant_id,
+            payload.quantity,
+            uploaded_asset_id=payload.uploaded_asset_id,
+            acknowledged_warnings=payload.acknowledged_warnings,
+        )
     return await _respond(db, redis, locale, load_cart)
 
 

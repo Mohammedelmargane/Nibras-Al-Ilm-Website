@@ -16,6 +16,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.schemas.pricing import CurrencyOut, PriceComponent
+from app.schemas.upload import PreflightFindingOut
 
 
 class OrderLookupRequest(BaseModel):
@@ -56,12 +57,39 @@ class OrderPersonalizationOut(BaseModel):
     units: list[OrderUnitOut] = Field(default_factory=list)
 
 
+class OrderArtworkOut(BaseModel):
+    """The §9 file this line prints, as the customer's own tracking page shows it (Phase-7 T5).
+
+    Read entirely off the **frozen** ``OrderItem.artwork_snapshot`` (Rule 3, D10): the asset row can
+    be re-preflighted or judged against a threshold the shop moves next month, and a tracking page
+    that dereferenced it would show the customer verdicts that are not the ones their order was
+    accepted under.
+
+    **Absent on purpose:** the stored URL and the storage key. An artwork object lives under the
+    non-public ``artwork/`` prefix (§13.5) — the customer already has their own file, and a link
+    they cannot follow is worse than none. Signed, expiring URLs are T9/T10's subject.
+    """
+
+    filename: str
+    # The findings this order was accepted under, ``ok`` and ``not_checked`` included — a list that
+    # kept only the warnings would read as a clean bill of health for what could not be inspected.
+    findings: list[PreflightFindingOut] = Field(default_factory=list)
+    # Which of them the customer accepted, and when (§9's "record the customer's acknowledgement").
+    acknowledged: list[str] = Field(default_factory=list)
+    acknowledged_at: str | None = None
+    # The millimetres the DPI check was measured against, or ``None`` if the file was never sized.
+    ordered_size: dict | None = None
+
+
 class OrderItemOut(BaseModel):
     """A frozen order line: the snapshot's product identity + the itemised price breakdown (§4).
 
     ``personalization`` is set on a §7 class line and ``None`` on every other kind of line; on a
     class line ``quantity`` is that roster's row count (phase-6 Q5), so it and ``unit_count`` are
     two names for the same number and neither is derived from the other here.
+
+    ``artwork`` is set on an §9 upload line and ``None`` elsewhere. The two never appear together:
+    a class order prints designs the customer configured, an upload order prints a file they sent.
     """
 
     product_name: str
@@ -73,6 +101,7 @@ class OrderItemOut(BaseModel):
     line_total: int
     components: list[PriceComponent] = Field(default_factory=list)
     personalization: OrderPersonalizationOut | None = None
+    artwork: OrderArtworkOut | None = None
 
 
 class OrderEventOut(BaseModel):

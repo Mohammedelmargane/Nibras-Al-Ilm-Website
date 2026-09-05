@@ -38,6 +38,14 @@ reference one as a design image must fail rather than be judged by a rule writte
 else. ``preflight.findings_for`` raises ``CorruptArtwork`` in the mirror case, for the mirror
 reason — an asset whose preflight cannot be read must never be reported as clean.
 
+``acknowledged_warnings`` / ``acknowledged_at`` are §9's *"record the customer's acknowledgement of
+each warning"* (Phase-7 T5, D10). They hold the **server's** computed warning codes at the moment
+the customer added the line to their cart, never the list the client sent: a client-supplied
+"acknowledged" flag is a record that the customer clicked, never a reason to skip a check (Rule 3).
+They live here as well as in the frozen ``OrderItem.artwork_snapshot`` so that a customer who
+acknowledges, leaves and comes back does not lose it — a cart line is rebuilt on every re-price, so
+the cart is not a place state can be kept.
+
 ``virus_scan_status`` is written by ``services/virusscan`` (Phase-7 T4, §9), which is the **only**
 writer. A fresh upload is recorded ``pending`` and an RQ job advances it; ``pending`` therefore
 means "not cleared", covering both "not scanned yet" and "no scanner is configured", and the §9
@@ -49,8 +57,9 @@ from __future__ import annotations
 
 import enum
 import uuid
+from datetime import datetime
 
-from sqlalchemy import Enum, ForeignKey, Integer, String
+from sqlalchemy import DateTime, Enum, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -100,6 +109,11 @@ class UploadedAsset(UUIDPKMixin, TimestampMixin, Base):
     # The §9-shaped preflight record: intrinsic pixels + the §5.7 thresholds in force + the largest
     # placement each allows. See the module docstring for why it is not a pass/fail verdict.
     preflight_result: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # §9's acknowledgement (D10): the warning codes in force when this file was put in a cart, and
+    # when that happened. Null = "never acknowledged" — which is every §5.7 configurator image and
+    # every artwork file that has not reached a cart yet.
+    acknowledged_warnings: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Structural non-native enum (VARCHAR + CHECK), like print_method / production_file_kind —
     # clean downgrade, no orphan PG type. Nothing writes anything but `pending` until Phase 7 (§9).
     virus_scan_status: Mapped[VirusScanStatus] = mapped_column(

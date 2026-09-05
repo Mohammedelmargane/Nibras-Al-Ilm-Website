@@ -10,7 +10,10 @@ session rolls back at close), so a rejected checkout leaves no partial order.
 The §4 price-conflict is a **409** carrying the freshly recomputed breakdown so the client can
 re-confirm (Rule 2 — the client's displayed total is never trusted). A **class order** adds one more
 refusal shape (§7 item 3): a row that cannot be pressed stops the order with that row's own code and
-its index in the table, so the representative knows which name to fix.
+its index in the table, so the representative knows which name to fix. An §9 **upload order** adds
+its own (Phase-7 T5): the artwork is re-validated here as well as at cart-add, so a file found
+infected since, or a warning the shop's recalibrated threshold has raised since, stops the order
+with its own code rather than being frozen unnoticed into it (Rule 3).
 """
 
 from __future__ import annotations
@@ -25,11 +28,21 @@ from app.db.session import get_session
 from app.schemas.checkout import CheckoutRequest, CheckoutResponse, PriceChangedResponse
 from app.services import cart as cart_service
 from app.services import checkout as checkout_service
-from app.services import design_validation, personalization, pricing, shipping
+from app.services import design_validation, personalization, pricing, shipping, virusscan
 from app.services.cart import CartOwner
 from app.services.payments import CardGatewayNotConfigured, OrderCapExceeded
 
 router = APIRouter(prefix="/checkout", tags=["checkout"], dependencies=[Depends(require_csrf)])
+
+# The §9 artwork refusals that share a status, keyed by class so each keeps its own code. The
+# `checkout.` prefix mirrors `cart.` — the same failure, named for the surface it happened on,
+# which is what lets the two be worded differently for a customer mid-cart and mid-checkout.
+_ARTWORK_CODES = {
+    cart_service.ArtworkUnreadable: "artwork_unreadable",
+    cart_service.ArtworkRequired: "artwork_required",
+    cart_service.ArtworkNotAllowed: "artwork_not_allowed",
+    cart_service.WarningsNotAcknowledged: "artwork_warnings_unacknowledged",
+}
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -82,6 +95,29 @@ async def create_order(
         # specific `design.*` code; the transaction rolls back with no order written.
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
+    except cart_service.ArtworkUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "checkout.artwork_unavailable"},
+        ) from exc
+    except (
+        cart_service.ArtworkUnreadable,
+        cart_service.ArtworkRequired,
+        cart_service.ArtworkNotAllowed,
+        cart_service.WarningsNotAcknowledged,
+    ) as exc:
+        # The §9 gate at the order boundary. One code per refusal, derived from the class rather
+        # than flattened to a single "artwork problem": the customer has to know whether to
+        # re-upload, re-acknowledge, or fix the line (§13.1).
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": f"checkout.{_ARTWORK_CODES[type(exc)]}"},
+        ) from exc
+    except virusscan.AssetInfected as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail={"code": exc.code},
         ) from exc
     except cart_service.InsufficientStock as exc:

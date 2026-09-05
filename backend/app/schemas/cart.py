@@ -7,8 +7,13 @@ onto :class:`CartOut`) so the UI can show the customer *why* it costs what it co
 names are locale-resolved with fallback (§12); the client sends no price of its own.
 
 Phase 2 lines are **variant-based** (Q1): a request references a ``product_variant_id`` (standard
-products only, Q7). ``design_id`` lines arrive with the configurator in Phase 3, and Phase 6 adds a
-third shape: a **personalised** line, one class roster sold N times (§7 item 5).
+products only, Q7). ``design_id`` lines arrive with the configurator in Phase 3, Phase 6 adds a
+third shape — a **personalised** line, one class roster sold N times (§7 item 5) — and Phase-7 T5 a
+fourth: an §9 **upload** line, which is a variant line naming the artwork it prints (D3/D10).
+
+**The upload line sends two things about its file and neither is trusted** (Rule 3): the asset id,
+re-resolved under this session's ownership, and ``acknowledged_warnings``, which is checked against
+the findings the server recomputes and is never itself a reason to skip a check.
 
 **What a personalised line does not carry is the point** (Rule 2/3). The request names a
 ``personalization_set_id`` and nothing else — not the master design (the set knows it) and not a
@@ -25,8 +30,9 @@ from app.schemas.pricing import CurrencyOut, PriceComponent
 
 
 class AddItemRequest(BaseModel):
-    """Add a line: **exactly one** of a ``variant_id`` (standard product), a ``design_id``
-    (configured stole, Phase 3) or a ``personalization_set_id`` (a class roster, Phase 6 §7 item 5).
+    """Add a line: **exactly one** of a ``variant_id`` (a standard product, or an §9 upload order
+    when it names artwork), a ``design_id`` (configured stole, Phase 3) or a
+    ``personalization_set_id`` (a class roster, Phase 6 §7 item 5).
 
     Adding the same variant, design or set again merges into the existing line rather than opening a
     second one — for a roster because §7 item 5 says *"a single line item"*, and for the other two
@@ -43,6 +49,13 @@ class AddItemRequest(BaseModel):
     design_id: uuid.UUID | None = None
     personalization_set_id: uuid.UUID | None = None
     quantity: int = Field(1, ge=1)
+    # The §9 artwork this line prints (Phase-7 T5). Required by the *service* when the variant's
+    # product is an upload one and refused when it is not — the type is a database fact, so the
+    # schema cannot know it and does not pretend to (Rule 4).
+    uploaded_asset_id: uuid.UUID | None = None
+    # Which §9 warnings the customer ticked. A record that they clicked, never a reason to skip a
+    # check: the service recomputes every finding and holds the request to those (Rule 3, D10).
+    acknowledged_warnings: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _exactly_one_target(self) -> AddItemRequest:
@@ -53,6 +66,8 @@ class AddItemRequest(BaseModel):
             )
         if self.personalization_set_id is not None and "quantity" in self.model_fields_set:
             raise ValueError("quantity is derived from the personalization set's row count")
+        if self.variant_id is None and (self.uploaded_asset_id or self.acknowledged_warnings):
+            raise ValueError("artwork belongs to a variant line")
         return self
 
 
@@ -79,6 +94,11 @@ class CartItemOut(BaseModel):
     ``variant_attributes``; a **design** line (Phase 3) carries ``design_id``/``stole_base_id``/
     ``method``/``thumbnail_url`` instead (the other side is ``None``). ``item_type`` says which;
     ``product_name`` is the locale-resolved product/stole name in both cases.
+
+    An **upload** line (``item_type == "upload"``, Phase-7 T5) is a variant line plus the artwork
+    it prints: the size variant carries the price and the ordered dimensions as any variant does,
+    and ``uploaded_asset_id``/``artwork_filename``/``artwork_acknowledged`` say which file, what the
+    customer called it, and which §9 warnings they accepted when they added it.
 
     A **personalised** line (``item_type == "personalized"``, Phase 6) is a design line plus a
     ``personalization_set_id``: it keeps every master-design field, because that is the stole being
@@ -110,6 +130,12 @@ class CartItemOut(BaseModel):
     thumbnail_url: str | None = None
     # Personalised lines (class rosters, Phase 6 §7) — set on top of the design fields above.
     personalization_set_id: uuid.UUID | None = None
+    # Upload lines (§9, Phase-7 T5) — set on top of the variant fields above. `artwork_acknowledged`
+    # is the acknowledgement recorded on the asset, so a customer returning to their cart sees what
+    # they already accepted; `None` means the file has never been acknowledged.
+    uploaded_asset_id: uuid.UUID | None = None
+    artwork_filename: str | None = None
+    artwork_acknowledged: list[str] | None = None
 
 
 class CartOut(BaseModel):

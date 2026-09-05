@@ -200,14 +200,26 @@ class OrderItem(UUIDPKMixin, TimestampMixin, Base):
         index=True,
     )
     # Reporting linkage only — NO FK: the snapshot is authoritative, and this must not block a
-    # variant hard-delete (T6). Same for design_id (Design is Phase 3).
+    # variant hard-delete (T6). Same for design_id (Design is Phase 3) and uploaded_asset_id
+    # (Phase-7 T5): the cart side of each carries a real FK because a live line must not outlive
+    # what it points at, but an order is a record of what was bought and outlives everything.
     product_variant_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     design_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # The §9 artwork this line prints (Phase-7 T5, D10). Read by `virusscan.order_asset_ids`, so
+    # an upload order cannot reach `in_production` until its file has cleared the scan.
+    uploaded_asset_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
     # Frozen product+variant catalogue data at purchase time (names, sku, attributes, prices).
     product_snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
     # Frozen design record; null in Phase 2 (no configurator yet — §3/§6).
     design_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # Frozen §9 artwork record (Phase-7 T5, D10); null on every non-upload line. Its own column
+    # rather than a key inside `product_snapshot`, because it is neither catalogue data nor a
+    # design: it is the file, the preflight the server computed, and what the customer accepted.
+    # **Frozen, not dereferenced** (Rule 3) — the asset row can be re-preflighted, re-uploaded or
+    # judged against a recalibrated threshold afterwards, and a live read would then answer "what
+    # do the warnings say now", which is a different question from the one a dispute asks.
+    artwork_snapshot: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # Frozen itemised breakdown from the T3 PricingService (§4).
     price_breakdown: Mapped[dict] = mapped_column(JSONB, nullable=False)
 

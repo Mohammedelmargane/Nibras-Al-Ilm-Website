@@ -297,8 +297,8 @@ T1  (cross-axis placement + the loud unit loss)      [launch blocker]  [Q1 ✔ D
 --- §9 upload orders -------------------------------------------------
 T2  (artwork type sniffing + the accepted-type/size config)       [Q2 ✔ D8] [Q4 ✔ D10]
 T3  (PreflightService: the §9 checks + the raster preview)   ← T2      [Q5 ✔ D11]
-T4  (VirusScanner interface + ClamAV + the gate)             ← T2   [Q6 ✔ D14] [Q7 ✔ D15]
-T5  (the upload order data path: cart line, pricing, freeze) ← T3 [Q3 ✔ D3] [Q4 ✔ D10]
+T4  (VirusScanner interface + ClamAV + the gate)             ← T2   [Q6 ✔ D14] [Q7 ✔ D15]  BUILT
+T5  (the upload order data path: cart line, pricing, freeze) ← T3 [Q3 ✔ D3] [Q4 ✔ D10]  BUILT
 T6  (storefront: the upload widget + warning acknowledgement) ← T5     [Q5 ✔ D11]
 T7  (admin preflight review + the artwork on order detail)   ← T5,T4   [Q24 ✔ D7]
 T8  (e2e: the upload happy path in the T11 harness)          ← T6
@@ -474,12 +474,27 @@ The parallel order path. An upload line is a **variant line plus an artwork refe
 - **Rule 3 at cart-add and again at checkout:** the asset exists, is owned by this session/user, was
   sniffed to an accepted type, is not `infected`, and its acknowledged warnings match the warnings
   the server computed. Reject with a specific code, never silently correct.
-- **Spec:** §3, §4, §9, §13.1, Rules 2/3. · **Depends on:** T3. · **Q3 ANSWERED (D3).** · **Needs Q4.**
+- **Spec:** §3, §4, §9, §13.1, Rules 2/3. · **Depends on:** T3. · **Q3 ✔ D3, Q4 ✔ D10** (both
+  already answered before the task started).
 - **Verify:** an upload line prices through `PricingService` from `PriceTier` rows and crosses the
   seeded `20+ → 80` boundary correctly; a tampered client price is rejected; a line referencing
   another session's asset 404s the same way a foreign design does; the frozen `OrderItem` carries
   the artwork URL, the preflight record and the acknowledgement, and survives the asset row later
   changing.
+- **BUILT 2026-09-05.** Every verification holds, live on `dev-api-scratch` and in 36 new tests.
+  Three things the plan's file list did not name, each because the task could not be complete
+  without it: **the upload route itself** (`POST`/`GET /uploads/artwork`, `app/api/uploads.py` +
+  `services/artwork.create_artwork_asset` + `schemas/upload.py`) — T2 and T3 both wrote *"the T5
+  upload route"* into their docstrings, nothing else creates a `kind="artwork"` asset, and T6 is
+  frontend-only, so this task owned it or nobody did; **`api/cart.py` / `api/checkout.py`**, which
+  map the six new refusals; and **`virusscan.assert_not_infected`**, the customer-safe half of the
+  staff gate (D14 — `pending` must not block checkout, `infected` must). Two decisions taken with
+  it, both with the product owner beforehand: `artwork_snapshot` is its own `OrderItem` column
+  rather than a key inside `product_snapshot`, and the Rule-3 gate runs at cart-add and checkout but
+  **not** on a cart read (a cart a customer cannot empty or fix is worse than a late refusal). Both
+  are in BUILD_STATE under "Phase 7 decisions … during T5", with the cost of the second stated.
+  Two gaps recorded: an upload order produces no proof or production artefacts (**owner: T7**), and
+  its variant stock is nominal and never moves (**owner: T15**).
 
 ### T6 — Storefront: the upload widget and the warning acknowledgement (frontend)
 - **Files:** `frontend/components/ProductDetailView.tsx` (the `product.type === "standard"` branch at

@@ -13,14 +13,18 @@ payment logic — it orchestrates the existing services:
 * ``services.notifications`` — the bilingual confirmation (§10/§12).
 
 The order is a set of **frozen snapshots** (§3): ``OrderItem`` carries the product/variant details
-and the itemised ``price_breakdown`` so the order never dereferences live catalogue rows. Phase 6
-extends that to a **class roster** (§7 items 4/5): inside this same transaction every row is
-re-measured, one ``Design`` is materialised per graduate (phase-6 Q6) and all N substituted canvases
-are frozen into ``OrderItem.design_json`` — so editing the master afterwards changes nothing about
-the placed order, and the class link stops accepting names. The
-initial ``draft → awaiting_payment`` transition writes an ``OrderEvent`` (§8). The order number is
-allocated race-free from a per-year counter (Q8). Web-agnostic — the router owns HTTP, maps these
-domain errors to ``{"code": …}`` and commits once.
+and the itemised ``price_breakdown`` so the order never dereferences live catalogue rows. Phase-7 T5
+extends that to §9's **upload** line: the artwork, the preflight the server computed, the findings
+at the size actually ordered and the customer's acknowledgement are frozen into
+``OrderItem.artwork_snapshot`` (D10), because the asset row can be re-preflighted or judged against
+a recalibrated threshold afterwards — and "what do the warnings say now" is a different question
+from the one an order dispute asks. Phase 6 extends it to a **class roster** (§7 items 4/5): inside
+this same transaction every row is re-measured, one ``Design`` is materialised per graduate
+(phase-6 Q6) and all N substituted canvases are frozen into ``OrderItem.design_json`` — so editing
+the master afterwards changes nothing about the placed order, and the class link stops accepting
+names. The initial ``draft → awaiting_payment`` transition writes an ``OrderEvent`` (§8). The order
+number is allocated race-free from a per-year counter (Q8). Web-agnostic — the router owns HTTP,
+maps these domain errors to ``{"code": …}`` and commits once.
 """
 
 from __future__ import annotations
@@ -141,6 +145,43 @@ def _freeze_personalization(
     }
 
 
+def _freeze_artwork(validated: cart_service.ValidatedArtwork) -> dict:
+    """The §9 artwork as the order will always see it (§3, §9, D10).
+
+    Self-contained for the same reason the panel geometry and the roster beside it are: an order
+    must never dereference a live row. The asset can be re-preflighted, re-uploaded, quarantined or
+    judged against a threshold the shop recalibrates next month, and none of it may change what this
+    order records the customer as having sent and accepted (Rule 3).
+
+    The **URL and the storage key** ride along so the shop can still fetch the file the order was
+    placed against; the bytes never do (§13.3). ``findings`` is the full set — ``ok`` and
+    ``not_checked`` included — because a record that kept only the warnings would read as a clean
+    bill of health for everything it could not inspect (D11).
+    """
+    asset = validated.asset
+    return {
+        "asset_id": str(asset.id),
+        "original_filename": asset.original_filename,
+        "stored_url": asset.stored_url,
+        "storage_key": asset.storage_key,
+        "mime": asset.mime,
+        "size_bytes": asset.size_bytes,
+        # The §9 record written at upload: the file's profile and its stored preview.
+        "preflight": asset.preflight_result,
+        # …and the verdicts, recomputed moments ago at the size this order actually bought.
+        "ordered_size": (
+            {"width_mm": validated.ordered[0], "height_mm": validated.ordered[1]}
+            if validated.ordered is not None
+            else None
+        ),
+        "findings": [finding.as_dict() for finding in validated.findings],
+        "acknowledgement": {
+            "codes": list(validated.warnings),
+            "at": asset.acknowledged_at.isoformat() if asset.acknowledged_at else None,
+        },
+    }
+
+
 async def place_order(
     db: AsyncSession,
     redis: Redis,
@@ -161,11 +202,34 @@ async def place_order(
     await cart_service.sync_personalization_quantities(db, cart)
 
     # Re-validate every line against fresh DB state (§13.1) — pricing does not check variant stock.
-    # Design lines carry no variant; they are re-validated inside ``pricing.quote`` below (the T5
+    # Design lines carry no variant; they are re-validated inside ``pricing.quote`` below (the
     # design validator, Rule 3), so they are skipped here.
+    #
+    # An §9 upload line is re-validated here **again**, not merely at cart-add: the file may have
+    # been found infected since, and the shop may have moved a threshold, so the warnings the
+    # customer accepted are recomputed against the size actually ordered before the order is
+    # accepted. The results are kept — they are what gets frozen below, so the snapshot records the
+    # findings this checkout saw rather than a second, later reading of the same file.
+    artwork_by_item: dict[uuid.UUID, cart_service.ValidatedArtwork] = {}
     for item in cart.items:
         if item.design_id is None:
-            await cart_service._validate_variant(db, item.product_variant_id, item.quantity)
+            variant = await cart_service._validate_variant(
+                db, item.product_variant_id, item.quantity
+            )
+            validated = await cart_service._validate_upload_line(
+                db,
+                owner,
+                variant,
+                item.uploaded_asset_id,
+                # What the customer accepted, read off the asset where cart-add recorded it (D10) —
+                # there is no request field here to take it from, and there must not be: checkout
+                # is not a place a fresh acknowledgement can be given.
+                item.uploaded_asset.acknowledged_warnings or ()
+                if item.uploaded_asset is not None
+                else (),
+            )
+            if validated is not None:
+                artwork_by_item[item.id] = validated
 
     # Resolve the delivery zone + the chosen rate (Rule 4 — all from DB rows).
     zone = await shipping.resolve_zone(
@@ -298,10 +362,13 @@ async def place_order(
             continue
         variant = item.variant
         product = variant.product
+        artwork = artwork_by_item.get(item.id)
         order.items.append(
             OrderItem(
                 product_variant_id=variant.id,
                 design_id=None,
+                uploaded_asset_id=item.uploaded_asset_id,
+                artwork_snapshot=_freeze_artwork(artwork) if artwork is not None else None,
                 product_snapshot={
                     "product_id": product.id,
                     "slug": product.slug,

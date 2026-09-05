@@ -1,8 +1,10 @@
 """PricingService + POST /pricing/quote tests (SPEC §4, §14 — non-negotiable).
 
 Covers tier-boundary resolution, variant deltas, coupon validation + discount, banker's
-rounding, the breakdown invariant, unknown/inactive/non-standard rejection, the Redis cache-hit
-path, and the endpoint's rate limit. Prices are written directly in dirham (integer minor units).
+rounding, the breakdown invariant, unknown/inactive/unpurchasable rejection, the Redis cache-hit
+path, and the endpoint's rate limit. A **variant** line prices a ``standard`` product or an §9
+``upload`` order off the same ladder (Phase-7 T5 / D3); a ``configurable`` product is refused here
+and bought as a design line instead. Prices are written directly in dirham (integer minor units).
 """
 
 from __future__ import annotations
@@ -52,7 +54,8 @@ class PricingSeed:
     gold_variant_id: int  # stole, price_delta +5000
     cap_variant_id: int  # tier-less standard, base 45000
     tiny_variant_id: int  # tier-less standard, base 10 (banker's-rounding tax cases)
-    configurable_variant_id: int  # non-standard product
+    configurable_variant_id: int  # a configurable product — bought as a design line, never here
+    upload_variant_id: int  # an §9 upload product, delta +25_000, tiers 95/80 at 20+
     inactive_variant_id: int  # standard product, is_active=False
 
 
@@ -78,6 +81,7 @@ async def _seed(db: AsyncSession) -> PricingSeed:
     cap = make_product("cap", ProductType.standard, 45_000)
     tiny = make_product("tiny", ProductType.standard, 10)
     configurable = make_product("configurable", ProductType.configurable, 120_000)
+    upload = make_product("print-your-design", ProductType.upload, 95_000)
     inactive = make_product("inactive", ProductType.standard, 30_000, active=False)
     await db.flush()
 
@@ -86,13 +90,22 @@ async def _seed(db: AsyncSession) -> PricingSeed:
             PriceTier(product_id=stole.id, min_qty=min_qty, max_qty=max_qty, unit_price=unit_price)
         )
 
+    # The seeded §9 ladder (D3): 95_000 to 19, 80_000 from 20.
+    for min_qty, max_qty, unit_price in [(1, 19, 95_000), (20, None, 80_000)]:
+        db.add(
+            PriceTier(product_id=upload.id, min_qty=min_qty, max_qty=max_qty, unit_price=unit_price)
+        )
+
     navy = ProductVariant(product_id=stole.id, sku="STOLE-NAVY", price_delta=0, stock_qty=40)
     gold = ProductVariant(product_id=stole.id, sku="STOLE-GOLD", price_delta=5_000, stock_qty=3)
     cap_v = ProductVariant(product_id=cap.id, sku="CAP-BLACK", price_delta=0, stock_qty=60)
     tiny_v = ProductVariant(product_id=tiny.id, sku="TINY", price_delta=0, stock_qty=99)
     conf_v = ProductVariant(product_id=configurable.id, sku="CONF", price_delta=0, stock_qty=5)
     inact_v = ProductVariant(product_id=inactive.id, sku="INACT", price_delta=0, stock_qty=5)
-    db.add_all([navy, gold, cap_v, tiny_v, conf_v, inact_v])
+    upload_v = ProductVariant(
+        product_id=upload.id, sku="PRINT-UPLOAD-A3", price_delta=25_000, stock_qty=999
+    )
+    db.add_all([navy, gold, cap_v, tiny_v, conf_v, inact_v, upload_v])
     await db.flush()
 
     # Authoritative money/tax Settings (Rule 4); tax defaults to 0.
@@ -111,6 +124,7 @@ async def _seed(db: AsyncSession) -> PricingSeed:
         cap_variant_id=cap_v.id,
         tiny_variant_id=tiny_v.id,
         configurable_variant_id=conf_v.id,
+        upload_variant_id=upload_v.id,
         inactive_variant_id=inact_v.id,
     )
 
@@ -226,9 +240,31 @@ async def test_inactive_product_rejected(db_session, redis, seed):
 
 
 @pytest.mark.db
-async def test_non_standard_product_rejected(db_session, redis, seed):
+async def test_a_configurable_product_is_not_a_variant_line(db_session, redis, seed):
+    """It is bought as a **design** line, priced by the §4 formula — never as a bare variant."""
     with pytest.raises(pricing_service.ItemNotPurchasable):
         await pricing_service.quote(db_session, redis, _one(seed.configurable_variant_id, 1))
+
+
+@pytest.mark.db
+async def test_an_upload_product_prices_as_an_ordinary_variant_line(db_session, redis, seed):
+    """Phase-7 T5 / D3: §9's upload order is a variant line, so it uses the same ladder + delta.
+
+    No second pricing mechanism was introduced; what changed is one membership test
+    (``PURCHASABLE_TYPES``). Requiring the artwork is ``services/cart``'s job, not this one's —
+    pricing answers what a line costs, never what it may reference.
+    """
+    breakdown = await pricing_service.quote(db_session, redis, _one(seed.upload_variant_id, 1))
+    line = breakdown.lines[0]
+    assert line.item_type == "upload"
+    assert line.unit_price == 120_000  # 95_000 tier + 25_000 variant delta
+
+
+@pytest.mark.db
+async def test_an_upload_line_crosses_its_quantity_break(db_session, redis, seed):
+    breakdown = await pricing_service.quote(db_session, redis, _one(seed.upload_variant_id, 20))
+    assert breakdown.lines[0].unit_price == 105_000  # 80_000 tier + 25_000 delta
+    assert breakdown.subtotal == 2_100_000
 
 
 # --- Coupons -----------------------------------------------------------------------------

@@ -6,10 +6,12 @@ integer minor units (dirham); rounding happens once per fractional step (coupon 
 banker's rounding (``ROUND_HALF_EVEN``, §2/§4). Every business input — quantity tiers, coupon
 fields, the tax rate, and the money scale — comes from database rows (Rule 4), never a literal.
 
-Phase 2 prices the **standard-product** path only (Q7): a variant's unit price is the resolved
-quantity-tier price (``PriceTier.unit_price``, else the product's ``base_price``) plus the
-variant's ``price_delta``. The itemised breakdown is architected so the §4 configured-stole
-surcharges join as extra per-unit components in Phase 3 without a rewrite.
+A **variant** line's unit price is the resolved quantity-tier price (``PriceTier.unit_price``, else
+the product's ``base_price``) plus the variant's ``price_delta``. Phase 2 admitted only ``standard``
+products there (Q7); Phase-7 T5 admits ``upload`` beside it (:data:`PURCHASABLE_TYPES`), because an
+§9 upload order *is* a variant line — same ladder, same delta, no second mechanism (D3). A
+**design** line is the §4 configured-stole formula, added in Phase 3 as extra per-unit components
+without a rewrite.
 
 Reads are cached in Redis for the cheap, idempotent quote endpoint (§4). Checkout passes
 ``use_cache=False`` so the money-committing step always re-prices from the authoritative DB.
@@ -90,7 +92,21 @@ class VariantNotFound(PricingError):
 
 
 class ItemNotPurchasable(PricingError):
-    """The variant's product cannot be bought in Phase 2 (not a ``standard`` product, Q7)."""
+    """The variant's product is not one a variant line may buy (see :data:`PURCHASABLE_TYPES`)."""
+
+
+# Which product types a **variant** line may buy (§3's `type` column).
+#
+# `standard` since Phase 2. `upload` joins it at Phase-7 T5: §9's upload order is a variant line —
+# the customer picks a size (`PRINT-UPLOAD-A4/A3/A2`) and supplies the artwork — so it prices
+# through this identical path from the same `PriceTier` ladder, with no second pricing mechanism
+# (D3). `configurable` stays out: a stole is bought as a **design** line, priced by the §4 formula
+# below, and a bare variant reference to one is a client error.
+#
+# Admitting `upload` here is only half of what makes it purchasable, and deliberately so (D3): this
+# module prices, it does not decide what a line may reference. `services/cart` is what refuses an
+# upload line with no artwork, so no artwork-less line ever exists for this function to price.
+PURCHASABLE_TYPES = frozenset({ProductType.standard.value, ProductType.upload.value})
 
 
 class CouponError(PricingError):
@@ -529,7 +545,7 @@ async def quote(
         pricing = await load_variant_pricing(db, redis, line.variant_id, use_cache=use_cache)
         if pricing is None or not pricing.is_active:
             raise VariantNotFound(str(line.variant_id))
-        if pricing.item_type != ProductType.standard.value:
+        if pricing.item_type not in PURCHASABLE_TYPES:
             raise ItemNotPurchasable(pricing.item_type)
 
         unit_base = _resolve_unit_base(pricing, line.quantity)
@@ -543,7 +559,9 @@ async def quote(
 
         lines.append(
             QuoteLineOut(
-                item_type="standard",
+                # The product's own type, so an §9 upload line reports "upload" and the cart can
+                # render its artwork rather than guessing from the presence of a field.
+                item_type=pricing.item_type,
                 variant_id=pricing.variant_id,
                 product_id=pricing.product_id,
                 quantity=line.quantity,

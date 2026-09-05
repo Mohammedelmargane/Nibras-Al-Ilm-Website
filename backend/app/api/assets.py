@@ -70,19 +70,28 @@ def _http_error(exc: asset_service.AssetError) -> HTTPException:
     )
 
 
-async def _enforce_upload_rate_limit(request: Request, redis: Redis) -> None:
-    """Fixed-window rate limit uploads by client IP (§13.4)."""
+async def enforce_upload_rate_limit(
+    request: Request, redis: Redis, *, bucket: str = "asset_upload", code: str | None = None
+) -> None:
+    """Fixed-window rate limit uploads by client IP (§13.4).
+
+    Shared with ``api/uploads`` (Phase-7 T5) rather than copied: the §9 artwork upload is the same
+    kind of request against the same budget, and two limiters drifting apart is how one of them
+    quietly stops being a limit. ``bucket`` keeps the two counters separate so a customer placing
+    images in the editor and a customer sending a print file do not spend each other's allowance;
+    ``code`` is the machine key the refusal carries, defaulting to the §5.7 one.
+    """
     client_ip = request.client.host if request.client else "unknown"
     limiter = RateLimiter(redis)
     allowed = await limiter.hit(
-        f"ratelimit:asset_upload:{client_ip}",
+        f"ratelimit:{bucket}:{client_ip}",
         limit=settings.asset_upload_rate_limit_max,
         window_seconds=settings.asset_upload_rate_limit_window_seconds,
     )
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={"code": asset_service.ASSET_RATE_LIMITED},
+            detail={"code": code or asset_service.ASSET_RATE_LIMITED},
         )
 
 
@@ -108,7 +117,7 @@ async def upload_asset(
     redis: Redis = Depends(get_redis_client),
 ) -> UploadedAssetOut:
     """Accept one customer image (§5.7). Type is decided by magic bytes, never the name (§13.6)."""
-    await _enforce_upload_rate_limit(request, redis)
+    await enforce_upload_rate_limit(request, redis)
     cap = await asset_service.max_image_bytes(db)
     # Read one byte past the cap: enough to know it was exceeded, without buffering the rest
     # (the admin product-image upload takes the same shape).
@@ -162,7 +171,7 @@ async def remove_background(
     most expensive thing a session can ask this router to do. ``409`` when the shop has not enabled
     ``configurator.background_removal`` (Rule 4 — the capability is a row).
     """
-    await _enforce_upload_rate_limit(request, redis)
+    await enforce_upload_rate_limit(request, redis)
     try:
         asset = await asset_service.get_asset(db, owner, asset_id)
         derived = await asset_service.create_background_removed_asset(

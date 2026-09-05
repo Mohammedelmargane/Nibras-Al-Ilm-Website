@@ -8,9 +8,17 @@ drift Rule 4 exists to prevent. So the list is a ``Setting`` row, the cap is a `
 "pdf"` on either tier.
 
 **One decision point.** :func:`accept_artwork` is the only function that answers "may these bytes
-be uploaded" — sniff, then check the sniffed format against the row. The T5 upload route calls it
-and nothing else re-derives the answer; a list that were merely *displayed* and separately enforced
-somewhere else would be the same drift wearing a database row.
+be uploaded" — sniff, then check the sniffed format against the row. :func:`create_artwork_asset`
+is its only caller and nothing else re-derives the answer; a list that were merely *displayed* and
+separately enforced somewhere else would be the same drift wearing a database row.
+
+**Where the row is made.** :func:`create_artwork_asset` (Phase-7 T5) is the whole upload: accept the
+bytes, run §9's preflight over them (``services/preflight``), store them, write the
+``UploadedAsset``. It lives here rather than in ``services/assets`` because that module is the §5.7
+*configurator image* path — a different sniffer, a different preflight record and a different
+destination — and the two share only the table. The object lands under the **non-public**
+``artwork/`` prefix (§13.5): a customer's finished print file is not something a browser fetches by
+URL, unlike the ``assets/`` bitmaps Fabric draws.
 
 **A missing or unparseable row falls back to all six formats and to §9's 50 MB**, the way
 ``configurator.max_vinyl_colors`` falls back to its seed default rather than to zero — §9 states
@@ -21,6 +29,7 @@ take the upload product offline) and not "accept anything" (which would be worse
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -34,11 +43,19 @@ from app.core.artworktype import (
     sniff_artwork,
 )
 from app.core.config import settings
+from app.core.storage import StorageBackend
+from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.setting import Setting
+from app.services import preflight
+from app.services.assets import AssetOwner
 
 # --- Error codes (machine keys the client localizes; no user-facing literals, §13.1) ----------
 
 ARTWORK_UNSUPPORTED_TYPE = "artwork.unsupported_type"
+ARTWORK_TOO_LARGE = "artwork.too_large"
+# Raised by the router rather than this module (§13.4 is a transport concern), but named here so
+# every code a customer can see about their artwork is declared in one place.
+ARTWORK_RATE_LIMITED = "artwork.rate_limited"
 
 # --- Rule-4 Setting keys ----------------------------------------------------------------------
 
@@ -64,6 +81,12 @@ class UnsupportedArtworkType(ArtworkError):
     """The bytes are not a format this shop accepts (decided by magic bytes, §13.6)."""
 
     code = ARTWORK_UNSUPPORTED_TYPE
+
+
+class ArtworkTooLarge(ArtworkError):
+    """The upload exceeds the ``upload.max_bytes`` cap (§9 "max size configurable")."""
+
+    code = ARTWORK_TOO_LARGE
 
 
 @dataclass(frozen=True)
@@ -156,3 +179,69 @@ async def accept_artwork(
     if sniffed.format not in await accepted_formats(db):
         raise UnsupportedArtworkType(f"{sniffed.format} is not accepted by this shop")
     return sniffed
+
+
+# --- Making the row ----------------------------------------------------------------------------
+
+# Where an §9 artwork object lives. Deliberately **not** `assets/`, which `core.storage` serves
+# publicly for the configurator's bitmaps: a finished print file is nobody's to fetch by URL, and
+# it has not been scanned yet when it lands (§13.5). `services/preflight` already writes its
+# previews here for the same reason.
+ARTWORK_PREFIX = "artwork"
+
+
+async def create_artwork_asset(
+    db: AsyncSession,
+    owner: AssetOwner,
+    *,
+    filename: str,
+    data: bytes,
+    storage: StorageBackend,
+    ordered: tuple[float, float] | None = None,
+) -> UploadedAsset:
+    """Accept, preflight, store and record one §9 artwork file (§9, §13.3, §13.6).
+
+    Order matters and mirrors ``assets.create_asset``: the cap is checked before anything parses
+    the bytes, the type is decided by **magic bytes** (§13.6), the file is preflighted, and only
+    then does anything touch storage — so a refused upload never leaves an object behind, and a row
+    that will not write takes its object with it.
+
+    Raises :class:`ArtworkTooLarge` / :class:`UnsupportedArtworkType` /
+    :class:`~app.core.artworktype.UnsafeArtwork` / :class:`~app.services.preflight.CorruptArtwork`.
+    That last one is §9's **only** hard block: every other finding is a warning the customer may
+    accept, because print customers know their files are unconventional and want them printed
+    anyway.
+
+    ``ordered`` is the size the customer has chosen, if they have chosen one yet (D12). It may be
+    ``None`` — the DPI finding then says ``not_checked`` with ``no_ordered_size``, and the cart
+    recomputes every finding against the variant actually ordered.
+
+    ``virus_scan_status`` is recorded ``pending``; the **route** enqueues the scan after its commit
+    (``api/uploads``), because the job opens its own session and would not see an uncommitted row.
+    """
+    cap = await max_upload_bytes(db)
+    if len(data) > cap:
+        raise ArtworkTooLarge(f"{len(data)} bytes exceeds {cap}")
+    sniffed = await accept_artwork(db, data, filename=filename)
+    record = await preflight.preflight_artwork(db, data, sniffed, storage=storage, ordered=ordered)
+
+    key = f"{ARTWORK_PREFIX}/{uuid.uuid4().hex}.{sniffed.extension}"
+    url = storage.save(key, data, content_type=sniffed.content_type)
+    asset = UploadedAsset(
+        user_id=owner.user_id,
+        session_id=None if owner.user_id is not None else owner.session_id,
+        original_filename=filename,
+        stored_url=url,
+        storage_key=key,
+        mime=sniffed.content_type,
+        size_bytes=len(data),
+        preflight_result=record,
+        virus_scan_status=VirusScanStatus.pending,
+    )
+    db.add(asset)
+    try:
+        await db.flush()
+    except Exception:
+        storage.delete(key)
+        raise
+    return asset

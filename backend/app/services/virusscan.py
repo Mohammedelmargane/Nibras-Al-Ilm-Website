@@ -27,7 +27,9 @@ manufacturing render and the ``in_production`` transition — the two places tod
 reach the shop floor. Blocking checkout on an asynchronous scan would turn a slow scanner into a
 lost sale. The **customer's proof is deliberately not gated** either: it is rendered from the
 customer's own file and sent to the customer, so refusing it would be "block checkout" wearing a
-different hat.
+different hat. The one thing the customer path *does* refuse is an asset already found **infected**
+(:func:`assert_not_infected`, T5): that is not waiting for an answer, it is the answer, and the
+object is quarantined — an order placed against it could never be manufactured.
 
 **Infection quarantines rather than deletes** (phase-7 D16). ``assets/`` is a *public* storage
 prefix (``core/storage.PUBLIC_STORAGE_PREFIXES``) — the browser fetches it directly to draw the
@@ -437,11 +439,13 @@ def order_asset_ids(order: Order) -> set[uuid.UUID]:
     thing to pass by raising a virus-scan error. A genuinely broken snapshot still fails, loudly and
     with the right message, in ``services/production`` where that is the actual subject.
 
-    T5 adds ``OrderItem.uploaded_asset_id`` for §9 upload lines; it becomes a second source here and
-    nothing else about the gate changes.
+    Since T5 an §9 upload line names its artwork on ``OrderItem.uploaded_asset_id``, which is the
+    second source read here; nothing else about the gate changed.
     """
     found: set[uuid.UUID] = set()
     for item in order.items:
+        if item.uploaded_asset_id is not None:
+            found.add(item.uploaded_asset_id)
         design_json = item.design_json
         if not isinstance(design_json, dict):
             continue
@@ -468,6 +472,22 @@ def assert_clean(assets: Iterable[UploadedAsset]) -> None:
     unscanned = [row for row in rows if row.virus_scan_status is not VirusScanStatus.clean]
     if unscanned:
         raise AssetNotScanned(", ".join(str(row.id) for row in unscanned))
+
+
+def assert_not_infected(assets: Iterable[UploadedAsset]) -> None:
+    """Raise only if an asset is **known infected** — ``pending`` passes (D14).
+
+    The narrow half of :func:`assert_clean`, and the only one a customer-facing path may use. §9's
+    sentence is *"before the file is accessible to staff"*, so a scan that has not finished must not
+    stand between a customer and their own order: blocking checkout on an asynchronous scan turns a
+    slow scanner into a lost sale. What is refused here is the file a scanner has already answered
+    for — its object is quarantined and the order could never be manufactured from it.
+
+    The staff-side gate stays :func:`assert_clean`, which refuses ``pending`` too.
+    """
+    infected = [row for row in assets if row.virus_scan_status is VirusScanStatus.infected]
+    if infected:
+        raise AssetInfected(", ".join(str(row.id) for row in infected))
 
 
 async def assert_order_assets_clean(db: AsyncSession, order: Order) -> None:

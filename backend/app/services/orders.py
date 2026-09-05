@@ -23,6 +23,7 @@ from sqlalchemy.orm import selectinload
 from app.core.config import settings
 from app.models.order import Order, OrderItem
 from app.schemas.order import (
+    OrderArtworkOut,
     OrderDetailOut,
     OrderEventOut,
     OrderItemOut,
@@ -30,6 +31,7 @@ from app.schemas.order import (
     OrderUnitOut,
 )
 from app.schemas.pricing import CurrencyOut, PriceComponent
+from app.schemas.upload import PreflightFindingOut
 from app.services.catalogue import _pick
 
 _GRANT_PREFIX = "order:lookup:"
@@ -120,6 +122,35 @@ def _personalization_detail(item: OrderItem) -> OrderPersonalizationOut | None:
     )
 
 
+def _artwork_detail(item: OrderItem) -> OrderArtworkOut | None:
+    """§9's artwork for one line, read off the **frozen** snapshot (Rule 3, D10).
+
+    Deliberately *not* the live ``UploadedAsset``: that row keeps changing after the order is
+    placed — a re-run preflight, a recalibrated threshold, a quarantine — and a tracking page that
+    dereferenced it would answer "what do the warnings say now" to a customer asking what they
+    agreed to. The same reason the personalisation block beside it reads the snapshot.
+    """
+    snapshot = item.artwork_snapshot
+    if not isinstance(snapshot, dict):
+        return None
+    acknowledgement = snapshot.get("acknowledgement") or {}
+    return OrderArtworkOut(
+        filename=snapshot.get("original_filename") or "",
+        findings=[
+            PreflightFindingOut(
+                code=finding.get("code", ""),
+                severity=finding.get("severity", ""),
+                detail=finding.get("detail") or {},
+            )
+            for finding in snapshot.get("findings") or []
+            if isinstance(finding, dict)
+        ],
+        acknowledged=list(acknowledgement.get("codes") or []),
+        acknowledged_at=acknowledgement.get("at"),
+        ordered_size=snapshot.get("ordered_size"),
+    )
+
+
 def _item_detail(item: OrderItem, *, locale: str) -> OrderItemOut:
     snapshot = item.product_snapshot
     breakdown = item.price_breakdown or {}
@@ -133,6 +164,7 @@ def _item_detail(item: OrderItem, *, locale: str) -> OrderItemOut:
         line_total=item.line_total,
         components=[PriceComponent(**c) for c in breakdown.get("components", [])],
         personalization=_personalization_detail(item),
+        artwork=_artwork_detail(item),
     )
 
 

@@ -30,6 +30,7 @@ from app.api import (
     pricing,
     proof,
     shipping,
+    uploads,
 )
 from app.api.admin import configurator as admin_configurator
 from app.api.admin import orders as admin_orders
@@ -122,6 +123,9 @@ app.include_router(pricing.router)
 app.include_router(cart.router)
 app.include_router(designs.router)
 app.include_router(assets.router)
+# §9 artwork upload (Phase-7 T5) — a sibling of `/assets`, not a branch of it: a different sniffer,
+# a different preflight and a non-public storage prefix (see `api/uploads`).
+app.include_router(uploads.router)
 app.include_router(personalization.router)
 # The public §7 class link (Phase-6 T9) — a second router out of the same module, session-free
 # and CSRF-free by construction (§13.8), like `proof.router`.

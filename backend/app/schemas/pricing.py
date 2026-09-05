@@ -4,13 +4,13 @@ The response is an **itemised breakdown**, not a bare number, so the UI can show
 *why* it costs what it costs (§4). Every money field is integer minor units (dirham) — no floats
 (§2); the client treats them as display hints and holds no pricing formula of its own (Rule 2).
 
-A quote line is one of two shapes: a **variant** line (a standard product — needs
-``product.base_price``/tier + ``variant.price_delta``) or a **design** line (a configured stole —
-priced by the §4 formula from its ``stole_base_id`` + ``method`` + ``canvas_json``, Phase 3). The
-two are a **smart union**, not a discriminated one: existing quote bodies omit ``item_type`` and
-the shapes have disjoint required fields (``variant_id`` vs ``stole_base_id`` + ``canvas_json``), so
-Pydantic routes them unambiguously. The DB ``type`` / the T5 validator are the authoritative
-checks, not this hint.
+A quote line is one of two shapes: a **variant** line (a standard product, or an §9 upload order —
+both need ``product.base_price``/tier + ``variant.price_delta``) or a **design** line (a configured
+stole — priced by the §4 formula from its ``stole_base_id`` + ``method`` + ``canvas_json``,
+Phase 3). The two are a **smart union**, not a discriminated one: existing quote bodies omit
+``item_type`` and the shapes have disjoint required fields (``variant_id`` vs ``stole_base_id`` +
+``canvas_json``), so Pydantic routes them unambiguously. The DB ``type`` / the design validator are
+the authoritative checks, not this hint.
 """
 
 from __future__ import annotations
@@ -22,11 +22,20 @@ from pydantic import BaseModel, Field
 
 from app.models.configurator import PrintMethod
 
-QuoteItemType = Literal["standard"]
+# The client's hint at what a variant line is, never the authority: the DB `type` column decides
+# (see the module docstring). `upload` joins it at Phase-7 T5 so a storefront that echoes back the
+# line it was quoted is not refused for being accurate.
+QuoteItemType = Literal["standard", "upload"]
 
 
 class QuoteLineRequest(BaseModel):
-    """One standard line to price: a chosen variant and a quantity."""
+    """One variant line to price: a chosen variant and a quantity.
+
+    Both purchasable variant shapes travel as this one request: a standard product, and an §9
+    upload order, which is a size variant plus artwork (D3). **The artwork is not named here** —
+    it changes no money, and pricing has no business resolving a file's ownership. Requiring it,
+    and re-validating it, is ``services/cart``'s job at cart-add and again at checkout (Rule 3).
+    """
 
     variant_id: int = Field(..., ge=1)
     quantity: int = Field(..., ge=1)
@@ -84,7 +93,9 @@ class QuoteLineOut(BaseModel):
     """A priced line: the resolved unit price, line total, and its itemised components.
 
     A **variant** line carries ``variant_id``/``product_id``; a **design** line carries
-    ``stole_base_id``/``method`` instead (the other pair is ``None``). ``item_type`` says which.
+    ``stole_base_id``/``method`` instead (the other pair is ``None``). ``item_type`` says which,
+    and on a variant line it is the product's own ``type`` — ``"standard"`` or, for an §9 upload
+    order, ``"upload"`` (Phase-7 T5).
     """
 
     item_type: str = "standard"
