@@ -488,13 +488,16 @@ The parallel order path. An upload line is a **variant line plus an artwork refe
   upload route"* into their docstrings, nothing else creates a `kind="artwork"` asset, and T6 is
   frontend-only, so this task owned it or nobody did; **`api/cart.py` / `api/checkout.py`**, which
   map the six new refusals; and **`virusscan.assert_not_infected`**, the customer-safe half of the
-  staff gate (D14 — `pending` must not block checkout, `infected` must). Two decisions taken with
-  it, both with the product owner beforehand: `artwork_snapshot` is its own `OrderItem` column
-  rather than a key inside `product_snapshot`, and the Rule-3 gate runs at cart-add and checkout but
-  **not** on a cart read (a cart a customer cannot empty or fix is worse than a late refusal). Both
-  are in BUILD_STATE under "Phase 7 decisions … during T5", with the cost of the second stated.
-  Two gaps recorded: an upload order produces no proof or production artefacts (**owner: T7**), and
-  its variant stock is nominal and never moves (**owner: T15**).
+  staff gate (D14 — `pending` must not block checkout, `infected` must). Three decisions taken
+  with it, all with the product owner: `artwork_snapshot` is its own `OrderItem` column rather than a
+  key inside `product_snapshot`; the Rule-3 gate runs at cart-add and checkout but **not** on a cart
+  read (a cart a customer cannot empty or fix is worse than a late refusal); and an upload line is
+  **not** gated by its variant's nominal `stock_qty` — a print service is made to order, its variant
+  names a size rather than a shelf, and the check was refusing a 500-copy run with "insufficient
+  stock". All three are in BUILD_STATE under "Phase 7 decisions … during T5", with the cost of the
+  second stated. Two gaps recorded: an upload order produces no proof or production artefacts
+  (**owner: T7**), and the §11 low-stock surface will list variants that cannot run out
+  (**owner: T15**).
 
 ### T6 — Storefront: the upload widget and the warning acknowledgement (frontend)
 - **Files:** `frontend/components/ProductDetailView.tsx` (the `product.type === "standard"` branch at

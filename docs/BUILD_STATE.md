@@ -28,8 +28,10 @@ the findings at the ordered size and the acknowledgement, so a dispute reads wha
 accepted under rather than what the file says today. The route T2 and T3 both named —
 `POST /uploads/artwork` — ships here, storing under the **non-public** `artwork/` prefix. Two
 decisions taken with it (the `artwork_snapshot` column, and the read path staying permissive where
-add and checkout are strict). `make lint` green, `make test` **1371** backend + **285** frontend
-green; migration `d4f6a8c1b3e5` round-trips; live walkthrough on `dev-api-scratch` below.
+add and checkout are strict). `make lint` green, `make test` **1373** backend + **285** frontend
+green; migration `d4f6a8c1b3e5` round-trips; live walkthrough on `dev-api-scratch` below. A
+review of the finished task added a third decision — an upload line is **not** gated by its
+variant's nominal `stock_qty`, because a print service is made to order.
 Previous task: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
 (2026-09-05) — the fourth of §9's six-task vertical slice, and the one that closes a line the
 platform had carried unhonoured since Phase 5: `virus_scan_status` had existed for two phases and
@@ -260,7 +262,13 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
     Eleven `Cart.errors` keys and a new `Upload.errors` bag in both locales (D13's rule: the backend
     ships the wording it emits). The unsupported-type message deliberately does **not** list the
     accepted formats — that list comes from `/meta`, so copy cannot drift from the row (Rule 4).
-  - **Tests.** `tests/test_upload_orders.py` — **36 new**, the whole slice over ASGI: the route
+  - **And one thing the review caught.** `_validate_variant` was applying the **stock check** to
+    upload lines, so a 500-copy order was refused with `cart.insufficient_stock` against a nominal
+    999 — a countable-item rule on a made-to-order service. Fixed inside this task rather than
+    deferred, because it is the line T5 itself made reachable: `cart.STOCK_EXEMPT_TYPES` exempts
+    `upload`, an ordinary product is still counted, and both directions are asserted. See the third
+    decision under "Phase 7 decisions … during T5".
+  - **Tests.** `tests/test_upload_orders.py` — **38 new**, the whole slice over ASGI: the route
     (magic-byte refusal of a `.pdf`-named text file, the size cap, the one hard block, the scan
     enqueued, no bytes or storage key in the response, another session's 404), pricing (the tier
     ladder, the 20+ break, the variant delta, `configurable` still refused), the gate (all six
@@ -268,7 +276,7 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
     acknowledgement (required, code-specific, recorded as the server's set), and the freeze
     (survives the asset changing; the order item outlives the asset; the cart line does not). Plus
     three in `test_pricing.py` (the §14 non-negotiable file) for the admitted type and its break.
-    `make lint` green, `make test` **1371** backend + **285** frontend green.
+    `make lint` green, `make test` **1373** backend + **285** frontend green.
   - **Live walkthrough** (fresh `make scratch-reset`, mutations via `make dev-api-scratch`, per
     CONVENTIONS §3): guest session → `POST /uploads/artwork?variant_id=1` with a 96-DPI A4 PNG →
     six findings, two `warn` (`preflight.dpi` 96 vs 300 required, `preflight.colour_mode` rgb), one
@@ -6329,7 +6337,8 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
 ## Decisions made
 
 ### Phase 7 decisions (2026-09-05, during T5)
-Two decisions the plan did not ask for, both taken with the product owner before implementation.
+Three decisions the plan did not ask for, all taken with the product owner. The third came out of
+reviewing the finished task rather than planning it.
 
 - **The §9 artwork freeze gets its own `OrderItem.artwork_snapshot` column**, rather than a key
   inside `product_snapshot`. The personalisation precedent (a `product_snapshot["personalization"]`
@@ -6349,6 +6358,19 @@ Two decisions the plan did not ask for, both taken with the product owner before
   the right place for it to be refused, but a later moment than the customer might expect. T6's
   widget can call `GET /uploads/artwork/{id}` to surface it earlier without a second enforcement
   point.
+- **An upload line is not gated by its variant's `stock_qty`** (`cart.STOCK_EXEMPT_TYPES`). Found
+  while reviewing the finished task: `_validate_variant` was applying the stock check to upload
+  lines, so an order for 500 A4 prints was refused with `cart.insufficient_stock` against the seeded
+  nominal 999 — a countable-item rule applied to a made-to-order service, and the wrong reason for a
+  limit the shop never set. The variant names a **size**, not a shelf: nothing decrements it
+  (`services/inventory` moves stock only for design lines) and the tier ladder is open-ended above
+  20, so there was never an inventory to run out of. Written as an **exemption set** rather than an
+  allow-list deliberately — a product type added later is stock-checked until someone says
+  otherwise, which is the safe direction to fail. The alternative reading, that `stock_qty` is a
+  deliberate cap on a single run, was put to the product owner and rejected; had it been chosen the
+  fix would have been the message, not the check. Guarded both ways:
+  `test_a_run_larger_than_nominal_stock_is_not_refused` and
+  `test_an_ordinary_product_is_still_held_to_its_stock`.
 
 ### Phase 7 decisions (2026-09-05, during T4)
 Full record with the reasoning: `docs/decisions/phase-7-decisions.md` D14-D17.
@@ -7113,13 +7135,15 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   `artwork_snapshot.storage_key`, and the §9 scan gate already covers the asset. **Trigger:** T7,
   which builds the admin artwork surface and is where "what does the shop actually do with this
   file" gets answered. **Owner: T7.**
-- **An upload line's stock is nominal and nothing decrements it** — phase-7 T5, 2026-09-05. The
-  seeded `PRINT-UPLOAD-*` variants carry `stock_qty = 999` and `services/inventory` moves stock only
-  for design lines, so an upload order consumes nothing on `in_production` and restocks nothing on
-  cancellation. That is correct today — a print service is made to order and the variant is a *size*,
-  not a countable item — but it means the §11 low-stock surface will show three variants that can
-  never run out. **Trigger:** T15, which builds that surface and should either exclude upload
-  variants or give them a meaningful unit. **Owner: T15.**
+- **The §11 low-stock surface will show three upload variants that can never run out** — phase-7
+  T5, 2026-09-05. The seeded `PRINT-UPLOAD-*` variants carry a nominal `stock_qty`; `services/
+  inventory` moves stock only for design lines, so an upload order consumes nothing on
+  `in_production` and restocks nothing on cancellation. That is correct — a print service is made to
+  order and the variant is a *size*, not a countable item — and **the cart no longer measures a run
+  against it** (`cart.STOCK_EXEMPT_TYPES`, decided during T5). What is left is purely a display
+  question: a low-stock report that lists rows with no stock to be low on is noise. **Trigger:**
+  T15, which builds that surface and should either exclude upload variants from it or give them a
+  meaningful unit. **Owner: T15.**
 - **An infected asset does not flag the order it is on** — phase-7 T4, 2026-09-05. §9's plan entry
   says an `infected` result should "quarantine the object and flag the order for manual handling
   with its own status event". The quarantine ships; the **order-side flag does not**. Two reasons,

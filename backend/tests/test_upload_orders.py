@@ -627,6 +627,38 @@ async def test_the_same_file_at_one_size_merges(client, seed):
     assert resp.json()["items"][0]["quantity"] == 5
 
 
+async def test_a_run_larger_than_nominal_stock_is_not_refused(client, seed, db_session):
+    """A print service is made to order: its variant names a size, not a shelf (T5, 2026-09-05).
+
+    The seeded `PRINT-UPLOAD-*` rows carry a nominal `stock_qty`, nothing decrements it, and the
+    tier ladder is open-ended above 20 — so measuring a run against it would refuse a big order
+    with "insufficient stock", a limit the shop never set.
+    """
+    headers = await _guest(client)
+    variant = await db_session.get(ProductVariant, seed.a4_variant_id)
+    variant.stock_qty = 10
+    await db_session.flush()
+
+    asset_id = await _upload_id(client, headers, variant_id=seed.a4_variant_id)
+    resp = await _add(
+        client, headers, variant_id=seed.a4_variant_id, asset_id=asset_id, quantity=500
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["items"][0]["quantity"] == 500
+
+
+async def test_an_ordinary_product_is_still_held_to_its_stock(client, seed, db_session):
+    """The exemption is for upload lines only — a countable item is still counted."""
+    headers = await _guest(client)
+    variant = await db_session.get(ProductVariant, seed.stole_variant_id)
+    variant.stock_qty = 10
+    await db_session.flush()
+
+    resp = await _add(client, headers, variant_id=seed.stole_variant_id, quantity=500)
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "cart.insufficient_stock"
+
+
 async def test_a_pending_scan_does_not_block_the_cart(client, seed):
     """D14: §9 gates staff access, not the customer — a slow scanner is not a lost sale."""
     headers = await _guest(client)

@@ -179,10 +179,25 @@ async def get_or_create_cart(db: AsyncSession, owner: CartOwner) -> Cart:
     return cart
 
 
+# Product types whose ``stock_qty`` counts things on a shelf, and so gates a line's quantity.
+#
+# An §9 upload order is a print **service**: its variant names a *size*, not an item held in stock,
+# nothing decrements it (``services/inventory`` moves stock only for design lines), and its tier
+# ladder has an open-ended `20+` band — so measuring a made-to-order run against the seeded nominal
+# 999 would refuse a large order with "insufficient stock", which is the wrong reason for a limit
+# the shop never set. Written as an **exemption** rather than an allow-list on purpose: a product
+# type added later is stock-checked until someone says otherwise, which is the safe direction to
+# fail. (Decided with the product owner 2026-09-05, during T5.)
+STOCK_EXEMPT_TYPES = frozenset({ProductType.upload.value})
+
+
 async def _validate_variant(
     db: AsyncSession, variant_id: int, requested_qty: int
 ) -> ProductVariant:
-    """Re-validate a line server-side (§13.1); raise a specific error, never silently correct."""
+    """Re-validate a line server-side (§13.1); raise a specific error, never silently correct.
+
+    The stock check applies to the types that actually hold stock (:data:`STOCK_EXEMPT_TYPES`).
+    """
     variant = await db.scalar(
         select(ProductVariant)
         .where(ProductVariant.id == variant_id)
@@ -194,7 +209,7 @@ async def _validate_variant(
     # disagree about what is buyable (T5 admitted `upload` there, D3).
     if variant.product.type.value not in pricing.PURCHASABLE_TYPES:
         raise ItemNotPurchasable(variant.product.type.value)
-    if variant.stock_qty < requested_qty:
+    if variant.product.type.value not in STOCK_EXEMPT_TYPES and variant.stock_qty < requested_qty:
         raise InsufficientStock(str(variant_id))
     return variant
 

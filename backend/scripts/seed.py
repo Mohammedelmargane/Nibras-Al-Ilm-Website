@@ -1379,7 +1379,8 @@ async def seed_all(db: AsyncSession) -> SeedSummary:
     # Sizes, so the upload product is priceable through the same path as every other product
     # (phase-7 D3 / Q3): `_resolve_unit_base` reads the tier ladder above and adds the variant's
     # `price_delta`, exactly as it does for the ready-made stole. No second pricing mechanism.
-    # Stock is nominal — a print service is made to order, and nothing decrements an upload line.
+    # Stock is nominal — a print service is made to order, so nothing decrements an upload line
+    # and (since T5) nothing gates one against it either: `cart.STOCK_EXEMPT_TYPES`.
     # `width_mm`/`height_mm` are what §9's "effective DPI **at the ordered size**" is measured
     # against (phase-7 T3/D12). They live here, on the variant that names the size, because that is
     # what they are a property of — a Rule-4 `if sku == "PRINT-UPLOAD-A4": 210, 297` in the
