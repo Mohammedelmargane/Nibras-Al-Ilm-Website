@@ -42,7 +42,8 @@ export const uploadedAssetSchema = z.object({
   // Loosely typed at the edge because the column is a generic §9 preflight record; the image shape
   // above is applied by `readImagePreflight` where it is actually used.
   preflight_result: z.record(z.string(), z.unknown()),
-  // Always "pending" until ClamAV lands in Phase 7 (§9).
+  // §9's scan verdict: "pending", "clean" or "infected" (phase-7 T4). Staff access to the bytes is
+  // gated on it; a customer checks out while it is still pending (D14).
   virus_scan_status: z.string(),
   created_at: z.string(),
 });
@@ -111,4 +112,14 @@ export function removeAssetBackground(
     method: "POST",
     headers: { [CSRF_HEADER]: csrfToken },
   });
+}
+
+// Re-read one asset (owner-scoped — another session's asset answers the same 404 as a missing one).
+//
+// Its purpose is a **fresh `stored_url`**: `assets/` is a signed prefix (§13.5, phase-7 T10), so the
+// URL is a bearer credential with a deadline and the server mints a new one on every read. The
+// canvas loader calls this when a `loadFromJSON` of a client-held snapshot — undo/redo, or a
+// stole-style remount — fails because the address in that snapshot has outlived its signature.
+export function getAsset(assetId: string): Promise<UploadedAsset> {
+  return apiFetch(`/assets/${encodeURIComponent(assetId)}`, uploadedAssetSchema);
 }

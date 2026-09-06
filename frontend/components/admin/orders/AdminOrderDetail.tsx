@@ -207,6 +207,11 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
               {t("payment.reference")}: {order.payment.provider_reference}
             </p>
           )}
+          {/* A receipt is served signed and as an attachment (§13.5/§13.6, phase-7 T10): the URL
+              carries a credential with a short deadline, minted per read, and the browser saves
+              the file rather than opening it — so the label says "download", not "view". No
+              `download` attribute: the API is a different origin, where it would be inert, and the
+              header is what does the work. */}
           {order.payment.receipt_url && (
             <p>
               <a
@@ -215,7 +220,7 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
                 rel="noreferrer"
                 className="underline"
               >
-                {t("payment.viewReceipt")}
+                {t("payment.downloadReceipt")}
               </a>
             </p>
           )}

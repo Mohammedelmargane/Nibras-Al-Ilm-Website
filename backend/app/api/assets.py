@@ -96,10 +96,18 @@ async def enforce_upload_rate_limit(
 
 
 def _to_out(asset: UploadedAsset) -> UploadedAssetOut:
+    """The asset as the editor sees it, with a **freshly signed** ``stored_url`` (§13.5, T10).
+
+    ``assets/`` is a signed prefix, so the URL on the row — which ``save()`` deliberately persists
+    unsigned (D20) — is a 403 if handed out as it stands. It is minted here from ``storage_key``
+    rather than re-signed from ``stored_url``, which is stronger: a key cannot be defeated by the
+    shop moving ``STORAGE_LOCAL_BASE_URL`` underneath it. The credential is issued at read time and
+    never written back.
+    """
     return UploadedAssetOut(
         id=asset.id,
         original_filename=asset.original_filename,
-        stored_url=asset.stored_url,
+        stored_url=get_storage().url_for(asset.storage_key),
         mime=asset.mime,
         size_bytes=asset.size_bytes,
         preflight_result=asset.preflight_result,

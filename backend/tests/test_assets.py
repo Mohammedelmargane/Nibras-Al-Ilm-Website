@@ -21,10 +21,11 @@ import uuid
 import zlib
 from collections.abc import AsyncIterator
 from io import BytesIO
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from app.api.deps import get_redis_client, get_session_store
-from app.core import queue
+from app.core import queue, storage
 from app.core.config import settings
 from app.core.session import SessionStore
 from app.db.session import get_session
@@ -140,7 +141,9 @@ async def test_a_png_renamed_pdf_is_accepted_on_its_magic_bytes(asset_client: As
     # Neither the extension nor the declared Content-Type survives; the sniff does (§13.6).
     assert body["mime"] == "image/png"
     assert body["original_filename"] == "certificate.pdf"
-    assert body["stored_url"].endswith(".png")
+    # `assets/` is a signed prefix (T10), so the URL carries a credential — the *path* is what
+    # records the sniffed type.
+    assert urlsplit(body["stored_url"]).path.endswith(".png")
 
 
 async def test_a_text_file_renamed_png_is_rejected(asset_client: AsyncClient) -> None:
@@ -583,3 +586,67 @@ async def test_another_sessions_asset_cannot_be_processed(asset_client: AsyncCli
     )
     assert resp.status_code == 404
     assert resp.json()["detail"]["code"] == asset_service.ASSET_NOT_FOUND
+
+
+# --- §13.5: the URL the editor is handed is a credential with a deadline (phase-7 T10) ----------
+
+
+async def test_the_stored_url_is_signed_and_the_mount_accepts_it(
+    asset_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """`assets/` is §13.5's own noun, so the address Fabric draws from is signed at read time.
+
+    Both halves matter: the row keeps the **unsigned** URL (`save()` never persists a credential —
+    D20), and the response carries one the mount will accept.
+    """
+    headers = await _guest(asset_client)
+    resp = await _upload(asset_client, headers, filename="photo.png", data=png_bytes(600, 400))
+    assert resp.status_code == 201, resp.text
+    served = resp.json()["stored_url"]
+
+    params = parse_qs(urlsplit(served).query)
+    assert set(params) == {"exp", "sig"}
+
+    row = await db_session.get(UploadedAsset, uuid.UUID(resp.json()["id"]))
+    assert row is not None
+    assert "?" not in row.stored_url, "a stored URL must never be a stored credential"
+    assert served.startswith(row.stored_url + "?")
+
+    # The signature is the mount's to verify, and it does (`tests/test_media_mount.py`, which also
+    # holds §13.6's headers); here the question is only whether the router minted a real one.
+    assert (
+        storage.check_signature(
+            row.storage_key, expires=params["exp"][0], signature=params["sig"][0]
+        )
+        is None
+    )
+
+
+async def test_an_unsigned_asset_url_is_refused_by_the_mount(asset_client: AsyncClient) -> None:
+    """The other side of the same fact: the address on the row opens nothing on its own."""
+    headers = await _guest(asset_client)
+    resp = await _upload(asset_client, headers, filename="photo.png", data=png_bytes(600, 400))
+    assert resp.status_code == 201, resp.text
+    path = urlsplit(resp.json()["stored_url"]).path
+
+    refused = await asset_client.get(path)
+    assert refused.status_code == 403
+    assert refused.json() == {"detail": {"code": "storage.signature_missing"}}
+
+
+async def test_re_reading_an_asset_mints_a_fresh_url(asset_client: AsyncClient) -> None:
+    """Why `GET /assets/{id}` exists for the canvas loader: it is how a session that holds an
+    expired address gets a live one, without re-uploading anything."""
+    headers = await _guest(asset_client)
+    created = await _upload(asset_client, headers, filename="photo.png", data=png_bytes(600, 400))
+    assert created.status_code == 201, created.text
+    asset_id = created.json()["id"]
+
+    reread = await asset_client.get(f"/assets/{asset_id}", headers=headers)
+    assert reread.status_code == 200, reread.text
+    first = parse_qs(urlsplit(created.json()["stored_url"]).query)
+    second = parse_qs(urlsplit(reread.json()["stored_url"]).query)
+    assert set(second) == {"exp", "sig"}
+    # A read issues its own credential rather than echoing the one the upload handed out: the
+    # deadline is measured from now, not from whenever the file was first stored.
+    assert int(second["exp"][0]) >= int(first["exp"][0])

@@ -15,6 +15,12 @@ import {
   type FabricObject,
 } from "fabric";
 
+import { getAsset } from "../../lib/api/assets";
+import {
+  imageAssetIds,
+  withImageSources,
+  type CanvasDocument,
+} from "../../lib/canvas/image-sources";
 import { deriveUsedColors } from "../../lib/canvas/used-colors";
 import {
   PERSONALIZATION_FIELD_KEY,
@@ -1308,10 +1314,8 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     //               the right place; re-seeding it here would destroy the redo branch.
     type LoadMode = "replace" | "restore";
 
-    const loadCanvasJson = (payload: unknown, mode: LoadMode = "replace") => {
-      loadPayload = payload;
-      loaded = false;
-      loadInFlight = canvas
+    const enliven = (payload: unknown, mode: LoadMode) =>
+      canvas
         // Fabric takes the serialized canvas as a record (or a JSON string). The payload arrives
         // as `unknown` — from the store, or straight off the server — and `enlivenObjects` is what
         // decides whether it is a canvas, so there is nothing useful to assert here first.
@@ -1329,6 +1333,56 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
             pushHistoryFlags();
           }
         });
+
+    // Tolerating an image address that has outlived its signature (§13.5, phase-7 T10).
+    //
+    // `assets/` is a signed storage prefix, so the URL Fabric draws a customer's photo from is a
+    // credential with a deadline. A canvas that arrives **from the server** always carries fresh
+    // ones — `_to_out` re-mints them on the way out — so resume is never the problem. The exposed
+    // payloads are the ones that never left the browser: a §5.3 history snapshot replayed by undo,
+    // and the design carried across a stole-style remount. Both were captured from the live canvas,
+    // so their `src` is as old as the session.
+    //
+    // When one of those fails to enliven, the canvas is left **untouched** (Fabric enlivens before
+    // it clears), so the visible symptom is an undo that silently does nothing. Rather than accept
+    // that, re-ask the server for each referenced asset — one `GET /assets/{id}` mints a live URL —
+    // and load again. Once: a second failure is not about the signature.
+    //
+    // The long `immutable` cache header on the prefix means the common case never gets here at all,
+    // because the browser redraws from bytes it already holds.
+    const retryWithFreshImageSources = async (
+      payload: unknown,
+      mode: LoadMode,
+      cause: unknown,
+    ) => {
+      const assetIds = imageAssetIds(payload as CanvasDocument);
+      if (assetIds.length === 0 || loadAbort.signal.aborted || disposed) throw cause;
+      const resolved = await Promise.all(
+        assetIds.map(async (assetId) => {
+          try {
+            return [assetId, (await getAsset(assetId)).stored_url] as const;
+          } catch {
+            // An asset that is gone, or belongs to another session, is not this retry's problem.
+            return null;
+          }
+        }),
+      );
+      const urls = new Map(resolved.filter((entry) => entry !== null));
+      if (urls.size === 0 || loadAbort.signal.aborted || disposed) throw cause;
+      const refreshed = withImageSources(payload as CanvasDocument, urls);
+      loadPayload = refreshed;
+      await enliven(refreshed, mode);
+    };
+
+    const loadCanvasJson = (payload: unknown, mode: LoadMode = "replace") => {
+      loadPayload = payload;
+      loaded = false;
+      loadInFlight = enliven(payload, mode).catch((error: unknown) => {
+        // An abort is the normal cancellation path — the cleanup below fires it — and a disposed
+        // canvas has nothing left to load into. Neither is a stale address.
+        if (loadAbort.signal.aborted || disposed) throw error;
+        return retryWithFreshImageSources(payload, mode, error);
+      });
       // A failed *or aborted* load must not take the editor down with it: an abort rejects this
       // promise by design, so swallowing it here is the normal path, not just the error path.
       void loadInFlight.catch(() => undefined);

@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from app.api.deps import get_redis_client, get_session_store
+from app.core import storage
 from app.core.config import settings
 from app.core.security import hash_password
 from app.core.session import SessionStore
@@ -55,6 +57,9 @@ pytestmark = pytest.mark.db
 
 _CSRF = settings.csrf_header_name
 _PHONE = "0910000000"  # the phone _checkout_body sends
+
+# A valid PNG magic-byte prefix — the receipt validator sniffs content, not the extension (§13.6).
+_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 
 @pytest.fixture
@@ -284,6 +289,35 @@ async def test_detail_exposes_customer_breakdown_and_payment(admin_client, seed,
     assert body["payment"]["method"] == "bank_transfer"
     assert body["payment"]["status"] == "awaiting_verification"
     assert body["payment"]["amount"] == 695_000
+
+
+async def test_the_staff_receipt_link_is_signed_and_expiring(admin_client, seed, db_session):
+    """§13.5 on the staff side of the same object (phase-7 T10).
+
+    The link the shop clicks is minted per read, from the plain URL on the row: `receipts/` is a
+    signed prefix, so the address alone opens nothing and the credential goes stale on its own.
+    """
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    receipt = await admin_client.post(
+        f"/orders/{order_number}/receipt",
+        files={"file": ("receipt.png", _PNG_BYTES, "image/png")},
+        data={"phone": _PHONE},
+    )
+    assert receipt.status_code == 200, receipt.text
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+    assert resp.status_code == 200, resp.text
+    served = resp.json()["payment"]["receipt_url"]
+
+    params = parse_qs(urlsplit(served).query)
+    assert set(params) == {"exp", "sig"}
+    key = storage.key_for_url(served)
+    assert key is not None and key.startswith("receipts/")
+    assert (
+        storage.check_signature(key, expires=params["exp"][0], signature=params["sig"][0]) is None
+    )
 
 
 # --- D7 (Q24): which customer PII each staff role sees ------------------------------------------

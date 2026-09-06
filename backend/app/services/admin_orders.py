@@ -30,6 +30,7 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core.storage import reissue_url
 from app.models.asset import UploadedAsset
 from app.models.configurator import PrintMethod
 from app.models.order import (
@@ -268,7 +269,7 @@ def _payment_out(order: Order) -> AdminPaymentOut | None:
         status=order.payment_status.value,
         amount=payment.amount,
         surcharge=payment.surcharge,
-        receipt_url=payment.receipt_url,
+        receipt_url=reissue_url(payment.receipt_url),
         provider_reference=payment.provider_reference,
         verified_by=payment.verified_by,
         verified_at=payment.verified_at,

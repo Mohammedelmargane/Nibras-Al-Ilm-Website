@@ -23,6 +23,9 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import fabric
+from app.core.storage import get_storage
+from app.models.asset import UploadedAsset
 from app.models.configurator import PrintMethod
 from app.models.design import Design
 from app.models.template import DesignTemplate
@@ -56,6 +59,55 @@ class TemplateNotFound(DesignError):
     A retired template answers exactly as a missing one does: it is shop content that is no longer
     offered, and there is nothing useful — or safe — in confirming that it once existed.
     """
+
+
+async def with_live_image_sources(db: AsyncSession, canvas_json: dict) -> dict:
+    """Return ``canvas_json`` with every image object's ``src`` re-minted from its asset (T10).
+
+    ``assets/`` is a signed prefix (§13.5), and a saved canvas carries the ``src`` Fabric serialized
+    when the customer placed the image — an address minted at that moment, whose signature is long
+    gone by the time the design is resumed. Left alone it is a 403 and the design comes back missing
+    its photograph. So the **read layer** replaces it: one query resolves every ``assetId`` on the
+    canvas, and each image gets a URL signed now, from the row's ``storage_key``.
+
+    **This tightens Rule 3 rather than bending it.** The ``src`` a client sends has never been
+    dereferenced by either tier — the validator resolves ``assetId`` and the renderer reads bytes
+    through ``storage_key`` (``app.core.fabric.asset_id``) — and now the ``src`` a client *receives*
+    is one this server minted too. Nothing about what prints changes.
+
+    A copy is returned and the stored column is untouched, so this is a rendering concern with no
+    migration behind it: the persisted ``src`` stays exactly as inert as it always was. An object
+    whose ``assetId`` resolves to nothing — swept, or another owner's — is left verbatim, because
+    "this image is gone" is the design validator's finding to make at the next quote, not a
+    thumbnail route's.
+    """
+    objects = fabric.canvas_objects(canvas_json)
+    wanted = {
+        reference
+        for obj in objects
+        if fabric.is_image(obj) and (reference := fabric.asset_id(obj)) is not None
+    }
+    if not wanted:
+        return canvas_json
+
+    rows = (
+        (await db.execute(select(UploadedAsset).where(UploadedAsset.id.in_(wanted))))
+        .scalars()
+        .all()
+    )
+    keys = {row.id: row.storage_key for row in rows}
+    if not keys:
+        return canvas_json
+
+    storage = get_storage()
+    refreshed = copy.deepcopy(canvas_json)
+    for obj in fabric.canvas_objects(refreshed):
+        if not fabric.is_image(obj):
+            continue
+        key = keys.get(fabric.asset_id(obj))
+        if key is not None:
+            obj["src"] = storage.url_for(key)
+    return refreshed
 
 
 def _owns(owner: DesignOwner, design: Design) -> bool:

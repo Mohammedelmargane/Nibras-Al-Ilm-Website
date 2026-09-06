@@ -15,13 +15,17 @@ list of graduates it froze, read out of the order's own snapshot and never out o
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from app.api.deps import get_redis_client, get_session_store
+from app.core import storage
 from app.core.config import settings
 from app.core.session import SessionStore
 from app.db.session import get_session
 from app.main import app
+from app.models.order import Order
+from app.models.payment import Payment
 from app.models.personalization import PersonalizationEntry
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
@@ -420,3 +424,41 @@ async def test_class_units_come_from_the_frozen_snapshot_not_the_live_roster(
     assert resp.status_code == 200, resp.text
     (item,) = resp.json()["items"]
     assert [unit["field_values"]["name"] for unit in item["personalization"]["units"]] == names
+
+
+async def test_the_receipt_url_returned_is_signed_and_the_stored_one_is_not(
+    orders_client, db_session, seed
+):
+    """§13.5 on the one public object here that is unambiguously customer PII (phase-7 T10).
+
+    Until this commit a receipt was fetchable forever by anyone holding the URL. Now the column
+    keeps the plain address — ``save()`` never persists a credential (D20) — and every read mints
+    one with a deadline.
+    """
+    headers = await _guest(orders_client)
+    order_number = await _place_order(orders_client, headers, seed)
+
+    resp = await orders_client.post(
+        f"/orders/{order_number}/receipt",
+        files={"file": ("receipt.png", _PNG_BYTES, "image/png")},
+        data={"phone": _PHONE},
+    )
+    assert resp.status_code == 200, resp.text
+    served = resp.json()["receipt_url"]
+
+    params = parse_qs(urlsplit(served).query)
+    assert set(params) == {"exp", "sig"}
+    key = storage.key_for_url(served)
+    assert key is not None and key.startswith("receipts/")
+    assert (
+        storage.check_signature(key, expires=params["exp"][0], signature=params["sig"][0]) is None
+    )
+
+    payment = (
+        await db_session.execute(
+            select(Payment).join(Order).where(Order.order_number == order_number)
+        )
+    ).scalar_one()
+    assert payment.receipt_url is not None
+    assert "?" not in payment.receipt_url, "a stored URL must never be a stored credential"
+    assert served.startswith(payment.receipt_url + "?")

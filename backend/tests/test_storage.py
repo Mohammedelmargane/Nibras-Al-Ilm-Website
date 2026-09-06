@@ -59,18 +59,65 @@ def test_read_returns_the_stored_bytes(tmp_path) -> None:
         backend.read("production/NB-2026-0001/1/absent.svg")
 
 
-# --- Signed, expiring URLs (§13.5, phase-7 T9) -------------------------------------------------
+# --- The serving policy (§13.5, §13.6, phase-7 T9/T10) -----------------------------------------
 
 
-def test_the_signed_prefix_policy_is_empty_and_t10_owns_filling_it() -> None:
-    """T9 builds the mechanism; T10 applies it. If this fails, read `docs/phases/phase-7.md` T10.
+def test_the_policy_table_is_the_single_source_of_both_flat_views() -> None:
+    """``PUBLIC_STORAGE_PREFIXES`` and ``SIGNED_STORAGE_PREFIXES`` are derived, not declared.
 
-    The pairing matters: every prefix in ``PUBLIC_STORAGE_PREFIXES`` has its URL persisted in the
-    database and read by the frontend, so signing one is a read-layer change, not a line in a set.
+    They are what the rest of the app reads, and the mount is built from the first of them — so if
+    they could disagree with the table, a prefix could be mounted under one policy and signed under
+    another.
     """
-    assert storage.SIGNED_STORAGE_PREFIXES == frozenset()
-    for prefix in storage.PUBLIC_STORAGE_PREFIXES:
-        assert storage.requires_signature(f"{prefix}/x.png") is False
+    assert set(storage.PUBLIC_STORAGE_PREFIXES) == set(storage.PUBLIC_STORAGE_POLICY)
+    assert storage.SIGNED_STORAGE_PREFIXES == {
+        prefix for prefix, policy in storage.PUBLIC_STORAGE_POLICY.items() if policy.signed
+    }
+    for prefix, policy in storage.PUBLIC_STORAGE_POLICY.items():
+        assert storage.requires_signature(f"{prefix}/x.png") is policy.signed
+        assert storage.policy_for(f"{prefix}/x.png") is policy
+
+
+def test_the_signed_pair_is_uploads_and_receipts() -> None:
+    """§13.5's noun is *uploaded assets*; `receipts` is the table's one piece of customer PII (D21).
+
+    Read together with ``policy_for`` below, this is the whole of what T10 decided. Changing it is
+    a read-layer change — every URL here is persisted (``asset.stored_url``,
+    ``payment.receipt_url``) and read back by the frontend — so it should fail a test rather than
+    pass a review.
+    """
+    assert storage.SIGNED_STORAGE_PREFIXES == frozenset({"assets", "receipts"})
+
+
+def test_catalogue_content_is_inline_and_publicly_cacheable() -> None:
+    """Q12's exception, at the source: what renders in an ``<img>`` never gets an attachment header,
+    and what the whole shop shares is cacheable by whatever sits in front of it."""
+    for prefix in ("designs", "fonts", "products"):
+        policy = storage.PUBLIC_STORAGE_POLICY[prefix]
+        assert policy.signed is False
+        assert policy.attachment is False
+    assert storage.PUBLIC_STORAGE_POLICY["products"].cache_control.startswith("public,")
+    assert storage.PUBLIC_STORAGE_POLICY["fonts"].cache_control.startswith("public,")
+    # A design thumbnail is the customer's own artwork: unsigned, but never in a shared cache.
+    assert storage.PUBLIC_STORAGE_POLICY["designs"].cache_control.startswith("private,")
+
+
+def test_customer_content_is_an_attachment_and_never_publicly_cached() -> None:
+    """§13.6's half of the answer: the header goes on customer-supplied bytes and only on those."""
+    for prefix in ("assets", "receipts"):
+        policy = storage.PUBLIC_STORAGE_POLICY[prefix]
+        assert policy.signed is True
+        assert policy.attachment is True
+        assert policy.cache_control.startswith("private,")
+
+
+def test_a_key_under_no_public_prefix_has_no_policy() -> None:
+    """The prefixes with no mount at all — production artefacts, §9 artwork, quarantined files."""
+    for key in ("production/NB-2026-0001/1/transfer.pdf", "artwork/a.png", "quarantine/a.png"):
+        assert storage.policy_for(key) is None
+    # A bare prefix with nothing under it is not a key.
+    assert storage.policy_for("assets") is None
+    assert storage.policy_for("assets/") is None
 
 
 def test_a_signature_round_trips(tmp_path: Path) -> None:
@@ -176,15 +223,15 @@ def test_a_bad_signature_is_refused_even_on_an_unsigned_prefix() -> None:
     )
 
 
-def test_url_for_is_plain_by_default_today(tmp_path: Path) -> None:
-    """The T9 no-op guarantee: with an empty policy, no URL this app produces has changed."""
+def test_url_for_is_plain_on_an_unsigned_prefix(tmp_path: Path) -> None:
+    """Catalogue content keeps the address it has always had — no query string, so no cache-buster
+    and nothing for a CDN to key on differently on every request."""
     assert _backend(tmp_path).url_for("products/img.png") == (
         "http://localhost:8000/media/products/img.png"
     )
 
 
-def test_url_for_signs_when_the_policy_requires_it(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(storage, "SIGNED_STORAGE_PREFIXES", frozenset({"receipts"}))
+def test_url_for_signs_when_the_policy_requires_it(tmp_path: Path) -> None:
     url = _backend(tmp_path).url_for("receipts/ab.png")
     base, _, query = url.partition("?")
     assert base == "http://localhost:8000/media/receipts/ab.png"
@@ -223,13 +270,64 @@ def test_a_non_positive_ttl_is_refused(tmp_path: Path, expires_in: int) -> None:
         _backend(tmp_path).url_for("products/img.png", expires_in=expires_in)
 
 
-def test_save_returns_an_unsigned_url_even_under_a_signed_policy(
-    tmp_path: Path, monkeypatch
-) -> None:
+def test_save_returns_an_unsigned_url_even_under_a_signed_policy(tmp_path: Path) -> None:
     """Callers persist what ``save`` returns; a stored credential that expires overnight is the
     worst failure shape available. For a signed prefix the stored URL 403s instead — loud at the
-    first read, which is the signal T10 needs."""
-    monkeypatch.setattr(storage, "SIGNED_STORAGE_PREFIXES", frozenset({"receipts"}))
+    first read, which is what tells a read path it has to mint rather than echo (D20)."""
     url = _backend(tmp_path).save("receipts/ab.png", b"x")
     assert url == "http://localhost:8000/media/receipts/ab.png"
     assert "?" not in url
+
+
+# --- Reversing a persisted URL back into a key (phase-7 T10) ------------------------------------
+
+
+def test_key_for_url_reverses_what_save_returned(tmp_path: Path) -> None:
+    """The single reverser: `api/admin/products` deletes an object with it, and `reissue_url`
+    re-mints one with it. Two answers to "what key is this URL?" would drift."""
+    url = _backend(tmp_path).save("products/img.png", b"x")
+    assert storage.key_for_url(url) == "products/img.png"
+
+
+def test_key_for_url_drops_a_signature_so_reissuing_is_idempotent() -> None:
+    """A read path may be handed a URL that was already signed — by a caller re-reading its own
+    response, or by a row written before the policy changed. Re-minting must not compound."""
+    signed = f"{settings.storage_local_base_url.rstrip('/')}/assets/a.png?exp=99&sig=abc"
+    assert storage.key_for_url(signed) == "assets/a.png"
+
+
+def test_key_for_url_declines_a_url_this_backend_did_not_produce() -> None:
+    """Best-effort by design: an unrecognised base URL answers ``None`` and the caller leaves the
+    URL alone rather than guessing at a key it would then sign wrongly."""
+    assert storage.key_for_url("https://cdn.example.com/media/assets/a.png") is None
+    assert storage.key_for_url("not-a-url") is None
+
+
+def test_reissue_url_signs_a_stored_receipt_and_leaves_catalogue_content_alone() -> None:
+    """The read-layer helper for the one thing that stores a URL and no key: `Payment.receipt_url`.
+
+    A prefix that is not signed comes back byte-identical, which is what makes it safe to wrap
+    around any stored URL without asking first.
+    """
+    base = settings.storage_local_base_url.rstrip("/")
+    receipt = f"{base}/receipts/order-1/ab.png"
+    reissued = storage.reissue_url(receipt)
+    assert reissued is not None and reissued.startswith(receipt + "?")
+    params = parse_qs(reissued.partition("?")[2])
+    assert (
+        storage.check_signature(
+            "receipts/order-1/ab.png", expires=params["exp"][0], signature=params["sig"][0]
+        )
+        is None
+    )
+
+    product = f"{base}/products/img.png"
+    assert storage.reissue_url(product) == product
+    assert storage.reissue_url(None) is None
+
+
+def test_reissue_url_hands_back_a_foreign_url_unchanged() -> None:
+    """A URL whose key cannot be recovered is served as-is and refused by the mount as
+    ``signature_missing`` — loud at the first read, which is D20's chosen failure shape."""
+    foreign = "https://cdn.example.com/media/receipts/order-1/ab.png"
+    assert storage.reissue_url(foreign) == foreign

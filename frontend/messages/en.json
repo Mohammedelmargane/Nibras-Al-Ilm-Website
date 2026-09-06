@@ -407,7 +407,7 @@
       "amount": "Amount due",
       "surcharge": "Surcharge",
       "reference": "Reference",
-      "viewReceipt": "View receipt",
+      "downloadReceipt": "Download receipt",
       "verifiedBy": "Verified by"
     },
     "actions": {

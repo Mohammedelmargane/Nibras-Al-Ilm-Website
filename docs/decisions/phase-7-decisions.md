@@ -829,3 +829,94 @@ both `403 storage.signature_invalid`; a valid signature serves the bytes; and �
 guarantee — an unsigned prefix serves exactly as it did before, with `production/` still a flat 404.
 
 **Authorised by:** the product owner, 2026-09-06, answering all three parts.
+
+---
+
+## D21 (Q12 + the signing scope) — `assets` and `receipts` are signed and served as attachments; `designs`, `fonts` and `products` are not
+
+**Question.** T9 built §13.5's signature and applied it to nothing. Which of the five public storage
+prefixes does it guard? And §13.6 offers a choice — *"a separate domain **or**
+`Content-Disposition: attachment`"* — which one does this platform take?
+
+**Decision, as one table.** Each prefix answers three questions together, because they are one
+decision and holding them apart is how a prefix acquires a signature while still being served inline
+as a document (`app/core/storage.PUBLIC_STORAGE_POLICY`):
+
+| prefix | signature | `Content-Disposition` | `Cache-Control` |
+|---|---|---|---|
+| `assets` | **required** | `attachment` | `private, max-age=31536000, immutable` |
+| `receipts` | **required** | `attachment` | `private, no-store` |
+| `designs` | no | inline | `private, max-age=31536000, immutable` |
+| `fonts` | no | inline | `public, max-age=31536000, immutable` |
+| `products` | no | inline | `public, max-age=31536000, immutable` |
+
+`X-Content-Type-Options: nosniff` goes on all five, matching what the staff download routes have
+sent since Phase 4.
+
+**Reasoning, prefix by prefix.**
+
+**Why `assets` and `receipts` are the signed pair.** §13.5's noun is *uploaded assets*. `assets/` is
+exactly that — the customer's own photographs, uploaded from the editor — and `receipts/` is the one
+unambiguous piece of customer PII in the table: a bank-transfer slip carrying an account name and an
+amount, which until this commit was fetchable forever by anyone who had ever seen the URL. Those are
+the two the spec is about and the two where a leaked address had unlimited life.
+
+**Why `designs` stays unsigned, which is the part §13.5 does not settle.** A design thumbnail is
+**generated**, not uploaded, so §13.5's noun does not reach it, and Q12 names it explicitly as
+content that is *meant* to render inline. More decisively, it is the only public object this
+platform renders on a page with **no session at all**: the §7 class link
+(`components/personalization/NameEntryForm.tsx`) shows the master's thumbnail to a graduate holding
+nothing but a share token. It is also what the cart, the resume list and the template picker draw —
+list pages a customer leaves open. A 15-minute deadline there buys a UUIDv4's worth of extra
+obscurity and costs broken images on a link the shop mails to sixty people. **Cheap to revisit:** it
+is one line in the table plus five read sites, and the `key_for_url` / `reissue_url` pair the
+receipts path already uses is what those sites would call.
+
+**Why `fonts` stays unsigned.** These are shop typefaces every editor session loads. A signed URL is
+a fresh URL on every `configurator/config` fetch, which is a cache-buster: the editor would
+re-download every typeface on every page load. That is §14's mid-range-Android-over-4G budget, spent
+on a binary that is not customer content and that the shop is publishing on purpose.
+
+**Why `products` stays unsigned.** Q12, explicitly: catalogue images want to be cacheable and
+CDN-friendly. They are the one thing here whose whole job is to be fetched by everyone.
+
+**Why the header and not a second domain.** A `media.` host is a DNS and certificate obligation the
+shop takes on; the header is one line and closes the actual risk (a served file executing in the
+app's origin). The Caddyfile is written so a `media.` host can be switched on without touching
+application code — but the Caddyfile does not exist yet and is **T21**'s deliverable (§16), so T10
+records the choice and T21 writes the vhost. Recorded as a gap in BUILD_STATE with T21 named.
+
+**Two consequences worth knowing, both found while building it.**
+
+**A saved canvas carries a stale address, so the read layer replaces it.** `Design.canvas_json`
+holds the `src` Fabric serialized when the customer placed the image. Once `assets/` is signed that
+address is a 403, and a resumed design would come back missing its photograph.
+`services.design.with_live_image_sources` re-mints every image's `src` from its `UploadedAsset`'s
+`storage_key`, at every one of the five design routes, through the single `api/designs._to_out`.
+This **tightens Rule 3** rather than bending it: the `src` a client *sends* has never been
+dereferenced by either tier, and now the `src` a client *receives* is one this server minted. The
+stored column is not rewritten, which is why signing a prefix needed no migration.
+
+**`assets` is cached hard on purpose, and that is what keeps undo working.** The object at a key
+never changes — the key is a UUID written once — so the *signature* is the only thing that expires.
+A browser that already holds the bytes redraws them from its own cache with no fresh credential,
+which matters because a §5.3 history snapshot and a stole-style remount both replay a canvas the
+browser captured itself, carrying an address as old as the session. For the case the cache does not
+cover, `StoleCanvas` re-asks `GET /assets/{id}` for the payload's assets and loads once more; a
+second failure is not about the signature. `receipts` is the opposite and gets `no-store`: PII,
+downloaded once by a staff member, on a machine the shop shares.
+
+**Verified live** on the scratch API (2026-09-07, `make scratch-reset` first — the walkthrough places
+an order): an unsigned `assets/` URL answers `403 storage.signature_missing`, an expired one
+`storage.signature_expired`, one minted for a different key `storage.signature_invalid`, and a valid
+one serves with `attachment` + `nosniff` + `private, max-age=31536000, immutable`; `fonts/` serves
+plainly with `public, max-age=…` and still refuses a junk signature rather than ignoring it;
+`production/`, `artwork/` and `quarantine/` are still 404 with no route at all. In the browser, in
+`ar` desktop, `ar` 393 px and `en` desktop: an uploaded image draws in the picker **despite the
+attachment header** (the regression to watch), the design saves **with** a thumbnail — so the
+cross-origin fetch did not taint the canvas — the thumbnail URL is unsigned, and the resumed design
+fetches its image at `200`. On the receipt path: the customer's response URL is signed, its bare
+address is `403 storage.signature_missing`, and the staff link is a freshly minted one labelled
+"Download receipt" that serves `attachment` + `private, no-store`.
+
+**Authorised by:** the product owner, 2026-09-07, choosing the signed set.

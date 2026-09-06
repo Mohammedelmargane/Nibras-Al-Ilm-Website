@@ -113,12 +113,24 @@ def _store_thumbnail(data_url: str | None) -> str | None:
     return storage.save(f"designs/{uuid.uuid4()}.{extension}", data, content_type=content_type)
 
 
-def _to_out(design: Design) -> DesignOut:
+async def _to_out(db: AsyncSession, design: Design) -> DesignOut:
+    """The design as a client sees it — the **one** place a stored canvas leaves this router.
+
+    Every route below returns through here, which is what lets T10's single change cover resume by
+    id, resume by ``share_token``, a template load and both saves: each image object's ``src`` is
+    re-minted from its ``UploadedAsset`` because ``assets/`` is a signed prefix and the address
+    Fabric serialized months ago no longer opens anything (§13.5,
+    ``services.design.with_live_image_sources``).
+
+    ``thumbnail_url`` is handed back as stored: ``designs/`` is deliberately **not** a signed prefix
+    (D21) — a thumbnail is generated rather than uploaded, and it is the one public object rendered
+    on a page with no session at all, the §7 class link.
+    """
     return DesignOut(
         id=design.id,
         stole_base_id=design.stole_base_id,
         method=design.method.value,
-        canvas_json=design.canvas_json,
+        canvas_json=await design_service.with_live_image_sources(db, design.canvas_json),
         thumbnail_url=design.thumbnail_url,
         share_token=design.share_token,
         created_at=design.created_at,
@@ -151,7 +163,7 @@ async def create_design(
             detail={"code": exc.code},
         ) from exc
     await db.commit()
-    return _to_out(design)
+    return await _to_out(db, design)
 
 
 @router.post("/from-template", status_code=status.HTTP_201_CREATED)
@@ -186,7 +198,7 @@ async def create_design_from_template(
             detail={"code": exc.code},
         ) from exc
     await db.commit()
-    return _to_out(design)
+    return await _to_out(db, design)
 
 
 @router.get("/shared/{share_token}")
@@ -202,7 +214,7 @@ async def get_shared_design(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "design.not_found"},
         ) from exc
-    return _to_out(design)
+    return await _to_out(db, design)
 
 
 @router.get("/{design_id}")
@@ -218,7 +230,7 @@ async def get_design(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "design.not_found"},
         ) from exc
-    return _to_out(design)
+    return await _to_out(db, design)
 
 
 @router.put("/{design_id}")
@@ -249,4 +261,4 @@ async def update_design(
     # ``updated_at`` is server-computed via ``onupdate`` and expired at flush; refresh it inside the
     # async context so the sync serializer doesn't trigger a lazy load (MissingGreenlet).
     await db.refresh(design)
-    return _to_out(design)
+    return await _to_out(db, design)

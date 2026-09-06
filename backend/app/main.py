@@ -46,6 +46,7 @@ from app.core.storage import (
     SIGNED_URL_EXPIRES_PARAM,
     SIGNED_URL_SIGNATURE_PARAM,
     check_signature,
+    policy_for,
 )
 
 
@@ -82,17 +83,25 @@ app.add_middleware(
 
 
 class SignedStaticFiles(StaticFiles):
-    """A public storage mount that verifies §13.5's signature before it serves anything.
+    """A public storage mount that applies §13.5's signature and §13.6's headers (phase-7 T9/T10).
 
     ``StaticFiles`` has already normalised ``path`` by the time :meth:`get_response` is called, so
     the traversal floor the per-prefix mount relies on is untouched — this hooks *after* that work,
     never around it. The key it checks is the mount's prefix plus that path, which is exactly the
     string ``StorageBackend.url_for`` signed.
 
-    Whether a signature is *required* is asked per request rather than at mount time, so
-    ``core.storage.SIGNED_STORAGE_PREFIXES`` is the only thing T10 has to change. Today that set is
-    empty, so this refuses nothing — except a request that presents a signature and gets it wrong,
-    which is refused on every prefix (see ``check_signature``).
+    Both questions are asked **per request** rather than resolved at mount time, so
+    ``core.storage.PUBLIC_STORAGE_POLICY`` is the only place a prefix's answers are written down —
+    and a test can change them without re-importing this module.
+
+    **§13.6 is enforced here and nowhere else for public objects.** ``Content-Disposition:
+    attachment`` on customer-supplied artwork and on receipts is the half of *"a separate domain or
+    the attachment header"* this platform takes (Q12/D21); the separate ``media.`` host is prepared
+    in the Caddyfile at T21 and needs no application change when it is switched on. ``nosniff`` goes
+    on **everything**, matching what the staff download routes already send
+    (``api/admin/orders``, ``api/admin/production``) — signing decides who may fetch an object, and
+    ``nosniff`` decides that the browser treats it as the type we declared rather than one it
+    guessed from the bytes.
     """
 
     def __init__(self, *, prefix: str, directory: Path) -> None:
@@ -100,9 +109,10 @@ class SignedStaticFiles(StaticFiles):
         self._prefix = prefix
 
     async def get_response(self, path: str, scope: Scope) -> Response:
+        key = f"{self._prefix}/{path}"
         params = parse_qs(scope.get("query_string", b"").decode("latin-1"))
         code = check_signature(
-            f"{self._prefix}/{path}",
+            key,
             expires=next(iter(params.get(SIGNED_URL_EXPIRES_PARAM, [])), None),
             signature=next(iter(params.get(SIGNED_URL_SIGNATURE_PARAM, [])), None),
         )
@@ -110,7 +120,21 @@ class SignedStaticFiles(StaticFiles):
             # 403 rather than 404: the object exists as far as this gate is concerned, and S3
             # answers a bad presigned URL the same way. The envelope is the app's usual one.
             return JSONResponse({"detail": {"code": code}}, status_code=403)
-        return await super().get_response(path, scope)
+        response = await super().get_response(path, scope)
+        policy = policy_for(key)
+        if policy is None:
+            # Unreachable through a mount — every mounted prefix is a key of the policy table — but
+            # a response with no policy behind it is not one to hand out decorated.
+            return response
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = policy.cache_control
+        if policy.attachment:
+            # Bare, with no filename: the key's basename is a UUID, the original name lives on the
+            # row rather than in storage, and the only time a browser reads this header at all is a
+            # direct navigation. A subresource load — the `<img>` the configurator draws from, and
+            # the picker's thumbnails — ignores it and renders as before.
+            response.headers["Content-Disposition"] = "attachment"
+        return response
 
 
 def _mount_local_storage() -> None:
@@ -137,13 +161,12 @@ def _mount_local_storage() -> None:
     ``/admin/orders/{order_number}/production-files/{id}`` (session + role) and, for the customer's
     own proof, by ``/proof/{token}/file`` (the §8 capability token).
 
-    **Every mount goes through :class:`SignedStaticFiles`**, which verifies §13.5's signature before
-    serving. What it *requires* is `core.storage.SIGNED_STORAGE_PREFIXES`, empty until phase-7 T10
-    decides which of these five prefixes it covers — so today the gate refuses only a request that
-    presents a bad signature, and no URL this app produces has changed. §13.6's separate domain or
-    attachment header is T10 as well, and an S3-backed deployment serves these objects itself.
-    Mounting only for the local backend keeps that boundary visible rather than quietly making the
-    API a file server.
+    **Every mount goes through :class:`SignedStaticFiles`**, which applies §13.5's signature gate
+    and §13.6's headers from `core.storage.PUBLIC_STORAGE_POLICY` (phase-7 T10): `assets` and
+    `receipts` require a signature and are served as attachments; `designs`, `fonts` and `products`
+    are served plainly and inline. An S3-backed deployment serves these objects itself, so mounting
+    only for the local backend keeps that boundary visible rather than quietly making the API a file
+    server.
     """
     if settings.storage_backend.lower() != "local":
         return

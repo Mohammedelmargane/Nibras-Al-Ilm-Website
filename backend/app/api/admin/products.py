@@ -27,9 +27,8 @@ from fastapi import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_csrf, require_role
-from app.core.config import settings
 from app.core.imagetype import sniff_image
-from app.core.storage import get_storage
+from app.core.storage import get_storage, key_for_url
 from app.db.session import get_session
 from app.models.catalogue import Product
 from app.models.user import UserRole
@@ -91,14 +90,14 @@ def _product_out(product: Product) -> AdminProductOut:
 
 
 def _storage_key_from_url(url: str) -> str | None:
-    """Recover the storage key from a persisted URL (local backend, best-effort).
+    """Recover the storage key from a persisted URL, for the object delete beside the row delete.
 
-    Deletion needs the key, not the URL; the local backend serves ``{base_url}/{key}``. If the
-    URL was produced by a different backend the prefix will not match and we return ``None`` so
-    the caller skips the object delete (the DB row is still removed).
+    Delegates to ``core.storage.key_for_url`` (phase-7 T10 promoted this function there, because
+    re-minting a signed URL asks the same question deletion does and two answers would drift).
+    ``None`` when the URL came from another backend or another base URL — the caller then skips the
+    object delete and still removes the row.
     """
-    base = settings.storage_local_base_url.rstrip("/") + "/"
-    return url[len(base) :] if url.startswith(base) else None
+    return key_for_url(url)
 
 
 # --- Products ---------------------------------------------------------------

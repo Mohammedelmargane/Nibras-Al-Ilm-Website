@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T9 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T10 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,28 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
+Last completed task: **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment
+serving** (2026-09-07) — T9 built the mechanism and guarded nothing with it; T10 throws the switch,
+and two §13 clauses go from unimplemented to enforced. **The hole it closes is concrete:** a
+bank-transfer receipt — an account name and an amount, photographed by a customer — was fetchable
+forever by anyone who had ever seen its URL, with no credential; it now answers
+`403 storage.signature_missing`. **Q12 and the signing scope are answered together as D21**:
+`assets` and `receipts` require a signature and are served `Content-Disposition: attachment`;
+`designs`, `fonts` and `products` are served plainly and inline, each for a stated reason — and the
+one to challenge is `designs`, unsigned because a thumbnail is *generated* rather than uploaded and
+because it is the only public object rendered on a page with **no session at all**, the §7 class
+link. `nosniff` on all five; `production/`, `artwork/` and `quarantine/` still have no route at all.
+Two consequences carry the task. **A saved canvas holds a stale address**, so
+`services.design.with_live_image_sources` re-mints every image's `src` from its asset's storage key
+through the single `api/designs._to_out` — which *tightens* Rule 3, since the `src` a client
+receives is now one this server minted, and needs **no migration** because the stored column is left
+alone. **`assets` is cached hard on purpose**: the key is a UUID written once, so only the signature
+expires and a browser redraws from its own bytes — which is what keeps undo and a stole-style
+remount working, with a single `GET /assets/{id}` retry in `StoleCanvas` for the case the cache does
+not cover. §13.6's *separate domain* half is deferred to **T21** with the Caddyfile, recorded as a
+gap. `make lint` green, `make test` **1444** backend (+29) + **321** frontend (+9) green,
+`make test-e2e` green at 6 desktop + 4 mobile.
+Previous task: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
 implementation** (2026-09-06) — §13.5's first half, which the tree had no mechanism for at all: a
 storage URL was permanent and the five public prefixes were mounted with no credential check. T9
 builds the primitive — an HMAC over the key **and** the expiry, `?exp=…&sig=…`, verified by every
@@ -27,7 +48,7 @@ under T10 rather than a link that quietly dies overnight; and **a presented sign
 verified**, even on a prefix that does not require one, so the gate is live from this commit instead
 of dead code. The no-op guarantee is asserted in two files, each naming T10. `make lint` green,
 `make test` **1415** backend (+26) + **312** frontend green.
-Previous task: **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec**
+Task before that: **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec**
 (2026-09-06) — §9's slice was finished at T7 and proven the way T7 proves it: by hand, once. That is
 the mistake Phase-6 T15 recorded and T16 closed for §7, and T8 closes it for §9. `make test-e2e` now
 walks the acceptance sentence itself — *"a customer uploads a low-DPI PDF, sees the warning,
@@ -45,7 +66,7 @@ agrees with `virus_scan_status`, whatever it is — so it holds on a box with no
 a worker; what it therefore never walks is the served `clean` download, which pytest and T7's
 walkthrough cover. No product code changed. `make lint` green, `make test` **1389** backend + **312**
 frontend green and unchanged, `make test-e2e` green at **6 desktop + 4 mobile**.
-Earlier task: **T7 (Phase 7) — admin preflight review + the artwork on order
+Before that: **T7 (Phase 7) — admin preflight review + the artwork on order
 detail** (2026-09-05) — the shop's half of §9's upload slice, and the end of it. T2–T6 built the
 file, the six checks, the scan, the line and the customer's widget; a staff member opening the
 resulting order saw a price, a SKU and **no way to reach the one artefact the job exists to
@@ -66,7 +87,7 @@ across origins, so **every** staff download — §6 production artefacts include
 after the graduate whose stole they are — had been saving under the client's fallback name.
 `make lint` green, `make test` **1389** backend + **312** frontend green; live walkthrough on
 `dev-api-scratch` in `ar` desktop, `ar` 393 px and `en` desktop below.
-And before that: **T6 (Phase 7) — storefront: the upload widget and the warning
+Earlier: **T6 (Phase 7) — storefront: the upload widget and the warning
 acknowledgement** (2026-09-05) — the sixth of §9's six-task vertical slice, and the one that puts a
 customer in front of it. T2–T5 built the file, the checks, the scan and the line, and **not one of
 them could be reached from a browser**: `print-your-design` rendered as a price, three SKUs and no
@@ -262,6 +283,123 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment serving** (2026-09-07). T9 built
+  the mechanism and guarded nothing with it; T10 throws the switch and does the read-layer work that
+  has to land in the same commit. Two §13 clauses go from unimplemented to enforced: §13.5's
+  *"signed, expiring URLs for uploaded assets"*, and §13.6's *"serve user content from a separate
+  domain or with `Content-Disposition: attachment`"* — the public media mounts had neither, while
+  the staff download routes have sent `attachment` + `nosniff` since Phase 4. **The hole this
+  closes is concrete:** a bank-transfer receipt — an account name and an amount, photographed by a
+  customer — was fetchable forever by anyone who had ever seen its URL, with no credential. It now
+  answers `403 storage.signature_missing`.
+  - **Q12 and the signing scope answered together as D21**, with the product owner (2026-09-07).
+    `PUBLIC_STORAGE_PREFIXES` and the empty `SIGNED_STORAGE_PREFIXES` become one policy table,
+    `core/storage.PUBLIC_STORAGE_POLICY`, and both flat names are **derived** from it so a prefix
+    cannot be mounted under one policy and signed under another:
+
+    | prefix | signature | `Content-Disposition` | `Cache-Control` |
+    |---|---|---|---|
+    | `assets` | **required** | `attachment` | `private, max-age=31536000, immutable` |
+    | `receipts` | **required** | `attachment` | `private, no-store` |
+    | `designs` | no | inline | `private, max-age=31536000, immutable` |
+    | `fonts` | no | inline | `public, max-age=31536000, immutable` |
+    | `products` | no | inline | `public, max-age=31536000, immutable` |
+
+    `nosniff` on all five. `production/`, `artwork/` and `quarantine/` are still absent from the
+    table entirely, so they have no route at all rather than a route that checks and refuses.
+  - **Why `designs` is *not* signed, which is the half §13.5 does not settle and the one to
+    challenge.** A thumbnail is **generated**, not uploaded, so §13.5's noun does not reach it, and
+    Q12 names it as content meant to render inline. The decisive fact was found in the tree rather
+    than argued: it is the only public object rendered on a page with **no session at all** — the §7
+    class link shows the master's thumbnail to a graduate holding nothing but a share token — and it
+    is what the cart, the resume list and the template picker draw on pages a customer leaves open.
+    A 15-minute deadline there buys a UUIDv4's worth of extra obscurity and costs broken images on a
+    link the shop mails to sixty people. `fonts` stays unsigned for a measurable reason: a signed
+    URL is a fresh URL on every config fetch, so the editor would re-download every typeface on
+    every page load — §14's mid-range-Android budget, spent on a binary the shop publishes on
+    purpose. `products` is Q12's explicit "must stay cacheable".
+  - **The consequence that carried the task: a saved canvas holds a stale address.**
+    `Design.canvas_json` carries the `src` Fabric serialized when the image was placed, and once
+    `assets/` is signed that address is a 403 — a resumed design would come back missing its
+    photograph. `services.design.with_live_image_sources` re-mints every image object's `src` from
+    its `UploadedAsset.storage_key`, through the single `api/designs._to_out`, which is why one
+    change covers all five design routes (create, from-template, shared, get, update) and therefore
+    resume-by-id, resume-by-token and the §7 `RowPreview`. **This tightens Rule 3 rather than
+    bending it:** the `src` a client *sends* has never been dereferenced by either tier
+    (`core/fabric.asset_id`), and now the `src` a client *receives* is one this server minted. The
+    stored column is not rewritten — the persisted `src` stays as inert as it always was — which is
+    why signing a prefix needed **no migration**.
+  - **Where a URL is re-minted, and from what.** A caller holding a real key mints from the key
+    (`UploadedAsset.storage_key` → `url_for`), which cannot be defeated by the shop moving
+    `STORAGE_LOCAL_BASE_URL`. `Payment.receipt_url` is the one thing that stores a URL and no key,
+    so it goes through the new `storage.reissue_url`, built on `storage.key_for_url` — which is
+    `api/admin/products._storage_key_from_url` promoted out of the router, so "what key is this
+    URL?" now has **one** answer rather than two that could drift. `key_for_url` drops the query
+    string, so re-minting an already-signed URL is idempotent. `save()` still returns and persists
+    the **unsigned** URL (D20), so a stored address is a loud 403 rather than a link that quietly
+    dies overnight.
+  - **`assets` is cached hard on purpose, and that is what keeps undo working.** The object at a key
+    never changes — the key is a UUID written once — so the *signature* is the only thing that
+    expires and a browser holding the bytes redraws them with no fresh credential. That matters
+    because a §5.3 history snapshot and a stole-style remount both replay a canvas the browser
+    captured itself, carrying an address as old as the session; Fabric v6 enlivens *before* it
+    clears, so a failed load leaves the canvas untouched and the symptom is an undo that silently
+    does nothing. For the case the cache does not cover, `StoleCanvas` re-asks `GET /assets/{id}`
+    for the payload's assets (new `lib/api/assets.getAsset`), rewrites the sources with the new pure
+    `lib/canvas/image-sources`, and loads **once** more; a second failure is not about the
+    signature. `receipts` is the opposite case and gets `no-store`: PII, downloaded once by a staff
+    member, on a machine the shop shares.
+  - **The `<img>` question, which is why the attachment header is safe on `assets`.** A browser
+    consults `Content-Disposition` on a *navigation*, not on a subresource load, so the picker's
+    thumbnails and the canvas bitmap render exactly as before. Asserted in the browser rather than
+    assumed, in all three lanes — and beside it the thing that would have proved otherwise: the
+    design still saves **with** a thumbnail, so the cross-origin fetch did not taint the canvas.
+  - **UI:** the staff receipt link now downloads rather than opening, so `payment.viewReceipt`
+    becomes `payment.downloadReceipt` in both message files (§12). No `download` attribute — the API
+    is a different origin, where it would be inert; the header does the work.
+  - **Deferred, with an owner: §13.6's *separate domain* half.** D21 takes the header now and
+    prepares a `media.` host in the Caddyfile — but the Caddyfile does not exist yet and is **T21**'s
+    deliverable (§16 deployment). Recorded under "Known gaps / deferred" naming T21.
+  - `make lint` green, `make test` **1444** backend (+29) + **321** frontend (+9) green,
+    `make test-e2e` green at **6 desktop + 4 mobile**, unchanged. Live walkthrough on
+    `dev-api-scratch` below.
+
+  **Live walkthrough** (2026-09-07, `make scratch-reset` first — it places an order; every mutating
+  step ran against the scratch API per CONVENTIONS §3).
+
+  The gate, over HTTP:
+
+  ```
+  GET /media/assets/{uuid}.png                 403 {"code":"storage.signature_missing"}
+  GET /media/assets/{uuid}.png?exp=…&sig=…     200 content-type: image/png
+                                                   x-content-type-options: nosniff
+                                                   cache-control: private, max-age=31536000, immutable
+                                                   content-disposition: attachment
+  …with an expiry in the past                  403 {"code":"storage.signature_expired"}
+  …with a signature minted for another key     403 {"code":"storage.signature_invalid"}
+  GET /media/fonts/{uuid}.woff2                200 cache-control: public, max-age=31536000, immutable
+                                                   (no content-disposition)
+  …the same font with ?exp=…&sig=junk          403 {"code":"storage.signature_invalid"}
+  GET /media/production/…  /artwork/…  /quarantine/…   404, 404, 404   (no route at all)
+  ```
+
+  The configurator, in `ar` desktop 1440×900, `ar` 393×852 and `en` desktop — identical in all
+  three: the image tool uploads, the picker thumbnail's `src` carries `exp`+`sig`, **the `<img>`
+  renders despite `Content-Disposition: attachment`**, the placed design saves with a thumbnail
+  (`/media/designs/{uuid}.png`, **unsigned**, per D21), the `src` the API returns in `canvas_json`
+  carries a *newer* signature than the one saved, and a fresh page load of `?design={id}` fetches
+  the image at **200**. Zero `/media/` responses ≥ 400 across all three lanes.
+
+  The receipt, `en` desktop:
+
+  ```
+  customer response receipt_url  /media/receipts/{order}/{uuid}.png?exp=…&sig=…
+  the same address, bare          403 {"code":"storage.signature_missing"}
+  admin link label                "Download receipt"
+  admin link href                 …?exp=…&sig=…   (a *later* exp — minted at read, not echoed)
+  following it                    200  content-disposition: attachment
+                                       cache-control: private, no-store
+  ```
 - **T9 (Phase 7) — signed, expiring URLs: the interface and the local implementation** (2026-09-06).
   §13.5 asks for two things and this codebase had neither: *"signed, expiring URLs for uploaded
   assets"*, and the mechanism to make one. `url_for(key)` returned a permanent URL and the five
@@ -7538,6 +7676,24 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **§13.6's *separate domain* half is not built; only the header is** — phase-7 T10, 2026-09-07.
+  §13.6 offers "a separate domain **or** `Content-Disposition: attachment`". D21 takes the header,
+  which ships and is enforced on `assets/` and `receipts/`, and defers the second domain — a `media.`
+  host in the Caddyfile that a deployment can switch on without touching application code. **The
+  Caddyfile does not exist yet:** it is part of §16's deployment deliverables, which are **T21**.
+  Nothing in the application changes when it lands; the header stays either way, because the two
+  measures are additive rather than alternatives once the host exists. **Owner: T21.**
+- **A design thumbnail is public to whoever holds its URL** — phase-7 T10, 2026-09-07, **deliberate
+  and recorded as D21**, not an oversight. `designs/` is unsigned because a thumbnail is generated
+  rather than uploaded (§13.5's noun), because Q12 names it as content meant to render inline, and
+  because it is the only public object rendered on a page with no session at all — the §7 class
+  link. Its address is an unguessable UUIDv4 and the shop is the only party that ever emits one.
+  What is *not* fully covered: a thumbnail composites the customer's own uploaded photo at low
+  resolution, so signing `assets/` while leaving its thumbnail open is partial cover for that image.
+  **Trigger:** a shop that wants it closed. It is one line in `PUBLIC_STORAGE_POLICY` plus five read
+  sites (designs, cart, template picker, class link, admin), each of which would call the same
+  `storage.reissue_url` the receipts path already uses — and the §7 class link is the one that has
+  to be thought about, since a signed thumbnail there needs a TTL longer than a mailed link's life.
 - **An upload order gets no proof and no production artefacts** — phase-7 T5, 2026-09-05. Every
   production path filters on `design_id is not None` (`production.py:881`, `proof.py:108`,
   `inventory._configured_items`, `api/admin/production.py:168`), so an upload line checks out,

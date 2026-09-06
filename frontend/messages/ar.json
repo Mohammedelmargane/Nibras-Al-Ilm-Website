@@ -407,7 +407,7 @@
       "amount": "المبلغ المستحق",
       "surcharge": "رسوم إضافية",
       "reference": "المرجع",
-      "viewReceipt": "عرض الإيصال",
+      "downloadReceipt": "تنزيل الإيصال",
       "verifiedBy": "تم التحقق بواسطة"
     },
     "actions": {

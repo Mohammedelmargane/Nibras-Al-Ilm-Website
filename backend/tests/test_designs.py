@@ -16,19 +16,24 @@ A guest session is established over HTTP so the cookie + CSRF token round-trip l
 from __future__ import annotations
 
 import base64
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from app.api.deps import get_redis_client, get_session_store
+from app.core import storage
 from app.core.config import settings
 from app.core.session import SessionStore
 from app.db.session import get_session
 from app.main import app
+from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.configurator import DesignFont, PrintMethod, StoleBase, VinylColor, VinylFinish
 from app.models.design import Design
 from app.models.setting import Setting
 from app.models.template import DesignTemplate
+from app.services import design as design_service
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -527,3 +532,89 @@ async def test_another_session_cannot_resume_a_template_derived_design(
         await _guest(other)
         resp = await other.get(f"/designs/{design_id}")
     assert resp.status_code == 404, resp.text
+
+
+# --- §13.5: the image address a resumed design comes back with (phase-7 T10) --------------------
+
+
+def _image_canvas(asset_id: uuid.UUID, src: str) -> dict:
+    """A serialized canvas holding one placed image and one textbox beside it."""
+    return {
+        "version": "6.0.0",
+        "objects": [
+            {"type": "Textbox", "text": "خريج", "left": 10, "top": 10},
+            {"type": "Image", "assetId": str(asset_id), "src": src, "left": 20, "top": 20},
+        ],
+    }
+
+
+async def _stored_asset(db_session: AsyncSession, session_id: str = "sess-t10") -> UploadedAsset:
+    asset_id = uuid.uuid4()
+    asset = UploadedAsset(
+        id=asset_id,
+        user_id=None,
+        session_id=session_id,
+        original_filename="photo.png",
+        stored_url=f"http://localhost:8000/media/assets/{asset_id.hex}.png",
+        storage_key=f"assets/{asset_id.hex}.png",
+        mime="image/png",
+        size_bytes=1024,
+        preflight_result={"kind": "image_dpi", "width_px": 1200, "height_px": 800},
+        virus_scan_status=VirusScanStatus.pending,
+    )
+    db_session.add(asset)
+    await db_session.flush()
+    return asset
+
+
+async def test_a_resumed_design_carries_a_freshly_signed_image_source(db_session: AsyncSession):
+    """The address Fabric serialized months ago is a 403 once `assets/` is signed, so the read
+    layer replaces it with one minted now — from the row's storage key, not from the stale URL."""
+    asset = await _stored_asset(db_session)
+    stale = f"http://localhost:8000/media/assets/{asset.id.hex}.png?exp=1&sig=long-gone"
+
+    refreshed = await design_service.with_live_image_sources(
+        db_session, _image_canvas(asset.id, stale)
+    )
+
+    src = refreshed["objects"][1]["src"]
+    assert src != stale
+    params = parse_qs(urlsplit(src).query)
+    assert urlsplit(src).path == f"/media/{asset.storage_key}"
+    assert (
+        storage.check_signature(
+            asset.storage_key, expires=params["exp"][0], signature=params["sig"][0]
+        )
+        is None
+    )
+    # Only the image is touched; the rest of the canvas is the customer's design, untouched.
+    assert refreshed["objects"][0] == {"type": "Textbox", "text": "خريج", "left": 10, "top": 10}
+    assert refreshed["version"] == "6.0.0"
+
+
+async def test_refreshing_sources_does_not_rewrite_the_stored_canvas(db_session: AsyncSession):
+    """A copy is returned. The persisted `src` stays exactly as inert as it always was — which is
+    why signing a prefix needed no migration, and why a credential is never written to a column."""
+    asset = await _stored_asset(db_session)
+    stored = _image_canvas(asset.id, asset.stored_url)
+
+    await design_service.with_live_image_sources(db_session, stored)
+
+    assert stored["objects"][1]["src"] == asset.stored_url
+
+
+async def test_an_image_whose_asset_is_gone_keeps_the_address_it_has(db_session: AsyncSession):
+    """An unresolvable reference is the design validator's finding at the next quote (Rule 3), not
+    a read route's — so nothing is blanked here."""
+    missing = uuid.uuid4()
+    canvas = _image_canvas(missing, "http://localhost:8000/media/assets/gone.png")
+
+    refreshed = await design_service.with_live_image_sources(db_session, canvas)
+
+    assert refreshed["objects"][1]["src"] == "http://localhost:8000/media/assets/gone.png"
+
+
+async def test_a_canvas_with_no_images_is_returned_untouched(db_session: AsyncSession):
+    """The common case pays nothing: no image objects, no query, the same object back."""
+    canvas = {"version": "6.0.0", "objects": [{"type": "Textbox", "text": "خريج"}]}
+    assert await design_service.with_live_image_sources(db_session, canvas) is canvas

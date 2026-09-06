@@ -25,7 +25,7 @@ from app.api.deps import get_current_session_required, get_redis_client
 from app.core.config import settings
 from app.core.ratelimit import RateLimiter
 from app.core.session import SessionData
-from app.core.storage import get_storage
+from app.core.storage import get_storage, reissue_url
 from app.db.session import get_session
 from app.models.order import PaymentMethod, PaymentStatus
 from app.schemas.catalogue import Locale
@@ -176,4 +176,8 @@ async def upload_receipt(
         ) from exc
 
     await db.commit()
-    return ReceiptUploadResponse(receipt_url=url, payment_status=order.payment_status)
+    # `receipts/` is a signed prefix (§13.5, T10): the payment row keeps the unsigned URL and the
+    # response carries a credential with a deadline, minted here and never stored.
+    return ReceiptUploadResponse(
+        receipt_url=reissue_url(url) or url, payment_status=order.payment_status
+    )
