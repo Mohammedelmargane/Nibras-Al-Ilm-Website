@@ -106,6 +106,12 @@ class Settings(BaseSettings):
     storage_backend: str = "local"
     storage_local_root: str = "./storage"
     storage_local_base_url: str = "http://localhost:8000/media"
+    # How long a signed storage URL stays valid (§13.5). Lives here rather than in a `Setting` row
+    # because `StorageBackend.url_for` is synchronous and holds no DB session: a row would make the
+    # whole storage interface async, including inside the render pipeline and the RQ workers. It is
+    # a deployment parameter, not a shop rule, so Rule 4 does not reach it
+    # (`docs/decisions/phase-7-decisions.md` D20).
+    signed_url_ttl_seconds: int = 900
 
     # --- Production render pipeline (SPEC §5.8-6 / §6, Phase 4) --------------
     # Directory holding the server-side design-font binaries — the *byte-identical* copies of the

@@ -9,11 +9,14 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
+from starlette.types import Scope
 
 from app.api import (
     assets,
@@ -38,7 +41,12 @@ from app.api.admin import production as admin_production
 from app.api.admin import products as admin_products
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
-from app.core.storage import PUBLIC_STORAGE_PREFIXES
+from app.core.storage import (
+    PUBLIC_STORAGE_PREFIXES,
+    SIGNED_URL_EXPIRES_PARAM,
+    SIGNED_URL_SIGNATURE_PARAM,
+    check_signature,
+)
 
 
 @asynccontextmanager
@@ -73,6 +81,38 @@ app.add_middleware(
 )
 
 
+class SignedStaticFiles(StaticFiles):
+    """A public storage mount that verifies §13.5's signature before it serves anything.
+
+    ``StaticFiles`` has already normalised ``path`` by the time :meth:`get_response` is called, so
+    the traversal floor the per-prefix mount relies on is untouched — this hooks *after* that work,
+    never around it. The key it checks is the mount's prefix plus that path, which is exactly the
+    string ``StorageBackend.url_for`` signed.
+
+    Whether a signature is *required* is asked per request rather than at mount time, so
+    ``core.storage.SIGNED_STORAGE_PREFIXES`` is the only thing T10 has to change. Today that set is
+    empty, so this refuses nothing — except a request that presents a signature and gets it wrong,
+    which is refused on every prefix (see ``check_signature``).
+    """
+
+    def __init__(self, *, prefix: str, directory: Path) -> None:
+        super().__init__(directory=directory)
+        self._prefix = prefix
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        params = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+        code = check_signature(
+            f"{self._prefix}/{path}",
+            expires=next(iter(params.get(SIGNED_URL_EXPIRES_PARAM, [])), None),
+            signature=next(iter(params.get(SIGNED_URL_SIGNATURE_PARAM, [])), None),
+        )
+        if code is not None:
+            # 403 rather than 404: the object exists as far as this gate is concerned, and S3
+            # answers a bad presigned URL the same way. The envelope is the app's usual one.
+            return JSONResponse({"detail": {"code": code}}, status_code=403)
+        return await super().get_response(path, scope)
+
+
 def _mount_local_storage() -> None:
     """Serve the *public* prefixes of the local storage root, so uploads reach a browser.
 
@@ -97,9 +137,11 @@ def _mount_local_storage() -> None:
     ``/admin/orders/{order_number}/production-files/{id}`` (session + role) and, for the customer's
     own proof, by ``/proof/{token}/file`` (the §8 capability token).
 
-    **This is still not the production answer** for what remains. §13.5 requires signed, expiring
-    URLs for uploaded assets and §13.6 that user content be served from a separate domain or as an
-    attachment; both are Phase-7 work, and an S3-backed deployment serves these objects itself.
+    **Every mount goes through :class:`SignedStaticFiles`**, which verifies §13.5's signature before
+    serving. What it *requires* is `core.storage.SIGNED_STORAGE_PREFIXES`, empty until phase-7 T10
+    decides which of these five prefixes it covers — so today the gate refuses only a request that
+    presents a bad signature, and no URL this app produces has changed. §13.6's separate domain or
+    attachment header is T10 as well, and an S3-backed deployment serves these objects itself.
     Mounting only for the local backend keeps that boundary visible rather than quietly making the
     API a file server.
     """
@@ -116,7 +158,7 @@ def _mount_local_storage() -> None:
         directory.mkdir(parents=True, exist_ok=True)
         app.mount(
             f"{mount_path}/{prefix}",
-            StaticFiles(directory=directory),
+            SignedStaticFiles(prefix=prefix, directory=directory),
             name=f"media-{prefix}",
         )
 

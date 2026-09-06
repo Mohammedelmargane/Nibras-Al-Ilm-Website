@@ -11,6 +11,11 @@ when the decision was applied, which in three cases was not what the question as
 The remaining questions in `docs/phases/phase-7.md` §4 are **still open** and are not affected by
 anything here.
 
+**This file has grown since.** D1–D7 are the review's six plus D7; **D8 onward were taken during the
+tasks themselves**, each stamped with the date and the task that raised it — some answering a
+planned question (D8/Q2, D10/Q4, D11/Q5, D14/Q6, D15/Q7, D20/Q11), some `(new)`, surfaced by writing
+the code. Read the whole file, not the six the paragraph above promises.
+
 ---
 
 ## D1 (Q10) — Remove the `viewer` role
@@ -757,3 +762,70 @@ Three details worth recording:
 **Authorised by:** implemented under §9's own words; the *shape* above (a same-status event rather
 than a new status or a notification) is T7's reading and is recorded here for the product owner to
 confirm or redirect.
+
+---
+
+## D20 (Q11) — A local storage URL is signed with an HMAC, and the TTL is env config
+
+**Added 2026-09-06**, at the start of Phase-7 T9. Q11 was one of the questions the phase plan left
+open and marked as blocking its own task.
+
+**Question.** §13.5 requires *"signed, expiring URLs for uploaded assets."* What signs one, where
+does the lifetime live, and does T9 apply signing to any prefix or only build the mechanism?
+
+**Decision, in three parts.**
+
+1. **An HMAC-SHA256 over the key and the expiry**, keyed off `settings.secret_key`, carried as
+   `?exp=…&sig=…` and verified by the mount in `app.main`. Both halves are inside the message, so a
+   signature is non-transferable between keys and cannot have its deadline moved by hand.
+2. **The TTL is `settings.signed_url_ttl_seconds`** in `core/config.py` and `.env.example`, default
+   **900** (15 minutes) — **not** a `Setting` row, which is what Q11's parenthetical suggested.
+3. **T9 signs no prefix.** `SIGNED_STORAGE_PREFIXES` ships empty; **T10** fills it.
+
+**Reasoning, decision by decision.**
+
+**Why HMAC.** It is stateless, so a media fetch costs no database round-trip — and these are image
+URLs on a cart page, fetched in tens per render. It needs no new dependency, and it is the exact
+shape `url_for(key, expires_in=n)` would have against S3, where the same call becomes
+`generate_presigned_url("get_object", ExpiresIn=n)`. The alternative on the table was a stored
+capability token per object, like `Design.share_token` and `Order.proof_token`; that would mean a
+row for objects that have none (production artefacts, preflight previews) and a read on every fetch.
+
+**One correction to the question as it was asked.** Q11 justified HMAC as *"the same primitive the
+proof-token flow already relies on."* It is not. `services/proof` mints
+`secrets.token_urlsafe(32)` and stores it on the order — a random capability in a column, with no
+HMAC anywhere. Nothing in this codebase signed anything before T9, so this is a **new** primitive in
+the tree, not a reuse of an existing one. The conclusion is unchanged; the reason for it is
+different, and a later reader looking for the precedent Q11 promised would not find one.
+
+**Why the TTL is not a `Setting` row.** This one is forced rather than preferred.
+`StorageBackend.url_for` is **synchronous** and holds no database session — it is called from the
+render pipeline and from RQ workers, not only from request handlers. Reading a `Setting` inside it
+would make the whole storage interface async and thread a session through every call site that has
+ever produced a URL. Rule 4 is about *shop rules* — colours, methods, prices — and a signing
+lifetime is a deployment and security parameter, the same kind of thing as `session_ttl_seconds`,
+which has always lived in config beside it.
+
+**Why no prefix is signed yet.** Every entry in `PUBLIC_STORAGE_PREFIXES` has its URL **persisted in
+the database** — `Payment.receipt_url`, `UploadedAsset.stored_url` — and read back by the frontend.
+A signed URL is a credential with a deadline and must be minted at read time from the key, so
+turning one prefix on is a read-layer and UI change, not a line in a set. That work is T10's, named
+in the phase plan, and it carries the two prefixes with opposite answers: `receipts` must stop being
+publicly reachable, being the only unambiguous customer PII here, while `products` must stay
+unsigned and cacheable (Q12). `save()` therefore returns the **unsigned** URL even under a signed
+policy, so that a persisted URL becomes a loud 403 on first read rather than a link that quietly
+stops working overnight.
+
+**One thing the mechanism does beyond what was asked.** A signature that is *presented* is always
+verified, even on a prefix that does not require one — a stale `?sig=` on a product image is a 403,
+not an ignored parameter. Ignoring a credential is how a prefix quietly stops being protected when
+someone edits the policy set the wrong way, and nothing mints signatures for unsigned prefixes, so
+it costs nothing today.
+
+**Verified live** on the dev API (2026-09-06, read-only walkthrough — nothing mutates over HTTP):
+an unsigned request to a signed prefix answers `403 storage.signature_missing`; a signature past its
+expiry `403 storage.signature_expired`; a tampered signature and one minted for a *different* key
+both `403 storage.signature_invalid`; a valid signature serves the bytes; and — the no-op
+guarantee — an unsigned prefix serves exactly as it did before, with `production/` still a flat 404.
+
+**Authorised by:** the product owner, 2026-09-06, answering all three parts.

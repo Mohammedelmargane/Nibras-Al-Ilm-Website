@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T8 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T9 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,22 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec**
+Last completed task: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
+implementation** (2026-09-06) — §13.5's first half, which the tree had no mechanism for at all: a
+storage URL was permanent and the five public prefixes were mounted with no credential check. T9
+builds the primitive — an HMAC over the key **and** the expiry, `?exp=…&sig=…`, verified by every
+public mount — and **T10 decides what it guards**, because every one of those prefixes has its URL
+persisted in the database and read by the frontend, so signing one is a read-layer change rather
+than a line in a set. **Q11 is answered as D20** in three parts (HMAC; the TTL in env config, not a
+`Setting`, because `url_for` is synchronous and has no DB session; and no prefix signed yet), and
+D20 also corrects the plan's claim that the proof-token flow already used this primitive — it does
+not, and nothing in this codebase signed anything before now. Two choices go beyond the question and
+are the ones to know: **`save()` returns the unsigned URL**, so a persisted URL becomes a loud 403
+under T10 rather than a link that quietly dies overnight; and **a presented signature is always
+verified**, even on a prefix that does not require one, so the gate is live from this commit instead
+of dead code. The no-op guarantee is asserted in two files, each naming T10. `make lint` green,
+`make test` **1415** backend (+26) + **312** frontend green.
+Previous task: **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec**
 (2026-09-06) — §9's slice was finished at T7 and proven the way T7 proves it: by hand, once. That is
 the mistake Phase-6 T15 recorded and T16 closed for §7, and T8 closes it for §9. `make test-e2e` now
 walks the acceptance sentence itself — *"a customer uploads a low-DPI PDF, sees the warning,
@@ -30,7 +45,7 @@ agrees with `virus_scan_status`, whatever it is — so it holds on a box with no
 a worker; what it therefore never walks is the served `clean` download, which pytest and T7's
 walkthrough cover. No product code changed. `make lint` green, `make test` **1389** backend + **312**
 frontend green and unchanged, `make test-e2e` green at **6 desktop + 4 mobile**.
-Previous task: **T7 (Phase 7) — admin preflight review + the artwork on order
+Earlier task: **T7 (Phase 7) — admin preflight review + the artwork on order
 detail** (2026-09-05) — the shop's half of §9's upload slice, and the end of it. T2–T6 built the
 file, the six checks, the scan, the line and the customer's widget; a staff member opening the
 resulting order saw a price, a SKU and **no way to reach the one artefact the job exists to
@@ -51,7 +66,7 @@ across origins, so **every** staff download — §6 production artefacts include
 after the graduate whose stole they are — had been saving under the client's fallback name.
 `make lint` green, `make test` **1389** backend + **312** frontend green; live walkthrough on
 `dev-api-scratch` in `ar` desktop, `ar` 393 px and `en` desktop below.
-Earlier task: **T6 (Phase 7) — storefront: the upload widget and the warning
+And before that: **T6 (Phase 7) — storefront: the upload widget and the warning
 acknowledgement** (2026-09-05) — the sixth of §9's six-task vertical slice, and the one that puts a
 customer in front of it. T2–T5 built the file, the checks, the scan and the line, and **not one of
 them could be reached from a browser**: `print-your-design` rendered as a price, three SKUs and no
@@ -247,6 +262,78 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T9 (Phase 7) — signed, expiring URLs: the interface and the local implementation** (2026-09-06).
+  §13.5 asks for two things and this codebase had neither: *"signed, expiring URLs for uploaded
+  assets"*, and the mechanism to make one. `url_for(key)` returned a permanent URL and the five
+  public prefixes were mounted as bare `StaticFiles` with no credential check at all. **T9 builds
+  the mechanism; T10 applies it** — the phase plan's own split, and the reason for it is in the
+  data: every prefix in `PUBLIC_STORAGE_PREFIXES` has its URL *persisted in the database*
+  (`Payment.receipt_url`, `UploadedAsset.stored_url`) and read back by the frontend, so signing one
+  is a read-layer and UI change rather than a line in a set. Backend only; no migration, no
+  frontend change, no new dependency.
+  - **Q11 answered as D20**, in three parts, all with the product owner (2026-09-06):
+    HMAC-SHA256 over the key **and** the expiry, keyed off `settings.secret_key`, carried as
+    `?exp=…&sig=…`; the TTL in **env config** (`signed_url_ttl_seconds`, default 900), not a
+    `Setting` row; and **no prefix signed in this commit**.
+  - **Why the TTL is not a `Setting`, since Rule 4 is the first thing a reader will reach for.**
+    `StorageBackend.url_for` is **synchronous and holds no DB session** — it is called from the
+    render pipeline and from RQ workers, not only from request handlers — so a row would make the
+    whole storage interface async and thread a session through every call site that has ever
+    produced a URL. Rule 4 governs *shop rules*: colours, methods, prices. A signing lifetime is a
+    deployment parameter, the same kind of thing as `session_ttl_seconds` two blocks above it in
+    `core/config.py`. Recorded in D20 rather than left as an unexplained divergence from Q11's own
+    parenthetical, which had asked for a `Setting`.
+  - **The signature is bound to the key and the expiry together**, `\n`-separated (a storage key
+    cannot contain one), which is what makes it non-transferable: a link to one object authorises
+    nothing about another, and moving `exp` forward by hand invalidates the whole thing. Verified
+    both ways in `test_storage.py` and again over HTTP.
+  - **A presented credential is always verified, even on an unsigned prefix.** A stale `?sig=` on a
+    product image is a 403, not an ignored query parameter. This is beyond what Q11 asked and is
+    deliberate: ignoring a credential is how a prefix quietly stops being protected when someone
+    edits the policy set the wrong way, and since nothing mints signatures for unsigned prefixes it
+    costs nothing today. It is also what keeps the gate from being dead code until T10.
+  - **The HMAC is checked before the expiry**, so `storage.signature_expired` is only ever the
+    answer for a link this server genuinely issued; a forged one is `storage.signature_invalid`
+    whatever timestamp it carries.
+  - **`save()` now returns the *unsigned* URL** rather than routing through `url_for`. Callers
+    persist what `save()` returns, and a stored credential that expires overnight is the worst
+    failure shape available here. For a signed prefix the persisted URL will be a **403 on first
+    read** — loud and immediate, which is precisely the signal T10 needs to stop persisting URLs and
+    start minting them from the key. Asserted directly (`test_save_returns_an_unsigned_url_even_
+    under_a_signed_policy`).
+  - **The gate is `SignedStaticFiles` in `app.main`**, on **every** public mount, overriding
+    `get_response` rather than `__call__` so Starlette's own path normalisation still runs first —
+    the existing `../production/…` traversal tests pass unchanged. Refusals are 403 in the app's
+    usual envelope (`{"detail": {"code": …}}`), matching how S3 answers a bad presigned URL. Whether
+    a signature is *required* is asked per request, so `SIGNED_STORAGE_PREFIXES` is the only thing
+    T10 has to change.
+  - **The S3 seam is documented, not implemented** — the task said so explicitly. `url_for(key,
+    expires_in=n)` is `generate_presigned_url("get_object", ExpiresIn=n)` and `save()`'s unsigned
+    return is the object's canonical URL; there is no S3 backend in this tree and inventing one to
+    prove a seam is out of scope.
+  - **One correction to the phase plan, recorded in D20.** Q11 justified HMAC as *"the same
+    primitive the proof-token flow already relies on."* It is not — `services/proof` mints
+    `secrets.token_urlsafe(32)` and stores it on the order, with no HMAC anywhere. Nothing in this
+    codebase signed anything before T9. The conclusion stands; the stated precedent does not, and a
+    reader looking for it would not have found one.
+  - **The no-op guarantee, asserted twice.** `SIGNED_STORAGE_PREFIXES == frozenset()` is a test in
+    *both* `test_storage.py` and `test_media_mount.py`, each naming T10 — so the day someone signs a
+    prefix, the failing test tells them which task they are in. `git grep url_for backend/app` still
+    shows one application call site (`services/virusscan.py:410`) plus `save()`; no URL this app
+    produces has changed.
+  - **Tests: +26** (1389 → **1415**). `test_storage.py` covers the round trip, a leading-slash key
+    hashing alike, a signature refused on another key, a moved expiry, expiry-vs-invalid ordering, a
+    forged signature under a different secret, four malformed credentials, the missing-signature
+    refusal, a bad signature on an unsigned prefix, `url_for` plain by default, `url_for` signed
+    under policy, an explicit `expires_in` on an unsigned prefix, a non-positive TTL raising, and
+    `save()` staying unsigned. `test_media_mount.py` walks the same five refusals over ASGI.
+  - Verified: `make lint` green, `make test` **1415** backend + **312** frontend green. Live
+    walkthrough on the **dev API** — read-only, nothing mutates over HTTP, so CONVENTIONS §3 does not
+    require scratch: `probe [200]` unsigned and signed, `storage.signature_expired [403]`,
+    `storage.signature_invalid [403]` for both a tampered signature and one minted for another key,
+    `production/NB-2026-0001/1/transfer.pdf [404]` unchanged, and — with the policy set to
+    `{"products"}` on a throwaway port, a preview of the day T10 lands — `storage.signature_missing
+    [403]` unsigned against `probe [200]` signed.
 - **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec** (2026-09-06).
   §9's six-task slice (T2–T7) is finished and was proven the way T7's entry proves it: by hand,
   once, in a live walkthrough. **That is exactly the mistake Phase-6 T15 recorded and T16 closed for
@@ -8152,7 +8239,9 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   **Cost, and how it is paid:** the failure has its own machine code and its own bilingual message
   telling the recipient to upload the image again, rather than a generic error. Text, clip art and
   every other design capability share unchanged. Revisit with Phase 7's signed URLs, where "may this
-  session use this asset" gets a real answer that is not "did they upload it".
+  session use this asset" gets a real answer that is not "did they upload it". **The signing
+  primitive landed at T9 (2026-09-06); `assets` is not yet a signed prefix, so this still stands —
+  T10 is the owner.**
 - **The API serves the local storage root at `/media`** (Phase 5, T10 — `app/main.py`). SPEC §13.6
   says user content should be served from a separate domain or as an attachment, and §13.5 requires
   signed, expiring URLs; both are Phase-7 hardening, and an S3-backed deployment serves these objects
@@ -8170,6 +8259,15 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   production artefacts are served only by `/admin/orders/{order_number}/production-files/{id}` and
   `/proof/{token}/file`. The deviation above stands for what remains: those five prefixes are still
   plain URLs and still owe signed, expiring links and a separate domain in Phase 7.
+  **HALF-CLOSED 2026-09-06 (Phase-7 T9).** §13.5's signing **mechanism** now exists and every public
+  mount goes through it: `core.storage` signs an HMAC over the key and the expiry
+  (`url_for(key, expires_in=…)`, `?exp=…&sig=…`) and `app.main.SignedStaticFiles` verifies it before
+  serving. **What is still owed is the policy** — `SIGNED_STORAGE_PREFIXES` ships empty, so all five
+  prefixes are still served as plain URLs and this deviation stands in full for them. **Owner:
+  phase-7 T10** (`docs/phases/phase-7.md`, "apply signing to every prefix; §13.6 attachment
+  serving"), which also owns §13.6's attachment header and the read-layer change signing forces:
+  `Payment.receipt_url` and `UploadedAsset.stored_url` persist URLs, and a signed URL must be minted
+  from the key at read time instead.
 - **`UploadedAsset` has a guest owner (`session_id`) and a `storage_key`, beyond §3's column list**
   (Phase 5, T9 — `models/asset.py`, migration `b4d6f8a1c3e5`; the ownership half decided with the
   product owner 2026-08-29). §3 lists `UploadedAsset` as *id, user_id, original_filename,
