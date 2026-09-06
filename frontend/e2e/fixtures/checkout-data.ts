@@ -9,6 +9,14 @@
  */
 export const STANDARD_PRODUCT_SLUG = "classic-graduation-stole";
 
+/**
+ * The seeded `type = upload` product the §9 acceptance buys (phase-7 T8). Named by **slug** for the
+ * same reason as its neighbour above, and kept beside it because both answer one question — which
+ * seeded product does this spec walk through. Its sizes, its price ladder and the formats it
+ * accepts are all shop rows (Rule 4) and none of them is named anywhere in `e2e/`.
+ */
+export const UPLOAD_PRODUCT_SLUG = "print-your-design";
+
 export const GUEST = {
   customerName: "سالم المرغني",
   // The credential half of §13.8 order lookup — the order number alone must never be enough.

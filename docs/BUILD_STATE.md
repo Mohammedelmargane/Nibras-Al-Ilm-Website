@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T7 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T8 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,25 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T7 (Phase 7) — admin preflight review + the artwork on order
+Last completed task: **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec**
+(2026-09-06) — §9's slice was finished at T7 and proven the way T7 proves it: by hand, once. That is
+the mistake Phase-6 T15 recorded and T16 closed for §7, and T8 closes it for §9. `make test-e2e` now
+walks the acceptance sentence itself — *"a customer uploads a low-DPI PDF, sees the warning,
+acknowledges it, and completes the order; the admin sees the preflight report attached to the
+order"* — in `ar`, on the desktop lane and the 393 px lane, with **the harness's first staff
+session**. The fixture is a genuine file and its numbers are the point: an A4 page carrying a
+**794 × 1123 px bitmap drawn edge to edge**, which *is* A4 at 96 DPI, measured at **96.0 / 67.9 /
+48.0 DPI** at the three sizes the shop seeds — under 300 at every one of them, so the spec can take
+the widget's default size and still be testing something. **Rule 3 shapes the assertions**: what the
+shop is asserted to hold is read off `GET /admin/orders/{n}`, and the acknowledgement asserted is the
+**server's recomputed warning set**, not the ticks the browser clicked. **Rule 4 keeps the numbers
+out of the spec**: the DPI clause is `detail.dpi < detail.required`, the shop's threshold against the
+shop's measurement. §9's scan gate is asserted as a coupling rather than as a status — the download
+agrees with `virus_scan_status`, whatever it is — so it holds on a box with no ClamAV and on one with
+a worker; what it therefore never walks is the served `clean` download, which pytest and T7's
+walkthrough cover. No product code changed. `make lint` green, `make test` **1389** backend + **312**
+frontend green and unchanged, `make test-e2e` green at **6 desktop + 4 mobile**.
+Previous task: **T7 (Phase 7) — admin preflight review + the artwork on order
 detail** (2026-09-05) — the shop's half of §9's upload slice, and the end of it. T2–T6 built the
 file, the six checks, the scan, the line and the customer's widget; a staff member opening the
 resulting order saw a price, a SKU and **no way to reach the one artefact the job exists to
@@ -33,7 +51,7 @@ across origins, so **every** staff download — §6 production artefacts include
 after the graduate whose stole they are — had been saving under the client's fallback name.
 `make lint` green, `make test` **1389** backend + **312** frontend green; live walkthrough on
 `dev-api-scratch` in `ar` desktop, `ar` 393 px and `en` desktop below.
-Previous task: **T6 (Phase 7) — storefront: the upload widget and the warning
+Earlier task: **T6 (Phase 7) — storefront: the upload widget and the warning
 acknowledgement** (2026-09-05) — the sixth of §9's six-task vertical slice, and the one that puts a
 customer in front of it. T2–T5 built the file, the checks, the scan and the line, and **not one of
 them could be reached from a browser**: `print-your-design` rendered as a price, three SKUs and no
@@ -51,7 +69,7 @@ rendering, and the pure half of it (`lib/preflight/findings.ts`) is 17 vitest ca
 taken with it, both about what a tick means. `make lint` green, `make test` **1373** backend +
 **302** frontend green; browser walkthrough on `dev-api-scratch` in `ar` desktop, `ar` 393 px and
 `en` desktop below.
-Earlier task: **T5 (Phase 7) — the upload order data path: cart line, pricing, frozen
+Task before that: **T5 (Phase 7) — the upload order data path: cart line, pricing, frozen
 snapshot** (2026-09-05) — the fifth of §9's six-task vertical slice, and the one that makes the
 `print-your-design` product **purchasable**. T2–T4 built everything about the *file*; T5 builds the
 **line**. An upload line is a variant line plus an artwork reference (D3/D10), so the Phase-2
@@ -71,7 +89,7 @@ add and checkout are strict). `make lint` green, `make test` **1373** backend + 
 green; migration `d4f6a8c1b3e5` round-trips; live walkthrough on `dev-api-scratch` below. A
 review of the finished task added a third decision — an upload line is **not** gated by its
 variant's nominal `stock_qty`, because a print service is made to order.
-Task before that: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
+Before that: **T4 (Phase 7) — `VirusScanner` interface + ClamAV + the access gate**
 (2026-09-05) — the fourth of §9's six-task vertical slice, and the one that closes a line the
 platform had carried unhonoured since Phase 5: `virus_scan_status` had existed for two phases and
 had only ever held `pending`. `services/virusscan` is an interface, a real ClamAV client speaking
@@ -229,6 +247,84 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec** (2026-09-06).
+  §9's six-task slice (T2–T7) is finished and was proven the way T7's entry proves it: by hand,
+  once, in a live walkthrough. **That is exactly the mistake Phase-6 T15 recorded and T16 closed for
+  §7.** T8 closes it for §9 — the acceptance sentence itself, in the T11 harness, run on both lanes.
+  Frontend/e2e only; no product code, no message, no dependency and no config changed.
+  - **The whole sentence, both clauses.** *"A customer uploads a low-DPI PDF, sees the warning,
+    acknowledges it, and completes the order; the admin sees the preflight report attached to the
+    order."* `e2e/upload-order.spec.ts` walks it end to end: the §9 widget, the report, the ticks,
+    the cart, checkout, then an **admin session** — the harness's first — opening the order and
+    reading the panel. The second clause is why `e2e/fixtures/admin.ts` exists: every spec before
+    this one was a customer.
+  - **A genuine low-DPI PDF, and the measurements are the point.**
+    `e2e/fixtures/artwork/low-dpi-a4.pdf` is an A4 page carrying a **794 × 1123 px RGB bitmap drawn
+    edge to edge** plus a Helvetica caption — 794 × 1123 *is* A4 at 96 DPI, so the "low" in
+    "low-DPI" is a round number a reader can check by hand. Through the real `services/preflight` at
+    the seeded thresholds it answers **96.0 DPI at A4, 67.9 at A3, 48.0 at A2** — under 300 at
+    *every* size the shop seeds, which is what lets the spec take the widget's default size and
+    still be testing something, and ~3× under at the sharpest of them, so a recalibrated
+    `upload.warn_dpi` would have to move a very long way before this file silently became a passing
+    one (the margin discipline `class-order.spec.ts` records for its overflowing names). Four
+    warnings (dpi, rgb, no bleed, a non-embedded standard-14 font) and two `ok`. Built with
+    reportlab + Pillow, the two libraries `tests/test_preflight.py::_pdf` already uses, so it is a
+    real producer's output rather than a hand-rolled minimal PDF — **and the generating program is
+    recorded verbatim in `e2e/fixtures/artwork.ts`**, so the blob is reproducible rather than opaque.
+  - **Rule 3 is what the assertions are shaped around.** Every claim about what was *recorded* is
+    read off the API's own bytes and never off the ticks the spec just clicked: `POST
+    /uploads/artwork` for the six findings and the ordered size, `GET /admin/orders/{n}` for the
+    frozen snapshot. The acknowledgement asserted at the end is **the server's recomputed warning
+    set**, compared against the codes the server reported as warnings — so a client that sent a
+    longer list, or a server that trusted one, fails here.
+  - **Rule 4 too, and it is why the spec reads instead of naming.** No format, DPI threshold, page
+    count, printed size or price appears in the spec's logic. The DPI assertion is
+    `detail.dpi < detail.required` — the shop's own threshold against the shop's own measurement —
+    not a number written into a test. The size is whatever variant the widget offers first. The
+    fixture's measurements are documented in the fixture module, which describes the *file*, not the
+    shop.
+  - **§9's acknowledgement asserted as the interaction it is.** Add-to-cart is asserted **disabled**
+    before any tick, one checkbox per server-reported warning (a page offering one blanket tick
+    fails the count), then enabled. Warnings are not blocks — nothing refuses the file — but the
+    record §9 requires must exist before the line does.
+  - **The scan gate asserted as a coupling, not as a status.** §9 wants the file unreachable until
+    the scan clears it. Writing `pending` into the spec would encode this machine's configuration as
+    the rule, so instead the spec reads `virus_scan_status` off the admin response and asserts the
+    download button agrees with it — disabled with the matching notice while it is not `clean`,
+    enabled when it is. It holds on a box with no ClamAV (T4's `NullScanner` fails closed at
+    `pending`, which is the branch that ran: both e2e uploads landed `pending`), on one with a
+    worker, and after the day a scanner is configured. **What the browser therefore never walks is
+    the served `clean` download** — `make test-e2e` starts no RQ worker — and that is covered where
+    it can be: `test_admin_orders.py` serves the file byte-for-byte as a named attachment, and T7's
+    live walkthrough drove all three statuses by hand. The preview branch is read the same way off
+    `preview_available`, so the day a PDF rasteriser lands the spec asserts the image instead of
+    D11's "download it to see it" sentence, without an edit.
+  - **Both lanes walk the whole acceptance, not a lean phone variant.** §14's "a large share of
+    customers will design on a phone" is at its most literal here — the file being uploaded is
+    usually on the phone uploading it — and the report a customer must read before agreeing to it is
+    six paragraphs in a 393 px column. The mobile lane adds the one assertion that only means
+    something at that width: neither the product page nor the staff panel scrolls sideways (the
+    check `class-table.spec.ts` makes, and the staff panel is the more dangerous of the two, since a
+    customer's artwork is any aspect ratio at all).
+  - **Three fixture modules, each with one subject**, following `messages.ts` / `api.ts` /
+    `class-master.ts`: `fixtures/artwork.ts` (the file, its provenance, and the customer's steps —
+    shared so the two lanes cannot drift), `fixtures/checkout.ts` (walking a cart through §10 for
+    the specs whose subject is either side of it — **`checkout.spec.ts` deliberately does not use
+    it**, because there the address form and the §13.8 lookup *are* the subject and each step
+    carries its own assertion), and `fixtures/admin.ts` (the staff session, credentials read from
+    the seed's own `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` so there is one name for them and no
+    password here that is true anywhere but a throwaway database). `UPLOAD_PRODUCT_SLUG` sits beside
+    `STANDARD_PRODUCT_SLUG` in `checkout-data.ts` — both answer "which seeded product does this spec
+    walk through".
+  - **Files:** new `frontend/e2e/upload-order.spec.ts`,
+    `frontend/e2e/fixtures/{artwork,checkout,admin}.ts`,
+    `frontend/e2e/fixtures/artwork/low-dpi-a4.pdf`; edited `frontend/e2e/fixtures/checkout-data.ts`.
+  - **Gates.** `make lint` green; `make test` **1389** backend + **312** frontend green and
+    **unchanged** — `e2e/*.spec.ts` is not collected by vitest, which is Q17 made structural.
+    `make test-e2e` green from a reset `nibras_scratch` at **6 desktop + 4 mobile** (10 tests, up
+    from 8), the whole run in 20.7 s. **Recorded with it: earlier entries say "6 desktop + 2 mobile"
+    for that same eight** — the total was right and the split was not; the harness has been 5 + 3
+    since Phase-6 T14, and is 6 + 4 now.
 - **T7 (Phase 7) — admin preflight review + the artwork on order detail** (2026-09-05).
   The last of §9's slice and the one that lets the shop do the job. T2 sniffed the file, T3
   preflighted it, T4 scanned it, T5 froze it onto a line and T6 sold it — and an upload order
