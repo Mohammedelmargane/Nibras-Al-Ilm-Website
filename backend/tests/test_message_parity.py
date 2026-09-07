@@ -242,3 +242,41 @@ def test_no_preflight_message_is_blank(locale: str) -> None:
             continue
         for severity, message in value.items():  # type: ignore[union-attr]
             assert message.strip(), f"{locale}.json {PREFLIGHT_BAG}.{key}.{severity} is blank"
+
+
+# --- The §11 configurator-inventory screens (phase-7 T14a) ------------------------------------
+# `AdminConfigurator` is the admin surface's own bag, and unlike the four above it mirrors no
+# backend enum — it is screen copy, so there is nothing to enumerate it against. What there *is* to
+# guard is drift between the locales: this is the bag a new inventory screen adds keys to, and
+# adding them to `en.json` alone is the exact way Arabic quietly becomes a translation layer added
+# later, which Rule 5 exists to prevent. Nothing else checks whole-bag parity for any namespace.
+CONFIGURATOR_BAG = "AdminConfigurator"
+
+
+def _configurator_bag(locale: str) -> dict[str, object]:
+    data = json.loads((MESSAGES_DIR / f"{locale}.json").read_text(encoding="utf-8"))
+    assert CONFIGURATOR_BAG in data, f"{locale}.json has no {CONFIGURATOR_BAG} bag"
+    return data[CONFIGURATOR_BAG]
+
+
+def test_both_locales_carry_the_same_configurator_admin_keys() -> None:
+    """Arabic-first (Rule 5): the two bags rise together, nested groups included."""
+    ar, en = _configurator_bag("ar"), _configurator_bag("en")
+    assert set(ar) == set(en)
+    for key, value in ar.items():
+        if isinstance(value, dict):
+            assert isinstance(en[key], dict), f"{key} is a group in ar and not in en"
+            assert set(value) == set(en[key]), f"{key} differs between locales"  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("locale", LOCALES)
+def test_no_configurator_admin_message_is_blank(locale: str) -> None:
+    for key, value in _configurator_bag(locale).items():
+        if isinstance(value, str):
+            assert value.strip(), f"{locale}.json {CONFIGURATOR_BAG}.{key} is blank"
+            continue
+        assert isinstance(value, dict)
+        for name, message in value.items():
+            assert isinstance(message, str) and message.strip(), (
+                f"{locale}.json {CONFIGURATOR_BAG}.{key}.{name} is blank"
+            )

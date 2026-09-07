@@ -360,7 +360,8 @@
       "admin_image_too_large": "The image is too large."
     },
     "productsNav": "Products",
-    "ordersNav": "Orders"
+    "ordersNav": "Orders",
+    "configuratorNav": "Configurator inventory"
   },
   "AdminOrders": {
     "queueTitle": "Orders",
@@ -519,6 +520,53 @@
       "virusscan_pending": "The customer's artwork has not cleared the virus scan yet. It cannot be sent to production until it does.",
       "virusscan_infected": "The customer's artwork failed the virus scan and has been quarantined. Contact the customer for a replacement file.",
       "admin_orders_artwork_not_found": "That artwork file could not be found for this order."
+    }
+  },
+  "AdminConfigurator": {
+    "title": "Configurator inventory",
+    "vinylNav": "Vinyl colours",
+    "vinylTitle": "Vinyl colours",
+    "vinylIntro": "The heat-transfer vinyl the shop stocks. A colour with no roll left stays listed but is greyed out in the editor until it is restocked.",
+    "loading": "Loading…",
+    "empty": "No vinyl colours yet.",
+    "newVinyl": "New vinyl colour",
+    "swatchLabel": "Swatch",
+    "nameLabel": "Name",
+    "finishLabel": "Finish",
+    "pricePerPressLabel": "Per press",
+    "remainingLabel": "Remaining",
+    "statusLabel": "Status",
+    "actionsLabel": "Actions",
+    "active": "Active",
+    "inactive": "Retired",
+    "edit": "Edit",
+    "retire": "Retire",
+    "cancel": "Cancel",
+    "createTitle": "New vinyl colour",
+    "editTitle": "Edit vinyl colour",
+    "nameAr": "Name (Arabic)",
+    "nameEn": "Name (English)",
+    "hex": "Colour",
+    "finish": "Finish",
+    "pricePerPress": "Price per press (LYD)",
+    "stockLength": "Remaining roll (metres)",
+    "isActive": "Offered in the configurator",
+    "save": "Save changes",
+    "create": "Create colour",
+    "saving": "Saving…",
+    "metres": "{metres} m",
+    "outOfStock": "Out of stock",
+    "finishes": {
+      "standard": "Standard",
+      "metallic": "Metallic",
+      "glitter": "Glitter",
+      "flock": "Flock"
+    },
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "admin_vinyl_color_not_found": "That vinyl colour no longer exists.",
+      "auth_forbidden": "You do not have permission to do that.",
+      "auth_not_authenticated": "Please sign in to continue."
     }
   },
   "Configurator": {

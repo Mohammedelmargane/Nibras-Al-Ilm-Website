@@ -36,6 +36,17 @@ export type AuthResponse = z.infer<typeof authResponseSchema>;
 // constant that must match the server default.
 export const CSRF_HEADER = "X-CSRF-Token";
 
+// A JSON mutation with the session's CSRF token replayed in that header (§13.7) — the shape every
+// state-changing admin call takes. Lives here rather than in one caller because the concern is
+// CSRF replay, which is this module's, and two admin API clients need it.
+export function csrfJson(method: string, csrfToken: string, body: unknown): RequestInit {
+  return {
+    method,
+    headers: { "Content-Type": "application/json", [CSRF_HEADER]: csrfToken },
+    body: JSON.stringify(body),
+  };
+}
+
 // The current session. Throws ApiError(401) when there is no/expired session — callers treat
 // that as "unauthenticated" rather than a hard error (see useAuth).
 export function getMe(): Promise<MeResponse> {

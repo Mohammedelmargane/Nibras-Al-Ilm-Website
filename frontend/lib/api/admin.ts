@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { apiFetch } from "./client";
-import { CSRF_HEADER } from "./auth";
+import { CSRF_HEADER, csrfJson } from "./auth";
 
 // Zod schemas mirroring the T6 admin contract (backend/app/schemas/admin_catalogue.py). Unlike
 // the public catalogue schema this is a bilingual passthrough (both *_ar and *_en), exposes
@@ -102,15 +102,6 @@ export type PriceTierInput = {
   unit_price: number;
 };
 
-// JSON mutation with the CSRF token replayed in the configured header (§13.7).
-function jsonInit(method: string, csrfToken: string, body: unknown): RequestInit {
-  return {
-    method,
-    headers: { "Content-Type": "application/json", [CSRF_HEADER]: csrfToken },
-    body: JSON.stringify(body),
-  };
-}
-
 export function listAdminProducts(): Promise<AdminProductListItem[]> {
   return apiFetch("/admin/products", adminProductListSchema);
 }
@@ -123,7 +114,7 @@ export function createProduct(
   payload: ProductCreateInput,
   csrfToken: string,
 ): Promise<AdminProduct> {
-  return apiFetch("/admin/products", adminProductSchema, jsonInit("POST", csrfToken, payload));
+  return apiFetch("/admin/products", adminProductSchema, csrfJson("POST", csrfToken, payload));
 }
 
 export function updateProduct(
@@ -134,7 +125,7 @@ export function updateProduct(
   return apiFetch(
     `/admin/products/${id}`,
     adminProductSchema,
-    jsonInit("PATCH", csrfToken, payload),
+    csrfJson("PATCH", csrfToken, payload),
   );
 }
 
@@ -155,7 +146,7 @@ export function replacePriceTiers(
   return apiFetch(
     `/admin/products/${id}/price-tiers`,
     adminPriceTierListSchema,
-    jsonInit("PUT", csrfToken, { tiers }),
+    csrfJson("PUT", csrfToken, { tiers }),
   );
 }
 

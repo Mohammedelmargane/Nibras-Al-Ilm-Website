@@ -360,7 +360,8 @@
       "admin_image_too_large": "حجم الصورة كبير جدًا."
     },
     "productsNav": "المنتجات",
-    "ordersNav": "الطلبات"
+    "ordersNav": "الطلبات",
+    "configuratorNav": "مخزون المصمم"
   },
   "AdminOrders": {
     "queueTitle": "الطلبات",
@@ -519,6 +520,53 @@
       "virusscan_pending": "لم يجتز ملف العميل فحص الفيروسات بعد، ولا يمكن إرساله إلى الإنتاج قبل ذلك.",
       "virusscan_infected": "لم يجتز ملف العميل فحص الفيروسات وتم عزله. تواصل مع العميل للحصول على ملف بديل.",
       "admin_orders_artwork_not_found": "تعذّر العثور على ملف التصميم لهذا الطلب."
+    }
+  },
+  "AdminConfigurator": {
+    "title": "مخزون المصمم",
+    "vinylNav": "ألوان الفينيل",
+    "vinylTitle": "ألوان الفينيل",
+    "vinylIntro": "فينيل النقل الحراري المتوفر في المتجر. اللون الذي نفدت بكرته يبقى في القائمة لكنه يظهر باهتًا في المصمم حتى تتم إعادة تعبئته.",
+    "loading": "جارٍ التحميل…",
+    "empty": "لا توجد ألوان فينيل بعد.",
+    "newVinyl": "لون فينيل جديد",
+    "swatchLabel": "العينة",
+    "nameLabel": "الاسم",
+    "finishLabel": "اللمعة",
+    "pricePerPressLabel": "لكل كبسة",
+    "remainingLabel": "المتبقي",
+    "statusLabel": "الحالة",
+    "actionsLabel": "إجراءات",
+    "active": "مفعّل",
+    "inactive": "متقاعد",
+    "edit": "تعديل",
+    "retire": "تقاعد",
+    "cancel": "إلغاء",
+    "createTitle": "لون فينيل جديد",
+    "editTitle": "تعديل لون الفينيل",
+    "nameAr": "الاسم (بالعربية)",
+    "nameEn": "الاسم (بالإنجليزية)",
+    "hex": "اللون",
+    "finish": "اللمعة",
+    "pricePerPress": "السعر لكل كبسة (د.ل)",
+    "stockLength": "المتبقي من البكرة (متر)",
+    "isActive": "معروض في المصمم",
+    "save": "حفظ التغييرات",
+    "create": "إنشاء اللون",
+    "saving": "جارٍ الحفظ…",
+    "metres": "{metres} م",
+    "outOfStock": "نفد المخزون",
+    "finishes": {
+      "standard": "عادي",
+      "metallic": "معدني",
+      "glitter": "لامع",
+      "flock": "مخملي"
+    },
+    "errors": {
+      "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
+      "admin_vinyl_color_not_found": "لون الفينيل هذا لم يعد موجودًا.",
+      "auth_forbidden": "ليست لديك صلاحية للقيام بذلك.",
+      "auth_not_authenticated": "يرجى تسجيل الدخول للمتابعة."
     }
   },
   "Configurator": {

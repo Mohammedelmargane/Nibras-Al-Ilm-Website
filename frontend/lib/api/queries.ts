@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { getAdminProduct, listAdminProducts } from "./admin";
+import { listAdminVinylColors } from "./admin-configurator";
 import { getDpiReport } from "./assets";
 import { getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
@@ -223,6 +224,16 @@ export function adminProductsQuery() {
   return queryOptions({
     queryKey: ["admin-products"] as const,
     queryFn: listAdminProducts,
+  });
+}
+
+// The admin vinyl inventory (§11 restocking). Locale-agnostic for the same reason as the product
+// list — the admin contract is a bilingual passthrough, so one cache entry serves both locales —
+// and it includes retired rows, which the public `vinylColorsQuery` deliberately does not.
+export function adminVinylColorsQuery() {
+  return queryOptions({
+    queryKey: ["admin-vinyl-colors"] as const,
+    queryFn: listAdminVinylColors,
   });
 }
 

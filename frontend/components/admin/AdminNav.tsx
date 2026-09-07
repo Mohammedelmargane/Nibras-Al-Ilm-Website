@@ -26,8 +26,11 @@ export function AdminNav() {
   });
 
   return (
-    <nav className="flex items-center justify-between border-b px-6 py-4">
-      <div className="flex items-center gap-4">
+    // Wrapping, not scrolling: §14 is mobile-first, and at 393 px a fourth section does not fit
+    // beside the account and the sign-out button. A bar that overflows sideways takes the rest of
+    // the page with it, which is how a control the staff member needs ends up off-screen.
+    <nav className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-6 py-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Link href="/admin" className="font-bold">
           {t("title")}
         </Link>
@@ -37,8 +40,11 @@ export function AdminNav() {
         <Link href="/admin/orders" className="text-sm underline">
           {t("ordersNav")}
         </Link>
+        <Link href="/admin/configurator/vinyl" className="text-sm underline">
+          {t("configuratorNav")}
+        </Link>
       </div>
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {me?.email && <span className="text-sm">{me.email}</span>}
         <button
           type="button"

@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T13 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T13 built, T14 in progress). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,26 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T13 (Phase 7) — `StoleStyle` / `StolePanel` / `StoleColour` write API**
+Last completed task: **T14a (Phase 7) — configurator admin foundation + the vinyl-colour screen**
+(2026-09-07) — §11's "configurator inventory CRUD", launch-blocking because restocking is a routine
+weekly act. All five backends existed and **nothing in the frontend called any of them**, so §15's
+"no code deployment" claim was true of the database, true of the API, and not true of the shop.
+**The plan's split was reordered deliberately**: T14's own Verify clause ("add a vinyl colour,
+reload `/configure`, and it appears in the palette") and its launch-blocking rationale both name
+vinyl, so this slice is the shared plumbing plus that screen, and the remaining four land on
+finished plumbing. Built once for all five: the Zod-mirrored admin client, the section layout
+carrying `RequireAdmin`, and an `AdminConfigurator` message namespace in both locales. Metres go in
+the field and integer millimetres on the wire (`lib/format/length`), reading the fraction as an
+integer count so a 12.5 m part-roll is exactly 12500 — a separate module from the money scale on
+purpose, since one is the SI and the other is a configurable currency. **A mobile regression was
+caught by the harness, not by review:** the fourth `AdminNav` link overflowed at 393 px and failed
+an existing `@mobile` "must not scroll sideways" assertion written for a different feature; the navs
+now wrap and the table scrolls in its own box. `make test-e2e` **11/11 green**, including a new spec
+that performs the §15 loop in `ar` — admin fills the form, the swatch appears in a customer's
+editor, retiring it takes it back out — naming no colour or fabric (Rule 4) and asserting no price
+(Rule 2). **The other four screens are not built**, still owned by T14. `make lint` green,
+`make test` **1492** backend (+3) + **329** frontend (+8) green.
+Previous task: **T13 (Phase 7) — `StoleStyle` / `StolePanel` / `StoleColour` write API**
 (2026-09-07) — the missing half of §15's "adding a new stole colour changes the UI with no code
 deployment". A stole is a **colour cut in a style**, and `/admin/configurator` routed only the
 *pair*; its two dimensions had **no write surface at all**, so a new fabric — or a genuinely new cut
@@ -34,7 +53,7 @@ a design across a style change) and a derived, never-client-supplied `position`.
 pair stopped **500-ing** on an unknown dimension id or a re-offered pair — both are codes now.
 **UI: none — backend-complete / UI-deferred, owner T14.** `make lint` green, `make test` **1489**
 backend (+12) + **321** frontend green.
-Previous task: **T12 (Phase 7) — admin design fonts resolvable by the render tier**
+Earlier task: **T12 (Phase 7) — admin design fonts resolvable by the render tier**
 (2026-09-07) — a Phase-4 T4 defect, found at Phase-5 T2 and open since: the admin upload wrote
 `fonts/<uuid>.<ext>` through the `StorageBackend` while the resolver read
 `<render_fonts_dir>/<family>.woff2`, so **only the four seeded families resolved** and any font the
@@ -54,7 +73,7 @@ whose sha256 equals the hash recorded at upload. **The editor half is a recorded
 the picker offers shop fonts the canvas never registers, so one is still measured against a
 substitute face in the browser (owner: T14). `make lint` green, `make test` **1477** backend (+10) +
 **321** frontend green.
-Earlier task: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
+Before that: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
 retention half, closing a gap open since Phase-5 T9: a guest's uploaded image had an owner
 (`session_id`) but no way back, so a session that lapsed without producing a design, a cart line or
 an order left the row and the bytes behind for ever. **Q13 is answered as D22** — 30 days, as
@@ -342,6 +361,72 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T14a (Phase 7) — Configurator admin foundation + the vinyl-colour screen (frontend)**
+  (2026-09-07). §11's *"configurator inventory CRUD (stoles, vinyl colours, fonts, clip art,
+  templates)"*, **launch-blocking** in the phase plan because restocking is a routine weekly act.
+  All five backends existed — vinyl/fonts/clip-art/templates since Phase-3 T4, stoles/styles/colours
+  since T13 — and **nothing in the frontend called any of them**: `admin/` held `login`, `orders`
+  and `products` only, and `AdminNav` linked no configurator page. §15's "no code deployment" claim
+  was therefore true of the database, true of the API, and **not true of the shop**. deps: T13.
+  - **The split was reordered, deliberately.** T14's size note pre-authorises T14a
+    stoles/styles/colours → T14b vinyl+fonts → T14c clip-art+templates. This session took
+    **foundation + vinyl** as T14a instead, because **T14's own Verify clause** ("add a vinyl
+    colour, reload `/configure`, and it appears in the palette") **and its launch-blocking
+    rationale** (restocking) both name vinyl — a stoles-first slice could have demonstrated
+    neither. The remaining screens land on finished plumbing. Chosen with the product owner at the
+    start of the task.
+  - **Shared plumbing, built once for all five screens.** `lib/api/admin-configurator.ts` (Zod
+    mirrors of the admin contract — bilingual passthrough, `is_active` exposed, retired rows
+    included, unlike the locale-resolved public `configurator.ts`); `adminVinylColorsQuery` in
+    `lib/api/queries.ts`; an `admin/configurator/layout.tsx` carrying `RequireAdmin` + `AdminNav` +
+    `ConfiguratorNav`, so five screens do not repeat the role guard five times and forget it on one;
+    and a new `AdminConfigurator` message namespace in both locales. **The file carries the vinyl
+    contract only** — mirrors for the other four surfaces arrive with their screens, because
+    writing them now would be scaffolding for unbuilt work.
+  - **`csrfJson` moved to `lib/api/auth.ts`** from its private home in `lib/api/admin.ts`. Two admin
+    API clients need the CSRF-replay init (§13.7) and `auth.ts` already owns `CSRF_HEADER`; it is
+    also the only non-circular home, since `client.ts` cannot import `auth.ts`. A dedup, no
+    behaviour change.
+  - **`lib/format/length.ts` — metres in the field, integer millimetres on the wire.** §3 names the
+    column `stock_length_m` and §11 says "vinyl roll remaining length"; both are metres, which is
+    what is printed on a roll. The column stores integer **mm** (the recorded Phase-3 T1 deviation).
+    `metresToMillimetres` reads the fraction as an integer count of millimetres rather than
+    multiplying a float — the same technique `majorToMinorUnits` uses for money — so a part-roll of
+    `12.5` m is exactly `12500`, not `12499.999999999998` against an integer schema. **A separate
+    module from `numerals.ts` on purpose:** the ×1000 here is millimetres-per-metre, a fact about
+    the SI; `currencyMinorUnitScale` is a fact about the currency, which §2 says is configurable.
+    They coincide today, and sharing the constant would silently rescale every vinyl roll the day a
+    shop switched currency.
+  - **The screen** (`components/admin/configurator/VinylColorTable.tsx` + `VinylColorForm.tsx`).
+    Every row including **retired** ones — the storefront palette shows only active colours, so this
+    is the only place a retired one can be brought back. Create/edit inline; retire is the soft
+    delete, never a hard one, because a placed design resolves its vinyl colours by id. Price typed
+    in LYD → integer dirham, roll typed in metres → integer mm, both view-layer parsing and not
+    pricing math (Rule 2). The finish select is the structural enum with its labels in message
+    files, so no finish name is spelled in a component (Rule 4).
+  - **A mobile regression, caught and fixed by the harness rather than by review.** Adding a fourth
+    link to `AdminNav` made the bar overflow at 393 px, which failed
+    `@mobile upload-order.spec.ts`'s existing "the page must not scroll sideways" assertion — a spec
+    written for a different feature doing exactly its job. `AdminNav` and `ConfiguratorNav` now
+    wrap; the seven-column table scrolls inside its own `overflow-x-auto` box so the page never does.
+  - **Tests.** `lib/format/length.test.ts` (+8): the fractional roll, the short-fraction padding
+    (`1.5` m is 1500 mm, not 1005), sub-millimetre truncation, `NaN` for anything not a
+    non-negative decimal, and the round-trip. `backend/tests/test_message_parity.py` (+3): the
+    `AdminConfigurator` bag carries the same keys in both locales and none is blank — this is the
+    bag every future inventory screen adds keys to, and adding them to `en.json` alone is exactly
+    how Arabic becomes a translation layer added later (Rule 5). It mirrors no backend enum, so
+    locale parity is the only thing there is to guard; nothing checked whole-bag parity before.
+  - **`e2e/admin-configurator.spec.ts` — the §15 loop end to end, in `ar`.** An admin signs in,
+    fills the form, and the swatch appears in a customer's editor with nothing in between but the
+    running system; retiring it takes the swatch back out. `dir="rtl"` asserted on both halves, every
+    control addressed by message key. What was *stored* is read off the admin API's own bytes
+    (`stock_length_mm === 12500`), not off the table the spec just rendered. **It names no colour or
+    fabric** (Rule 4) — the helper tries the cuts and colours the API offers until one permits vinyl
+    — and asserts no price (Rule 2). `make test-e2e` **11/11 green**.
+  - **Not built: the other four screens** (stoles/styles/colours, fonts, clip art, templates), still
+    owned by T14 under the revised split. Recorded under "Known gaps / deferred". T15 owns low-stock
+    **alerting** and the dedicated inventory view; this screen edits the roll length and raises no
+    alert.
 - **T13 (Phase 7) — `StoleStyle` / `StolePanel` / `StoleColour` write API (backend)** (2026-09-07).
   The missing half of §15's *"adding a new stole colour to the database changes the UI with no code
   deployment"*. A stole is a **colour cut in a style** (the 2026-08-28 remodelling), and
@@ -7968,8 +8053,24 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **Four of the five configurator-inventory screens are still unbuilt** — phase-7 T14a,
+  2026-09-07. The section now exists (`/admin/configurator`, its layout, sub-nav, API client and
+  message namespace) with **vinyl colours** built on it. Still to come, in the revised split:
+  **T14b** stoles / styles / colours (the T13 write surface — three interlocking resources and the
+  panel geometry sub-form, the hardest of the five), **T14c** fonts, **T14d** clip art + templates
+  (both multipart upload forms that can share a component). Each adds its own Zod mirrors to
+  `lib/api/admin-configurator.ts`, its own tab to `ConfiguratorNav` — which lists only screens that
+  exist, so nothing links to a 404 — and its keys to the `AdminConfigurator` bag in **both**
+  locales, which `test_message_parity` now enforces. **Owner: T14.**
+- **The T13 admin error codes still have no wording** — phase-7 T14a, 2026-09-07. `admin.style_in_use`,
+  `admin.duplicate_panel_role`, `admin.panel_exceeds_platen`, `admin.style_code_taken`,
+  `admin.stole_pair_taken`, `admin.stole_colour_not_found` and `admin.stole_style_not_found` reach
+  no screen yet, so the `AdminConfigurator.errors` bag deliberately carries only what the vinyl
+  screen can raise. They are added with the stoles/styles/colours screen that can surface them.
+  **Owner: T14b.**
 - **No admin screen writes a stole style or a fabric colour — the API is the only way in** —
-  phase-7 T13, 2026-09-07. **backend-complete / UI-deferred.** T13 built the write surface for a
+  phase-7 T13, 2026-09-07. **backend-complete / UI-deferred.** *(Partly closed at T14a: the
+  configurator admin section and its plumbing now exist; this specific surface is T14b.)* T13 built the write surface for a
   stole's two dimensions (`/admin/configurator/stole-colours`, `/stole-styles`, and
   `PUT /stole-styles/{id}/panels`); nothing in `frontend/app/[locale]/(shop)/admin/` calls it, and
   `AdminNav.tsx` still links no configurator page at all. Until then the §15 promise is performable
