@@ -1,12 +1,12 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { FabricObject, StaticCanvas as StaticCanvasType } from "fabric";
 
 import type { PersonalizationRow } from "../../lib/api/personalization";
-import { designQuery, stolesQuery } from "../../lib/api/queries";
+import { designQuery, fontsQuery, stolesQuery } from "../../lib/api/queries";
 import { canvasSize, panelLayout } from "../../lib/canvas/panels";
 import { deriveRowCanvas, fittedSizesByIndex } from "../../lib/canvas/row-preview";
 import { addMissing, restackScene } from "../../lib/canvas/scene-stack";
@@ -20,7 +20,7 @@ import {
 } from "../../lib/canvas/stole-preview";
 import { fitCanvas, fitTransform } from "../../lib/canvas/viewport";
 import { colourById, pairOfStole, styleById, styleLayoutOf } from "../../lib/configurator/catalogue";
-import { designFontsReady } from "../../lib/fonts/design-fonts";
+import { designFontAssets, designFontsReady } from "../../lib/fonts/design-fonts";
 import { formatNumber, numeralSystemForLocale } from "../../lib/format/numerals";
 import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
 import { RowVerdicts } from "./RowVerdicts";
@@ -81,6 +81,7 @@ export function RowPreview({
   const [drawn, setDrawn] = useState(false);
   const [failed, setFailed] = useState(false);
 
+  const queryClient = useQueryClient();
   const master = useQuery(designQuery(masterDesignId));
   const stoles = useQuery(stolesQuery(locale));
 
@@ -140,7 +141,11 @@ export function RowPreview({
       // font set settling is measured against a substitute face, and the shipped binary *is* the
       // metric (§5.8-6). A family that will not load is not fatal — the preview draws in whatever
       // the browser falls back to, which is visibly wrong rather than silently absent.
-      await designFontsReady().catch(() => undefined);
+      // The shop's own families as well as the bundled four (phase-7 T14c): a master design may
+      // name a family the shop uploaded, and a preview drawn in a fallback face would put a name
+      // on two lines where the press puts it on one.
+      const fontRows = await queryClient.fetchQuery(fontsQuery()).catch(() => []);
+      await designFontsReady(designFontAssets(fontRows)).catch(() => undefined);
       if (disposed) return;
 
       // §5.4: 1 canvas unit = 1 mm. The panels are the platen limits of one pressing each, laid

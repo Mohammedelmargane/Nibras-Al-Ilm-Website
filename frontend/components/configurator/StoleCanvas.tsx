@@ -1,5 +1,6 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import {
@@ -16,6 +17,7 @@ import {
 } from "fabric";
 
 import { getAsset } from "../../lib/api/assets";
+import { fontsQuery } from "../../lib/api/queries";
 import {
   imageAssetIds,
   withImageSources,
@@ -73,7 +75,7 @@ import {
 import { createShapedTextbox, invalidateShapedRuns } from "../../lib/canvas/shaped-textbox";
 import type { CanvasController } from "../../lib/canvas/controller";
 import { isArabic, measureRunMetrics } from "../../lib/arabic";
-import { designFontsReady } from "../../lib/fonts/design-fonts";
+import { designFontAssets, designFontsReady } from "../../lib/fonts/design-fonts";
 import { useConfiguratorStore } from "../../lib/store/configurator";
 import { useCanvasController } from "./CanvasControllerContext";
 
@@ -250,12 +252,17 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
   // wider than the column it sits in (§14).
   const frameRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useCanvasController();
+  const queryClient = useQueryClient();
   // Whether the customer has pinched away from the fit view — the only thing the reset control
   // needs to know. Written *from* the gesture handler, canvas → React, the same one-way direction
   // as every other sync in this component (Rule 6); nothing here is ever read back into Fabric.
   const [zoomed, setZoomed] = useState(false);
   // The imperative handle the reset button calls, set by the effect below alongside the controller.
   const resetViewRef = useRef<(() => void) | null>(null);
+  // Re-measure every text object on the real design faces. Set by the build effect (it needs that
+  // run's canvas, panels and fitters) and called by the font effect, which is the one that knows
+  // when the faces have settled.
+  const remeasureOnRealFacesRef = useRef<(() => void) | null>(null);
   // Handles the recolour effect below needs. Held in refs, not state: they are Fabric instances, and
   // putting a Fabric object in React state is exactly what Rule 6 forbids.
   //
@@ -552,16 +559,18 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
       if (!disposed) console.error("stole preview assets failed to load", error);
     });
 
-    // Pinned design fonts must be registered *and settled in the font set* before Arabic shapes
-    // correctly (§5.8-6 / ADR-001) — `designFontsReady` awaits `document.fonts.load()` for every
-    // family at every shorthand the editor measures and renders with, then `document.fonts.ready`.
+    // Re-measure everything on the faces that have just arrived.
     //
-    // The canvas is built and drawn synchronously above rather than waiting on this, so the editor
-    // appears immediately; anything measured in that window was measured against a substitute face.
-    // Both measurement caches must therefore be dropped once the real faces arrive — Fabric's
-    // per-character `charWidthsCache` and `ShapedTextbox`'s whole-run memo — or a stale substitute
-    // metric outlives the font it came from and every later fit inherits it.
-    void designFontsReady().then(() => {
+    // The canvas is built and drawn synchronously above rather than waiting on the fonts, so the
+    // editor appears immediately; anything measured in that window was measured against a
+    // substitute face. Both measurement caches must therefore be dropped once the real faces land —
+    // Fabric's per-character `charWidthsCache` and `ShapedTextbox`'s whole-run memo — or a stale
+    // substitute metric outlives the font it came from and every later fit inherits it.
+    //
+    // Held in a ref because *which* faces to wait for is not known here: the shop's families come
+    // from the API, and re-running this effect to learn them would rebuild the canvas (see the
+    // dependency note below). The effect that owns the fonts calls this when they are settled.
+    remeasureOnRealFacesRef.current = () => {
       if (disposed) return;
       cache.clearFontCache();
       invalidateShapedRuns();
@@ -575,7 +584,7 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
         }
       }
       canvas.requestRenderAll();
-    });
+    };
 
     // The panel an object is on — the one it is already inside, else the nearest (`lib/canvas/
     // panels`). This is what the object is clamped into, what bounds its run length, and where its
@@ -1708,6 +1717,34 @@ export default function StoleCanvas({ style, stoleHex, label }: StoleCanvasProps
     // stole-colour click tear down and reload the design (two disposal races, and a serialise/reload
     // round-trip on every click). The platen dimensions genuinely do require a rebuild, so they stay.
   }, [style, controllerRef]);
+
+  // Register the design faces the *shop* offers, not just the four this app ships with
+  // (SPEC §5.8-6, ADR-001; phase-7 T14c).
+  //
+  // `TextTool` has always listed every active `DesignFont`, while this canvas registered only
+  // `BUNDLED_DESIGN_FONTS` — so a family the shop uploaded was selectable and never in
+  // `document.fonts`, and Fabric measured and drew it with a fallback while the server quoted,
+  // validated and printed the real binary. A customer positioning text against metrics the press
+  // will not have is exactly the divergence §5.8-6 exists to prevent, one tier down.
+  //
+  // **Its own effect, deliberately.** Adding the font list to the build effect's dependencies would
+  // rebuild the whole canvas when the query resolves, which is the tear-down-and-reload the
+  // stole-colour prop was moved out of that effect to avoid. Fetching through the query client
+  // rather than `useQuery` also keeps this off the render path: the rows are read once, cache or
+  // network, and a failure falls back to the bundled four rather than leaving the editor fontless.
+  useEffect(() => {
+    let cancelled = false;
+    void queryClient
+      .fetchQuery(fontsQuery())
+      .catch(() => [])
+      .then((rows) => designFontsReady(designFontAssets(rows)))
+      .then(() => {
+        if (!cancelled) remeasureOnRealFacesRef.current?.();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [queryClient]);
 
   // Recolour the stole in place (SPEC §5.1/§5.6 — the swatch is data-driven, from the row's own
   // `hex`). **A considered exception to Hard Rule 6**, taken with the product owner 2026-08-27.

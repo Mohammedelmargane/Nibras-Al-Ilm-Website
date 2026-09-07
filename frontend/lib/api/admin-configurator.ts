@@ -14,8 +14,8 @@ import { CSRF_HEADER, csrfJson } from "./auth";
 // restocking field needs lives in `lib/format/length`, not here.
 //
 // This file grows one surface at a time as the screens land. Vinyl colours were the first (§11's
-// restocking); a stole's three resources followed; fonts, clip art and templates arrive with
-// theirs.
+// restocking); a stole's three resources followed, then design fonts; clip art and templates
+// arrive with theirs.
 
 // --- Stole styles, fabric colours and the pairs they make -------------------
 // A stole is a **colour cut in a style**, so three resources describe it and the screens mirror
@@ -291,6 +291,96 @@ export function updateStole(
 // sold keeps its row: designs and order items name it by id.
 export function deactivateStole(id: number, csrfToken: string): Promise<AdminStole> {
   return apiFetch(`/admin/configurator/stoles/${id}`, adminStoleSchema, {
+    method: "DELETE",
+    headers: { [CSRF_HEADER]: csrfToken },
+  });
+}
+
+// --- Design fonts -----------------------------------------------------------
+// The families the text tool offers (§5.7) and the render tier shapes with (§5.8-6). Unlike every
+// other surface here, **create is multipart**: the row is metadata over a binary, and the binary is
+// judged by its magic bytes rather than its filename (§13.6). Only metadata is editable afterwards
+// — a replacement binary is a different font, because a family plus its sha256 *is* the identity
+// ADR-001's two-tier guard checks.
+
+export const adminFontSchema = z.object({
+  id: z.number().int(),
+  // The Fabric `fontFamily` string and the render tier's lookup key — an identifier, not
+  // translated content, so it is not bilingual.
+  family_name: z.string(),
+  supports_arabic: z.boolean(),
+  google_font_name: z.string().nullable(),
+  // A stored URL, never base64 (§13.3). The editor loads the face from here.
+  file_path: z.string(),
+  // SHA-256 of the uploaded binary — the identity half of the §5.8-6 guard. Null only for a row
+  // written before the column existed.
+  file_sha256: z.string().nullable(),
+  is_active: z.boolean(),
+});
+
+export const adminFontListSchema = z.array(adminFontSchema);
+
+export type AdminFont = z.infer<typeof adminFontSchema>;
+
+// Create carries the binary; the rest arrive beside it as multipart form parts.
+export type FontCreateInput = {
+  file: File;
+  family_name: string;
+  supports_arabic: boolean;
+  // The Google Fonts family this face corresponds to, when it is one — used for the DOM preview,
+  // never fetched at render time. Empty means "not a Google font", and is sent as an omitted part
+  // rather than an empty string, so the column stays null.
+  google_font_name: string;
+};
+
+// Update is metadata only: the binary and its hash are fixed at create.
+export type FontUpdateInput = Partial<{
+  family_name: string;
+  supports_arabic: boolean;
+  google_font_name: string | null;
+  is_active: boolean;
+}>;
+
+export function listAdminFonts(): Promise<AdminFont[]> {
+  return apiFetch("/admin/configurator/fonts", adminFontListSchema);
+}
+
+// Multipart, like the product image upload: the browser sets the Content-Type and its boundary, so
+// only the CSRF header is sent (§13.7). The bytes are magic-byte validated and stored server-side
+// and only the URL is persisted (§13.3, §13.6).
+export function createFont(payload: FontCreateInput, csrfToken: string): Promise<AdminFont> {
+  const form = new FormData();
+  form.append("file", payload.file);
+  form.append("family_name", payload.family_name);
+  // FastAPI parses a bool form part from these spellings; the checkbox is not a string the API
+  // would otherwise see.
+  form.append("supports_arabic", payload.supports_arabic ? "true" : "false");
+  if (payload.google_font_name !== "") {
+    form.append("google_font_name", payload.google_font_name);
+  }
+  return apiFetch("/admin/configurator/fonts", adminFontSchema, {
+    method: "POST",
+    headers: { [CSRF_HEADER]: csrfToken },
+    body: form,
+  });
+}
+
+export function updateFont(
+  id: number,
+  payload: FontUpdateInput,
+  csrfToken: string,
+): Promise<AdminFont> {
+  return apiFetch(
+    `/admin/configurator/fonts/${id}`,
+    adminFontSchema,
+    csrfJson("PATCH", csrfToken, payload),
+  );
+}
+
+// Soft-delete (retire the family). Never a hard delete: a saved design names its font by family,
+// and a retired row still has to resolve for a quote, a proof and a print run.
+export function deactivateFont(id: number, csrfToken: string): Promise<AdminFont> {
+  return apiFetch(`/admin/configurator/fonts/${id}`, adminFontSchema, {
     method: "DELETE",
     headers: { [CSRF_HEADER]: csrfToken },
   });

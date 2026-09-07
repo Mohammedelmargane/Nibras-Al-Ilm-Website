@@ -12,7 +12,34 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T14b (Phase 7) — the three stole screens: cuts, fabrics, and the pairs
+Last completed task: **T14c (Phase 7) — the design-fonts screen, and the font a customer's canvas
+actually shapes with** (2026-09-07) — §11's fonts half of "configurator inventory CRUD", plus the
+frontend half of a divergence open since Phase-4 T4. **The screen was the smaller part.** `TextTool`
+has listed every active `DesignFont` since Phase 3 and T12 made an uploaded one resolvable by the
+render tier — but `StoleCanvas` registered only `BUNDLED_DESIGN_FONTS`, four families hardcoded in
+the frontend, so a family the shop added was **selectable and never in `document.fonts`**: Fabric
+measured and drew it with a substitute while the server quoted, validated and printed the real
+binary. A customer positioning text against metrics the press will not have is exactly what §5.8-6
+exists to prevent, one tier down. Both the editor and the §7 row preview now build their face list
+from `GET /configurator/fonts` (`designFontAssets`), with the bundled four as a floor so a failed
+query degrades to today's behaviour instead of a fontless canvas. **In its own effect, deliberately**
+— adding the font list to the canvas build effect's dependencies would rebuild the canvas when the
+query resolves, the tear-down the stole-colour prop was moved out of that effect to avoid — so the
+build effect leaves a re-measure behind a ref and the font effect calls it once the faces settle.
+**A second real bug was found on the way:** `loadDesignFont` hardcoded `format("woff2")`, which is
+fatal for the TTF/OTF/WOFF the upload route accepts — a wrong `format()` makes the browser discard
+the source unread. `fontFaceSource` now declares a format only for a container it recognises and
+omits it otherwise, letting the browser sniff bytes the server has already judged by magic number.
+**And a third, incidental:** `lib/fonts/design-fonts.ts` has carried a literal **NUL byte** in a
+template literal since Phase-5 T7, which made git treat the file as *binary* — every change to it
+for four phases showed as `Bin 5025 -> …` with no diff, and `grep -I` skipped it entirely. Written
+as `\u0000` now: same key, same behaviour, a file that can be reviewed. `make lint` green,
+`make test` **1492** backend + **350** frontend (+10) green, `make test-e2e` **13/13 green**,
+including a spec whose own negative pre-check caught that `document.fonts.check()` answers `true`
+for a family nothing ever registered — it cannot see this bug, so the assertion is over the set's
+own contents instead. **One screen remains**: clip art + templates (T14d).
+
+Previous task: **T14b (Phase 7) — the three stole screens: cuts, fabrics, and the pairs
 they make** (2026-09-07) — §11's "configurator inventory CRUD" for the thing §15's acceptance
 sentence is actually about. T14a proved "no code deployment" for **vinyl**, the restocking surface;
 a *stole* took three more screens, because a stole is a **colour cut in a style** and its three
@@ -37,7 +64,7 @@ editor, and the swatch leaving again when the pair is retired — naming no seed
 cut (Rule 4) and asserting no price (Rule 2). **Two screens remain**: fonts (T14c) and clip art +
 templates (T14d).
 
-Previous task: **T14a (Phase 7) — configurator admin foundation + the vinyl-colour screen**
+Earlier task: **T14a (Phase 7) — configurator admin foundation + the vinyl-colour screen**
 (2026-09-07) — §11's "configurator inventory CRUD", launch-blocking because restocking is a routine
 weekly act. All five backends existed and **nothing in the frontend called any of them**, so §15's
 "no code deployment" claim was true of the database, true of the API, and not true of the shop.
@@ -56,7 +83,7 @@ that performs the §15 loop in `ar` — admin fills the form, the swatch appears
 editor, retiring it takes it back out — naming no colour or fabric (Rule 4) and asserting no price
 (Rule 2). **The other four screens are not built**, still owned by T14. `make lint` green,
 `make test` **1492** backend (+3) + **329** frontend (+8) green.
-Earlier task: **T13 (Phase 7) — `StoleStyle` / `StolePanel` / `StoleColour` write API**
+Before that: **T13 (Phase 7) — `StoleStyle` / `StolePanel` / `StoleColour` write API**
 (2026-09-07) — the missing half of §15's "adding a new stole colour changes the UI with no code
 deployment". A stole is a **colour cut in a style**, and `/admin/configurator` routed only the
 *pair*; its two dimensions had **no write surface at all**, so a new fabric — or a genuinely new cut
@@ -78,7 +105,7 @@ a design across a style change) and a derived, never-client-supplied `position`.
 pair stopped **500-ing** on an unknown dimension id or a re-offered pair — both are codes now.
 **UI: none — backend-complete / UI-deferred, owner T14.** `make lint` green, `make test` **1489**
 backend (+12) + **321** frontend green.
-Before that: **T12 (Phase 7) — admin design fonts resolvable by the render tier**
+Task before that: **T12 (Phase 7) — admin design fonts resolvable by the render tier**
 (2026-09-07) — a Phase-4 T4 defect, found at Phase-5 T2 and open since: the admin upload wrote
 `fonts/<uuid>.<ext>` through the `StorageBackend` while the resolver read
 `<render_fonts_dir>/<family>.woff2`, so **only the four seeded families resolved** and any font the
@@ -98,7 +125,7 @@ whose sha256 equals the hash recorded at upload. **The editor half is a recorded
 the picker offers shop fonts the canvas never registers, so one is still measured against a
 substitute face in the browser (owner: T14). `make lint` green, `make test` **1477** backend (+10) +
 **321** frontend green.
-Task before that: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
+And before that: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
 retention half, closing a gap open since Phase-5 T9: a guest's uploaded image had an owner
 (`session_id`) but no way back, so a session that lapsed without producing a design, a cart line or
 an order left the row and the bytes behind for ever. **Q13 is answered as D22** — 30 days, as
@@ -115,7 +142,7 @@ a storage failure retains rather than orphans. `make lint` green, `make test` **
 + **321** frontend green, both systemd units verified, every protection test mutation-checked, and a
 live scratch walkthrough in which a cart-held §9 artwork survived and then went — with its
 `artwork/` preview — the moment its line was deleted.
-And before that: **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment
+Earlier still: **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment
 serving** (2026-09-07) — T9 built the mechanism and guarded nothing with it; T10 throws the switch,
 and two §13 clauses go from unimplemented to enforced. **The hole it closes is concrete:** a
 bank-transfer receipt — an account name and an amount, photographed by a customer — was fetchable
@@ -136,7 +163,7 @@ remount working, with a single `GET /assets/{id}` retry in `StoleCanvas` for the
 not cover. §13.6's *separate domain* half is deferred to **T21** with the Caddyfile, recorded as a
 gap. `make lint` green, `make test` **1444** backend (+29) + **321** frontend (+9) green,
 `make test-e2e` green at 6 desktop + 4 mobile.
-Earlier still: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
+Before that: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
 implementation** (2026-09-06) — §13.5's first half, which the tree had no mechanism for at all: a
 storage URL was permanent and the five public prefixes were mounted with no credential check. T9
 builds the primitive — an HMAC over the key **and** the expiry, `?exp=…&sig=…`, verified by every
@@ -386,6 +413,71 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T14c (Phase 7) — Admin UI: design fonts, and registering a shop font with the canvas
+  (frontend)** (2026-09-07). §11's *"configurator inventory CRUD"* for fonts, and the frontend half
+  of the Phase-4 T4 gap T12 closed on the server. deps: T14a.
+  - **The gap, precisely.** `TextTool` lists every active `DesignFont` (Phase 3); T12 made an
+    uploaded family resolvable by the measure/render tier. `StoleCanvas` called `designFontsReady()`
+    with its default argument — `BUNDLED_DESIGN_FONTS`, the four families shipped in
+    `public/fonts/`. So a shop font was **offered in the tool and absent from `document.fonts`**,
+    and Fabric measured and drew it with a fallback face while the server quoted, validated and
+    printed from the real binary. Not a T12 regression: the family was wholly unusable before T12
+    and was usable everywhere except the canvas after it.
+  - **`designFontAssets(rows)`** merges the API rows onto the bundled floor. Bundled first and a
+    bundled family wins: those binaries are the same pinned bytes the seeded rows point at (the seed
+    writes them into storage and refuses to seed on a hash mismatch, T12), so preferring
+    `public/fonts/` costs nothing and saves a round trip through the storage mount — and a family
+    name is unique on the row, so this de-duplication keeps a guarantee rather than resolving a
+    conflict. An empty or failed list degrades to exactly today's behaviour.
+  - **Its own effect in `StoleCanvas`, not a new dependency of the build effect.** Adding the font
+    list to `[style, controllerRef]` would rebuild the whole canvas when the query resolves — the
+    tear-down-and-reload the stole-colour prop was deliberately moved out of that effect to avoid.
+    So the build effect stores its re-measure (drop Fabric's `charWidthsCache` and `ShapedTextbox`'s
+    memo, re-run `initDimensions` + `autoFitWidth` + `constrain`) behind a ref, and the font effect
+    calls it once `designFontsReady` settles. Read through `queryClient.fetchQuery` rather than
+    `useQuery`, so the rows never touch the render path.
+  - **`RowPreview` too** (§7 item 3): a master design may name a shop family, and a preview drawn in
+    a fallback face would put a name on two lines where the press puts it on one — the same class of
+    error the shaped-textbox fix exists for.
+  - **A real bug found on the way: `format("woff2")` was hardcoded.** The upload route accepts
+    WOFF2/WOFF/TTF/OTF (`core/fonttype`, magic bytes), and a *wrong* `format()` is fatal — the
+    browser discards the source unread — while *no* `format()` merely means it sniffs. So the first
+    TTF the shop uploaded would have failed to register with no error anywhere. `fontFaceSource`
+    declares a format only for a recognised extension, read from the path so a query string (a
+    signed URL) cannot hide it.
+  - **An incidental find, fixed because the file could not otherwise be edited safely: a committed
+    NUL byte.** `lib/fonts/design-fonts.ts` has carried a raw NUL inside the `loads` cache key since
+    Phase-5 T7. It works at runtime, which is why nobody noticed — but it made the file **binary to
+    git** (four phases of changes shown as `Bin 5025 -> …`, never as a diff, so no line of it was
+    ever reviewable in a commit) and invisible to `grep -I`, which is the repo's own search default.
+    Now written as `\u0000`: byte-identical key, reviewable file. The NUL itself is the right
+    separator and is kept — it cannot occur in a family name or a URL.
+  - **The screen** (`FontTable.tsx` + `FontForm.tsx`). Create is **multipart**, the only one of the
+    five that is: the row is metadata over a binary judged by magic bytes (§13.6), stored through
+    the `StorageBackend`, hash recorded. Edit is JSON and metadata-only, and the form *says so*
+    rather than offering a file field the API would ignore — a replacement binary is a different
+    face under the same name, which is a new font, not a PATCH. The table shows the sha256 prefix
+    because that is the value ADR-001's two-tier guard compares, and draws each family **in its own
+    face**: a name that does not render as itself is one the browser could not load, which is what
+    the customer's canvas hits next.
+  - **`supports_arabic` is the shop's claim, never inferred.** A face without the Arabic block
+    shapes as empty boxes, and the person uploading it is the one who can see that; the form says
+    so instead of guessing from the binary.
+  - **Tests.** `lib/fonts/design-fonts.test.ts` (+10): the format keywords (`ttf` → `truetype`, not
+    `ttf`), the omission for an unknown container, the extension read past a query string, the
+    bundled floor, a bundled family winning over a row, a repeated family registered once, a row
+    with no file skipped, and the manifest not mutated.
+  - **`e2e/admin-fonts.spec.ts` — the whole loop, in `ar`**, uploading the bundled Amiri bytes under
+    a new family name (a genuinely new family to every tier, while "supports Arabic" stays a true
+    claim rather than a fixture's convenient lie). **Its negative pre-check earned its place**: the
+    first version asserted `document.fonts.check()`, and the "not registered yet" step is what
+    caught that `check()` answers **true** for a family nothing has registered — an unresolvable
+    family falls back to a system face, and a shorthand that resolves to *something* counts as
+    available. That assertion could not have seen this bug at any point in its life. The spec now
+    asks the font set which faces it holds and whether they **loaded** (an errored face is present
+    too, and shapes as a substitute exactly like an absent one).
+  - **Not built: clip art + templates (T14d)**, still owned by T14. Recorded under "Known gaps /
+    deferred".
 - **T14b (Phase 7) — Admin UI: stole styles, fabric colours, and the stoles they pair into
   (frontend)** (2026-09-07). §11's *"configurator inventory CRUD"* for the resource §15's acceptance
   sentence names: *"adding a new stole colour to the database changes the UI with no code
@@ -8180,15 +8272,17 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
-- **Two of the five configurator-inventory screens are still unbuilt** — phase-7 T14b,
-  2026-09-07 (was four at T14a). Built so far: **vinyl colours** (T14a) and the three stole
-  resources — **styles, fabric colours and the pairs** (T14b). Still to come: **T14c** fonts,
-  **T14d** clip art + templates. Each adds its own Zod mirrors to `lib/api/admin-configurator.ts`,
-  its own tab to `ConfiguratorNav` — which lists only screens that exist, so nothing links to a 404
-  — and its keys to the `AdminConfigurator` bag in **both** locales, which `test_message_parity`
-  enforces. **Fonts carry a second half that is not a CRUD screen**: the editor still never
-  registers a shop-uploaded family with the canvas, so one is measured against a substitute face in
-  the browser (recorded separately below, phase-7 T12). **Owner: T14.**
+- **One of the five configurator-inventory screens is still unbuilt** — phase-7 T14c,
+  2026-09-07 (four at T14a, two at T14b). Built: **vinyl colours** (T14a), the three stole
+  resources — **styles, fabric colours and the pairs** (T14b) — and **design fonts** (T14c). Still
+  to come: **T14d** clip art + templates. It adds its own Zod mirrors to
+  `lib/api/admin-configurator.ts`, its own tab to `ConfiguratorNav` — which lists only screens that
+  exist, so nothing links to a 404 — and its keys to the `AdminConfigurator` bag in **both**
+  locales, which `test_message_parity` enforces. **The phase plan's grouping of these two is worth
+  re-reading before starting:** it pairs them as "both multipart upload forms that can share a
+  component", and templates are not an upload at all — `POST /admin/configurator/templates` names an
+  existing **design id** and copies that row server-side (Rule 3), so T14d is two different shapes,
+  not one form twice. **Owner: T14.**
 - **~~The T13 admin error codes still have no wording~~ — CLOSED at phase-7 T14b, 2026-09-07.**
   All nine now have bilingual wording in `AdminConfigurator.errors` (`admin.style_in_use`,
   `admin.duplicate_panel_role`, `admin.panel_exceeds_platen`, `admin.style_code_taken`,
@@ -8723,8 +8817,15 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   binaries into storage so both paths agree. A font uploaded through the admin API quotes and
   renders. **The editor half of the same defect is the entry below.**
 
-- **The editor never registers a shop-uploaded font, so it is measured against a substitute face**
-  (opened at Phase-7 T12, 2026-09-07 — the frontend half of the entry above; decided with the
+- **~~The editor never registers a shop-uploaded font, so it is measured against a substitute
+  face~~ — CLOSED at phase-7 T14c, 2026-09-07.** `StoleCanvas` and `RowPreview` build their face
+  list from `GET /configurator/fonts` through `designFontAssets`, with the bundled four as a floor;
+  `e2e/admin-fonts.spec.ts` uploads a family and asserts the customer's font set holds a *loaded*
+  face for it. Two things the fix turned up, both recorded in the T14c entry: `loadDesignFont`
+  hardcoded `format("woff2")`, which would have silently refused the first TTF the shop uploaded,
+  and the file itself carried a committed NUL byte that made it binary to git and invisible to
+  `grep -I`. The original entry follows, for the reasoning it records.
+  (Opened at Phase-7 T12, 2026-09-07 — the frontend half of the entry above; decided with the
   product owner the same day). `TextTool.tsx` lists **every** active `DesignFont` returned by
   `GET /configurator/fonts`, but `StoleCanvas.tsx` calls `designFontsReady()` with its default
   argument — `BUNDLED_DESIGN_FONTS` in `frontend/lib/fonts/design-fonts.ts`, a hardcoded manifest of
@@ -8737,9 +8838,11 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   because its file list is backend-only**, and the fix is frontend wiring plus a Playwright spec:
   feed the API rows' `{family_name, file_path}` into `designFontsReady()` (the loader already
   accepts an asset list and the manifest's own comment anticipates exactly this), then drop the
-  measurement caches as the existing `.then()` already does. **Owner: phase-7 T14** (the admin
-  configurator-inventory screens, `docs/phases/phase-7.md`), which is where the shop's font
-  management surfaces and so where a shop font first becomes a thing anyone would try to use.
+  measurement caches as the existing `.then()` already does. ~~**Owner: phase-7 T14**~~ — **closed
+  there, at T14c**, alongside the fonts screen, which is indeed where a shop font first becomes a
+  thing anyone would try to use. The predicted fix was right in outline; what it did not
+  anticipate was that the loader's `format("woff2")` would have refused half the containers the
+  upload route accepts.
 - **§16 deliverables not needed for Phase-1 acceptance are deferred** (T11, user-confirmed).
   The **Bruno/Postman API collection** is deferred (the API surface grows substantially in
   Phase 2, so a collection authored now would go stale immediately; OpenAPI is already

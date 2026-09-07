@@ -666,6 +666,32 @@
       "stockLabel": "In stock",
       "unknownDimension": "—"
     },
+    "fontsNav": "Design fonts",
+    "yes": "Yes",
+    "no": "No",
+    "none": "None",
+    "fonts": {
+      "title": "Design fonts",
+      "intro": "The families a customer can set text in. The same binary is used everywhere: the text tool offers it, the editor shapes with it, and the press prints from it — so a family added here changes what the canvas measures, not only what the list says.",
+      "new": "Add a font",
+      "createTitle": "Add a font",
+      "editTitle": "Edit font",
+      "empty": "No design fonts yet.",
+      "create": "Upload font",
+      "file": "Font file",
+      "fileHint": "WOFF2, WOFF, TrueType or OpenType. The file is checked by its contents, not its name.",
+      "fileRequired": "Choose a font file to upload.",
+      "binaryFixed": "The font file itself cannot be changed here. A different file is a different face under the same name, which would print unlike the design it was made in — upload it as a new font and retire this one.",
+      "familyName": "Family name",
+      "familyNameHint": "Exactly as the font names itself, e.g. Noto Naskh Arabic. Customers see this, and the press looks the file up by it.",
+      "googleFontName": "Google Fonts name (optional)",
+      "googleFontNameHint": "If this is a Google font, its name there. Recorded for reference; the file uploaded here is the one that prints.",
+      "supportsArabic": "This font can set Arabic",
+      "supportsArabicHint": "Only fonts marked here are offered when a customer types Arabic. A font without Arabic letters shows them as empty boxes, so leave this unticked unless you have seen it render Arabic.",
+      "familyLabel": "Family",
+      "arabicLabel": "Arabic",
+      "hashLabel": "File fingerprint"
+    },
     "errors": {
       "generic": "Something went wrong. Please try again.",
       "admin_vinyl_color_not_found": "That vinyl colour no longer exists.",
@@ -679,7 +705,11 @@
       "admin_style_in_use": "A customer design already uses this cut, so its print areas are fixed. Retire this cut and add the new one — saved designs stay exactly where they are.",
       "admin_duplicate_panel_role": "Two print areas share one place on the garment. Each place may be used once.",
       "admin_panel_exceeds_platen": "A print area is larger than the press bed recorded in the shop settings.",
-      "admin_product_not_found": "That product no longer exists."
+      "admin_product_not_found": "That product no longer exists.",
+      "admin_font_not_found": "That font no longer exists.",
+      "admin_font_family_taken": "Another font already uses that family name.",
+      "admin_font_too_large": "That font file is too large.",
+      "admin_unsupported_font_type": "That file is not a font the platform can use. Upload a WOFF2, WOFF, TrueType or OpenType file."
     }
   },
   "Configurator": {

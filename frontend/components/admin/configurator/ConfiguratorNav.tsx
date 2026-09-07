@@ -5,8 +5,8 @@ import { useTranslations } from "next-intl";
 import { Link } from "../../../i18n/navigation";
 
 // Sub-nav for the §11 configurator-inventory section. **It lists only screens that exist**: the
-// remaining ones (fonts, clip art, templates) each add their own entry when they land, rather than
-// this shipping links to a 404. Logical properties only (Rule 5), so the row mirrors under `dir`.
+// remaining ones (clip art, templates) each add their own entry when they land, rather than this
+// shipping links to a 404. Logical properties only (Rule 5), so the row mirrors under `dir`.
 //
 // The three stole entries are ordered the way the shop builds a stole, not alphabetically: a cut
 // and a fabric are described first, and the pair that makes them purchasable last — which is also
@@ -31,6 +31,9 @@ export function ConfiguratorNav() {
       </Link>
       <Link href="/admin/configurator/vinyl" className="text-sm underline">
         {t("vinylNav")}
+      </Link>
+      <Link href="/admin/configurator/fonts" className="text-sm underline">
+        {t("fontsNav")}
       </Link>
     </nav>
   );

@@ -2,6 +2,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { getAdminProduct, listAdminProducts } from "./admin";
 import {
+  listAdminFonts,
   listAdminStoleColours,
   listAdminStoleStyles,
   listAdminStoles,
@@ -266,6 +267,16 @@ export function adminStolesQuery() {
   return queryOptions({
     queryKey: ["admin-stoles"] as const,
     queryFn: listAdminStoles,
+  });
+}
+
+// The admin font inventory (§11). Locale-agnostic like the rest of the admin contract, and
+// inactive-inclusive: a retired family is only visible here, and it still has to be resolvable
+// because designs that name it are still quoted and printed.
+export function adminFontsQuery() {
+  return queryOptions({
+    queryKey: ["admin-fonts"] as const,
+    queryFn: listAdminFonts,
   });
 }
 
