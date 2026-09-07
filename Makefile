@@ -21,7 +21,7 @@ SCRATCH_DB_NAME ?= nibras_scratch
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
         dev-worker dev-worker-scratch \
-        proof-reminders lighthouse-configure \
+        proof-reminders asset-sweep asset-sweep-scratch lighthouse-configure \
         scratch-reset build build-web test test-api test-web test-fast test-e2e lint lint-api lint-web \
         lint-changed format clean
 
@@ -79,6 +79,23 @@ dev-worker-scratch: ## Run the RQ worker bound to the scratch DB (pair with dev-
 
 proof-reminders: ## Run one §8 unapproved-proof reminder sweep (scheduled hourly in production)
 	cd $(BACKEND_DIR) && .venv/bin/python -m app.reminders
+
+asset-sweep: ## Run one §13.5 guest-asset retention sweep (scheduled daily in production)
+	cd $(BACKEND_DIR) && .venv/bin/python -m app.assetsweep
+
+# The sweep DELETES uploads and their bytes, and it opens its own connection — so `make asset-sweep`
+# would sit on nibras_dev while dev-api-scratch serves nibras_scratch, and an acceptance walkthrough
+# would either find nothing or reclaim the wrong database's files. Same URL derivation as
+# dev-worker-scratch / scratch-reset, and the reason CONVENTIONS §3 asks for it is the same.
+asset-sweep-scratch: ## Run one §13.5 asset sweep bound to the scratch DB (pair with dev-api-scratch)
+	@cd $(BACKEND_DIR) && \
+	  base="$$(sed -n 's/^DATABASE_URL=//p' .env 2>/dev/null | head -n1)"; \
+	  url="$${SCRATCH_DATABASE_URL:-$$(printf '%s' "$$base" | sed 's|/[^/]*$$|/$(SCRATCH_DB_NAME)|')}"; \
+	  if [ -z "$$url" ]; then \
+	    echo "make asset-sweep-scratch: no DATABASE_URL in backend/.env and no SCRATCH_DATABASE_URL set" >&2; exit 2; \
+	  fi; \
+	  echo "asset-sweep-scratch: sweeping $$url"; \
+	  DATABASE_URL="$$url" .venv/bin/python -m app.assetsweep
 
 ## --- Database ----------------------------------------------------------------
 

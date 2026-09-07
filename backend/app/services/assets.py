@@ -35,7 +35,9 @@ seed exactly as ``configurator.max_vinyl_colors`` does.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
 from PIL import Image, ImageChops, UnidentifiedImageError
@@ -43,10 +45,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.imagetype import sniff_image
+from app.core.logging import get_logger
 from app.core.storage import StorageBackend
 from app.models.asset import UploadedAsset, VirusScanStatus
+from app.models.cart import CartItem
+from app.models.design import Design
+from app.models.order import OrderItem
 from app.models.setting import Setting
+from app.services import virusscan
 from app.services.render.settings import to_bool
+
+_logger = get_logger(__name__)
 
 # --- Error codes (machine keys the client localizes; no user-facing literals) ------------------
 
@@ -547,3 +556,240 @@ async def get_asset(db: AsyncSession, owner: AssetOwner, asset_id: uuid.UUID) ->
     if asset is None or not owns(owner, asset):
         raise AssetNotFound(str(asset_id))
     return asset
+
+
+# --- §13.5 retention: the guest-asset sweep (Phase-7 T11) --------------------------------------
+
+
+# Rule 4: how long an *unreferenced* guest upload is kept. 30 days is the product owner's answer to
+# phase-7 Q13 (D22) — long enough that a customer who uploads on Monday and comes back the following
+# week still has their file, short enough that abandoned bytes do not accumulate for ever.
+GUEST_ASSET_RETENTION_DAYS_SETTING = "assets.guest_retention_days"
+_DEFAULT_GUEST_ASSET_RETENTION_DAYS = 30.0
+
+# How many rows one canvas-scan round pulls back. A bound on a single result set, not on the whole
+# scan: see :func:`referenced_asset_ids` for what this pass actually costs and when to change it.
+_CANVAS_SCAN_CHUNK = 500
+
+
+@dataclass(frozen=True)
+class AssetSweepResult:
+    """What one pass of :func:`sweep_expired_guest_assets` did.
+
+    ``retained`` counts assets that were past the window and unreferenced but whose bytes would not
+    delete — they keep their row deliberately, so the next pass tries again (see the sweep).
+    """
+
+    considered: int
+    deleted: int
+    retained: int
+    objects_deleted: int
+
+    @property
+    def swept(self) -> bool:
+        """Whether anything was actually reclaimed — the one thing a log reader scans for."""
+        return self.deleted > 0
+
+
+async def guest_retention_days(db: AsyncSession) -> float:
+    """Days an unreferenced guest asset is kept, from its ``Setting`` row (Rule 4). ``0`` = off.
+
+    **This reader does not share** :func:`_setting_float`, and the difference is the point. The
+    §5.7 thresholds treat a non-positive value as malformed and fall back to the spec's number,
+    because a disabled DPI check is a manufacturing risk. Here the operation is *deleting customer
+    data*, so the safe direction is inverted: a value someone deliberately typed as ``0`` (or below)
+    switches the sweep **off** rather than silently reverting to 30 days of deletions.
+
+    A missing or unparseable row still falls back to the default, matching the rest of this module:
+    "no row" means the shop has not expressed an opinion, which is not the same as "the shop said
+    never".
+    """
+    raw = await db.scalar(
+        select(Setting.value).where(Setting.key == GUEST_ASSET_RETENTION_DAYS_SETTING)
+    )
+    if raw is None:
+        return _DEFAULT_GUEST_ASSET_RETENTION_DAYS
+    try:
+        return float(raw)
+    except ValueError:
+        return _DEFAULT_GUEST_ASSET_RETENTION_DAYS
+
+
+async def referenced_asset_ids(
+    db: AsyncSession, candidates: Collection[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Which of ``candidates`` is still referenced by a design, a cart line or an order.
+
+    **Nothing in the database protects a referenced asset, so this set is the entire guarantee.**
+    ``design.canvas_json`` names an asset inside JSONB with no foreign key at all;
+    ``order_item.uploaded_asset_id`` deliberately carries none, because an order outlives what it
+    points at (``models/order.py``); and ``cart_item.uploaded_asset_id`` is ``ON DELETE CASCADE``,
+    so deleting an in-cart asset would not raise — it would quietly take the customer's cart line
+    with it. A reference this function misses is data loss, not an error.
+
+    That is why the canvas half is walked in Python through
+    :func:`~app.services.virusscan.asset_ids_in` and
+    :func:`~app.services.virusscan.order_item_asset_ids` rather than by a JSONB predicate in SQL:
+    those are the **same** readers the §9 virus gate and the production renderer resolve images
+    with, reading ``assetId`` through :func:`~app.core.fabric.asset_id`. A second reader that
+    spelled one key differently would be caught by nothing.
+
+    **What is not scanned, and why.** ``DesignTemplate.canvas_json`` is the same canvas shape, but a
+    template carrying an image cannot be created — ``services/admin_configurator`` refuses the
+    source design with ``TemplateImageNotSupported`` — so scanning it could only ever return empty.
+    Every other canvas in the system lives in one of the two columns below: a cart line and a §7
+    personalisation entry reference a ``Design`` *row*, and a frozen unit lives inside its order
+    line's ``design_json``.
+
+    **Cost.** The two canvas passes are full table scans, and they have to be: a design saved this
+    morning may place an image uploaded six weeks ago, so there is no date bound to apply. They run
+    in keyset-paginated chunks, and the order-line pass looks only at lines that actually carry a
+    frozen design. At shop scale, once a day, that is cheap. The trigger for revisiting it is the
+    ``design`` table growing large enough for the scan to matter, and the fix is a GIN index plus a
+    containment predicate — at the cost of the second reader this function exists to avoid, so it
+    would want the parity test to go with it.
+    """
+    wanted = set(candidates)
+    if not wanted:
+        return set()
+    found: set[uuid.UUID] = set()
+
+    # The two direct columns: a §9 upload line in a live cart, and the same on a frozen order.
+    for column in (CartItem.uploaded_asset_id, OrderItem.uploaded_asset_id):
+        rows = await db.scalars(select(column).where(column.in_(wanted)))
+        found |= {row for row in rows if row is not None}
+
+    # Every saved design, including the §7 per-graduate designs derived at checkout.
+    last_design: uuid.UUID | None = None
+    while True:
+        stmt = select(Design.id, Design.canvas_json).order_by(Design.id).limit(_CANVAS_SCAN_CHUNK)
+        if last_design is not None:
+            stmt = stmt.where(Design.id > last_design)
+        rows = (await db.execute(stmt)).all()
+        if not rows:
+            break
+        for _, canvas_json in rows:
+            found |= virusscan.asset_ids_in(canvas_json) & wanted
+        last_design = rows[-1][0]
+
+    # Every frozen order line that carries a design — the master canvas and its §7 units.
+    last_item: uuid.UUID | None = None
+    while True:
+        stmt = (
+            select(OrderItem)
+            .where(OrderItem.design_json.is_not(None))
+            .order_by(OrderItem.id)
+            .limit(_CANVAS_SCAN_CHUNK)
+        )
+        if last_item is not None:
+            stmt = stmt.where(OrderItem.id > last_item)
+        items = (await db.scalars(stmt)).all()
+        if not items:
+            break
+        for item in items:
+            found |= virusscan.order_item_asset_ids(item) & wanted
+        last_item = items[-1].id
+
+    return found
+
+
+def _owned_storage_keys(asset: UploadedAsset) -> list[str]:
+    """Every stored object that exists only because this asset does.
+
+    Two of them at most: the file itself — read from ``storage_key``, so a quarantined asset is
+    cleared from ``quarantine/`` where T4 moved it rather than from the ``assets/`` path it no
+    longer occupies — and the §9 preflight preview under ``artwork/``, when one was rendered.
+    """
+    keys = [asset.storage_key]
+    preflight = asset.preflight_result if isinstance(asset.preflight_result, dict) else {}
+    thumbnail = preflight.get("thumbnail")
+    if isinstance(thumbnail, dict):
+        key = thumbnail.get("storage_key")
+        if isinstance(key, str) and key:
+            keys.append(key)
+    return keys
+
+
+async def sweep_expired_guest_assets(
+    db: AsyncSession,
+    *,
+    storage: StorageBackend,
+    now: datetime | None = None,
+) -> AssetSweepResult:
+    """Delete guest uploads past the retention window that nothing references (§13.5, D22).
+
+    Closes the gap Phase-5 T9 opened and recorded: ``session_id`` gives a guest ownership of their
+    image, and when that session lapses without producing a design, a cart line or an order, nothing
+    was ever going to reclaim the row or its bytes.
+
+    **Guest-owned rows only** (``user_id IS NULL``, D22). A registered account is a durable owner
+    that can still be reached; a lapsed guest session is not, and the ownerless row is what the gap
+    named. A registered customer's orphaned upload is left alone.
+
+    **The clock is ``created_at``.** Q13 words the window as "from last reference", and for anything
+    this sweep can see the two dates are the same: an asset with a live reference is never a
+    candidate at all, and ``updated_at`` moves on the §9 virus-scan write seconds after upload,
+    which would make it a record of the scanner rather than of the customer. The one case where they
+    differ is an asset freed by a *deleted* design after the window has already passed, which then
+    goes on the next pass rather than 30 days later — the right outcome, since the customer deleted
+    the only thing referencing it.
+
+    **Bytes first, then the row.** An interrupted pass therefore leaves a row pointing at bytes that
+    are gone; that row is still unreferenced, so the next pass finishes the job. Row-first would
+    leave an object nothing in the system can ever name again. ``StorageBackend.delete`` is a no-op
+    on a key that is already gone, which is what makes re-running safe — the idempotence this task
+    requires.
+
+    Deleting an asset's bytes but **not** its row is the deliberate response to a storage failure:
+    the object may still be there, so the row is kept and retried rather than turned into an orphan.
+
+    Does not commit — the caller owns the transaction, as ``services/proof.send_due_reminders``
+    does for the §8 sweep beside it (``app/assetsweep.py`` is that caller in production).
+    """
+    days = await guest_retention_days(db)
+    if days <= 0:
+        # Deliberately switched off by the shop (D22). Not an error, and not a partial pass.
+        return AssetSweepResult(considered=0, deleted=0, retained=0, objects_deleted=0)
+
+    cutoff = (now or datetime.now(UTC)) - timedelta(days=days)
+    candidates = list(
+        await db.scalars(
+            select(UploadedAsset).where(
+                UploadedAsset.user_id.is_(None),
+                UploadedAsset.created_at < cutoff,
+            )
+        )
+    )
+    if not candidates:
+        return AssetSweepResult(considered=0, deleted=0, retained=0, objects_deleted=0)
+
+    referenced = await referenced_asset_ids(db, {asset.id for asset in candidates})
+    expired = [asset for asset in candidates if asset.id not in referenced]
+
+    deleted = 0
+    retained = 0
+    objects_deleted = 0
+    for asset in expired:
+        try:
+            for key in _owned_storage_keys(asset):
+                storage.delete(key)
+                objects_deleted += 1
+        except Exception:  # noqa: BLE001 — one unreadable object must not end the whole pass
+            _logger.warning(
+                "asset_sweep.storage_delete_failed",
+                asset_id=str(asset.id),
+                storage_key=asset.storage_key,
+                exc_info=True,
+            )
+            retained += 1
+            continue
+        await db.delete(asset)
+        deleted += 1
+    await db.flush()
+
+    return AssetSweepResult(
+        considered=len(candidates),
+        deleted=deleted,
+        retained=retained,
+        objects_deleted=objects_deleted,
+    )

@@ -521,29 +521,47 @@ def asset_ids_in(canvas_json: object) -> set[uuid.UUID]:
     return {reference for reference in ids if reference is not None}
 
 
-def order_asset_ids(order: Order) -> set[uuid.UUID]:
-    """Every ``UploadedAsset`` an order's **frozen** items reference — master and §7 units.
+def order_item_asset_ids(item: OrderItem) -> set[uuid.UUID]:
+    """Every ``UploadedAsset`` **one frozen order line** references — its artwork and its ink.
+
+    Three sources, and they are the complete list: the §9 artwork the line prints
+    (``uploaded_asset_id``, T5), the images placed on the master design, and the images on each §7
+    per-graduate unit derived from it.
 
     Read tolerantly on purpose: this is a *gate*, and a snapshot too malformed to walk is not a
     thing to pass by raising a virus-scan error. A genuinely broken snapshot still fails, loudly and
     with the right message, in ``services/production`` where that is the actual subject.
 
-    Since T5 an §9 upload line names its artwork on ``OrderItem.uploaded_asset_id``, which is the
-    second source read here; nothing else about the gate changed.
+    Split out of :func:`order_asset_ids` at Phase-7 T11 so the **retention sweep** decides "is this
+    asset still referenced by a frozen order line" through exactly the code the §9 scan gate decides
+    it through. The sweep deletes bytes, and ``OrderItem.uploaded_asset_id`` deliberately carries no
+    foreign key (``models/order.py``), so nothing in the database would catch the two readers
+    drifting apart — the second reader simply must not exist.
+    """
+    found: set[uuid.UUID] = set()
+    if item.uploaded_asset_id is not None:
+        found.add(item.uploaded_asset_id)
+    design_json = item.design_json
+    if not isinstance(design_json, dict):
+        return found
+    found |= asset_ids_in(design_json.get("canvas_json"))
+    block = design_json.get("personalization")
+    units = block.get("units") if isinstance(block, dict) else None
+    for unit in units if isinstance(units, list) else []:
+        if isinstance(unit, dict):
+            found |= asset_ids_in(unit.get("canvas_json"))
+    return found
+
+
+def order_asset_ids(order: Order) -> set[uuid.UUID]:
+    """Every ``UploadedAsset`` an order's **frozen** items reference — master and §7 units.
+
+    The union of :func:`order_item_asset_ids` over the order's lines; see it for what one line
+    contributes and why it is read tolerantly.
     """
     found: set[uuid.UUID] = set()
     for item in order.items:
-        if item.uploaded_asset_id is not None:
-            found.add(item.uploaded_asset_id)
-        design_json = item.design_json
-        if not isinstance(design_json, dict):
-            continue
-        found |= asset_ids_in(design_json.get("canvas_json"))
-        block = design_json.get("personalization")
-        units = block.get("units") if isinstance(block, dict) else None
-        for unit in units if isinstance(units, list) else []:
-            if isinstance(unit, dict):
-                found |= asset_ids_in(unit.get("canvas_json"))
+        found |= order_item_asset_ids(item)
     return found
 
 

@@ -920,3 +920,75 @@ address is `403 storage.signature_missing`, and the staff link is a freshly mint
 "Download receipt" that serves `attachment` + `private, no-store`.
 
 **Authorised by:** the product owner, 2026-09-07, choosing the signed set.
+
+---
+
+## D22 (Q13) — An unreferenced **guest** upload is kept 30 days, as a `Setting` row, and `0` means off
+
+**Question.** How long does a guest's uploaded asset live before the retention sweep reclaims it —
+and, since the table also holds uploads owned by registered accounts, which rows does the sweep
+touch at all?
+
+**Decision, in four parts.**
+
+**1. Thirty days, as a `Setting` row** (`assets.guest_retention_days`, Rule 4). Long enough that a
+customer who uploads on Monday and comes back the following week still has their file; short enough
+that abandoned bytes do not accumulate for ever. Unlike T9's `signed_url_ttl_seconds` — which had to
+be env config because `url_for` is synchronous and holds no DB session (D20) — the sweep is a
+one-shot with a session, so nothing stood between this number and a row.
+
+**2. Guest-owned rows only** (`user_id IS NULL`). The gap this closes was recorded at Phase-5 T9 as
+*"a guest's assets outlive their session with no owner able to reclaim them"*, and that clause is
+the scope: a registered account is a durable owner that can still be reached, so its orphaned upload
+is left alone. The cost is stated rather than hidden — a registered customer's abandoned upload is
+kept indefinitely, and there is no screen on which they would notice either way. Recorded as a gap
+in BUILD_STATE; the fix, if the shop wants it, is one predicate.
+
+**3. `created_at` is the clock, not `updated_at`.** Q13 words the window as "from last reference",
+and for anything this sweep can see the two dates coincide: an asset with a live reference is never
+a candidate at any age, and `updated_at` moves on the §9 virus-scan write seconds after upload,
+which would make the window a record of the scanner rather than of the customer. The one divergent
+case — an asset freed by a *deleted* design after the window has already passed, which then goes on
+the next tick rather than 30 days later — is the right outcome, since the customer deleted the only
+thing that referenced it.
+
+**4. `0` switches the sweep off; a malformed value falls back.** This inverts the convention the
+rest of `services/assets` follows, deliberately. `_setting_float` treats a non-positive value as
+malformed and reverts to the spec's number, because a disabled §5.7 DPI check is a manufacturing
+risk. Here the operation *deletes customer data*, so the safe direction is the opposite one: a value
+someone deliberately typed as `0` must stop the sweep rather than quietly mean 30 days of deletions.
+A missing or unparseable row still falls back to 30 — "no row" means the shop has not expressed an
+opinion, which is not the same as "the shop said never".
+
+**What is never swept, and why that list is the whole guarantee.** An asset referenced by a saved
+`Design`, a cart line, or any order — including one referenced *only* by a frozen `OrderItem`
+snapshot, and including a photograph placed on a single §7 per-graduate unit canvas — is never
+deleted at any age. **Nothing in the database enforces that.** `design.canvas_json` names an asset
+inside JSONB with no foreign key; `order_item.uploaded_asset_id` deliberately carries none, because
+an order outlives what it points at; and `cart_item.uploaded_asset_id` is `ON DELETE **CASCADE**`,
+so deleting an in-cart asset would not raise — it would silently take the customer's cart line with
+it. The reference set the sweep computes *is* the protection, which is why the canvas half is walked
+in Python through `virusscan.asset_ids_in` / `virusscan.order_item_asset_ids` (T11 split the second
+out of `order_asset_ids` for exactly this) rather than by a JSONB predicate in SQL. A second reader
+that spelled `assetId` differently by one character would be caught by nothing, and the cost of
+being wrong is a deleted file.
+
+`DesignTemplate.canvas_json` is the same canvas shape and is **not** scanned: a template carrying an
+image cannot be created (`services/admin_configurator` refuses the source design with
+`TemplateImageNotSupported`), so the query could only ever return empty, and the reason is recorded
+instead of dead code.
+
+**Bytes before the row.** An interrupted pass therefore leaves a row pointing at bytes that are
+gone; that row is still unreferenced, so the next pass finishes it. Row-first would leave an object
+nothing in the system can ever name again. `StorageBackend.delete` is a no-op on a key already gone,
+which is what makes re-running safe. A storage *failure* keeps the row on purpose and retries next
+tick, for the same reason.
+
+**Scheduling: a systemd timer, not RQ.** The phase plan proposed "an RQ scheduled job (beside
+`app/reminders.py`, which is the existing pattern)" — but those are two different things, and the
+existing pattern is the one-shot behind a timer that phase-4 Q8 chose *over* `rq-scheduler`
+precisely to avoid a new dependency and a second supervised process. `deploy/nibras-asset-sweep.timer`
+runs daily; the §8 proof reminder runs hourly because a 24-hour deadline needs finer resolution than
+its own length, and a 30-day window does not.
+
+**Authorised by:** the product owner, 2026-09-07, choosing 30 days and the guest-only scope.

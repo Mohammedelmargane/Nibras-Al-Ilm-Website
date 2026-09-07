@@ -444,6 +444,19 @@ _SETTINGS: list[tuple[str, str, str]] = [
             "An estimate — calibrate against real offcuts; the stole count is exact, this is not."
         ),
     ),
+    # --- §13.5 asset retention (Phase-7 T11; Q13/D22) --------------------------------------
+    # The one number in the retention sweep that is the shop's rather than the platform's. Only
+    # *unreferenced* guest uploads are ever counted against it — an asset held by a design, a cart
+    # line or an order is never swept at any age.
+    (
+        "assets.guest_retention_days",
+        "30",
+        (
+            "Days an unreferenced guest upload is kept before the §13.5 sweep deletes it and its "
+            "bytes. 0 switches the sweep off. An asset referenced by a design, a cart line or an "
+            "order is never swept, whatever this says."
+        ),
+    ),
 ]
 # Per-channel sublimation correction curve applied to any colour absent from the swatch map:
 # channel = clamp(gain * channel + offset). Identity (gain 1.0, offset 0) until calibrated (§6).

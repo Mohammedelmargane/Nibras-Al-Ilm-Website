@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T10 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T11 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,24 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment
+Last completed task: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
+retention half, closing a gap open since Phase-5 T9: a guest's uploaded image had an owner
+(`session_id`) but no way back, so a session that lapsed without producing a design, a cart line or
+an order left the row and the bytes behind for ever. **Q13 is answered as D22** — 30 days, as
+`assets.guest_retention_days` (Rule 4); **guest-owned rows only**, because "no owner able to reclaim
+them" is exactly what the gap said; `created_at` as the clock; and **`0` = off**, which inverts this
+module's own convention on purpose, since a mis-set row here deletes customer data rather than
+disabling a check. **The reference set is the whole guarantee, because the database provides none**
+— `design.canvas_json` has no FK, `order_item.uploaded_asset_id` deliberately has none, and
+`cart_item.uploaded_asset_id` is `ON DELETE CASCADE`, so a miss would silently take the customer's
+cart line with the file. The canvas half is therefore walked through the readers that already exist
+(`virusscan.asset_ids_in` / the newly extracted `order_item_asset_ids`), not a JSONB predicate in
+SQL that could drift on a key name. **Bytes before the row**, so an interrupted pass self-heals and
+a storage failure retains rather than orphans. `make lint` green, `make test` **1467** backend (+23)
++ **321** frontend green, both systemd units verified, every protection test mutation-checked, and a
+live scratch walkthrough in which a cart-held §9 artwork survived and then went — with its
+`artwork/` preview — the moment its line was deleted.
+Previous task: **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment
 serving** (2026-09-07) — T9 built the mechanism and guarded nothing with it; T10 throws the switch,
 and two §13 clauses go from unimplemented to enforced. **The hole it closes is concrete:** a
 bank-transfer receipt — an account name and an amount, photographed by a customer — was fetchable
@@ -33,7 +50,7 @@ remount working, with a single `GET /assets/{id}` retry in `StoleCanvas` for the
 not cover. §13.6's *separate domain* half is deferred to **T21** with the Caddyfile, recorded as a
 gap. `make lint` green, `make test` **1444** backend (+29) + **321** frontend (+9) green,
 `make test-e2e` green at 6 desktop + 4 mobile.
-Previous task: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
+Task before that: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
 implementation** (2026-09-06) — §13.5's first half, which the tree had no mechanism for at all: a
 storage URL was permanent and the five public prefixes were mounted with no credential check. T9
 builds the primitive — an HMAC over the key **and** the expiry, `?exp=…&sig=…`, verified by every
@@ -48,7 +65,7 @@ under T10 rather than a link that quietly dies overnight; and **a presented sign
 verified**, even on a prefix that does not require one, so the gate is live from this commit instead
 of dead code. The no-op guarantee is asserted in two files, each naming T10. `make lint` green,
 `make test` **1415** backend (+26) + **312** frontend green.
-Task before that: **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec**
+And before that: **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec**
 (2026-09-06) — §9's slice was finished at T7 and proven the way T7 proves it: by hand, once. That is
 the mistake Phase-6 T15 recorded and T16 closed for §7, and T8 closes it for §9. `make test-e2e` now
 walks the acceptance sentence itself — *"a customer uploads a low-DPI PDF, sees the warning,
@@ -283,6 +300,68 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07). §13.5's retention half, and the
+  close of a gap `BUILD_STATE` has carried since Phase-5 T9: `uploaded_asset.session_id` gives a
+  guest ownership of the image they place on a stole, and when that session lapsed without producing
+  a design, a cart line or an order, **nothing was ever going to reclaim the row or its bytes**. T9
+  and T10 closed §13.5's signing half; this closes the other one. `app/assetsweep.py` is a one-shot
+  behind `deploy/nibras-asset-sweep.timer` (daily), the shape `app/reminders.py` established.
+  - **Q13 answered as D22**, with the product owner (2026-09-07), in four parts: **30 days**, as
+    `assets.guest_retention_days` (a `Setting` row, Rule 4 — the sweep holds a DB session, so
+    unlike T9's TTL nothing forced this number into env config); **guest-owned rows only**
+    (`user_id IS NULL`), because the recorded gap is precisely "no owner able to reclaim them" and a
+    registered account is a durable owner; **`created_at` as the clock**, since for anything the
+    sweep can see "creation" and "last reference" are the same date — a referenced asset is never a
+    candidate at any age, and `updated_at` moves on the §9 scan write seconds after upload;
+    and **`0` = off**, which deliberately inverts this module's own convention (`_setting_float`
+    reverts a non-positive value to the spec's number, because a disabled DPI check is a
+    manufacturing risk — here the operation deletes customer data, so a zero someone typed must stop
+    it rather than quietly mean 30 days of deletions). A missing or unparseable row still falls back
+    to 30.
+  - **The reference set is the entire guarantee, because the database provides none.**
+    `design.canvas_json` names an asset inside JSONB with no FK; `order_item.uploaded_asset_id`
+    deliberately carries none (an order outlives what it points at); and
+    `cart_item.uploaded_asset_id` is `ON DELETE **CASCADE**` — so deleting an in-cart asset would
+    not raise, it would silently take the customer's cart line with it. That is why the canvas half
+    is walked in Python through the readers that already exist rather than by a JSONB predicate in
+    SQL: `virusscan.asset_ids_in` and `virusscan.order_item_asset_ids`, the same pair the §9 virus
+    gate and the production renderer resolve images with, reading `assetId` through
+    `core.fabric.asset_id`. **T11's only change to `virusscan` is splitting
+    `order_item_asset_ids` out of `order_asset_ids`** (no behaviour change) so the sweep and the
+    gate read a frozen line through one function. A second reader that spelled the key differently
+    by one character would be caught by nothing, and the cost of being wrong is a deleted file.
+  - **What is never swept:** an asset held by a saved `Design`, a live cart line, or any order —
+    including one held *only* by a frozen `OrderItem`, and including a photograph placed on a single
+    §7 per-graduate unit canvas and on no master. `DesignTemplate.canvas_json` is the same shape and
+    is **not** scanned, because a template carrying an image cannot be created
+    (`admin_configurator` raises `TemplateImageNotSupported`) — the reason is recorded instead of a
+    query that could only ever return empty.
+  - **Bytes before the row, on purpose.** An interrupted pass leaves a row pointing at bytes that
+    are gone; that row is still unreferenced, so the next pass finishes it. Row-first would leave an
+    object nothing can ever name again. `StorageBackend.delete` is a no-op on a key already gone,
+    which is the idempotence the task asked for. A storage *failure* keeps the row and retries next
+    tick (`retained` in the result), for the same reason. Two objects go per asset: `storage_key` —
+    read from the column, so a quarantined file is cleared from `quarantine/` where T4 moved it —
+    and the §9 preflight preview under `artwork/`.
+  - **Files:** `app/services/assets.py` (the sweep, `referenced_asset_ids`, `guest_retention_days`,
+    `AssetSweepResult`), `app/services/virusscan.py` (the extraction), `app/assetsweep.py` (new),
+    `scripts/seed.py` (the row), `deploy/nibras-asset-sweep.{service,timer}` (new), `Makefile`
+    (`asset-sweep`, plus `asset-sweep-scratch` — the sweep opens its own connection, so without it
+    a CONVENTIONS §3 walkthrough would reclaim the wrong database's files),
+    `tests/test_asset_sweep.py` (new, +23).
+  - **Verified:** `make lint` green; `make test` **1467** backend (+23) + **321** frontend green;
+    `systemd-analyze verify` on both new units (only the VPS-only `ExecStart` path flagged, as with
+    the worker and reminder units); every protection test **mutation-checked** — disabling each half
+    of the reference walk, and stopping the keyset pagination after one page, each fails the tests
+    that name it. **Live on the scratch API** (2026-09-07, `make scratch-reset` first): a fresh
+    guest upload swept **nothing** (`considered: 0`); aged to 31 days, the unreferenced one lost
+    **row and bytes** while one placed on a saved design survived and its `src` still fetched
+    `200`; a second pass reported `considered: 1, deleted: 0` (idempotent); the window set to `0`
+    reported `considered: 0` and kept an expired row; a §9 artwork sitting in a **cart** survived
+    with its line intact, and once the line was deleted the next pass took it with
+    `objects_deleted: 2` — the file **and** its `artwork/` preview.
+  - **Deferred:** a registered account's orphaned upload is not swept (D22's stated scope
+    boundary, recorded as a gap below).
 - **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment serving** (2026-09-07). T9 built
   the mechanism and guarded nothing with it; T10 throws the switch and does the read-layer work that
   has to land in the same commit. Two §13 clauses go from unimplemented to enforced: §13.5's
@@ -8107,12 +8186,26 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   route no spec walks is still silent. A contract test generated from the exposed OpenAPI schema
   would catch the whole class at once. **ASSIGNED to Phase 7** hardening (phase-6 §5), where the
   OpenAPI surface has stopped moving — deliberately not Phase 6, which is still adding routes.
-- **A guest's uploaded assets are never reclaimed** (Phase 5, T9). `uploaded_asset.session_id` gives
-  a guest ownership of their image, but nothing sweeps the rows (or the stored bytes) when the
-  session lapses without a design or an order. Harmless while volume is small and bounded by the
-  `configurator.max_image_bytes` cap and the §13.4 upload rate limit; it belongs with the **Phase 7**
-  asset hardening that adds signed, expiring URLs (§13.5) and ClamAV (§9), where the retention rule
-  is a shop decision rather than a number to invent here.
+- **~~A guest's uploaded assets are never reclaimed~~ — CLOSED by Phase-7 T11** (2026-09-07).
+  `uploaded_asset.session_id` gave a guest ownership of their image, and nothing swept the rows (or
+  the stored bytes) when the session lapsed without a design or an order. The retention rule was
+  held open deliberately, as a shop decision rather than a number to invent; the product owner
+  answered it as **D22** (30 days, `assets.guest_retention_days`, Rule 4) and
+  `services/assets.sweep_expired_guest_assets` behind `deploy/nibras-asset-sweep.timer` now
+  reclaims the row, the file and its §9 `artwork/` preview. An asset held by a design, a cart line
+  or any order — including a frozen `OrderItem` snapshot — is never swept at any age. **What
+  remains is the narrower boundary below**, which is scope, not the same gap.
+- **A registered account's orphaned upload is kept indefinitely** (Phase 7, T11 — D22's stated
+  scope boundary). The sweep reclaims rows with `user_id IS NULL` only: the gap it closed was
+  recorded as *"no owner able to reclaim them"*, and a registered account is a durable owner in a
+  way a lapsed guest session is not. So an `UploadedAsset` owned by a real account that no design,
+  cart line or order references is never deleted. **Cost:** the bytes accumulate, bounded by the
+  `configurator.max_image_bytes` cap and the §13.4 upload rate limit but by nothing else, and there
+  is no "my uploads" screen on which the customer would notice either way. **Fix, if the shop wants
+  it:** one predicate in `sweep_expired_guest_assets` — the reference walk and the storage handling
+  are already owner-agnostic — plus a second `Setting` if registered uploads should keep a longer
+  window than guest ones. Deliberately not built now: deleting a live account's files is a bigger
+  decision than the one Q13 asked, and it was not asked.
 - **Nothing scans an upload for viruses** (Phase 5, T9). `virus_scan_status` is recorded `pending`
   and never advances: ClamAV is **Phase 7** (§9), and the column exists so the scanner has somewhere
   to write. Uploads are customer-supplied bytes served from the local storage backend, so this is a
@@ -8432,9 +8525,10 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   — a `Design` is owned by `user_id` **or** a guest `session_id` (Phase-3 Q6) — and §13.8 permits
   guest checkout, so a user-only asset table would put a login wall in the middle of the editor for
   the one feature that needs it least. The column mirrors `design.session_id` exactly, including
-  the `_owns` scoping and the same-`404`-for-foreign-as-missing boundary. **Cost:** a guest's assets
-  outlive their session with no owner able to reclaim them; a sweep belongs with the Phase-7 asset
-  hardening (§13.5's signed URLs), noted under "Known gaps". **`storage_key`:** `stored_url` is the
+  the `_owns` scoping and the same-`404`-for-foreign-as-missing boundary. **Cost, now paid:** a
+  guest's assets outlived their session with no owner able to reclaim them, and the sweep that
+  answers it landed at **Phase-7 T11** (`services/assets.sweep_expired_guest_assets`, D22 — 30 days
+  as a `Setting`, guest-owned rows only, never an asset a design, cart line or order references). **`storage_key`:** `stored_url` is the
   public address and cannot be reversed into an object (an S3 URL is not a key), and the T10
   sublimation render must read the bytes **back** through the `StorageBackend` to embed the raster
   at true mm. This is the same column, added for the same reason, as

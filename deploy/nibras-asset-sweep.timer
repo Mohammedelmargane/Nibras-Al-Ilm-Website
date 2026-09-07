@@ -1,0 +1,19 @@
+# Daily trigger for the §13.5 guest-asset retention sweep.
+#
+# The window itself is data, not schedule: `assets.guest_retention_days` (a Setting row, default 30,
+# 0 = off) decides when an unreferenced upload has expired. This timer only decides how often we
+# look — and daily is often enough for a 30-day window, where the §8 proof reminder runs hourly
+# because a 24-hour deadline needs finer resolution than its own length.
+
+[Unit]
+Description=Run the Nibras Al-Ilm guest-asset retention sweep daily
+Requires=nibras-asset-sweep.service
+
+[Timer]
+OnCalendar=daily
+# Survive downtime: if the machine was off when a tick was due, run once on boot.
+Persistent=true
+RandomizedDelaySec=3600
+
+[Install]
+WantedBy=timers.target
