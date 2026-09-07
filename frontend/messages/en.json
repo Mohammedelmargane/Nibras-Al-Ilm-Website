@@ -562,11 +562,124 @@
       "glitter": "Glitter",
       "flock": "Flock"
     },
+    "stoleStylesNav": "Stole styles",
+    "stoleColoursNav": "Fabric colours",
+    "stolesNav": "Stoles",
+    "millimetres": "{millimetres} mm",
+    "listSeparator": ", ",
+    "methods": {
+      "sublimation": "Sublimation",
+      "vinyl": "Vinyl"
+    },
+    "panelRoles": {
+      "LEFT": "Left side",
+      "RIGHT": "Right side",
+      "BACK": "Back",
+      "BAND": "Band"
+    },
+    "orientations": {
+      "ALONG_LENGTH": "Along the length",
+      "HORIZONTAL": "Horizontally"
+    },
+    "linePolicies": {
+      "SINGLE_LINE_AUTOFIT": "One line, shrunk to fit",
+      "MULTI_LINE_WRAP": "Several lines, wrapped"
+    },
+    "aligns": {
+      "start": "Start of the line",
+      "center": "Centred",
+      "end": "End of the line"
+    },
+    "crossAligns": {
+      "TOP": "Top edges",
+      "CENTER": "Centres"
+    },
+    "stoleColours": {
+      "title": "Fabric colours",
+      "intro": "The fabrics a stole is cut from. A colour reaches customers only once a stole pairs it with a style, so adding one here on its own changes nothing in the editor.",
+      "new": "New fabric colour",
+      "createTitle": "New fabric colour",
+      "editTitle": "Edit fabric colour",
+      "empty": "No fabric colours yet.",
+      "create": "Create fabric colour",
+      "fabricType": "Fabric",
+      "fabricTypeLabel": "Fabric",
+      "methods": "Print methods",
+      "methodsHint": "Which presses this fabric takes. A method left unticked is greyed out in the editor for every stole in this colour.",
+      "methodsLabel": "Methods",
+      "noMethods": "None"
+    },
+    "stoleStyles": {
+      "title": "Stole styles",
+      "intro": "How a stole is cut: a named, ordered set of print areas. Print areas can be changed until a customer design uses the cut; after that, retire it and add the new one.",
+      "new": "New stole style",
+      "createTitle": "New stole style",
+      "editTitle": "Edit stole style",
+      "empty": "No stole styles yet.",
+      "create": "Create style",
+      "code": "Code",
+      "codeLabel": "Code",
+      "codeHint": "A stable identifier for the shop's own use, e.g. STANDARD. Customers never see it.",
+      "product": "Quantity pricing",
+      "productNone": "No quantity discount",
+      "productHint": "The catalogue product whose quantity ladder discounts a large order of this cut. Leave unset for no volume break.",
+      "panelsLabel": "Print areas",
+      "panelsTitle": "Print areas",
+      "panelsIntro": "One print area is one pressing. They sit side by side in the order listed, which is also the order the production files are numbered in.",
+      "panelHeading": "Print area {position}",
+      "panelSummary": "{role} — {width} × {height}",
+      "addPanel": "Add print area",
+      "removePanel": "Remove",
+      "movePanelEarlier": "Move earlier",
+      "movePanelLater": "Move later",
+      "roleLabel": "Place on the garment",
+      "widthLabel": "Width (mm)",
+      "heightLabel": "Height (mm)",
+      "orientationLabel": "Text runs",
+      "linePolicyLabel": "Long text",
+      "alignLabel": "Default alignment",
+      "gap": "Gap between print areas (mm)",
+      "crossAlign": "Line print areas up by",
+      "duplicateRole": "Two print areas share one place on the garment ({roles}). Each place may be used once.",
+      "editPanels": "Print areas",
+      "panelsEditTitle": "Edit print areas",
+      "panelsFreezeNote": "Print areas can only be changed while no customer design uses this cut. Once one does, retire this cut and add the new one — that leaves saved designs exactly where they are.",
+      "savePanels": "Save print areas",
+      "geometryElsewhere": "Print areas are edited on their own form. Close this one and choose “Print areas” for this cut."
+    },
+    "stoles": {
+      "title": "Stoles",
+      "intro": "The stoles the shop sells: one fabric colour cut in one style, at its own price. A pair with no row here is not offered, so this is the screen that puts a stole in front of a customer.",
+      "new": "New stole",
+      "createTitle": "New stole",
+      "editTitle": "Edit stole",
+      "empty": "No stoles yet.",
+      "create": "Create stole",
+      "choose": "Choose…",
+      "colour": "Fabric colour",
+      "style": "Stole style",
+      "colourLabel": "Colour",
+      "styleLabel": "Style",
+      "basePrice": "Price (LYD)",
+      "priceLabel": "Price",
+      "stockQty": "Units in stock",
+      "stockLabel": "In stock",
+      "unknownDimension": "—"
+    },
     "errors": {
       "generic": "Something went wrong. Please try again.",
       "admin_vinyl_color_not_found": "That vinyl colour no longer exists.",
       "auth_forbidden": "You do not have permission to do that.",
-      "auth_not_authenticated": "Please sign in to continue."
+      "auth_not_authenticated": "Please sign in to continue.",
+      "admin_stole_not_found": "That stole no longer exists.",
+      "admin_stole_colour_not_found": "That fabric colour no longer exists.",
+      "admin_stole_style_not_found": "That stole style no longer exists.",
+      "admin_style_code_taken": "Another style already uses that code.",
+      "admin_stole_pair_taken": "That colour is already offered in that style. Edit the stole that exists rather than adding a second one.",
+      "admin_style_in_use": "A customer design already uses this cut, so its print areas are fixed. Retire this cut and add the new one — saved designs stay exactly where they are.",
+      "admin_duplicate_panel_role": "Two print areas share one place on the garment. Each place may be used once.",
+      "admin_panel_exceeds_platen": "A print area is larger than the press bed recorded in the shop settings.",
+      "admin_product_not_found": "That product no longer exists."
     }
   },
   "Configurator": {

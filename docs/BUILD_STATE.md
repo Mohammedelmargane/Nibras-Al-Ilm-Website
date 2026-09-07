@@ -12,7 +12,32 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T14a (Phase 7) — configurator admin foundation + the vinyl-colour screen**
+Last completed task: **T14b (Phase 7) — the three stole screens: cuts, fabrics, and the pairs
+they make** (2026-09-07) — §11's "configurator inventory CRUD" for the thing §15's acceptance
+sentence is actually about. T14a proved "no code deployment" for **vinyl**, the restocking surface;
+a *stole* took three more screens, because a stole is a **colour cut in a style** and its three
+resources had a write API since T13 and no screen at all. `/admin/configurator/stole-styles`,
+`/stole-colours` and `/stoles` now exist, and the sub-nav lists them in the order the shop builds a
+stole — describe the cut, add the fabric, pair them at a price — because **a fabric with no pair
+reaches no customer**, which is the first thing that goes wrong and is now said on the screen rather
+than discovered. **D24's freeze is carried into the UI structurally, not as a guess**: labels and
+geometry are two forms with two saves, because `PATCH` is always allowed and
+`PUT …/panels` is refused once a design references the cut, and a rename must not be lost to a
+refusal. Whether a style is in use is deliberately **not** predicted — the admin API does not expose
+customer designs, and it should not — so the form is always offered and `admin.style_in_use`
+answers, with wording that names the operation that does work (retire this cut, add the new one).
+**The T13 error codes got their wording here**, all nine, in both locales. Geometry is a list, not a
+row at a time: each print area is its own labelled group, order *is* `position` (the server derives
+it), and a repeated `role` is refused in the browser as well as at the API, because a role is the
+identity a design's content is carried across a style change by. `make lint` green, `make test`
+**1492** backend + **340** frontend (+11) green, `make test-e2e` **12/12 green** (11 before this
+task), including a new `ar` spec that runs the whole loop — a cut described with two print areas,
+re-cut while nothing uses it, a fabric added, the pair priced, the stole appearing in a customer's
+editor, and the swatch leaving again when the pair is retired — naming no seeded colour, fabric or
+cut (Rule 4) and asserting no price (Rule 2). **Two screens remain**: fonts (T14c) and clip art +
+templates (T14d).
+
+Previous task: **T14a (Phase 7) — configurator admin foundation + the vinyl-colour screen**
 (2026-09-07) — §11's "configurator inventory CRUD", launch-blocking because restocking is a routine
 weekly act. All five backends existed and **nothing in the frontend called any of them**, so §15's
 "no code deployment" claim was true of the database, true of the API, and not true of the shop.
@@ -31,7 +56,7 @@ that performs the §15 loop in `ar` — admin fills the form, the swatch appears
 editor, retiring it takes it back out — naming no colour or fabric (Rule 4) and asserting no price
 (Rule 2). **The other four screens are not built**, still owned by T14. `make lint` green,
 `make test` **1492** backend (+3) + **329** frontend (+8) green.
-Previous task: **T13 (Phase 7) — `StoleStyle` / `StolePanel` / `StoleColour` write API**
+Earlier task: **T13 (Phase 7) — `StoleStyle` / `StolePanel` / `StoleColour` write API**
 (2026-09-07) — the missing half of §15's "adding a new stole colour changes the UI with no code
 deployment". A stole is a **colour cut in a style**, and `/admin/configurator` routed only the
 *pair*; its two dimensions had **no write surface at all**, so a new fabric — or a genuinely new cut
@@ -53,7 +78,7 @@ a design across a style change) and a derived, never-client-supplied `position`.
 pair stopped **500-ing** on an unknown dimension id or a re-offered pair — both are codes now.
 **UI: none — backend-complete / UI-deferred, owner T14.** `make lint` green, `make test` **1489**
 backend (+12) + **321** frontend green.
-Earlier task: **T12 (Phase 7) — admin design fonts resolvable by the render tier**
+Before that: **T12 (Phase 7) — admin design fonts resolvable by the render tier**
 (2026-09-07) — a Phase-4 T4 defect, found at Phase-5 T2 and open since: the admin upload wrote
 `fonts/<uuid>.<ext>` through the `StorageBackend` while the resolver read
 `<render_fonts_dir>/<family>.woff2`, so **only the four seeded families resolved** and any font the
@@ -73,7 +98,7 @@ whose sha256 equals the hash recorded at upload. **The editor half is a recorded
 the picker offers shop fonts the canvas never registers, so one is still measured against a
 substitute face in the browser (owner: T14). `make lint` green, `make test` **1477** backend (+10) +
 **321** frontend green.
-Before that: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
+Task before that: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
 retention half, closing a gap open since Phase-5 T9: a guest's uploaded image had an owner
 (`session_id`) but no way back, so a session that lapsed without producing a design, a cart line or
 an order left the row and the bytes behind for ever. **Q13 is answered as D22** — 30 days, as
@@ -90,7 +115,7 @@ a storage failure retains rather than orphans. `make lint` green, `make test` **
 + **321** frontend green, both systemd units verified, every protection test mutation-checked, and a
 live scratch walkthrough in which a cart-held §9 artwork survived and then went — with its
 `artwork/` preview — the moment its line was deleted.
-Task before that: **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment
+And before that: **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment
 serving** (2026-09-07) — T9 built the mechanism and guarded nothing with it; T10 throws the switch,
 and two §13 clauses go from unimplemented to enforced. **The hole it closes is concrete:** a
 bank-transfer receipt — an account name and an amount, photographed by a customer — was fetchable
@@ -111,7 +136,7 @@ remount working, with a single `GET /assets/{id}` retry in `StoleCanvas` for the
 not cover. §13.6's *separate domain* half is deferred to **T21** with the Caddyfile, recorded as a
 gap. `make lint` green, `make test` **1444** backend (+29) + **321** frontend (+9) green,
 `make test-e2e` green at 6 desktop + 4 mobile.
-And before that: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
+Earlier still: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
 implementation** (2026-09-06) — §13.5's first half, which the tree had no mechanism for at all: a
 storage URL was permanent and the five public prefixes were mounted with no credential check. T9
 builds the primitive — an HMAC over the key **and** the expiry, `?exp=…&sig=…`, verified by every
@@ -361,6 +386,82 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T14b (Phase 7) — Admin UI: stole styles, fabric colours, and the stoles they pair into
+  (frontend)** (2026-09-07). §11's *"configurator inventory CRUD"* for the resource §15's acceptance
+  sentence names: *"adding a new stole colour to the database changes the UI with no code
+  deployment."* T14a made that true for **vinyl**, which is the §11 restocking surface. A stole is a
+  **colour cut in a style**, so it needed three more screens: T13 built the write API for all three
+  and BUILD_STATE recorded it *backend-complete / UI-deferred, owner T14*. deps: T13, T14a.
+  - **Three screens, ordered the way a stole is built.** `/admin/configurator/stole-styles` (the
+    cut), `/stole-colours` (the fabric), `/stoles` (the pair, at its own price), each a page over a
+    table component, all on T14a's section layout — so the role guard, the admin bar and the
+    sub-nav are still written once. `ConfiguratorNav` lists the three in that order rather than
+    alphabetically, because **a fabric with no pair reaches no customer at all**
+    (`services/configurator.list_stoles` filters the dimensions down to those appearing in a live
+    pair). That is the first thing that goes wrong on these screens, so each one's intro says it
+    instead of leaving "I added the colour and nothing happened" to be discovered.
+  - **The price is on the pair, and nowhere else.** No price field appears on the fabric or the cut
+    — §4 puts `base_price` on `StoleBase` because a maroon standard stole and a maroon three-place
+    stole are different garments. The pair form types LYD and sends integer dirham, boundary
+    parsing rather than pricing math (Rule 2); the stoles table renders stored money read-only in
+    the locale's own numerals.
+  - **D24's geometry freeze is structural in the UI too.** `PATCH /stole-styles/{id}` carries no
+    geometry and is always allowed; `PUT /stole-styles/{id}/panels` replaces the whole geometry and
+    is refused once a design references the cut. So the edit path is **two forms with two saves**
+    (`StoleStyleForm` + `StoleStylePanelsForm`), not one form that PUTs everything — otherwise a
+    rename would be lost to a refusal the shop could not have predicted. **At create there is no
+    split**: a style with no print area is refused by `stole_layout.specs_of_style` rather than
+    defaulted, so the panel editor is embedded in the create form and posted in the same request.
+  - **Whether a style is in use is deliberately not predicted.** No admin endpoint answers it, and
+    none should — a customer's saved design is not admin inventory — so the geometry form is always
+    offered and the 409 is the answer. Its wording names the operation that *does* work: retire this
+    cut and add the new one, which is what leaves saved designs where they are. A disabled button
+    with a guessed reason would have been wrong in both directions.
+  - **`lib/admin/stole-style.ts` — the geometry seam, pure and unit-checkable.** `toGeometryInput`
+    turns typed strings into the integer millimetres the column stores (truncating **inwards**: a
+    print area is a rectangle the press has to clear); `repeatedRoles` catches at the form what
+    `admin.duplicate_panel_role` catches at the API, because `role` is the identity a design's
+    content is carried across a style change by (`core.panels.panel_by_role` returns the *first*
+    match, so a doubled role makes that carry-over arbitrary); `blankPanel` offers the first unused
+    role and **deliberately does not derive behaviours from the role** — that a side panel's text
+    runs along its length is a fact about this shop's cut, and deciding it in the frontend would put
+    a manufacturing rule where the admin cannot see it disagreeing with the garment.
+  - **`position` is never sent.** The server derives it from array order, so the editor moves rows
+    (`Move earlier` / `Move later`) instead of exposing a field with a second source of truth. Each
+    print area is its own `fieldset`, so a control belongs to a *named* area rather than to a
+    position in the document — which is also what lets the e2e spec address one.
+  - **The one number these screens interpolate goes through `formatNumber`.** A print area's name
+    carries its ordinal, and a bare `{position}` in an ICU message is formatted by
+    *intl-messageformat*, not by `lib/format/numerals` — so its digits would come from whatever
+    numbering system the runtime's ICU defaults `ar` to, bypassing the 2026-08-29 decision that maps
+    **both** locales to Latin digits. Node 26's ICU happens to resolve `ar` to `latn`, so this was
+    not a visible defect; it was an unowned one. Formatting first and substituting a string keeps
+    that decision's "single point of change" true.
+  - **The T13 error codes got their wording, all nine, in both locales** — `admin.style_in_use`,
+    `admin.duplicate_panel_role`, `admin.panel_exceeds_platen`, `admin.style_code_taken`,
+    `admin.stole_pair_taken`, `admin.stole_colour_not_found`, `admin.stole_style_not_found`,
+    `admin.stole_not_found`, `admin.product_not_found` — closing the gap T14a recorded. The panel
+    vocabulary (roles, orientations, line policies, alignments, cross-alignments, print methods) is
+    message keys throughout, so no role or wrapping policy is spelled out in a component (Rule 4),
+    and the alignment vocabulary stays logical — `start`/`center`/`end`, never left/right (Rule 5).
+  - **Tests.** `lib/admin/stole-style.test.ts` (+11): millimetre truncation and the `NaN` an empty
+    field must produce (`Number("")` is 0, which would have been a zero-width print area), the
+    unused-role default, repeated roles named once however many panels claim them, and the
+    round-trip of a stored panel through the form and back onto the wire with no `position`.
+    `backend/tests/test_message_parity.py` needed no change and did its job: the whole-bag parity it
+    added at T14a covers every key added here.
+  - **`e2e/admin-stoles.spec.ts` — the §15 loop across all three screens, in `ar`.** A cut is
+    described with two print areas and read back from the admin API as positions `[0, 1]` at the
+    millimetres typed; it is **re-cut** while nothing references it and comes back replaced whole
+    rather than merged; a fabric is added and asserted to reach **no** customer while it has no
+    pair; the pair is priced, and the cut then appears in the customer's style picker with that
+    fabric selectable beside it; retiring the pair takes it back off sale while leaving the fabric
+    active. Names no seeded colour, fabric or cut and reads the print-method checkboxes off the
+    form's own options (Rule 4); types a price and asserts none (Rule 2); `dir="rtl"` asserted.
+  - **Not built: fonts (T14c) and clip art + templates (T14d)**, still owned by T14. Recorded under
+    "Known gaps / deferred". The `admin.style_in_use` *refusal* is covered by T13's backend tests
+    rather than by the browser spec — reaching it in Playwright would mean saving a customer design
+    against the new cut first, which is the configurator spec's subject, not this one's.
 - **T14a (Phase 7) — Configurator admin foundation + the vinyl-colour screen (frontend)**
   (2026-09-07). §11's *"configurator inventory CRUD (stoles, vinyl colours, fonts, clip art,
   templates)"*, **launch-blocking** in the phase plan because restocking is a routine weekly act.
@@ -7221,6 +7322,32 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
 
 ## Decisions made
 
+### Phase 7 decisions (2026-09-07, during T14b)
+Three decisions, all about how D24's geometry freeze is carried into a form. None needed a new
+answer from the spec: D24 settled *what* freezes, and these settle what a screen does about it.
+
+- **A style is edited through two forms with two saves, not one.** `PATCH /stole-styles/{id}`
+  carries no geometry and is allowed at any time; `PUT /stole-styles/{id}/panels` replaces the whole
+  geometry and is refused once a design references the cut. A single form that sent both would make
+  a **rename** fail on a cut customers have designed on — the one edit D24 explicitly keeps open.
+  So `StoleStyleForm` (labels, code, product edge, active) and `StoleStylePanelsForm` (print areas,
+  gap, cross-alignment) are separate, with their own buttons and their own error lines. **At create
+  there is no split**: a style with no print area is refused by `stole_layout.specs_of_style` rather
+  than defaulted, so the panel editor is embedded in the create form and posted in one request.
+- **Whether a style is in use is not predicted in the browser.** No admin endpoint answers it, and
+  adding one would mean the admin surface reporting on customers' saved designs — which is not
+  inventory. So the geometry form is always offered and the 409 `admin.style_in_use` is the answer,
+  worded to name the operation that *does* work (retire this cut, add the new one, which leaves
+  saved designs where they are). A disabled button with a guessed reason would be wrong both ways:
+  it would block a shop whose designs were all deleted, and it would still not stop a race.
+- **A new print area's behaviours default to the first option, never to something derived from its
+  role.** That a side panel's text runs along its length and must not wrap is a fact about *this
+  shop's cut*, not about the platform — `core/panels` types the vocabulary and the rows carry the
+  choice (Rule 4). Deriving it in the form would put a manufacturing rule where the admin cannot see
+  it disagreeing with the garment in front of them. The one thing the form does derive is the
+  **role** of an added panel — the first not already used — because that is the only value that
+  cannot be an immediate duplicate, and a duplicate role is refused at both ends anyway.
+
 ### Phase 7 decisions (2026-09-05, during T7)
 Two decisions, both about what §9's scan gate is a gate on. Full text in
 `docs/decisions/phase-7-decisions.md` D18–D19.
@@ -8053,24 +8180,26 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
-- **Four of the five configurator-inventory screens are still unbuilt** — phase-7 T14a,
-  2026-09-07. The section now exists (`/admin/configurator`, its layout, sub-nav, API client and
-  message namespace) with **vinyl colours** built on it. Still to come, in the revised split:
-  **T14b** stoles / styles / colours (the T13 write surface — three interlocking resources and the
-  panel geometry sub-form, the hardest of the five), **T14c** fonts, **T14d** clip art + templates
-  (both multipart upload forms that can share a component). Each adds its own Zod mirrors to
-  `lib/api/admin-configurator.ts`, its own tab to `ConfiguratorNav` — which lists only screens that
-  exist, so nothing links to a 404 — and its keys to the `AdminConfigurator` bag in **both**
-  locales, which `test_message_parity` now enforces. **Owner: T14.**
-- **The T13 admin error codes still have no wording** — phase-7 T14a, 2026-09-07. `admin.style_in_use`,
+- **Two of the five configurator-inventory screens are still unbuilt** — phase-7 T14b,
+  2026-09-07 (was four at T14a). Built so far: **vinyl colours** (T14a) and the three stole
+  resources — **styles, fabric colours and the pairs** (T14b). Still to come: **T14c** fonts,
+  **T14d** clip art + templates. Each adds its own Zod mirrors to `lib/api/admin-configurator.ts`,
+  its own tab to `ConfiguratorNav` — which lists only screens that exist, so nothing links to a 404
+  — and its keys to the `AdminConfigurator` bag in **both** locales, which `test_message_parity`
+  enforces. **Fonts carry a second half that is not a CRUD screen**: the editor still never
+  registers a shop-uploaded family with the canvas, so one is measured against a substitute face in
+  the browser (recorded separately below, phase-7 T12). **Owner: T14.**
+- **~~The T13 admin error codes still have no wording~~ — CLOSED at phase-7 T14b, 2026-09-07.**
+  All nine now have bilingual wording in `AdminConfigurator.errors` (`admin.style_in_use`,
   `admin.duplicate_panel_role`, `admin.panel_exceeds_platen`, `admin.style_code_taken`,
-  `admin.stole_pair_taken`, `admin.stole_colour_not_found` and `admin.stole_style_not_found` reach
-  no screen yet, so the `AdminConfigurator.errors` bag deliberately carries only what the vinyl
-  screen can raise. They are added with the stoles/styles/colours screen that can surface them.
-  **Owner: T14b.**
-- **No admin screen writes a stole style or a fabric colour — the API is the only way in** —
-  phase-7 T13, 2026-09-07. **backend-complete / UI-deferred.** *(Partly closed at T14a: the
-  configurator admin section and its plumbing now exist; this specific surface is T14b.)* T13 built the write surface for a
+  `admin.stole_pair_taken`, `admin.stole_colour_not_found`, `admin.stole_style_not_found`,
+  `admin.stole_not_found`, `admin.product_not_found`), added with the screens that can raise them.
+  `admin.style_in_use`'s wording names the operation that does work — retire this cut, add the new
+  one — rather than restating the refusal.
+- **~~No admin screen writes a stole style or a fabric colour — the API is the only way in~~ —
+  CLOSED at phase-7 T14b, 2026-09-07.** `/admin/configurator/stole-styles`, `/stole-colours` and
+  `/stoles` are built, and `e2e/admin-stoles.spec.ts` performs the §15 loop through them in `ar`.
+  The original entry, kept for the reasoning it records: T13 built the write surface for a
   stole's two dimensions (`/admin/configurator/stole-colours`, `/stole-styles`, and
   `PUT /stole-styles/{id}/panels`); nothing in `frontend/app/[locale]/(shop)/admin/` calls it, and
   `AdminNav.tsx` still links no configurator page at all. Until then the §15 promise is performable
@@ -8087,8 +8216,9 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   to carry `admin_product_not_found` already; the configurator codes have nowhere to live until the
   screens do. `test_message_parity` does not cover `admin.*` — its forcing function is scoped to the
   `design.*` constants, the production-file kinds and the §7 row verdicts — so nothing fails, and a
-  key added now would sit unread in both locales. **T14a adds the screens and the keys together.
-  Owner: T14.**
+  key added now would sit unread in both locales. ~~**T14a adds the screens and the keys
+  together.**~~ **Corrected: T14a took foundation + vinyl and T14b took this surface**, with the
+  screens and their keys landing together as the entry intended.
 - **The platen ceiling is seeded at 0, so no panel size is refused until the shop measures its
   press** — phase-7 T13, 2026-09-07, **deliberate (D24)**, and the same disposition as
   `configurator.min_text_height_mm` / `min_vinyl_stroke_mm`, which have shipped at 0 since Phase-5

@@ -1,7 +1,12 @@
 import { queryOptions } from "@tanstack/react-query";
 
 import { getAdminProduct, listAdminProducts } from "./admin";
-import { listAdminVinylColors } from "./admin-configurator";
+import {
+  listAdminStoleColours,
+  listAdminStoleStyles,
+  listAdminStoles,
+  listAdminVinylColors,
+} from "./admin-configurator";
 import { getDpiReport } from "./assets";
 import { getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
@@ -234,6 +239,33 @@ export function adminVinylColorsQuery() {
   return queryOptions({
     queryKey: ["admin-vinyl-colors"] as const,
     queryFn: listAdminVinylColors,
+  });
+}
+
+// The three admin resources that describe a stole (§11). Locale-agnostic and inactive-inclusive
+// for the same reason as the vinyl inventory: the admin contract is a bilingual passthrough, and
+// retired rows are only visible here.
+//
+// Kept as three entries rather than one because they are three resources with three screens — but
+// the stoles screen reads all three, since a pair is two ids and the labels live on its dimensions.
+export function adminStoleColoursQuery() {
+  return queryOptions({
+    queryKey: ["admin-stole-colours"] as const,
+    queryFn: listAdminStoleColours,
+  });
+}
+
+export function adminStoleStylesQuery() {
+  return queryOptions({
+    queryKey: ["admin-stole-styles"] as const,
+    queryFn: listAdminStoleStyles,
+  });
+}
+
+export function adminStolesQuery() {
+  return queryOptions({
+    queryKey: ["admin-stoles"] as const,
+    queryFn: listAdminStoles,
   });
 }
 
