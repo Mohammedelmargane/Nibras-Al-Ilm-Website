@@ -360,8 +360,10 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
     reported `considered: 0` and kept an expired row; a §9 artwork sitting in a **cart** survived
     with its line intact, and once the line was deleted the next pass took it with
     `objects_deleted: 2` — the file **and** its `artwork/` preview.
-  - **Deferred:** a registered account's orphaned upload is not swept (D22's stated scope
-    boundary, recorded as a gap below).
+  - **Out of scope, settled:** a registered account's upload is never swept (D22's scope
+    boundary). Written up as a gap when this shipped and **re-confirmed by the product owner the
+    same day** as the wanted behaviour, so it is recorded below as closed-unless-triggered rather
+    than deferred — a future session should not "fix" it.
 - **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment serving** (2026-09-07). T9 built
   the mechanism and guarded nothing with it; T10 throws the switch and does the read-layer work that
   has to land in the same commit. Two §13 clauses go from unimplemented to enforced: §13.5's
@@ -8195,17 +8197,24 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   reclaims the row, the file and its §9 `artwork/` preview. An asset held by a design, a cart line
   or any order — including a frozen `OrderItem` snapshot — is never swept at any age. **What
   remains is the narrower boundary below**, which is scope, not the same gap.
-- **A registered account's orphaned upload is kept indefinitely** (Phase 7, T11 — D22's stated
-  scope boundary). The sweep reclaims rows with `user_id IS NULL` only: the gap it closed was
-  recorded as *"no owner able to reclaim them"*, and a registered account is a durable owner in a
-  way a lapsed guest session is not. So an `UploadedAsset` owned by a real account that no design,
-  cart line or order references is never deleted. **Cost:** the bytes accumulate, bounded by the
-  `configurator.max_image_bytes` cap and the §13.4 upload rate limit but by nothing else, and there
-  is no "my uploads" screen on which the customer would notice either way. **Fix, if the shop wants
-  it:** one predicate in `sweep_expired_guest_assets` — the reference walk and the storage handling
-  are already owner-agnostic — plus a second `Setting` if registered uploads should keep a longer
-  window than guest ones. Deliberately not built now: deleting a live account's files is a bigger
-  decision than the one Q13 asked, and it was not asked.
+- **A registered account's upload is never swept — CLOSED-UNLESS-TRIGGERED, not deferred**
+  (Phase 7, T11 — D22, confirmed by the product owner 2026-09-07). The sweep reclaims rows with
+  `user_id IS NULL` only. This was written up as a gap when T11 shipped; the shop has since
+  confirmed it as the wanted behaviour, so it is **a settled scope decision with a trigger**, in
+  the same class as Q17's weight-based shipping — not work waiting to be done. An `UploadedAsset`
+  owned by a real account that no design, cart line or order references is kept indefinitely, and
+  a future session should not "fix" it.
+  **Why.** The gap T11 closed was recorded as *"no owner able to reclaim them"*: a lapsed guest
+  session is unreachable, a registered account is not. Deleting a live account's files is a
+  different decision from reclaiming ownerless bytes, and it is not one anything has asked for.
+  **What it costs, stated plainly:** those bytes accumulate, bounded by the
+  `configurator.max_image_bytes` cap and the §13.4 upload rate limit and by nothing else, and there
+  is no "my uploads" screen on which the customer would notice either way.
+  **The trigger** is registered-account storage actually growing enough for the shop to care —
+  measured, not assumed — and the shop asking. The change would then be one predicate in
+  `sweep_expired_guest_assets` (the reference walk and the storage handling are already
+  owner-agnostic) plus a second `Setting`, since a registered upload would almost certainly want a
+  longer window than a guest one.
 - **Nothing scans an upload for viruses** (Phase 5, T9). `virus_scan_status` is recorded `pending`
   and never advances: ClamAV is **Phase 7** (§9), and the column exists so the scanner has somewhere
   to write. Uploads are customer-supplied bytes served from the local storage backend, so this is a

@@ -941,8 +941,12 @@ one-shot with a session, so nothing stood between this number and a row.
 *"a guest's assets outlive their session with no owner able to reclaim them"*, and that clause is
 the scope: a registered account is a durable owner that can still be reached, so its orphaned upload
 is left alone. The cost is stated rather than hidden — a registered customer's abandoned upload is
-kept indefinitely, and there is no screen on which they would notice either way. Recorded as a gap
-in BUILD_STATE; the fix, if the shop wants it, is one predicate.
+kept indefinitely, and there is no screen on which they would notice either way. **This half was
+re-confirmed by the product owner the same day**, after T11 shipped and wrote it up as a gap: it is
+wanted behaviour, so BUILD_STATE now records it as **closed-unless-triggered** rather than deferred,
+in the same class as Q17. The trigger is registered-account storage measurably growing *and* the
+shop asking; the change would then be one predicate plus a second `Setting`, since a registered
+upload would want a longer window than a guest one.
 
 **3. `created_at` is the clock, not `updated_at`.** Q13 words the window as "from last reference",
 and for anything this sweep can see the two dates coincide: an asset with a live reference is never
