@@ -1,7 +1,8 @@
 """Admin configurator-inventory write/read contract (SPEC §11, §13.3).
 
-The admin surface over the configurator inventory (``StoleBase`` / ``VinylColor`` /
-``DesignFont`` / ``ClipArt``) — deliberately *not* the public one (``schemas/configurator``): it
+The admin surface over the configurator inventory (``StoleStyle`` + ``StolePanel`` /
+``StoleColour`` / ``StoleBase`` / ``VinylColor`` / ``DesignFont`` / ``ClipArt``) — deliberately
+*not* the public one (``schemas/configurator``): it
 is a **bilingual passthrough** (both ``*_ar`` and ``*_en`` carried, never locale-resolved), it
 exposes ``is_active`` and the raw stock columns, and it includes inactive rows. Editing needs the
 raw rows, not the storefront view (same split as ``schemas/admin_catalogue`` vs
@@ -25,12 +26,119 @@ import uuid
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.panels import (
+    CrossAlign,
+    LinePolicy,
+    PanelRole,
+    TextAlign,
+    TextOrientation,
+)
 from app.models.configurator import PrintMethod, VinylFinish
 
 # Shared field constraints, declared once.
 _Name = Field(min_length=1, max_length=255)
 # "#RRGGBB" or "#RRGGBBAA" (the model column is String(9)).
 _Hex = Field(pattern=r"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")
+
+
+# --- Stole styles and their panels (phase-7 T13) ----------------------------
+# A style is how a stole is *cut*: a named, ordered set of print areas. The geometry lives in the
+# panels, because panels within one style are not the same size (a side strip is 250 x 1600 against
+# the back yoke's 450 x 450). Dimensions are rows (Rule 4 — a new platen must never be a deploy);
+# the *behaviours* a panel can have are the ``core/panels`` enums, so an unknown orientation or
+# line policy is a 422 here rather than a ``StoleLayoutError`` at render time.
+
+
+class StolePanelIn(BaseModel):
+    """One print area of a style — one pressing on the platen (§5.4).
+
+    Carries no ``position``: order is the array's own, assigned by the service, so duplicate or
+    gapped positions cannot be expressed. Dimensions are integer millimetres and at least 1 — a
+    zero-width panel is a print area nothing fits in.
+    """
+
+    role: PanelRole
+    print_area_width_mm: int = Field(ge=1)
+    print_area_height_mm: int = Field(ge=1)
+    orientation: TextOrientation
+    line_policy: LinePolicy
+    default_align: TextAlign
+
+
+class StolePanelOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    position: int
+    role: str
+    print_area_width_mm: int
+    print_area_height_mm: int
+    orientation: str
+    line_policy: str
+    default_align: str
+
+
+class StoleStyleGeometryIn(BaseModel):
+    """A style's **whole** geometry, replaced atomically (``PUT``).
+
+    The panel list, the gap between panels and the cross-axis alignment are one thing, not three:
+    all three feed ``panel_layout``, and a design's absolute canvas coordinates are meaningless
+    without every one of them. Replacing rather than merging is what the seed's ``_upsert_style``
+    already does, for the same reason — the list *is* the geometry, so a partial edit would leave
+    stale rows behind.
+    """
+
+    panels: list[StolePanelIn] = Field(min_length=1)
+    panel_gap_mm: int = Field(default=0, ge=0)
+    cross_align: CrossAlign = CrossAlign.top
+
+
+class StoleStyleCreate(StoleStyleGeometryIn):
+    """A new cut of stole, with its panels, in one request.
+
+    Panels are required at create: a style with none has no print area, which
+    ``stole_layout.specs_of_style`` refuses rather than defaults (we would not know where the
+    customer's ink goes).
+    """
+
+    # Stable machine identifier (STANDARD / THREE_PLACE / …) — an identifier, so not bilingual.
+    code: str = Field(min_length=1, max_length=64)
+    name_ar: str = _Name
+    name_en: str = _Name
+    # The catalogue product whose PriceTier ladder tiers a configured line of this cut (Phase-6
+    # Q2). Unset means no volume break — exactly the pre-Phase-6 behaviour.
+    product_id: int | None = Field(default=None, ge=1)
+    is_active: bool = True
+
+
+class StoleStyleUpdate(BaseModel):
+    """Partial update of everything that is **not** geometry.
+
+    Geometry is deliberately absent (phase-7 D24 / Q14): moving a panel under a saved design
+    silently changes where that design's ink lands relative to its print area. It is replaced
+    through ``PUT /stole-styles/{id}/panels``, which refuses once a design references the style —
+    so the freeze is structural rather than a per-field guard here.
+    """
+
+    code: str | None = Field(default=None, min_length=1, max_length=64)
+    name_ar: str | None = Field(default=None, min_length=1, max_length=255)
+    name_en: str | None = Field(default=None, min_length=1, max_length=255)
+    product_id: int | None = Field(default=None, ge=1)
+    is_active: bool | None = None
+
+
+class StoleStyleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    code: str
+    name_ar: str
+    name_en: str
+    product_id: int | None = None
+    panel_gap_mm: int
+    cross_align: str
+    is_active: bool
+    panels: list[StolePanelOut]
 
 
 # --- Stoles -----------------------------------------------------------------

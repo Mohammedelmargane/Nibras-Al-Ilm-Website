@@ -1049,3 +1049,79 @@ backend-only and the fix is frontend wiring plus a spec, so it is carried under 
 deferred" with T14 named as its owner rather than folded in here.
 
 **Authorised by:** the product owner, 2026-09-07, choosing all three at the start of T12.
+
+---
+
+## D24 (Q14 + the panel-geometry rules) — a style's geometry freezes once a design references it, and the platen it must fit is a `Setting`
+
+**Question.** Once designs reference a `StoleStyle`, is the style editable? Asked because T13 adds
+the write API for a stole's two dimensions — `StoleStyle`/`StolePanel` (how a stole is cut) and
+`StoleColour` (the fabric) — neither of which had one. Before T13 the only creation path was
+editing `STYLES` in `backend/scripts/seed.py` and deploying, so §15's "adding a new stole colour
+changes the UI with no code deployment" was true only of a colour someone had already seeded.
+
+**Decision, in three parts.**
+
+**1. Panel geometry freezes once a design references the style; everything else stays editable** —
+the phase plan's own recommendation, taken as written. `PUT /admin/configurator/stole-styles/{id}/
+panels` replaces the whole geometry (the panel list, `panel_gap_mm`, `cross_align`) and returns
+**409 `admin.style_in_use`** once any `Design` or `DesignTemplate` resolves through the style.
+`code`, `name_ar`/`name_en`, `product_id` and `is_active` stay editable forever, through `PATCH`.
+
+A saved design's coordinates are **absolute canvas millimetres** and mean nothing without the panel
+positions they were placed against. Moving a panel under one silently changes where that design's
+ink lands relative to its print area — the T1 failure mode arriving from the admin side, and under
+Rule 1 it ends up baked into a print file. The shop's real operation is "retire this cut, add the
+new one", which soft-delete plus create already supports, so nothing is lost.
+
+The freeze is **structural, not a per-field guard**: `StoleStyleUpdate` carries no geometry fields
+at all, and geometry lives behind the one route that checks. That is also why the replacement is a
+`PUT` of the whole set rather than a `PATCH` of parts — all three inputs feed
+`core.panels.panel_layout`, so they are one thing, and the seed's `_upsert_style` already rewrites
+the panel list wholesale for the same reason (the list *is* the geometry; merging leaves stale
+rows).
+
+**Placed orders are deliberately not counted as references.** An `OrderItem` carries its own layout
+snapshot (`services/stole_layout.freeze_style`) and never dereferences a live row, so retiring or
+re-cutting a style cannot move ink on an order already paid for. That is exactly why *retiring* is
+always allowed while *re-cutting* is not — and it is asserted, not assumed
+(`test_retiring_a_style_leaves_a_frozen_order_rendering_identically`).
+
+**2. "Panels must not overlap" was not a real check; "within the garment" became two `Setting`
+rows.** The T13 plan asks that panel geometry validation reject panels that overlap and panels
+outside the garment. **The first has nothing to check.** `stole_panel` carries no x/y — panels are
+*packed* by `core.panels.panel_layout`, left to right, each starting after everything before it plus
+one gap per boundary. Two panels cannot overlap because neither one has a position to collide with.
+The plan's premise is wrong on that point and no code was written for it.
+
+"Within the garment" has no stored extent either, so it is expressed as the thing that is physically
+real: the press bed. `configurator.max_panel_width_mm` and `configurator.max_panel_height_mm`, both
+seeded at **`0` = check off**, read through the existing `design_validation.threshold_mm`. A panel
+*is* the platen limit of one pressing (§5.4), so a panel bigger than the press is a print area the
+shop cannot run. How big that bed is, is a fact about the shop's own machine — a number in code
+would be the hardcoded manufacturing rule Rule 4 exists to prevent — which is precisely the shape
+already set by `configurator.min_text_height_mm` / `min_vinyl_stroke_mm`, which also ship at 0.
+
+What *is* checked, beyond the schema's own bounds (≥1 panel, dimensions ≥ 1 mm, and the four
+behaviour fields typed as the `core/panels` enums so an unknown value is a 422 here rather than a
+`StoleLayoutError` at render time):
+
+- **A repeated role → `admin.duplicate_panel_role`.** `role` is the identity that survives a style
+  change: switching STANDARD → THREE_PLACE carries a design's content across by matching roles, via
+  `panel_by_role`, which returns the *first* match. Two LEFTs make that pick one arbitrarily.
+- **`position` is never client-supplied.** It is derived from the array's order, so duplicate or
+  gapped positions cannot be expressed at all.
+
+**3. The `StoleBase` pair got the error codes it never had.** Not asked, found while building: an
+unknown `stole_colour_id`/`stole_style_id` or a re-offered pair reached the FK and
+`uq_stole_base_colour_style` constraints and returned **500**. Both are now specific codes (§13.1) —
+422 `admin.stole_colour_not_found` / `admin.stole_style_not_found`, 409 `admin.stole_pair_taken` —
+guarded the same two ways as `FontFamilyTaken`: a pre-check for the clear code, backed by an
+`IntegrityError` catch so a race still fails safely. In scope because T13's own acceptance runs
+through creating that pair.
+
+**Colours are *not* frozen.** Narrowing a colour's `allowed_methods` under a saved design makes that
+design's next quote fail re-validation, which is Rule 3 working as intended — unlike geometry,
+nothing about a colour moves ink the customer already placed.
+
+**Authorised by:** the product owner, 2026-09-07, choosing parts 1 and 2 at the start of T13.

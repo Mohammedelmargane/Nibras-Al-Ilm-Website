@@ -260,6 +260,24 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "§5.4 minimum vinyl stroke width in mm. 0 disables the check; set it from what the shop's "
         "cutter and weeding can actually handle — thinner vinyl tears when weeded.",
     ),
+    # --- §5.4 the press bed a panel must fit inside (phase-7 T13/D24; Rule 4) ---------------
+    # A panel *is* the platen limit of one pressing, so a panel bigger than the press is a print
+    # area the shop cannot run — a design placed against it validates happily and then cannot be
+    # manufactured. Both ship at 0 (off) for the same reason as the two minimums above: how big the
+    # press bed is, is a fact about the shop's own machine. Measure it, set them, and the admin
+    # style API rejects oversized panels with `admin.panel_exceeds_platen`.
+    (
+        "configurator.max_panel_width_mm",
+        "0",
+        "§5.4 maximum width in mm of one stole panel — the shop's press bed. 0 disables the check; "
+        "set it from the physical platen. Enforced when a style's geometry is written (§11).",
+    ),
+    (
+        "configurator.max_panel_height_mm",
+        "0",
+        "§5.4 maximum height in mm of one stole panel — the shop's press bed. 0 disables the "
+        "check; set it from the physical platen. Enforced when a style's geometry is written.",
+    ),
     # --- §7 bulk personalisation (Phase-6 T1; Rule 4) --------------------------------------
     # How many distinct personalised fields one master design may declare. §7 puts the realistic
     # range at "typically a name field, sometimes a department or year"; 5 leaves a school room for

@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T12 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T13 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,29 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T12 (Phase 7) — admin design fonts resolvable by the render tier**
+Last completed task: **T13 (Phase 7) — `StoleStyle` / `StolePanel` / `StoleColour` write API**
+(2026-09-07) — the missing half of §15's "adding a new stole colour changes the UI with no code
+deployment". A stole is a **colour cut in a style**, and `/admin/configurator` routed only the
+*pair*; its two dimensions had **no write surface at all**, so a new fabric — or a genuinely new cut
+— meant editing `scripts/seed.py` and deploying. Three route groups now describe a stole:
+`/stole-colours`, `/stole-styles` and the existing `/stoles`. **Q14 is answered as D24** — panel
+geometry **freezes once a design references the style** (409 `admin.style_in_use`), because a saved
+design's coordinates are absolute canvas millimetres and moving a panel under one silently changes
+where its ink lands; labels, `code`, `product_id` and `is_active` stay editable. The freeze is
+structural: geometry is not on `PATCH` at all, it is replaced whole through
+`PUT /stole-styles/{id}/panels`, the one route that checks. Placed orders are deliberately not
+references — an `OrderItem` carries its own layout snapshot, which is why *retiring* a cut is always
+allowed while *re-cutting* one is not, and the test asserts a frozen layout byte-for-byte unchanged
+after the live style is re-cut **and** retired. **The plan's "panels must not overlap" turned out
+not to be a check that exists** — `stole_panel` carries no x/y and `panel_layout` packs panels, so
+they have no positions to collide with; what replaced it is the real limit, the press bed, as
+`configurator.max_panel_width_mm` / `max_panel_height_mm` seeded at **0 = off** (Rule 4, the shape
+`min_text_height_mm` already set). Also enforced: a repeated panel `role` (the identity that carries
+a design across a style change) and a derived, never-client-supplied `position`. The `StoleBase`
+pair stopped **500-ing** on an unknown dimension id or a re-offered pair — both are codes now.
+**UI: none — backend-complete / UI-deferred, owner T14.** `make lint` green, `make test` **1489**
+backend (+12) + **321** frontend green.
+Previous task: **T12 (Phase 7) — admin design fonts resolvable by the render tier**
 (2026-09-07) — a Phase-4 T4 defect, found at Phase-5 T2 and open since: the admin upload wrote
 `fonts/<uuid>.<ext>` through the `StorageBackend` while the resolver read
 `<render_fonts_dir>/<family>.woff2`, so **only the four seeded families resolved** and any font the
@@ -32,7 +54,7 @@ whose sha256 equals the hash recorded at upload. **The editor half is a recorded
 the picker offers shop fonts the canvas never registers, so one is still measured against a
 substitute face in the browser (owner: T14). `make lint` green, `make test` **1477** backend (+10) +
 **321** frontend green.
-Previous task: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
+Earlier task: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
 retention half, closing a gap open since Phase-5 T9: a guest's uploaded image had an owner
 (`session_id`) but no way back, so a session that lapsed without producing a design, a cart line or
 an order left the row and the bytes behind for ever. **Q13 is answered as D22** — 30 days, as
@@ -320,6 +342,89 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T13 (Phase 7) — `StoleStyle` / `StolePanel` / `StoleColour` write API (backend)** (2026-09-07).
+  The missing half of §15's *"adding a new stole colour to the database changes the UI with no code
+  deployment"*. A stole is a **colour cut in a style** (the 2026-08-28 remodelling), and
+  `/admin/configurator` routed only the *pair* — `StoleBase` — plus vinyl, fonts, clip art and
+  templates. Its two **dimensions** had no write surface at all: the only way to add a fabric colour
+  or a genuinely new cut was editing `STYLES` in `backend/scripts/seed.py` and deploying. So the §15
+  claim held only for a colour someone had already seeded. `StoleColourCreate`/`StoleColourUpdate`
+  had been sitting in `schemas/admin_configurator.py` since the remodelling, written and unrouted.
+  deps: none.
+  - **Q14 answered as D24**, with the product owner (2026-09-07), in three parts: **panel geometry
+    freezes once a design references the style** (the phase plan's own recommendation); **"within
+    the garment" becomes two `Setting` rows**, because "panels must not overlap" turned out not to
+    be a check that exists; and **the `StoleBase` pair got the error codes it never had**. Full
+    record: `docs/decisions/phase-7-decisions.md` D24.
+  - **Three route groups, because a stole is a pair.** `/stole-colours` (the fabric facts, incl.
+    `allowed_methods`), `/stole-styles` (the cut — a named, ordered set of print areas) and the
+    existing `/stoles` (the pair, at its own price). Each is list / create / get / patch /
+    soft-delete; paths mirror their model's spelling, as `VinylColor` → `/vinyl-colors` already did.
+    Geometry is **not** on `PATCH`: it is replaced whole through
+    **`PUT /stole-styles/{id}/panels`**, carrying the panel list, `panel_gap_mm` and `cross_align`
+    together — all three feed `core.panels.panel_layout`, and a design's absolute canvas
+    coordinates mean nothing without every one of them. The seed's `_upsert_style` already rewrote
+    the panel list wholesale for the same reason (the list *is* the geometry; merging leaves stale
+    rows), and the relationship's `delete-orphan` cascade makes the replacement converge.
+  - **The Q14 freeze is structural, not a per-field guard** (`services/admin_configurator.py`
+    `_style_in_use`, `replace_style_panels`). `StoleStyleUpdate` carries no geometry fields at all,
+    so there is nothing for `PATCH` to refuse; the one route that can move a panel is the one that
+    checks, returning **409 `admin.style_in_use`** once any `Design` or `DesignTemplate` resolves
+    through the style. `code`, `name_ar`/`name_en`, `product_id` and `is_active` stay editable
+    forever. **Placed orders are deliberately not counted as references:** an `OrderItem` carries
+    its own layout snapshot (`stole_layout.freeze_style`) and never dereferences a live row, which
+    is exactly why *retiring* a cut is always allowed while *re-cutting* one is not.
+  - **"Panels must not overlap" was not a real check.** The T13 plan asked for it; `stole_panel`
+    carries no x/y. Panels are *packed* by `panel_layout`, left to right, each starting after
+    everything before it plus one gap per boundary — two panels have no positions to collide with.
+    No code was written for it, and D24 records why. What replaced it is the physically real limit:
+    **`configurator.max_panel_width_mm` / `max_panel_height_mm`**, both seeded **`0` = off**, read
+    through the existing `design_validation.threshold_mm`. A panel *is* the platen limit of one
+    pressing (§5.4), so a panel bigger than the press bed is a print area the shop cannot run —
+    422 `admin.panel_exceeds_platen`. How big that bed is, is a fact about the shop's own machine
+    (Rule 4), which is the shape `configurator.min_text_height_mm` / `min_vinyl_stroke_mm` already
+    set: they ship at 0 too, waiting on a physical measurement.
+  - **What the geometry validation does check.** A repeated role → 422
+    `admin.duplicate_panel_role`: `role` is the identity that survives a style change (switching
+    STANDARD → THREE_PLACE carries a design's content across by matching roles, via `panel_by_role`,
+    which returns the *first* match), so two LEFTs make that pick one arbitrarily. `position` is
+    **never client-supplied** — derived from the array's order, so duplicate or gapped positions
+    cannot be expressed. At least one panel, dimensions ≥ 1 mm, and the four behaviour fields typed
+    as the `core/panels` enums, so an unknown orientation or line policy is a 422 here rather than a
+    `StoleLayoutError` at render time — which is what makes every admin-written row loadable by
+    `stole_layout._spec_of`.
+  - **The `StoleBase` pair stopped 500-ing** (not asked; found while building). An unknown
+    `stole_colour_id`/`stole_style_id` or a re-offered pair reached the FK and
+    `uq_stole_base_colour_style` constraints raw. Now 422 `admin.stole_colour_not_found` /
+    `admin.stole_style_not_found` (via `StoleDimensionNotFound`, which carries its own code — the
+    404-vs-422 split `TemplateSourceDesignNotFound` already makes: the addressed resource is a
+    *stole*, and it is the payload that is wrong) and 409 `admin.stole_pair_taken`. Guarded the same
+    two ways as `FontFamilyTaken`: a pre-check for the clear code, backed by an `IntegrityError`
+    catch so a race still fails safely. In scope because T13's own acceptance runs through creating
+    that pair. `_stole_fields` went with it — its `allowed_methods` coercion had been dead since
+    the field moved to `StoleColour`; the live copy is now `_colour_fields`, where it is needed.
+  - **Colours are not frozen.** Narrowing a colour's `allowed_methods` under a saved design makes
+    that design's next quote fail re-validation, which is Rule 3 working — unlike geometry, nothing
+    about a colour moves ink the customer already placed.
+  - **Files:** `app/api/admin/configurator.py` (two route groups + the panels route; `_http_error`
+    now honours a code carried on the exception), `app/schemas/admin_configurator.py`
+    (`StolePanelIn`/`Out`, `StoleStyleCreate`/`Update`/`GeometryIn`/`Out`),
+    `app/services/admin_configurator.py`, `backend/scripts/seed.py` (the two `Setting` rows),
+    `backend/tests/test_admin_configurator.py` (+12). **No migration** — no schema change; the three
+    tables have existed since the remodelling.
+  - **Tests (+12, `make test` 1489 backend).** The §15 loop performed through the API alone: a
+    fabric, a cut with declared panel geometry, the pair — and `GET /configurator/stoles` offers a
+    stole it has never seen, with no seed re-run. Plus the duplicate role; the platen ceiling
+    rejecting geometry that the *same* request accepts while the `Setting` is 0; wholesale geometry
+    replacement, re-read through `layout_of_style`; the Q14 freeze with a rename still succeeding
+    beside it; **a frozen order's layout asserted byte-for-byte unchanged after the live style is
+    re-cut and retired** (the T13 acceptance clause, via `freeze_style` → `layout_from_frozen`);
+    and the code/pair/FK conflicts.
+  - **UI: none — `backend-complete / UI-deferred`, owner T14.** T13 is the backend half by the phase
+    plan's own split; **T14 (admin UI: the five configurator-inventory screens)** depends on it and
+    is the named closer. No `admin.*` message keys were added in either locale, because there is no
+    screen yet to resolve them; T14 adds the screens and the keys together. Recorded under "Known
+    gaps / deferred".
 - **T12 (Phase 7) — Admin design fonts resolvable by the render/measure tier** (2026-09-07). The
   Phase-4 T4 gap, found at Phase-5 T2 and carried in "Known gaps" ever since:
   `POST /admin/configurator/fonts` saved the binary through the `StorageBackend` as
@@ -7863,6 +7968,34 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **No admin screen writes a stole style or a fabric colour — the API is the only way in** —
+  phase-7 T13, 2026-09-07. **backend-complete / UI-deferred.** T13 built the write surface for a
+  stole's two dimensions (`/admin/configurator/stole-colours`, `/stole-styles`, and
+  `PUT /stole-styles/{id}/panels`); nothing in `frontend/app/[locale]/(shop)/admin/` calls it, and
+  `AdminNav.tsx` still links no configurator page at all. Until then the §15 promise is performable
+  by a developer with an HTTP client, not by the shop — which is §11's actual requirement. **This is
+  the phase plan's own split, not a shortfall of T13:** T13 is named "(backend)" and **T14 (admin
+  UI: the five configurator-inventory screens)** declares `Depends on: T13` and is the named closer.
+  T14's own size note already anticipates splitting at the seam, with **T14a** taking exactly this
+  surface (stoles / styles / colours — the hardest forms). **No `admin.*` message keys were added in
+  either locale**, deliberately: the new codes (`admin.style_in_use`, `admin.duplicate_panel_role`,
+  `admin.panel_exceeds_platen`, `admin.style_code_taken`, `admin.stole_pair_taken`,
+  `admin.stole_colour_not_found`, `admin.stole_style_not_found`, `admin.product_not_found`) have no
+  screen to resolve them yet — nor do Phase-3 T4's `admin.stole_not_found` and the rest of that set.
+  The only message bag with `admin_*` strings is `AdminProducts.errors` (Phase-1 T10), which happens
+  to carry `admin_product_not_found` already; the configurator codes have nowhere to live until the
+  screens do. `test_message_parity` does not cover `admin.*` — its forcing function is scoped to the
+  `design.*` constants, the production-file kinds and the §7 row verdicts — so nothing fails, and a
+  key added now would sit unread in both locales. **T14a adds the screens and the keys together.
+  Owner: T14.**
+- **The platen ceiling is seeded at 0, so no panel size is refused until the shop measures its
+  press** — phase-7 T13, 2026-09-07, **deliberate (D24)**, and the same disposition as
+  `configurator.min_text_height_mm` / `min_vinyl_stroke_mm`, which have shipped at 0 since Phase-5
+  T2. `configurator.max_panel_width_mm` / `max_panel_height_mm` exist, are read on every style
+  write, and reject with `admin.panel_exceeds_platen` — but only once someone sets them. Picking a
+  number here would be the hardcoded manufacturing rule Rule 4 exists to prevent. **Trigger:** the
+  shop measuring its press bed. Two `Setting` rows, no code. The structural checks (a repeated role,
+  ≥1 panel, dimensions ≥ 1 mm, valid behaviour enums) are live regardless.
 - **§13.6's *separate domain* half is not built; only the header is** — phase-7 T10, 2026-09-07.
   §13.6 offers "a separate domain **or** `Content-Disposition: attachment`". D21 takes the header,
   which ships and is enforced on `assets/` and `receipts/`, and defers the second domain — a `media.`

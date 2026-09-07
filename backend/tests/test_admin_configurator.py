@@ -3,7 +3,10 @@
 These exercise the admin write surface over the T1 configurator inventory against the throwaway
 ``nibras_test`` database (rolled back per test). Coverage: the RBAC + CSRF guard (unauthenticated /
 wrong-role / missing-token); create→public-list loops for stoles and vinyl colours; update +
-soft-delete (deactivate) removing a row from the T3 public read API (the §11/§15 proof); and font
+soft-delete (deactivate) removing a row from the T3 public read API (the §11/§15 proof); **a stole's
+two dimensions** (phase-7 T13) — a new fabric colour and a genuinely new *cut* reaching the
+storefront through the API alone, the panel-geometry rules that keep a style pressable, and the
+Q14/D24 freeze that stops a style's panels moving once a design is placed against them; and font
 upload validated by magic bytes with only a URL + hash persisted (never base64, §13.3/§13.6),
 including the duplicate-family conflict; clip-art upload, where the SVG is sanitised to
 geometry and the document itself is discarded (§13.6, Rule 1); and **templates** (§5.7, T11), which
@@ -20,6 +23,13 @@ from pathlib import Path
 
 import pytest
 from app.core.config import settings
+from app.core.panels import (
+    CrossAlign,
+    LinePolicy,
+    PanelRole,
+    TextAlign,
+    TextOrientation,
+)
 from app.core.security import hash_password
 from app.models.configurator import DesignFont, PrintMethod, StoleBase, StoleStyle, VinylFinish
 from app.models.design import Design
@@ -27,6 +37,7 @@ from app.models.setting import Setting
 from app.models.template import DesignTemplate
 from app.models.user import User, UserRole
 from app.services.render.fonts import ResolvedFont, resolve_design_font
+from app.services.stole_layout import freeze_style, layout_from_frozen, layout_of_style
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib.path import parse_path
 from httpx import AsyncClient
@@ -230,6 +241,345 @@ async def test_stole_get_unknown_id(db_session: AsyncSession, auth_client: Async
     resp = await auth_client.get("/admin/configurator/stoles/999999", headers=headers)
     assert resp.status_code == 404
     assert resp.json()["detail"] == {"code": "admin.stole_not_found"}
+
+
+# --- Stole colours and styles (phase-7 T13) ---------------------------------
+# The two *dimensions* of a stole. Before T13 neither had a write route, so the §15 claim held only
+# for a colour someone had already put in the seed — a genuinely new cut, or a new fabric, needed a
+# deploy.
+
+
+def _colour_payload(**overrides: object) -> dict:
+    payload = {
+        "name_ar": "كحلي",
+        "name_en": "Navy",
+        "hex": "#0B1F3B",
+        "fabric_type": "polyester",
+        "allowed_methods": [PrintMethod.vinyl.value],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _panel_payload(role: PanelRole = PanelRole.left, **overrides: object) -> dict:
+    """A side strip: text along its length, one line, aligned to the start."""
+    payload = {
+        "role": role.value,
+        "print_area_width_mm": 250,
+        "print_area_height_mm": 1600,
+        "orientation": TextOrientation.along_length.value,
+        "line_policy": LinePolicy.single_line_autofit.value,
+        "default_align": TextAlign.start.value,
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _style_payload(**overrides: object) -> dict:
+    payload = {
+        "code": "TWO_SIDE",
+        "name_ar": "جانبان",
+        "name_en": "Two Side",
+        "panel_gap_mm": 40,
+        "cross_align": CrossAlign.top.value,
+        "panels": [_panel_payload(PanelRole.left), _panel_payload(PanelRole.right)],
+    }
+    payload.update(overrides)
+    return payload
+
+
+async def test_new_colour_and_cut_reach_the_storefront_through_the_api_alone(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """The §15 claim, performed end to end: a fabric, a cut, and the pair that sells them.
+
+    Nothing here touches the seed or the code — three POSTs and the storefront offers a stole it
+    has never seen, with the panel geometry the admin declared (Rule 4).
+    """
+    headers = await _login_admin(db_session, auth_client)
+
+    colour_resp = await auth_client.post(
+        "/admin/configurator/stole-colours", json=_colour_payload(), headers=headers
+    )
+    assert colour_resp.status_code == 201, colour_resp.text
+    assert colour_resp.json()["allowed_methods"] == ["vinyl"]
+    colour_id = colour_resp.json()["id"]
+
+    style_resp = await auth_client.post(
+        "/admin/configurator/stole-styles", json=_style_payload(), headers=headers
+    )
+    assert style_resp.status_code == 201, style_resp.text
+    style = style_resp.json()
+    style_id = style["id"]
+    # `position` is never client-supplied — it is the order the panels arrived in.
+    assert [(p["position"], p["role"]) for p in style["panels"]] == [(0, "LEFT"), (1, "RIGHT")]
+
+    pair = await auth_client.post(
+        "/admin/configurator/stoles",
+        json=_stole_payload(stole_colour_id=colour_id, stole_style_id=style_id),
+        headers=headers,
+    )
+    assert pair.status_code == 201, pair.text
+
+    public = await auth_client.get("/configurator/stoles?locale=en")
+    assert public.status_code == 200, public.text
+    listed = public.json()
+    assert "Navy" in [c["name"] for c in listed["colours"]]
+    offered = next(s for s in listed["styles"] if s["id"] == style_id)
+    assert offered["name"] == "Two Side" and offered["panel_gap_mm"] == 40
+    assert [p["print_area_width_mm"] for p in offered["panels"]] == [250, 250]
+    assert (colour_id, style_id) in {(p["colour_id"], p["style_id"]) for p in listed["stoles"]}
+
+
+async def test_colour_update_and_deactivate_removes_the_pair_from_public(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """A colour is fully editable — nothing about it moves ink a customer already placed."""
+    headers = await _login_admin(db_session, auth_client)
+    style_id = await _seed_style(db_session)
+    colour_id = (
+        await auth_client.post(
+            "/admin/configurator/stole-colours", json=_colour_payload(), headers=headers
+        )
+    ).json()["id"]
+    await auth_client.post(
+        "/admin/configurator/stoles",
+        json=_stole_payload(stole_colour_id=colour_id, stole_style_id=style_id),
+        headers=headers,
+    )
+
+    patched = await auth_client.patch(
+        f"/admin/configurator/stole-colours/{colour_id}",
+        json={"allowed_methods": ["sublimation", "vinyl"], "name_en": "Deep Navy"},
+        headers=headers,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["allowed_methods"] == ["sublimation", "vinyl"]
+    assert patched.json()["hex"] == "#0B1F3B"  # untouched field preserved
+
+    deleted = await auth_client.delete(
+        f"/admin/configurator/stole-colours/{colour_id}", headers=headers
+    )
+    assert deleted.status_code == 200 and deleted.json()["is_active"] is False
+    # Retiring either dimension removes the pair, without touching the pair's own row.
+    public = await auth_client.get("/configurator/stoles?locale=en")
+    assert public.json()["stoles"] == []
+    admin_list = await auth_client.get("/admin/configurator/stole-colours", headers=headers)
+    assert colour_id in [c["id"] for c in admin_list.json()]
+
+
+async def test_style_rejects_two_panels_with_the_same_role(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """`role` carries a design across a style change; two LEFTs makes that carry-over ambiguous."""
+    headers = await _login_admin(db_session, auth_client)
+    resp = await auth_client.post(
+        "/admin/configurator/stole-styles",
+        json=_style_payload(panels=[_panel_payload(PanelRole.left)] * 2),
+        headers=headers,
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == {"code": "admin.duplicate_panel_role"}
+
+
+async def test_style_rejects_a_panel_larger_than_the_press_bed(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """The platen ceiling is a `Setting`, and 0 means the shop has not measured its press (D24)."""
+    headers = await _login_admin(db_session, auth_client)
+    oversized = _style_payload(
+        panels=[_panel_payload(PanelRole.band, print_area_width_mm=900)],
+    )
+
+    # Unset → the check is off, and the same geometry is accepted.
+    off = await auth_client.post(
+        "/admin/configurator/stole-styles", json=oversized, headers=headers
+    )
+    assert off.status_code == 201, off.text
+
+    db_session.add(Setting(key="configurator.max_panel_width_mm", value="500"))
+    await db_session.commit()
+
+    resp = await auth_client.post(
+        "/admin/configurator/stole-styles",
+        json=oversized | {"code": "TOO_WIDE"},
+        headers=headers,
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == {"code": "admin.panel_exceeds_platen"}
+
+
+async def test_style_geometry_is_replaced_wholesale_while_unreferenced(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """A PUT converges on exactly what was sent — the old panel rows go, they do not accumulate."""
+    headers = await _login_admin(db_session, auth_client)
+    style_id = (
+        await auth_client.post(
+            "/admin/configurator/stole-styles", json=_style_payload(), headers=headers
+        )
+    ).json()["id"]
+
+    resp = await auth_client.put(
+        f"/admin/configurator/stole-styles/{style_id}/panels",
+        json={
+            "panel_gap_mm": 60,
+            "cross_align": CrossAlign.center.value,
+            "panels": [_panel_payload(PanelRole.band, print_area_height_mm=1200)],
+        },
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["panel_gap_mm"] == 60 and body["cross_align"] == "CENTER"
+    assert [(p["position"], p["role"]) for p in body["panels"]] == [(0, "BAND")]
+    assert body["panels"][0]["print_area_height_mm"] == 1200
+
+    # And the replacement is what the layer that turns rows into print areas now reads.
+    style = await db_session.get(StoleStyle, style_id)
+    await db_session.refresh(style)
+    assert [p.role for p in layout_of_style(style)] == [PanelRole.band]
+
+
+async def test_style_geometry_freezes_once_a_design_references_it(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """Q14 / D24: a saved design's coordinates are absolute, so its panels must stop moving.
+
+    Labels stay editable throughout — renaming a cut changes no ink.
+    """
+    headers = await _login_admin(db_session, auth_client)
+    design = await _seed_design(db_session)
+    stole = await db_session.get(StoleBase, design.stole_base_id)
+    style_id = stole.stole_style_id
+
+    refused = await auth_client.put(
+        f"/admin/configurator/stole-styles/{style_id}/panels",
+        json={"panels": [_panel_payload(PanelRole.band)]},
+        headers=headers,
+    )
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == {"code": "admin.style_in_use"}
+
+    renamed = await auth_client.patch(
+        f"/admin/configurator/stole-styles/{style_id}",
+        json={"name_en": "Standard (2026)"},
+        headers=headers,
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["name_en"] == "Standard (2026)"
+    assert len(renamed.json()["panels"]) == 2  # geometry untouched by the rename
+
+
+async def test_retiring_a_style_leaves_a_frozen_order_rendering_identically(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """The T13 acceptance clause: an order already paid for keeps its own layout, whatever the
+    shop does to the live style afterwards (Rule 3, ``stole_layout.freeze_style``)."""
+    headers = await _login_admin(db_session, auth_client)
+    style = uniform_style("RETIRING", panel_count=2)
+    db_session.add(style)
+    await db_session.flush()
+    frozen = freeze_style(style)  # what checkout writes into OrderItem.design_json
+    before = layout_from_frozen(frozen)
+
+    # The shop re-cuts and then retires the style. Nothing references it, so both are allowed.
+    replaced = await auth_client.put(
+        f"/admin/configurator/stole-styles/{style.id}/panels",
+        json={
+            "panel_gap_mm": 0,
+            "panels": [_panel_payload(PanelRole.band, print_area_width_mm=100)],
+        },
+        headers=headers,
+    )
+    assert replaced.status_code == 200, replaced.text
+    retired = await auth_client.delete(
+        f"/admin/configurator/stole-styles/{style.id}", headers=headers
+    )
+    assert retired.status_code == 200 and retired.json()["is_active"] is False
+
+    # The placed order's geometry is byte-for-byte what it was: same panels, same coordinates.
+    assert layout_from_frozen(frozen) == before
+    assert [(p.role, p.left_mm, p.width_mm) for p in before] == [
+        (PanelRole.left, 0.0, 250.0),
+        (PanelRole.right, 290.0, 250.0),
+    ]
+
+
+async def test_style_code_must_be_unique(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    headers = await _login_admin(db_session, auth_client)
+    first = await auth_client.post(
+        "/admin/configurator/stole-styles", json=_style_payload(), headers=headers
+    )
+    assert first.status_code == 201, first.text
+
+    clash = await auth_client.post(
+        "/admin/configurator/stole-styles", json=_style_payload(name_en="Other"), headers=headers
+    )
+    assert clash.status_code == 409
+    assert clash.json()["detail"] == {"code": "admin.style_code_taken"}
+
+
+async def test_style_product_edge_must_name_a_real_product(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """The optional `PriceTier` edge (Phase-6 Q2) — a specific code, never an IntegrityError."""
+    headers = await _login_admin(db_session, auth_client)
+    resp = await auth_client.post(
+        "/admin/configurator/stole-styles",
+        json=_style_payload(product_id=999_999),
+        headers=headers,
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == {"code": "admin.product_not_found"}
+
+
+async def test_style_get_unknown_id(db_session: AsyncSession, auth_client: AsyncClient) -> None:
+    headers = await _login_admin(db_session, auth_client)
+    resp = await auth_client.get("/admin/configurator/stole-styles/999999", headers=headers)
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == {"code": "admin.stole_style_not_found"}
+
+
+async def test_stole_pair_names_real_dimensions_and_is_offered_once(
+    db_session: AsyncSession, auth_client: AsyncClient
+) -> None:
+    """Two prices for the same cut in the same colour is an ambiguity, not a catalogue.
+
+    Both halves used to reach the DB constraint and 500; §13.1 wants a code the admin can act on.
+    """
+    headers = await _login_admin(db_session, auth_client)
+    style_id = await _seed_style(db_session)
+    colour_id = await _seed_colour(db_session)
+
+    unknown = await auth_client.post(
+        "/admin/configurator/stoles",
+        json=_stole_payload(stole_colour_id=999_999, stole_style_id=style_id),
+        headers=headers,
+    )
+    assert unknown.status_code == 422
+    assert unknown.json()["detail"] == {"code": "admin.stole_colour_not_found"}
+
+    payload = _stole_payload(stole_colour_id=colour_id, stole_style_id=style_id)
+    assert (
+        await auth_client.post("/admin/configurator/stoles", json=payload, headers=headers)
+    ).status_code == 201
+    duplicate = await auth_client.post("/admin/configurator/stoles", json=payload, headers=headers)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["detail"] == {"code": "admin.stole_pair_taken"}
+
+
+async def test_style_write_routes_require_admin(auth_client: AsyncClient) -> None:
+    for method, path in (
+        ("post", "/admin/configurator/stole-styles"),
+        ("post", "/admin/configurator/stole-colours"),
+        ("put", "/admin/configurator/stole-styles/1/panels"),
+    ):
+        resp = await getattr(auth_client, method)(path, json={})
+        assert resp.status_code == 401, path
+        assert resp.json()["detail"] == {"code": "auth.not_authenticated"}
 
 
 # --- Vinyl colours ----------------------------------------------------------

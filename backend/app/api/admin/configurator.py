@@ -1,8 +1,15 @@
 """Admin configurator-inventory CRUD routes (SPEC §11, §13.3, §13.6).
 
-The admin-only write surface for the configurator inventory: stole bases, vinyl colours,
-design fonts, clip art and templates — the data-driven §5.1 rule-engine rows (Rule 4), so an admin
-adding a stole colour changes the storefront with no code deploy (the §15 acceptance claim).
+The admin-only write surface for the configurator inventory: stole styles and their panels, stole
+colours, stole bases, vinyl colours, design fonts, clip art and templates — the data-driven §5.1
+rule-engine rows (Rule 4), so an admin adding a stole colour changes the storefront with no code
+deploy (the §15 acceptance claim).
+
+A stole is a **colour cut in a style**, so three route groups describe it: ``/stole-colours`` (the
+fabric facts), ``/stole-styles`` (the cut — a named, ordered set of print areas) and ``/stoles``
+(the pair the shop actually sells, at its own price). A style's *geometry* is replaced as a whole
+through ``PUT /stole-styles/{id}/panels`` and freezes once a design references the style (phase-7
+D24 / Q14) — moving a panel under a saved design silently changes where that design's ink lands.
 Every route is guarded at the router level by ``require_role(admin)`` + ``require_csrf`` (the
 latter a no-op on the read GETs). Business logic lives in ``services/admin_configurator``;
 these handlers only bind requests, drive storage for font bytes, and translate domain errors
@@ -45,8 +52,15 @@ from app.schemas.admin_configurator import (
     ClipArtUpdate,
     FontOut,
     FontUpdate,
+    StoleColourCreate,
+    StoleColourOut,
+    StoleColourUpdate,
     StoleCreate,
     StoleOut,
+    StoleStyleCreate,
+    StoleStyleGeometryIn,
+    StoleStyleOut,
+    StoleStyleUpdate,
     StoleUpdate,
     TemplateCreate,
     TemplateOut,
@@ -73,6 +87,22 @@ router = APIRouter(
 
 _ERROR_STATUS: dict[type[service.AdminConfiguratorError], tuple[int, str]] = {
     service.StoleNotFound: (status.HTTP_404_NOT_FOUND, "admin.stole_not_found"),
+    service.StoleColourNotFound: (status.HTTP_404_NOT_FOUND, "admin.stole_colour_not_found"),
+    service.StoleStyleNotFound: (status.HTTP_404_NOT_FOUND, "admin.stole_style_not_found"),
+    service.StoleStyleCodeTaken: (status.HTTP_409_CONFLICT, "admin.style_code_taken"),
+    service.StolePairTaken: (status.HTTP_409_CONFLICT, "admin.stole_pair_taken"),
+    service.StoleStyleInUse: (status.HTTP_409_CONFLICT, "admin.style_in_use"),
+    # The code comes off the exception (which of the two ids is bad); the entry fixes the status.
+    service.StoleDimensionNotFound: (status.HTTP_422_UNPROCESSABLE_CONTENT, ""),
+    service.DuplicatePanelRole: (
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "admin.duplicate_panel_role",
+    ),
+    service.PanelExceedsPlaten: (
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "admin.panel_exceeds_platen",
+    ),
+    service.ProductNotFound: (status.HTTP_422_UNPROCESSABLE_CONTENT, "admin.product_not_found"),
     service.VinylColorNotFound: (status.HTTP_404_NOT_FOUND, "admin.vinyl_color_not_found"),
     service.FontNotFound: (status.HTTP_404_NOT_FOUND, "admin.font_not_found"),
     service.FontFamilyTaken: (status.HTTP_409_CONFLICT, "admin.font_family_taken"),
@@ -90,8 +120,148 @@ _ERROR_STATUS: dict[type[service.AdminConfiguratorError], tuple[int, str]] = {
 
 
 def _http_error(exc: service.AdminConfiguratorError) -> HTTPException:
-    code, detail = _ERROR_STATUS[type(exc)]
-    return HTTPException(status_code=code, detail={"code": detail})
+    status_code, detail = _ERROR_STATUS[type(exc)]
+    # A few errors carry their own code (which of two ids was bad, which design rule failed); the
+    # table then only fixes the status.
+    return HTTPException(status_code=status_code, detail={"code": getattr(exc, "code", detail)})
+
+
+# --- Stole colours ----------------------------------------------------------
+# Route paths mirror their model's spelling, as the rest of this router does (``VinylColor`` →
+# ``/vinyl-colors``, ``StoleColour`` → ``/stole-colours``).
+
+
+@router.get("/stole-colours")
+async def list_stole_colours(db: AsyncSession = Depends(get_session)) -> list[StoleColourOut]:
+    colours = await service.list_colours(db)
+    return [StoleColourOut.model_validate(c) for c in colours]
+
+
+@router.post("/stole-colours", status_code=status.HTTP_201_CREATED)
+async def create_stole_colour(
+    payload: StoleColourCreate,
+    db: AsyncSession = Depends(get_session),
+) -> StoleColourOut:
+    colour = await service.create_colour(db, payload)
+    return StoleColourOut.model_validate(colour)
+
+
+@router.get("/stole-colours/{colour_id}")
+async def get_stole_colour(
+    colour_id: int,
+    db: AsyncSession = Depends(get_session),
+) -> StoleColourOut:
+    try:
+        colour = await service.get_colour(db, colour_id)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return StoleColourOut.model_validate(colour)
+
+
+@router.patch("/stole-colours/{colour_id}")
+async def update_stole_colour(
+    colour_id: int,
+    payload: StoleColourUpdate,
+    db: AsyncSession = Depends(get_session),
+) -> StoleColourOut:
+    try:
+        colour = await service.update_colour(db, colour_id, payload)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return StoleColourOut.model_validate(colour)
+
+
+@router.delete("/stole-colours/{colour_id}")
+async def deactivate_stole_colour(
+    colour_id: int,
+    db: AsyncSession = Depends(get_session),
+) -> StoleColourOut:
+    """Deactivate (soft-delete). Every pair cut in this colour then leaves the public picker."""
+    try:
+        colour = await service.deactivate_colour(db, colour_id)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return StoleColourOut.model_validate(colour)
+
+
+# --- Stole styles and their panels ------------------------------------------
+
+
+@router.get("/stole-styles")
+async def list_stole_styles(db: AsyncSession = Depends(get_session)) -> list[StoleStyleOut]:
+    styles = await service.list_styles(db)
+    return [StoleStyleOut.model_validate(s) for s in styles]
+
+
+@router.post("/stole-styles", status_code=status.HTTP_201_CREATED)
+async def create_stole_style(
+    payload: StoleStyleCreate,
+    db: AsyncSession = Depends(get_session),
+) -> StoleStyleOut:
+    """A new cut of stole, with its panels, in one request (§11, Rule 4)."""
+    try:
+        style = await service.create_style(db, payload)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return StoleStyleOut.model_validate(style)
+
+
+@router.get("/stole-styles/{style_id}")
+async def get_stole_style(
+    style_id: int,
+    db: AsyncSession = Depends(get_session),
+) -> StoleStyleOut:
+    try:
+        style = await service.get_style(db, style_id)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return StoleStyleOut.model_validate(style)
+
+
+@router.patch("/stole-styles/{style_id}")
+async def update_stole_style(
+    style_id: int,
+    payload: StoleStyleUpdate,
+    db: AsyncSession = Depends(get_session),
+) -> StoleStyleOut:
+    """Labels, ``code``, the ``PriceTier`` edge and ``is_active`` — never geometry (D24 / Q14)."""
+    try:
+        style = await service.update_style(db, style_id, payload)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return StoleStyleOut.model_validate(style)
+
+
+@router.put("/stole-styles/{style_id}/panels")
+async def replace_stole_style_panels(
+    style_id: int,
+    payload: StoleStyleGeometryIn,
+    db: AsyncSession = Depends(get_session),
+) -> StoleStyleOut:
+    """Replace the style's whole geometry — the panel set, the gap and the cross-axis alignment.
+
+    ``PUT`` and not ``PATCH`` because the three are one thing: they all feed ``panel_layout``, and a
+    design's absolute canvas coordinates mean nothing without every one of them. Refused with
+    ``admin.style_in_use`` once a design references the style (phase-7 D24 / Q14).
+    """
+    try:
+        style = await service.replace_style_panels(db, style_id, payload)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return StoleStyleOut.model_validate(style)
+
+
+@router.delete("/stole-styles/{style_id}")
+async def deactivate_stole_style(
+    style_id: int,
+    db: AsyncSession = Depends(get_session),
+) -> StoleStyleOut:
+    """Retire the cut (soft-delete). Placed orders keep rendering from their frozen snapshot."""
+    try:
+        style = await service.deactivate_style(db, style_id)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
+    return StoleStyleOut.model_validate(style)
 
 
 # --- Stoles -----------------------------------------------------------------
@@ -108,7 +278,11 @@ async def create_stole(
     payload: StoleCreate,
     db: AsyncSession = Depends(get_session),
 ) -> StoleOut:
-    stole = await service.create_stole(db, payload)
+    """Offer a colour in a style, at its own price — one cell of the matrix (§4, Rule 2)."""
+    try:
+        stole = await service.create_stole(db, payload)
+    except service.AdminConfiguratorError as exc:
+        raise _http_error(exc) from exc
     return StoleOut.model_validate(stole)
 
 
