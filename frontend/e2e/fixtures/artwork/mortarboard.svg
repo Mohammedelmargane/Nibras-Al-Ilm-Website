@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The clip-art fixture (phase-7 T14d): a mortarboard, drawn as two closed contours.
+
+  Deliberately what the shop is told to upload — outlines only, no <text>, no gradient, no filter,
+  no embedded raster — because this file's job is to travel the whole §5.7 path unaltered: the
+  sanitiser reduces it to closed contours in millimetres, the picker draws it, and the press would
+  cut it. Anything the sanitiser had to strip would make the spec assert about the stripping rather
+  than the loop.
+
+  Two contours, not one, so a spec reading the normalised path can see that both survived: the
+  board (a diamond) and the tassel (a plain rectangle hanging off its edge).
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 80" width="120" height="80">
+  <title>Mortarboard</title>
+  <path d="M 60 8 L 112 34 L 60 60 L 8 34 Z" />
+  <path d="M 100 40 L 106 40 L 106 70 L 100 70 Z" />
+</svg>

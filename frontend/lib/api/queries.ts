@@ -2,10 +2,12 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { getAdminProduct, listAdminProducts } from "./admin";
 import {
+  listAdminClipArt,
   listAdminFonts,
   listAdminStoleColours,
   listAdminStoleStyles,
   listAdminStoles,
+  listAdminTemplates,
   listAdminVinylColors,
 } from "./admin-configurator";
 import { getDpiReport } from "./assets";
@@ -277,6 +279,28 @@ export function adminFontsQuery() {
   return queryOptions({
     queryKey: ["admin-fonts"] as const,
     queryFn: listAdminFonts,
+  });
+}
+
+// The admin clip-art library and the admin template library (§11, §5.7) — the last two
+// configurator-inventory resources. Locale-agnostic and inactive-inclusive like the rest of the
+// admin contract: the customer's `clipArtQuery` / `templatesQuery` are locale-keyed because the
+// server resolves one name per row for them, and they never show a retired row at all.
+//
+// Unpaginated, unlike the customer's clip-art search: the library is the shop's own inventory, and
+// an admin looking for a mark to retire wants the whole list in front of them rather than a search
+// box that hides what they are trying to find.
+export function adminClipArtQuery() {
+  return queryOptions({
+    queryKey: ["admin-clip-art"] as const,
+    queryFn: listAdminClipArt,
+  });
+}
+
+export function adminTemplatesQuery() {
+  return queryOptions({
+    queryKey: ["admin-templates"] as const,
+    queryFn: listAdminTemplates,
   });
 }
 

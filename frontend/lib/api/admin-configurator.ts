@@ -13,9 +13,9 @@ import { CSRF_HEADER, csrfJson } from "./auth";
 // passed straight through: no client-side pricing math (Rule 2), and the metre ⇄ mm conversion the
 // restocking field needs lives in `lib/format/length`, not here.
 //
-// This file grows one surface at a time as the screens land. Vinyl colours were the first (§11's
-// restocking); a stole's three resources followed, then design fonts; clip art and templates
-// arrive with theirs.
+// This file grew one surface at a time as the screens landed. Vinyl colours were the first (§11's
+// restocking); a stole's three resources followed, then design fonts, and clip art and templates
+// last. §11's configurator-inventory list is covered end to end here.
 
 // --- Stole styles, fabric colours and the pairs they make -------------------
 // A stole is a **colour cut in a style**, so three resources describe it and the screens mirror
@@ -460,6 +460,189 @@ export function updateVinylColor(
 // colours by id. Returns the updated row.
 export function deactivateVinylColor(id: number, csrfToken: string): Promise<AdminVinylColor> {
   return apiFetch(`/admin/configurator/vinyl-colors/${id}`, adminVinylColorSchema, {
+    method: "DELETE",
+    headers: { [CSRF_HEADER]: csrfToken },
+  });
+}
+
+// --- Clip art ---------------------------------------------------------------
+// §5.7's "searchable SVG library from the `ClipArt` table, recolourable". The admin shape carries
+// what the public one (`./configurator.clipArtSchema`) has no use for: both names, `is_active`, and
+// the content hash.
+//
+// **`svg_path` is geometry, not a URL.** An SVG is an executable document, so `core/svgclipart`
+// reduces the upload to closed contours in millimetres and the document itself is *discarded* —
+// nothing unsanitised is ever stored or servable. That normalised path `d` string is what the row
+// holds, what the picker draws, and what the render tier cuts, which is why the admin table can
+// draw the mark from the row alone with no fetch and no `<img src>`.
+
+export const adminClipArtSchema = z.object({
+  id: z.number().int(),
+  name_ar: z.string(),
+  name_en: z.string(),
+  // Free-text shop data, not an enum (Rule 4) — the picker's category chips are whatever has been
+  // typed here.
+  category: z.string(),
+  // The normalised, closed-contour path `d` string, in millimetres (§5.4's "1 canvas unit = 1 mm").
+  svg_path: z.string(),
+  // The mark's integer mm extents — the `viewBox` a thumbnail is drawn in.
+  view_width_mm: z.number().int(),
+  view_height_mm: z.number().int(),
+  // sha256 of the normalised geometry: the mark's identity, the same role `file_sha256` plays for a
+  // font. Two rows with this value equal are the same drawing whatever they are named.
+  content_sha256: z.string(),
+  is_active: z.boolean(),
+});
+
+export const adminClipArtListSchema = z.array(adminClipArtSchema);
+
+export type AdminClipArt = z.infer<typeof adminClipArtSchema>;
+
+// Create is multipart, because the geometry comes from a file the server has to read and judge.
+export type ClipArtCreateInput = {
+  file: File;
+  name_ar: string;
+  name_en: string;
+  category: string;
+};
+
+// Update is metadata only: the geometry, its extents and its hash are derived from the upload and
+// fixed at create, exactly as a font's binary is. A different drawing is a different mark.
+export type ClipArtUpdateInput = Partial<{
+  name_ar: string;
+  name_en: string;
+  category: string;
+  is_active: boolean;
+}>;
+
+export function listAdminClipArt(): Promise<AdminClipArt[]> {
+  return apiFetch("/admin/configurator/clip-art", adminClipArtListSchema);
+}
+
+// Multipart, like `createFont`: the browser sets the Content-Type and its boundary, so only the
+// CSRF header is sent (§13.7). The upload is judged by its contents, never its filename (§13.6),
+// and only the sanitised geometry reaches the row.
+export function createClipArt(
+  payload: ClipArtCreateInput,
+  csrfToken: string,
+): Promise<AdminClipArt> {
+  const form = new FormData();
+  form.append("file", payload.file);
+  form.append("name_ar", payload.name_ar);
+  form.append("name_en", payload.name_en);
+  form.append("category", payload.category);
+  return apiFetch("/admin/configurator/clip-art", adminClipArtSchema, {
+    method: "POST",
+    headers: { [CSRF_HEADER]: csrfToken },
+    body: form,
+  });
+}
+
+export function updateClipArt(
+  id: number,
+  payload: ClipArtUpdateInput,
+  csrfToken: string,
+): Promise<AdminClipArt> {
+  return apiFetch(
+    `/admin/configurator/clip-art/${id}`,
+    adminClipArtSchema,
+    csrfJson("PATCH", csrfToken, payload),
+  );
+}
+
+// Soft-delete (retire the mark). Never a hard delete: a saved design carries only a `clipArtId` and
+// the server re-resolves this row's geometry on every quote, proof and print run (Rule 3), so a
+// removed row would take a customer's placed mark with it.
+export function deactivateClipArt(id: number, csrfToken: string): Promise<AdminClipArt> {
+  return apiFetch(`/admin/configurator/clip-art/${id}`, adminClipArtSchema, {
+    method: "DELETE",
+    headers: { [CSRF_HEADER]: csrfToken },
+  });
+}
+
+// --- Templates --------------------------------------------------------------
+// §5.7's "pre-built stole designs a customer can load and edit — the fastest path to conversion".
+//
+// **Create names a source design, never a canvas** (Rule 3). Shop catalogue content must not carry
+// client-supplied geometry, so the server reads the stole, method, canvas and thumbnail off a
+// `Design` row it already holds and re-validates it before the template exists. The workflow is
+// "design it in /configure, save, then promote it" — which is also why this input carries no
+// geometry for a form to get wrong.
+//
+// Everything derived that way is fixed afterwards, the same split as clip art and fonts: update
+// touches metadata only. Re-arting a template is a new template — a customer who loaded the old one
+// holds a copy either way, so there is nothing to keep in step.
+
+export const adminTemplateSchema = z.object({
+  id: z.number().int(),
+  name_ar: z.string(),
+  name_en: z.string(),
+  stole_base_id: z.number().int(),
+  method: printMethodSchema,
+  // The stored canvas. **A re-editing record, never a print file** (Rule 1) — the admin surface is
+  // the only place it is even visible, and this screen does not render or export it; the §6
+  // artefacts are rendered server-side at physical dimensions from the order's own frozen copy.
+  canvas_json: z.record(z.string(), z.unknown()),
+  // A stored URL, never base64 (§13.3); null until the source design had a thumbnail to copy.
+  thumbnail_url: z.string().nullable(),
+  category: z.string(),
+  sort_order: z.number().int(),
+  is_active: z.boolean(),
+});
+
+export const adminTemplateListSchema = z.array(adminTemplateSchema);
+
+export type AdminTemplate = z.infer<typeof adminTemplateSchema>;
+
+export type TemplateCreateInput = {
+  // The source design. A UUID, because a `Design` is customer-facing (CONVENTIONS §3).
+  design_id: string;
+  name_ar: string;
+  name_en: string;
+  category: string;
+  sort_order: number;
+};
+
+export type TemplateUpdateInput = Partial<{
+  name_ar: string;
+  name_en: string;
+  category: string;
+  sort_order: number;
+  is_active: boolean;
+}>;
+
+export function listAdminTemplates(): Promise<AdminTemplate[]> {
+  return apiFetch("/admin/configurator/templates", adminTemplateListSchema);
+}
+
+export function createTemplate(
+  payload: TemplateCreateInput,
+  csrfToken: string,
+): Promise<AdminTemplate> {
+  return apiFetch(
+    "/admin/configurator/templates",
+    adminTemplateSchema,
+    csrfJson("POST", csrfToken, payload),
+  );
+}
+
+export function updateTemplate(
+  id: number,
+  payload: TemplateUpdateInput,
+  csrfToken: string,
+): Promise<AdminTemplate> {
+  return apiFetch(
+    `/admin/configurator/templates/${id}`,
+    adminTemplateSchema,
+    csrfJson("PATCH", csrfToken, payload),
+  );
+}
+
+// Soft-delete, like every other row here. A customer's design is a *copy*, so nothing points back
+// at this row — but a retired template that reappeared on the next seed run, or that an admin could
+// not bring back, would be a worse surprise than a flag.
+export function deactivateTemplate(id: number, csrfToken: string): Promise<AdminTemplate> {
+  return apiFetch(`/admin/configurator/templates/${id}`, adminTemplateSchema, {
     method: "DELETE",
     headers: { [CSRF_HEADER]: csrfToken },
   });

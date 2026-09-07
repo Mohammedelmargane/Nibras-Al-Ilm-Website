@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T13 built, T14 in progress). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T14 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,32 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T14c (Phase 7) — the design-fonts screen, and the font a customer's canvas
+Last completed task: **T14d (Phase 7) — the clip-art and template screens: the last two of
+§11's five** (2026-09-08) — and with them **T14 is complete**: every resource §11 names under
+*"configurator inventory CRUD (stoles, vinyl colours, fonts, clip art, templates)"* is now editable
+by the shop, so §15's "no code deployment" claim is true of the dashboard and not only of the
+database. **The phase plan grouped these two wrongly and this task did not follow it.** T14's size
+note pairs them as *"both file-upload forms and share a component"*; clip art is an upload and a
+template carries no file at all, so they are two different shapes and got two independent forms —
+which the previous entry had already flagged as worth re-reading before starting. **Clip art is the
+one screen whose row is geometry, not a file**: an SVG is an executable document, so `core/svgclipart`
+reduces the upload to closed contours in millimetres and the document is *discarded*, and the table
+draws each mark from `svg_path` itself — the same inline `<path>` the customer's picker draws — which
+is the only preview that can say the sanitiser kept the drawing recognisable. **Templates are the
+Rule 3 case**: the form posts a **design id**, never a canvas, so the source field takes the editor
+address an admin can actually copy (`?design=<uuid>`) and pulls the id out of it, and the server
+copies and re-validates that row. Ten clip-art refusal codes and three template ones got bilingual
+wording, one per cause, each naming the fix — convert text to outlines, flatten gradients, simplify
+the shapes — because §13.1's specificity is only worth what the last step preserves; the `design.*`
+codes a refused promotion carries needed none, since `useApiErrorMessage` already falls through to
+the shared `DesignErrors` bag. `make lint` green, `make test` **1492** backend + **350** frontend
+green, `make test-e2e` **14/14 green** (13 before this task), including a new `ar` spec that walks
+the whole loop — artwork with live text refused by its own code, a mark uploaded and read back as
+path data rather than a stored file, that mark inserted on a canvas, the design saved and promoted
+to a template, the template offered to a customer, and both retired out of the pickers with their
+rows intact. **All five configurator-inventory screens now exist.**
+
+Previous task: **T14c (Phase 7) — the design-fonts screen, and the font a customer's canvas
 actually shapes with** (2026-09-07) — §11's fonts half of "configurator inventory CRUD", plus the
 frontend half of a divergence open since Phase-4 T4. **The screen was the smaller part.** `TextTool`
 has listed every active `DesignFont` since Phase 3 and T12 made an uploaded one resolvable by the
@@ -39,7 +64,7 @@ including a spec whose own negative pre-check caught that `document.fonts.check(
 for a family nothing ever registered — it cannot see this bug, so the assertion is over the set's
 own contents instead. **One screen remains**: clip art + templates (T14d).
 
-Previous task: **T14b (Phase 7) — the three stole screens: cuts, fabrics, and the pairs
+Earlier task: **T14b (Phase 7) — the three stole screens: cuts, fabrics, and the pairs
 they make** (2026-09-07) — §11's "configurator inventory CRUD" for the thing §15's acceptance
 sentence is actually about. T14a proved "no code deployment" for **vinyl**, the restocking surface;
 a *stole* took three more screens, because a stole is a **colour cut in a style** and its three
@@ -64,7 +89,7 @@ editor, and the swatch leaving again when the pair is retired — naming no seed
 cut (Rule 4) and asserting no price (Rule 2). **Two screens remain**: fonts (T14c) and clip art +
 templates (T14d).
 
-Earlier task: **T14a (Phase 7) — configurator admin foundation + the vinyl-colour screen**
+Before that: **T14a (Phase 7) — configurator admin foundation + the vinyl-colour screen**
 (2026-09-07) — §11's "configurator inventory CRUD", launch-blocking because restocking is a routine
 weekly act. All five backends existed and **nothing in the frontend called any of them**, so §15's
 "no code deployment" claim was true of the database, true of the API, and not true of the shop.
@@ -413,6 +438,79 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T14d (Phase 7) — Admin UI: clip art + templates, the last two configurator-inventory
+  screens (frontend)** (2026-09-08). §11's *"configurator inventory CRUD (stoles, vinyl colours,
+  fonts, clip art, templates)"* — the two that remained. **T14 is complete with this.** deps: T14a.
+  - **Frontend only.** Both write surfaces already existed and are untouched:
+    `api/admin/configurator.py`'s `/clip-art` and `/templates` groups, their services, their schemas
+    and `core/svgclipart`. Nothing in `frontend/app/.../admin/` called either, which is the same
+    shape T14a found for vinyl and T14b for stoles — true of the database, true of the API, not true
+    of the shop.
+  - **The phase plan's grouping is wrong, and this task says so rather than following it.** T14's
+    size note pairs these as *"both are file-upload forms and share a component"*. Clip art is an
+    upload; a template carries **no file at all** — `POST /admin/configurator/templates` names an
+    existing design id. Two different shapes, two independent forms. (The T14c entry had already
+    flagged this as worth re-reading before starting, which is what made it cheap to notice.)
+  - **Clip art: the row is geometry, and the screen is built around that.** An SVG is an executable
+    document, so the upload is never stored — `core/svgclipart` reduces it to closed contours in
+    millimetres and the document is discarded. So `ClipArtTable` draws each mark **from `svg_path`
+    itself**, the same inline `<svg viewBox><path d>` the customer's `ClipArtPicker` uses: no fetch,
+    no `<img src>`, and the one preview that can say the sanitiser kept the drawing recognisable —
+    which a name and a byte count cannot. The table also shows `content_sha256`'s prefix, the mark's
+    identity, the role `DesignFont.file_sha256` plays for a face.
+  - **Create is multipart; edit is metadata only**, the same split as fonts and for a sharper reason:
+    there is no stored file to replace, so `ClipArtForm` says the artwork is fixed and why, instead
+    of offering a file field the API would ignore. A different drawing is a different mark.
+  - **Ten refusal codes, one per cause, each naming the fix** (§13.1). `ClipArtRejected` raises
+    `not_svg`, `entity`, `active_content`, `external_reference`, `unsupported_element`,
+    `invalid_geometry`, `empty` and `too_complex`, plus `not_found` and `too_large` from the route.
+    All ten now have bilingual wording that tells the admin to convert text to outlines, flatten
+    gradients and effects, simplify the shapes — because a refusal that says only "we could not use
+    that" is how the same broken export gets uploaded three times.
+  - **Templates: the Rule 3 case, and the reason the form has a field no other screen has.** The
+    payload carries a **design id, never a canvas** — shop catalogue content must not hold
+    client-supplied geometry, and the server copies the stole, method, canvas and thumbnail off that
+    row and re-validates it before writing. So the workflow is "design it in `/configure`, save,
+    promote it", and the source field takes **the editor address an admin can actually copy**
+    (`?design=<uuid>`) as readily as a bare id, extracting the UUID client-side. Chosen over adding
+    a `GET /admin/designs` picker (offered to the product owner 2026-09-08): that is API T14 does not
+    name, and it would expose every customer's saved design to staff, a privacy surface no spec
+    section asks for.
+  - **A refused promotion needs no wording of its own.** `TemplateInvalid` carries the underlying
+    `design.*` code, and `useApiErrorMessage` already falls through to the shared `DesignErrors` bag
+    — so "that design has text off the platen" reaches the admin for free. Only the three codes that
+    are *not* design-validation failures were added: `template_not_found`,
+    `template_source_design_not_found`, `template_image_not_supported` (a design placing a customer
+    image cannot be a template — the asset belongs to the session that uploaded it).
+  - **`TemplateTable` does not render `canvas_json`** (Rule 1). It is a re-editing record, never a
+    print file; the honest preview is the thumbnail the source design carried, and a template with
+    none shows "no preview" rather than a rendering the screen invented. A template whose stole no
+    longer exists is called out in words, not left as a bare id — it is still listed here and no
+    longer offerable, and the id alone would not say why.
+  - **`ConfiguratorNav` now lists all five**, and its "only screens that exist" rule is kept as the
+    rule for anything added later rather than deleted as spent. Order: the three stole resources (the
+    order the shop builds a stole), then vinyl, then the three things that go *on* a stole — a
+    template to start from, the fonts its text is set in, the marks placed on it.
+  - **Messages.** Two new groups (`clipArt`, `templates`) and two nav keys in the `AdminConfigurator`
+    bag, both locales, 58 keys each. `test_message_parity` already guards whole-bag parity for this
+    namespace and would fail on a key added to one locale alone.
+  - **`e2e/admin-clip-art.spec.ts` — both screens, one claim, in `ar`.** The mark and the template do
+    not exist; artwork with live text is refused **by its own code** (not `errors.generic`); a clean
+    mark is uploaded and read back as *path data with millimetre extents and a hash*, never a stored
+    URL — the assertion that says the document really was discarded; the customer's picker finds it
+    by search and inserts it; the design is saved **in the editor** and promoted from its real id
+    (a fixture design posted over the API would skip the one step the design exists to prove); the
+    template is offered; both are retired and leave the pickers with their rows intact. Two committed
+    fixtures under `e2e/fixtures/artwork/`: `mortarboard.svg` (two closed contours, so a reader can
+    see both survived normalisation) and `live-text.svg` (valid but for its `<text>`, so the refusal
+    is about the one thing that is wrong). Rule 4 — the only inventory the spec names is the
+    inventory it creates.
+  - **One spec bug, found and fixed by the run, in the spec and not the app:** `getByRole("alert")`
+    matches Next's permanently-empty `__next-route-announcer__` on every page in this app, so the
+    error assertion resolved to two elements. Scoped to the form. The screen had rendered the exact
+    Arabic sentence.
+  - Verified: `make lint` green, `make test` **1492** backend + **350** frontend green,
+    `make test-e2e` **14/14** green (13 before this task).
 - **T14c (Phase 7) — Admin UI: design fonts, and registering a shop font with the canvas
   (frontend)** (2026-09-07). §11's *"configurator inventory CRUD"* for fonts, and the frontend half
   of the Phase-4 T4 gap T12 closed on the server. deps: T14a.
@@ -8272,17 +8370,14 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
-- **One of the five configurator-inventory screens is still unbuilt** — phase-7 T14c,
-  2026-09-07 (four at T14a, two at T14b). Built: **vinyl colours** (T14a), the three stole
-  resources — **styles, fabric colours and the pairs** (T14b) — and **design fonts** (T14c). Still
-  to come: **T14d** clip art + templates. It adds its own Zod mirrors to
-  `lib/api/admin-configurator.ts`, its own tab to `ConfiguratorNav` — which lists only screens that
-  exist, so nothing links to a 404 — and its keys to the `AdminConfigurator` bag in **both**
-  locales, which `test_message_parity` enforces. **The phase plan's grouping of these two is worth
-  re-reading before starting:** it pairs them as "both multipart upload forms that can share a
-  component", and templates are not an upload at all — `POST /admin/configurator/templates` names an
-  existing **design id** and copies that row server-side (Rule 3), so T14d is two different shapes,
-  not one form twice. **Owner: T14.**
+- **~~One of the five configurator-inventory screens is still unbuilt~~ — CLOSED at phase-7
+  T14d, 2026-09-08.** All five exist: **vinyl colours** (T14a), the three stole resources —
+  **styles, fabric colours and the pairs** (T14b) — **design fonts** (T14c), and **clip art +
+  templates** (T14d). `ConfiguratorNav` links all of them and `e2e/admin-clip-art.spec.ts` walks the
+  last two in `ar`. The entry's warning was right and was acted on: the phase plan pairs clip art
+  and templates as "both multipart upload forms that can share a component", and a template is not
+  an upload at all — `POST /admin/configurator/templates` names an existing **design id** and copies
+  that row server-side (Rule 3) — so T14d built two independent forms rather than one form twice.
 - **~~The T13 admin error codes still have no wording~~ — CLOSED at phase-7 T14b, 2026-09-07.**
   All nine now have bilingual wording in `AdminConfigurator.errors` (`admin.style_in_use`,
   `admin.duplicate_panel_role`, `admin.panel_exceeds_platen`, `admin.style_code_taken`,
