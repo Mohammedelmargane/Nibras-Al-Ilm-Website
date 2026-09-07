@@ -13,8 +13,8 @@ anything here.
 
 **This file has grown since.** D1–D7 are the review's six plus D7; **D8 onward were taken during the
 tasks themselves**, each stamped with the date and the task that raised it — some answering a
-planned question (D8/Q2, D10/Q4, D11/Q5, D14/Q6, D15/Q7, D20/Q11), some `(new)`, surfaced by writing
-the code. Read the whole file, not the six the paragraph above promises.
+planned question (D8/Q2, D10/Q4, D11/Q5, D14/Q6, D15/Q7, D20/Q11, D22/Q13, D23/Q18), some `(new)`,
+surfaced by writing the code. Read the whole file, not the six the paragraph above promises.
 
 ---
 
@@ -996,3 +996,56 @@ runs daily; the §8 proof reminder runs hourly because a 24-hour deadline needs 
 its own length, and a 30-day window does not.
 
 **Authorised by:** the product owner, 2026-09-07, choosing 30 days and the guest-only scope.
+
+---
+
+## D23 (Q18) — Storage is where a design font lives; the two local directories are caches
+
+**Question.** Where do design fonts live: storage, or `RENDER_FONTS_DIR`?
+`POST /admin/configurator/fonts` writes `fonts/<uuid>.<ext>` through the `StorageBackend` while
+`services/render/fonts.resolve_font` read `<render_fonts_dir>/<family lowercased>.woff2`. The two
+never met, so a font the shop added resolved for **no** server tier and failed every quote with
+`design.font_unavailable` (recorded as a gap at Phase-5 T2; the defect itself dates to Phase-4 T4).
+
+**Decision, in three parts.**
+
+**1. Storage is the source of truth; `RENDER_FONTS_DIR` becomes a cache** — the phase plan's own
+recommendation, taken as written. `resolve_font` reads through the `StorageBackend` and caches
+locally by the recorded sha256, and the seed writes the four bundled families into storage so both
+paths agree. The alternative — have the upload also write into the local directory — is a smaller
+change that does not survive §16's deployment: a second API host would serve a font the first one
+uploaded and resolve nothing. It also leaves §5.8-6's "identical binaries on both tiers" *assumed*
+rather than checkable, because the two copies could drift with nothing comparing them.
+
+Resolution is three steps and the row's sha256 is the arbiter at each: the shipped bundle
+(`<render_fonts_dir>/<family>.woff2`, a cache pre-warmed at build time and byte-identical to the
+frontend's), then the fetch cache (`<render_font_cache_dir>/<sha256>.font`, content-addressed), then
+storage. A hash mismatch is a *cache miss* at the first two steps and **fatal** at the third: at
+storage there is nothing left to fall back to, and bytes that are not what the row names mean the
+row is wrong. What never happens at any step is a substitute face — that is the failure §5.8-6
+exists to prevent, and under Rule 1 it would be baked into a print file.
+
+The fetch cache is a **separate directory** from the shipped bundle (`RENDER_FONT_CACHE_DIR`,
+default `backend/var/font-cache`, gitignored). The bundle is a checked-in mirror of what the browser
+loads and must stay immutable; mixing runtime downloads into it would blur which bytes are shipped
+and which were fetched, and would not be writable on a read-only deployment. Being
+content-addressed, a cache entry cannot go stale: its filename *is* the hash it is checked against,
+and an entry that fails is discarded and refetched rather than served.
+
+**2. The key is recorded on the row (`DesignFont.storage_key`), not reversed out of the URL.**
+`file_path` is the public address a browser fetches (§13.3) and cannot be reversed into an object
+once storage is S3 — the same argument that added `ProductionFile.storage_key` (`e2f3a4b5c6d7`) and
+`UploadedAsset.storage_key` (`b4d6f8a1c3e5`), for the same reason: the render tier reads the bytes
+*back*. `core.storage.key_for_url` exists and would have worked today, but it is documented as
+best-effort and local-backend-only, so using it here would have resurrected this exact gap the day
+storage moved. The column is nullable and never exposed in an API response; a row without a key
+resolves from the bundle exactly as it did before, which is what a row predating the migration gets.
+
+**3. The editor-side half is recorded as a gap, not built here.** `TextTool` offers *every* active
+`DesignFont` from `GET /configurator/fonts`, but `StoleCanvas` registers only the four hardcoded
+`BUNDLED_DESIGN_FONTS` as `FontFace`s — so after this task a shop-uploaded font quotes and prints
+correctly and is still **measured against a substitute face in the browser**. T12's file list is
+backend-only and the fix is frontend wiring plus a spec, so it is carried under "Known gaps /
+deferred" with T14 named as its owner rather than folded in here.
+
+**Authorised by:** the product owner, 2026-09-07, choosing all three at the start of T12.

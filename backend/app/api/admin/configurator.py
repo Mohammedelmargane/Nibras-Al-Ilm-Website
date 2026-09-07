@@ -250,6 +250,10 @@ async def create_font(
             supports_arabic=supports_arabic,
             google_font_name=google_font_name,
             file_path=url,
+            # The key, beside the URL: the render/measure tier reads these bytes back through the
+            # StorageBackend to shape with them, and a URL cannot be reversed into an object
+            # (phase-7 T12).
+            storage_key=key,
             file_sha256=file_sha256,
         )
     except service.AdminConfiguratorError as exc:

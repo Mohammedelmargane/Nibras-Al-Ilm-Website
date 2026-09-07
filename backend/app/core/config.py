@@ -118,7 +118,20 @@ class Settings(BaseSettings):
     # frontend bundle's fonts (ADR-001 two-tier split). The render font resolver
     # (app/services/render/fonts.py) verifies each against its DesignFont.file_sha256. Anchored to
     # an absolute path so it resolves regardless of the working directory, like `_ENV_FILE` above.
+    #
+    # Since phase-7 T12 this is a **cache, pre-warmed at build time** rather than the source of
+    # truth: storage is (Q18). It stays checked in and byte-identical to the frontend bundle, which
+    # is what §5.8-6 is about, and the resolver still verifies every read against the row's hash.
     render_fonts_dir: str = str(Path(__file__).resolve().parents[2] / "assets" / "fonts")
+    # Where the resolver caches a font it had to fetch from storage — a shop-uploaded family, or a
+    # seeded one on a host whose bundle is missing. Content-addressed (`<sha256>.font`), so an entry
+    # cannot go stale: the filename *is* the hash it is checked against.
+    #
+    # Deliberately **not** `render_fonts_dir`. That directory is a checked-in mirror of the frontend
+    # bundle and must stay immutable — writing runtime downloads into a repo asset directory would
+    # blur which bytes are shipped and which were fetched, and would not be writable on a read-only
+    # deployment. This one is disposable: delete it and the next resolve refetches.
+    render_font_cache_dir: str = str(Path(__file__).resolve().parents[2] / "var" / "font-cache")
 
     # --- Upload orders (SPEC §9, Phase 7) ------------------------------------
     # Cap on one uploaded artwork file, in bytes. §9 states the default ("max size configurable,

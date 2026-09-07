@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T11 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T12 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,27 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
+Last completed task: **T12 (Phase 7) — admin design fonts resolvable by the render tier**
+(2026-09-07) — a Phase-4 T4 defect, found at Phase-5 T2 and open since: the admin upload wrote
+`fonts/<uuid>.<ext>` through the `StorageBackend` while the resolver read
+`<render_fonts_dir>/<family>.woff2`, so **only the four seeded families resolved** and any font the
+shop added failed every quote with `design.font_unavailable`. **Q18 is answered as D23** — storage
+is the source of truth and both local directories are caches. Resolution is three steps with the
+row's sha256 as the arbiter at each: the shipped bundle, then a **content-addressed** fetch cache
+(`<sha256>.font`, so an entry cannot go stale — its name *is* the hash it is checked against), then
+storage; a mismatch is a cache miss at the first two and **fatal at the third**, because there the
+row itself is wrong and a substitute face is what §5.8-6 exists to prevent. **`DesignFont` gains
+`storage_key`** (migration `a2c4e6b8d0f1`, backfilled from the URL's last segment) for the reason
+`ProductionFile` and `UploadedAsset` already have one: the render tier reads the bytes *back*, and a
+URL is not a key. **The seed now writes the four binaries into storage** and refuses to seed if one
+does not match its pinned hash — §5.8-6 checked rather than assumed. Verified live on
+`nibras_scratch`: a font uploaded under a family the bundle has never carried quotes at
+130 000 dirham instead of `design.font_unavailable`, and renders in a proof PDF from a cache entry
+whose sha256 equals the hash recorded at upload. **The editor half is a recorded gap, not built** —
+the picker offers shop fonts the canvas never registers, so one is still measured against a
+substitute face in the browser (owner: T14). `make lint` green, `make test` **1477** backend (+10) +
+**321** frontend green.
+Previous task: **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07) — §13.5's
 retention half, closing a gap open since Phase-5 T9: a guest's uploaded image had an owner
 (`session_id`) but no way back, so a session that lapsed without producing a design, a cart line or
 an order left the row and the bytes behind for ever. **Q13 is answered as D22** — 30 days, as
@@ -29,7 +49,7 @@ a storage failure retains rather than orphans. `make lint` green, `make test` **
 + **321** frontend green, both systemd units verified, every protection test mutation-checked, and a
 live scratch walkthrough in which a cart-held §9 artwork survived and then went — with its
 `artwork/` preview — the moment its line was deleted.
-Previous task: **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment
+Task before that: **T10 (Phase 7) — apply signing to every prefix; §13.6 attachment
 serving** (2026-09-07) — T9 built the mechanism and guarded nothing with it; T10 throws the switch,
 and two §13 clauses go from unimplemented to enforced. **The hole it closes is concrete:** a
 bank-transfer receipt — an account name and an amount, photographed by a customer — was fetchable
@@ -50,7 +70,7 @@ remount working, with a single `GET /assets/{id}` retry in `StoleCanvas` for the
 not cover. §13.6's *separate domain* half is deferred to **T21** with the Caddyfile, recorded as a
 gap. `make lint` green, `make test` **1444** backend (+29) + **321** frontend (+9) green,
 `make test-e2e` green at 6 desktop + 4 mobile.
-Task before that: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
+And before that: **T9 (Phase 7) — signed, expiring URLs: the interface and the local
 implementation** (2026-09-06) — §13.5's first half, which the tree had no mechanism for at all: a
 storage URL was permanent and the five public prefixes were mounted with no credential check. T9
 builds the primitive — an HMAC over the key **and** the expiry, `?exp=…&sig=…`, verified by every
@@ -65,7 +85,7 @@ under T10 rather than a link that quietly dies overnight; and **a presented sign
 verified**, even on a prefix that does not require one, so the gate is live from this commit instead
 of dead code. The no-op guarantee is asserted in two files, each naming T10. `make lint` green,
 `make test` **1415** backend (+26) + **312** frontend green.
-And before that: **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec**
+Earlier still: **T8 (Phase 7) — the §15 Phase-7 acceptance as a browser spec**
 (2026-09-06) — §9's slice was finished at T7 and proven the way T7 proves it: by hand, once. That is
 the mistake Phase-6 T15 recorded and T16 closed for §7, and T8 closes it for §9. `make test-e2e` now
 walks the acceptance sentence itself — *"a customer uploads a low-DPI PDF, sees the warning,
@@ -289,7 +309,7 @@ D7.
 **T1 is built; nothing blocks T2 or T7.** Do not begin
 unprompted. The phase's inherited **launch blocker is closed** (T1); still open are the ADR-001
 **Safari desktop + iOS** shaping gate, §11's unbuilt admin surfaces (configurator inventory, the
-production-day view, low-stock alerting), the admin design-font resolution gap, guest asset
+production-day view, low-stock alerting), guest asset
 sweeping and virus scanning, and the §16 deployment deliverables (`nibras-api`/`nibras-web` systemd
 units, `Caddyfile`, `scripts/backup_db.sh`). Do not begin unprompted.
 **Phase 6 — Bulk Personalisation** (SPEC §7, §15). **Planned 2026-08-30** in
@@ -300,6 +320,92 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T12 (Phase 7) — Admin design fonts resolvable by the render/measure tier** (2026-09-07). The
+  Phase-4 T4 gap, found at Phase-5 T2 and carried in "Known gaps" ever since:
+  `POST /admin/configurator/fonts` saved the binary through the `StorageBackend` as
+  `fonts/<uuid>.<ext>` and recorded its sha256, while `services/render/fonts.resolve_font` read
+  `<render_fonts_dir>/<family lowercased>.woff2` — two addresses that never met. **Only the four
+  seeded families resolved.** Before T2 a shop font failed late, at proof-render; T2 moved the
+  failure forward to the quote (`design.font_unavailable`), which is the right place for it and made
+  the gap plainly visible. deps: none.
+  - **Q18 answered as D23**, with the product owner (2026-09-07), in three parts: **storage is the
+    source of truth and the local directories are caches** (the phase plan's own recommendation);
+    **the key is recorded on the row**, not reversed out of the URL; and **the editor-side half is a
+    recorded gap, not built here**. Full record: `docs/decisions/phase-7-decisions.md` D23.
+  - **Resolution is three steps, and the row's sha256 is the arbiter at every one**
+    (`app/services/render/fonts.py`). (1) The **shipped bundle**, `<render_fonts_dir>/<family>.woff2`
+    — the checked-in mirror of `frontend/public/fonts/`, i.e. a cache pre-warmed at build time; the
+    seeded four never leave it, so the quote hot path still costs one file read and no storage
+    round-trip. (2) The **fetch cache**, `<render_font_cache_dir>/<sha256>.font`. (3) **Storage**,
+    read by the row's `storage_key`, then verified and cached. `resolve_font` grew `storage_key=` and
+    `cache_dir=`; `resolve_design_font` passes the row's key through. `design_metrics.resolve_fonts`
+    and `services/production._resolve_fonts` needed no change — the key travels on the row.
+  - **A hash mismatch means different things at different steps, and that is deliberate.** At the
+    two caches it is a **miss**: the bytes are simply not the font this row names, so resolution
+    moves on and the entry is overwritten. At **storage** it is **fatal**, because there is nothing
+    further to fall back to and bytes that are not what the row records mean the *row* is wrong.
+    What never happens at any step is a substitute face — that is precisely the failure §5.8-6
+    exists to prevent, and under Rule 1 it would be shaped into a print file where nobody would see
+    it until the garment was wrong.
+  - **The cache is content-addressed, which is what makes a cache safe here.** An entry's filename
+    *is* the hash it is checked against, so it cannot go stale and cannot be poisoned into service —
+    a test writes valid-magic garbage at `<sha>.font` and asserts the resolver discards it and
+    refetches. Written atomically (temp file + `os.replace`), and a failed write is swallowed: a
+    read-only or full disk costs a refetch per resolve, which is slow, not wrong.
+  - **A separate directory from the shipped bundle, on purpose.** `RENDER_FONT_CACHE_DIR`
+    (`backend/var/font-cache`, gitignored) rather than writing downloads into `RENDER_FONTS_DIR`.
+    That directory is a checked-in, byte-identical mirror of what the browser loads — the artefact
+    §5.8-6 is *about* — and mixing fetched bytes into it would blur which are shipped and which were
+    downloaded, besides not being writable on a read-only deployment.
+  - **`DesignFont.storage_key`** (`models/configurator.py`, migration `a2c4e6b8d0f1`) — nullable,
+    never in an API response, and added for the reason `ProductionFile.storage_key` (`e2f3a4b5c6d7`)
+    and `UploadedAsset.storage_key` (`b4d6f8a1c3e5`) already exist: `file_path` is the public address
+    a browser fetches (§13.3) and cannot be reversed into an object once storage is S3, while the
+    render tier has to read the bytes *back*. `core.storage.key_for_url` would have worked today and
+    was rejected for that reason — it is documented as best-effort and local-backend-only, so it
+    would have resurrected this exact gap the day storage moved. Backfilled in pure SQL from the
+    URL's last path segment (`'fonts/' || substring(file_path from '[^/]+$')`), which is
+    base-URL-independent; a row the pattern misses keeps a NULL key and resolves from the bundle
+    exactly as before, which is the pre-T12 behaviour rather than a new failure. **Verified on 4 real
+    rows** by downgrading and re-upgrading the seeded scratch DB: all four keys recovered exactly.
+  - **The seed writes the binaries into storage and checks them** (`scripts/seed.py`). Each of the
+    four families is read from `RENDER_FONTS_DIR`, its sha256 **compared against the pinned
+    `file_hashes` entry** — the seed now *refuses* rather than seeding a binary that is not the one
+    the rows claim, which is §5.8-6 checked instead of assumed — then written to
+    `fonts/<family>.woff2`, with `file_path` taken from the `storage.save()` return value rather than
+    a hand-built `f"{_MEDIA}/fonts/…"` literal, so the address and the key cannot drift apart. This
+    is what makes a seeded font and a shop-uploaded one resolve by exactly the same mechanism.
+  - **Tests (+10).** `test_render_fonts.py` gains the storage path in full: a storage-only family
+    resolves and caches; the cache answers with the storage object **deleted**; a poisoned entry is
+    discarded and refetched; a storage hash mismatch raises **and caches nothing**; non-font content
+    and a missing object each raise their own message; a row with **no** `storage_key` stays
+    bundle-only; and a bundled family resolves without the cache directory ever being created. The
+    §5.8-6 test the task asked for is in `test_admin_configurator.py` and is end to end — a real
+    binary uploaded through the admin API under a family the bundle has never carried, then resolved
+    through `resolve_design_font`, asserting **the sha256 recorded at upload equals the sha256 of the
+    bytes the render tier loaded** and that the bytes are the uploaded ones. `test_seed.py` asserts
+    every seeded row has a key, the object exists, its hash matches the row, and the URL addresses
+    that same object; its new autouse fixture also stops the suite writing into the working
+    `./storage` tree. One existing stub (`test_design_metrics.py`'s `_Row`) gained `storage_key =
+    None` — a row with nowhere else to fetch from, which is what that test means.
+  - **Verified live on `nibras_scratch`** (scratch API, CONVENTIONS §3). A font uploaded as
+    **"Nibras Kufi"** — a family `assets/fonts/` has never carried, so storage is the *only* way it
+    can resolve — landed at `fonts/a6baebd7db744ab1a5fe884777dc32ee.woff2` with its key on the row.
+    `POST /pricing/quote` on a design setting `مبروك` in that family returned **130 000 dirham**
+    (base 120 000 + method 5 000 + press pass 5 000), where the same payload naming a family that
+    does not exist returns `design.font_not_found`. The render tier then produced a **141 416-byte
+    proof PDF** from the design, resolving the font out of
+    `var/font-cache/16d0f64b….font` — whose own filename equals the sha256 the upload recorded.
+  - **Known gap opened in the same commit: the editor never registers a shop font.**
+    `TextTool.tsx` offers **every** active `DesignFont` from `GET /configurator/fonts`, but
+    `StoleCanvas.tsx` calls `designFontsReady()` with its default — the four hardcoded
+    `BUNDLED_DESIGN_FONTS`. So a shop-uploaded family is selectable, quotes correctly and prints
+    correctly, and is **measured against a substitute face in the browser**, which is the same class
+    of wrongness §5.8-6 names. T12's file list is backend-only and the fix is frontend wiring plus a
+    spec, so it is carried under "Known gaps / deferred" with **T14** named as its owner.
+  - Verified: `make lint` green; `make test` **1477** backend (+10) + **321** frontend green;
+    `alembic upgrade head` on a fresh `nibras_scratch`, and `downgrade -1` / `upgrade head` on the
+    seeded one to exercise the backfill. Not built here: the editor registration above (T14).
 - **T11 (Phase 7) — guest-asset retention sweep** (2026-09-07). §13.5's retention half, and the
   close of a gap `BUILD_STATE` has carried since Phase-5 T9: `uploaded_asset.session_id` gives a
   guest ownership of the image they place on a stole, and when that session lapsed without producing
@@ -8246,6 +8352,30 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   decision about where design fonts live — have `resolve_font` read through the `StorageBackend`, or
   have the upload write into `render_fonts_dir` — plus a path for the four seeded families. Not
   urgent while the shop uses the seeded fonts; it blocks the "add your own font" story.
+  **CLOSED 2026-09-07 (Phase-7 T12).** Q18 answered as D23: storage is the source of truth and both
+  local directories are caches. `resolve_font` now tries the shipped bundle, then a
+  content-addressed fetch cache, then storage by the row's new `DesignFont.storage_key` (migration
+  `a2c4e6b8d0f1`), verifying the row's sha256 at every step; the seed writes the four seeded
+  binaries into storage so both paths agree. A font uploaded through the admin API quotes and
+  renders. **The editor half of the same defect is the entry below.**
+
+- **The editor never registers a shop-uploaded font, so it is measured against a substitute face**
+  (opened at Phase-7 T12, 2026-09-07 — the frontend half of the entry above; decided with the
+  product owner the same day). `TextTool.tsx` lists **every** active `DesignFont` returned by
+  `GET /configurator/fonts`, but `StoleCanvas.tsx` calls `designFontsReady()` with its default
+  argument — `BUNDLED_DESIGN_FONTS` in `frontend/lib/fonts/design-fonts.ts`, a hardcoded manifest of
+  the four families shipped under `public/fonts/`. A family the shop uploads is therefore
+  **selectable in the text tool and never added to `document.fonts`**, so Fabric measures and draws
+  it with a fallback face while the server quotes, validates and prints it correctly from the real
+  binary. That divergence is the exact thing §5.8-6 exists to prevent, one tier down: the customer
+  positions text against metrics the print will not have. Not a T12 regression — the family was
+  wholly unusable before T12 and is now usable everywhere except the canvas. **Not built at T12
+  because its file list is backend-only**, and the fix is frontend wiring plus a Playwright spec:
+  feed the API rows' `{family_name, file_path}` into `designFontsReady()` (the loader already
+  accepts an asset list and the manifest's own comment anticipates exactly this), then drop the
+  measurement caches as the existing `.then()` already does. **Owner: phase-7 T14** (the admin
+  configurator-inventory screens, `docs/phases/phase-7.md`), which is where the shop's font
+  management surfaces and so where a shop font first becomes a thing anyone would try to use.
 - **§16 deliverables not needed for Phase-1 acceptance are deferred** (T11, user-confirmed).
   The **Bruno/Postman API collection** is deferred (the API surface grows substantially in
   Phase 2, so a collection authored now would go stale immediately; OpenAPI is already
@@ -8311,6 +8441,20 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     untested) — both gate Phase 3 acceptance.
 
 ## Deviations from spec
+- **`DesignFont` gains a `storage_key`, beyond §3's column list** (Phase 7, T12 —
+  `models/configurator.py`, migration `a2c4e6b8d0f1`; decided with the product owner 2026-09-07 as
+  D23/Q18). §3 lists `DesignFont` as *id, family_name, supports_arabic, file_path, google_font_name,
+  file_sha256, is_active*. One column is added. **Reason:** §5.8-6 requires the *identical* binary on
+  both tiers, which means the server tier must be able to **read the bytes back** — and `file_path`
+  is the public URL a browser fetches (§13.3), which cannot be reversed into an object once storage
+  is S3. This is the same column, added for the same reason and with the same rule about never
+  appearing in an API response, as `production_file.storage_key` (migration `e2f3a4b5c6d7`) and
+  `uploaded_asset.storage_key` (migration `b4d6f8a1c3e5`). It is storage plumbing, not a new domain
+  concept: the row means exactly what §3 says it means, and a row without the key (one predating the
+  migration) resolves from the shipped bundle as before. Note that §3's own name for the URL column,
+  `file_path`, reads either way — "a path" or "a key" — and the model comment has said *"Path/key to
+  the shipped binary (StorageBackend)"* since Phase 3; T12 separates the two readings rather than
+  choosing one, because the editor needs the address and the renderer needs the key.
 - **`OrderItem` gains `uploaded_asset_id` + `artwork_snapshot`, `CartItem` gains
   `uploaded_asset_id`, and `UploadedAsset` gains `acknowledged_warnings` + `acknowledged_at`**
   (Phase 7, T5 — migration `d4f6a8c1b3e5`; the column choice decided with the product owner

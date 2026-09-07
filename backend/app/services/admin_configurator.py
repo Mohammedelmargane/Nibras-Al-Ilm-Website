@@ -219,9 +219,15 @@ async def create_font(
     supports_arabic: bool,
     google_font_name: str | None,
     file_path: str,
+    storage_key: str,
     file_sha256: str,
 ) -> DesignFont:
-    """Persist a font row pointing at an already-uploaded ``file_path`` (never base64, §13.3)."""
+    """Persist a font row pointing at an already-uploaded ``file_path`` (never base64, §13.3).
+
+    ``storage_key`` is the same object's key. Both are recorded because they answer different
+    questions: the URL is what the editor fetches, the key is what the render/measure tier reads
+    the binary back through to shape with it (phase-7 T12, §5.8-6).
+    """
     if await _family_conflict(db, family_name):
         raise FontFamilyTaken
 
@@ -230,6 +236,7 @@ async def create_font(
         supports_arabic=supports_arabic,
         google_font_name=google_font_name,
         file_path=file_path,
+        storage_key=storage_key,
         file_sha256=file_sha256,
         is_active=True,
     )

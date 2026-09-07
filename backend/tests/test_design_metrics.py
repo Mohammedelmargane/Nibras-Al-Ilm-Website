@@ -139,6 +139,7 @@ def test_an_unresolvable_font_is_reported_as_unavailable() -> None:
         family_name = "Cairo"
         file_sha256 = "0" * 64  # the real binary will not match
         supports_arabic = True
+        storage_key = None  # and there is nowhere else to fetch a matching one from
 
     with pytest.raises(design_metrics.FontUnavailable):
         design_metrics.resolve_fonts([_Row()])  # type: ignore[list-item]

@@ -110,9 +110,15 @@ why no output artefact contains a live text object or an embedded font, and why 
 the SVG directly (it cannot interpret text). The suite asserts this by re-parsing every emitted
 artefact rather than trusting the renderer.
 
-The fonts the server shapes from are the **byte-identical twins** of the ones the browser loads:
-`RENDER_FONTS_DIR` holds the binaries and the resolver verifies each against the `sha256` recorded
-on its seeded `DesignFont` row. A silently swapped font is the failure mode this prevents.
+The fonts the server shapes from are the **byte-identical twins** of the ones the browser loads,
+and the row's `sha256` is what proves it: the resolver verifies every candidate binary against
+`DesignFont.file_sha256` before shaping with it. A silently swapped font is the failure mode this
+prevents. **Storage is where a font lives** (phase-7 T12 / D23); the two local directories are
+caches it is read through — `RENDER_FONTS_DIR` holds the shipped four (pre-warmed at build time,
+byte-identical to `frontend/public/fonts/`) and `RENDER_FONT_CACHE_DIR` holds anything fetched back,
+content-addressed as `<sha256>.font`. A family the shop uploads through the admin API has no bundle
+copy and resolves from storage by `DesignFont.storage_key`, which is why the key is on the row: a
+public URL cannot be reversed into an object.
 
 ### The proof gate is a state machine, not a checkbox
 §8: "no production files are generated and no material is consumed until the customer has explicitly

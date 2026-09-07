@@ -279,6 +279,14 @@ class DesignFont(IntPKMixin, TimestampMixin, Base):
     # Path/key to the shipped binary (StorageBackend); the same binary rides the frontend bundle
     # and, in Phase 4, the server (§5.8 item 6 / ADR-001).
     file_path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # The storage **key** the binary lives at, beside the public URL above (phase-7 T12, Q18).
+    # `file_path` is the address a browser fetches (§13.3) and cannot be reversed into an object
+    # once storage is S3, while the render/measure tier has to read the bytes *back* through the
+    # `StorageBackend` to shape with them — the same column, for the same reason, as
+    # `production_file.storage_key` and `uploaded_asset.storage_key`. Never in an API response.
+    # Nullable: a row written before the T12 migration may not be derivable, and a row with no key
+    # simply falls back to the shipped bundle (`render_fonts_dir`) as it did before.
+    storage_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     google_font_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     # SHA-256 of the font binary — the §5.8-item-6 / ADR-001 guard that the two tiers use identical
     # binaries. Nullable until the binaries + hashes are shipped (T4/T7).

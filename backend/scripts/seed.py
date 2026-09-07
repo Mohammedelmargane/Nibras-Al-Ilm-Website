@@ -28,11 +28,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import sys
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 
 from app.core.artworktype import ALL_FORMATS as ALL_ARTWORK_FORMATS
 from app.core.config import settings
@@ -45,6 +47,7 @@ from app.core.panels import (
     TextOrientation,
 )
 from app.core.security import hash_password
+from app.core.storage import get_storage
 from app.core.svgclipart import sanitise_clip_art
 from app.models.catalogue import (
     Category,
@@ -884,6 +887,7 @@ async def _upsert_font(
     family_name: str,
     supports_arabic: bool,
     file_path: str,
+    storage_key: str,
     google_font_name: str | None,
     file_sha256: str | None,
 ) -> None:
@@ -893,6 +897,7 @@ async def _upsert_font(
         db.add(row)
     row.supports_arabic = supports_arabic
     row.file_path = file_path
+    row.storage_key = storage_key
     row.google_font_name = google_font_name
     # The sha256 of the pinned binary (§5.8 item 6 / ADR-001): the frontend bundle and the
     # server must shape from the *same* bytes, so the identity of a font is its hash. T7 ships
@@ -994,8 +999,8 @@ async def _seed_configurator(db: AsyncSession, *, tier_product: Product) -> tupl
         )
 
     # Fonts: Arabic-supporting families (the §5.7 filter) + one Latin-only. The pinned .woff2
-    # binaries ship with T7 under frontend/public/fonts/ (the same bytes the server shapes from
-    # in Phase 4); file_path points under the media base for the server copy.
+    # binaries ship under frontend/public/fonts/ and, byte-identical, under RENDER_FONTS_DIR — the
+    # same bytes both tiers shape from (§5.8 item 6 / ADR-001).
     # (family_name, supports_arabic, google_font_name)
     fonts: list[tuple[str, bool, str]] = [
         ("Cairo", True, "Cairo"),
@@ -1011,14 +1016,35 @@ async def _seed_configurator(db: AsyncSession, *, tier_product: Product) -> tupl
         "Tajawal": "16d0f64bf7276f9d1dabe6a37ab7f01dcad1e931fb1db8406cb140f17499af9e",
         "Roboto": "e899ddffc224cb5db4f6c31eb9e3f08adf691a02c0284d2ccad853cce619d138",
     }
+    # The seeded families are written **into storage**, not merely pointed at (phase-7 T12, Q18):
+    # storage is where the render/measure tier resolves a design font from, so a seeded family that
+    # existed only as a local file would resolve on this host and nowhere else. Writing them here is
+    # what makes the two paths agree — and what makes a shop-uploaded font and a seeded one resolve
+    # by exactly the same mechanism.
+    storage = get_storage()
+    bundle = Path(settings.render_fonts_dir)
     for family_name, supports_arabic, google in fonts:
+        binary = bundle / f"{family_name.lower()}.woff2"
+        data = binary.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != file_hashes[family_name]:
+            # §5.8-6 checked rather than assumed: the shipped binary must be the one whose hash the
+            # rows record, or the two tiers are already shaping from different bytes.
+            raise RuntimeError(
+                f"{binary} does not match the pinned hash for {family_name}: "
+                f"expected {file_hashes[family_name]}, got {digest}"
+            )
+        key = f"fonts/{family_name.lower()}.woff2"
         await _upsert_font(
             db,
             family_name=family_name,
             supports_arabic=supports_arabic,
-            file_path=f"{_MEDIA}/fonts/{family_name.lower()}.woff2",
+            # The URL the editor fetches comes from the save itself rather than a hand-built
+            # literal, so the address and the key can never drift apart.
+            file_path=storage.save(key, data, content_type="font/woff2"),
+            storage_key=key,
             google_font_name=google,
-            file_sha256=file_hashes[family_name],
+            file_sha256=digest,
         )
 
     return offerings, len(vinyls), len(fonts)

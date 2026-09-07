@@ -9,9 +9,12 @@ read layer bands availability against. Re-running the seed is idempotent (no dup
 
 from __future__ import annotations
 
+import hashlib
 import json
+from pathlib import Path
 
 import pytest
+from app.core.config import settings
 from app.core.security import verify_password
 from app.core.svgclipart import NORMALISED_LONGEST_SIDE_MM
 from app.models.catalogue import (
@@ -43,6 +46,23 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 pytestmark = pytest.mark.db
+
+
+@pytest.fixture(autouse=True)
+def isolated_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Seeding writes the pinned font binaries into storage (phase-7 T12).
+
+    Pointed at a temp root so the suite never writes into the working ``./storage`` tree, and so
+    the font test below can assert on exactly what this seed run produced.
+    """
+    root = tmp_path / "storage"
+    monkeypatch.setattr(settings, "storage_local_root", str(root))
+    return root
+
+
+def _sha256_of(path: Path) -> str:
+    """Sync file read, kept out of the async test bodies (ASYNC240)."""
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 async def _count(db: AsyncSession, model) -> int:
@@ -198,6 +218,30 @@ async def test_seed_creates_configurator_inventory(db_session: AsyncSession) -> 
         f.file_sha256 is not None and len(f.file_sha256) == 64 and set(f.file_sha256) <= _HEX
         for f in fonts
     )
+
+
+async def test_seed_writes_font_binaries_into_storage(
+    db_session: AsyncSession, isolated_storage: Path
+) -> None:
+    """The seeded families live in storage, where the render tier resolves them (T12, Q18).
+
+    Before T12 the rows pointed at a URL nothing had ever written to, and the binaries existed only
+    as local files — so a seeded font resolved on a host that happened to carry the bundle and
+    nowhere else, and a shop-uploaded one resolved nowhere at all. Both now come from the same
+    place, addressed by the same kind of key, verified against the same hash.
+    """
+    await seed_all(db_session)
+
+    fonts = (await db_session.scalars(select(DesignFont))).all()
+    assert fonts
+    for font in fonts:
+        assert font.storage_key is not None, f"{font.family_name} records no storage key"
+        stored = isolated_storage / font.storage_key
+        assert stored.is_file(), f"{font.family_name}: nothing stored at {font.storage_key}"
+        # §5.8-6: the bytes in storage ARE the binary whose hash the row records.
+        assert _sha256_of(stored) == font.file_sha256
+        # And the URL the editor fetches addresses that same object.
+        assert font.file_path.endswith(font.storage_key)
 
     # Rule-4 config Setting rows: the vinyl-colour cap (Q8), the bilingual disabled reasons (Q9),
     # the Phase-3 pricing rates (Q4), and the Phase-4 sublimation output calibration (T7/Q5).

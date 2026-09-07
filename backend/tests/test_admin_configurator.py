@@ -26,6 +26,7 @@ from app.models.design import Design
 from app.models.setting import Setting
 from app.models.template import DesignTemplate
 from app.models.user import User, UserRole
+from app.services.render.fonts import ResolvedFont, resolve_design_font
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.svgLib.path import parse_path
 from httpx import AsyncClient
@@ -51,6 +52,16 @@ def _clip_art_svg(*, extra: str = "") -> bytes:
 def _files_under(root: Path, pattern: str = "*") -> list[Path]:
     """Sync filesystem scan (kept out of the async test bodies for ASYNC240)."""
     return [p for p in root.rglob(pattern) if p.is_file()]
+
+
+def _bundled_font_bytes(family: str = "tajawal") -> bytes:
+    """A real shipped binary, for the tests that need a font the render tier can actually load."""
+    return (Path(settings.render_fonts_dir) / f"{family}.woff2").read_bytes()
+
+
+def _resolve(font: DesignFont, cache_dir: Path) -> ResolvedFont:
+    """Sync resolve, kept out of the async test bodies (ASYNC240 — it reads files)."""
+    return resolve_design_font(font, cache_dir=cache_dir)
 
 
 async def _seed_style(db: AsyncSession, code: str = "ADMIN_STD") -> int:
@@ -289,6 +300,56 @@ async def test_font_upload_persists_url_and_hash_not_base64(
     # It reaches the public font list (Arabic-supporting → included in the §5.7 filter).
     public = await auth_client.get("/configurator/fonts?supports_arabic=true")
     assert "Reem Kufi" in [f["family_name"] for f in public.json()]
+
+
+async def test_uploaded_font_resolves_for_the_render_tier_at_the_recorded_hash(
+    db_session: AsyncSession,
+    auth_client: AsyncClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The §5.8-6 check, end to end (phase-7 T12).
+
+    A font the shop uploads is resolvable by the render/measure tier, and the sha256 recorded at
+    upload is the sha256 of the bytes that tier loads. Before T12 this could not hold at all: the
+    upload wrote ``fonts/<uuid>.woff2`` through the ``StorageBackend`` and the resolver read
+    ``<render_fonts_dir>/<family>.woff2``, so a shop font resolved for no server tier and every
+    quote using it failed with ``design.font_unavailable``.
+
+    The family is deliberately one the shipped bundle does not carry, so resolution can only
+    succeed by going to storage.
+    """
+    storage_root = tmp_path / "storage"
+    cache_dir = tmp_path / "font-cache"
+    monkeypatch.setattr(settings, "storage_local_root", str(storage_root))
+    headers = await _login_admin(db_session, auth_client)
+    uploaded = _bundled_font_bytes()
+
+    resp = await auth_client.post(
+        "/admin/configurator/fonts",
+        files={"file": ("nibras-kufi.woff2", uploaded, "font/woff2")},
+        data={"family_name": "Nibras Kufi", "supports_arabic": "true"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+
+    row = await db_session.scalar(select(DesignFont).where(DesignFont.family_name == "Nibras Kufi"))
+    assert row is not None
+    # The key is recorded beside the URL — the URL is what a browser fetches, the key is what the
+    # render tier reads back through (a URL cannot be reversed into an object once storage is S3).
+    assert row.storage_key is not None and row.storage_key.startswith("fonts/")
+    assert "storage_key" not in body, "the storage key is never exposed in an API response"
+
+    resolved = _resolve(row, cache_dir)
+
+    # §5.8-6: the hash recorded at upload IS the hash of the bytes the render tier loaded, and the
+    # bytes are the ones that were uploaded — not a substitute face.
+    assert resolved.sha256 == body["file_sha256"]
+    assert resolved.data == uploaded
+    assert resolved.supports_arabic is True
+    # Cached content-addressed, so the next resolve costs no storage read.
+    assert (cache_dir / f"{body['file_sha256']}.font").read_bytes() == uploaded
 
 
 async def test_font_upload_rejects_bad_magic(
