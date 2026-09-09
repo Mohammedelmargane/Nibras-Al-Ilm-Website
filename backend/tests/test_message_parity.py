@@ -32,6 +32,7 @@ instead of trusting whoever adds the third.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -253,7 +254,11 @@ def test_no_preflight_message_is_blank(locale: str) -> None:
 #
 # `AdminInventory` (T15) joined `AdminConfigurator` here rather than getting its own copy of the two
 # tests: it is the same invariant on a second bag, and the §11 admin surface will grow more of them.
-ADMIN_BAGS = ("AdminConfigurator", "AdminInventory")
+#
+# `Admin` (the §11 product editor's own bag) joined at phase-7 T16, which added ~30 keys to it for
+# the variants panel — the first substantial growth it has had since Phase 1, and therefore the
+# first real chance for the two locales to drift apart in it.
+ADMIN_BAGS = ("Admin", "AdminConfigurator", "AdminInventory")
 
 
 def _admin_bag(bag: str, locale: str) -> dict[str, object]:
@@ -285,3 +290,69 @@ def test_no_admin_screen_message_is_blank(locale: str, bag: str) -> None:
             assert isinstance(message, str) and message.strip(), (
                 f"{locale}.json {bag}.{key}.{name} is blank"
             )
+
+
+# --- Admin machine codes ⇄ the dashboard's wording (phase-7 T16) --------------------------------
+# The same invariant as the `design.*` bag at the top of this file, for the other family of codes
+# the platform raises — and the one with the worse record. `admin.*` codes have twice been shipped
+# with no wording in either locale and reached staff as *"Something went wrong. Please try again."*:
+# the nine `admin.style_in_use` / `admin.panel_*` codes sat unworded from T13 until T14b worded them
+# with the screens that raise them, and `admin.variant_sku_taken` / `admin.variant_not_found` sat
+# unworded from **Phase-1 T6 until T16** — the whole life of the variant API before it had a screen.
+# BUILD_STATE recorded both, and a recorded gap is not a forcing function.
+#
+# T16 is the first moment every `admin.*` and `admin_orders.*` code the backend can raise has
+# wording in both locales, which is exactly when this becomes assertable rather than aspirational.
+#
+# **Read off the source rather than off a constant**, unlike the four families above. These codes
+# have no enum: some are values in a router's `_ERROR_STATUS` map, some are literals in an inline
+# `HTTPException` (the upload type/size refusals), and two are constructor arguments in
+# `services/admin_configurator`. A scan for the string literal is the only enumeration that sees all
+# three shapes, and it fails safe — a code written any other way is not a code this can guard, and
+# the count assertion below notices if the scan stops finding them at all.
+#
+# **The floor, not the ceiling.** `useApiErrorMessage` resolves a code against the *calling
+# surface's* bag, so this asserts only that some admin surface can say what each code means. It does
+# not prove the right screen has it — but the failure it does catch is the one that has actually
+# happened twice, and a per-surface map would have to guess which router each screen calls.
+# Where the codes are written, and where the wording lives.
+BACKEND_APP = Path(__file__).resolve().parents[1] / "app"
+ADMIN_ERROR_BAGS_PREFIX = "Admin"
+# A machine code exactly as it is written on the wire: quoted, dotted, lower snake case. Both admin
+# families — `admin.*` (catalogue + configurator) and `admin_orders.*` (the §11 order queue, which
+# takes its own namespace because the same conditions refuse a production render).
+ADMIN_CODE_RE = re.compile(r'"(admin(?:_orders)?\.[a-z_]+)"')
+
+
+def _admin_codes() -> set[str]:
+    """Every `admin.*` / `admin_orders.*` code written anywhere under `app/`."""
+    return {
+        match.group(1)
+        for path in BACKEND_APP.rglob("*.py")
+        for match in ADMIN_CODE_RE.finditer(path.read_text(encoding="utf-8"))
+    }
+
+
+def _admin_error_keys(locale: str) -> set[str]:
+    """The union of the `errors` sub-bags of every `Admin*` namespace, for one locale."""
+    data = json.loads((MESSAGES_DIR / f"{locale}.json").read_text(encoding="utf-8"))
+    keys: set[str] = set()
+    for name, bag in data.items():
+        if name.startswith(ADMIN_ERROR_BAGS_PREFIX) and isinstance(bag, dict):
+            errors = bag.get("errors")
+            if isinstance(errors, dict):
+                keys |= set(errors)
+    return keys
+
+
+def test_the_scan_actually_finds_admin_codes() -> None:
+    """Guards the guard: a scan that silently matched nothing would pass the test below."""
+    assert len(_admin_codes()) >= 25
+
+
+@pytest.mark.parametrize("locale", LOCALES)
+def test_every_admin_code_has_wording(locale: str) -> None:
+    """A code with no message reaches staff as `errors.generic` — §13.1's specificity, discarded."""
+    expected = {code.replace(".", "_") for code in _admin_codes()}
+    missing = sorted(expected - _admin_error_keys(locale))
+    assert not missing, f"{locale}.json has no admin error wording for: {missing}"

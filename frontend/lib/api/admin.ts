@@ -72,6 +72,7 @@ export const adminProductListSchema = z.array(adminProductListItemSchema);
 export const adminPriceTierListSchema = z.array(adminPriceTierSchema);
 
 export type AdminImage = z.infer<typeof adminImageSchema>;
+export type AdminVariant = z.infer<typeof adminVariantSchema>;
 export type AdminPriceTier = z.infer<typeof adminPriceTierSchema>;
 export type AdminProduct = z.infer<typeof adminProductSchema>;
 export type AdminProductListItem = z.infer<typeof adminProductListItemSchema>;
@@ -101,6 +102,22 @@ export type PriceTierInput = {
   max_qty: number | null;
   unit_price: number;
 };
+
+// A variant's writable fields. `attributes` is free-form JSONB and is **replaced whole** by the
+// API (`setattr`, not a merge), which is what `lib/admin/variant-attributes` is written to survive.
+// `price_delta` is signed minor units; `stock_qty` is the raw count the storefront bands into an
+// availability label — the band is derived server-side and never sent back up.
+export type VariantCreateInput = {
+  sku: string;
+  attributes: Record<string, unknown>;
+  price_delta: number;
+  stock_qty: number;
+};
+
+// PATCH is partial server-side (`model_dump(exclude_unset=True)`), so an omitted field survives
+// untouched. The editor sends the whole set anyway — it is one form over one row — but the type
+// stays partial so it mirrors the contract rather than the caller.
+export type VariantUpdateInput = Partial<VariantCreateInput>;
 
 export function listAdminProducts(): Promise<AdminProductListItem[]> {
   return apiFetch("/admin/products", adminProductListSchema);
@@ -148,6 +165,50 @@ export function replacePriceTiers(
     adminPriceTierListSchema,
     csrfJson("PUT", csrfToken, { tiers }),
   );
+}
+
+// Variants (SPEC §3, §11). Unlike the tier ladder these are addressed one row at a time — a
+// variant is a sellable thing with its own SKU, its own stock and, once sold, order lines that
+// reference it, so "replace the whole set" would be the wrong verb.
+export function createVariant(
+  productId: number,
+  payload: VariantCreateInput,
+  csrfToken: string,
+): Promise<AdminVariant> {
+  return apiFetch(
+    `/admin/products/${productId}/variants`,
+    adminVariantSchema,
+    csrfJson("POST", csrfToken, payload),
+  );
+}
+
+export function updateVariant(
+  productId: number,
+  variantId: number,
+  payload: VariantUpdateInput,
+  csrfToken: string,
+): Promise<AdminVariant> {
+  return apiFetch(
+    `/admin/products/${productId}/variants/${variantId}`,
+    adminVariantSchema,
+    csrfJson("PATCH", csrfToken, payload),
+  );
+}
+
+// A **hard** delete, unlike a product's DELETE (which deactivates) — `ProductVariant` carries no
+// `is_active` column. The row is gone: `cart_item.product_variant_id` cascades, so a line holding
+// it disappears from that shopper's cart. Placed orders are unaffected — `OrderItem` keeps a
+// no-FK reporting reference beside a frozen snapshot, exactly so order history survives this.
+// The caller confirms before calling (see `components/admin/VariantEditor`).
+export function deleteVariant(
+  productId: number,
+  variantId: number,
+  csrfToken: string,
+): Promise<unknown> {
+  return apiFetch(`/admin/products/${productId}/variants/${variantId}`, z.unknown(), {
+    method: "DELETE",
+    headers: { [CSRF_HEADER]: csrfToken },
+  });
 }
 
 // Multipart upload. The browser sets the multipart Content-Type + boundary, so we send only the

@@ -8,7 +8,8 @@ import { isValidLocale } from "../../../../../../i18n/routing";
 
 type PageParams = { locale: string; id: string };
 
-// Edit a product: fields, price-tier ladder and image manager, all sourced from the live row.
+// Edit a product: fields, variants, price-tier ladder and image manager, all sourced from the
+// live row.
 export default async function EditProductPage({ params }: { params: Promise<PageParams> }) {
   const { locale, id } = await params;
   if (!isValidLocale(locale)) {

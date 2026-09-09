@@ -17,6 +17,7 @@ import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
 import { useAuth } from "../../lib/hooks/useAuth";
 import { PriceTierEditor } from "./PriceTierEditor";
 import { ProductImageManager } from "./ProductImageManager";
+import { VariantEditor } from "./VariantEditor";
 import { useRouter } from "../../i18n/navigation";
 import type { CategoryNode } from "../../lib/api/catalogue";
 import type { Locale } from "../../i18n/routing";
@@ -117,7 +118,8 @@ function ProductFields({ product }: { product?: AdminProduct }) {
       await queryClient.invalidateQueries({ queryKey: ["admin-products"] });
       await queryClient.invalidateQueries({ queryKey: ["admin-product", saved.id] });
       if (!product) {
-        // Redirect to the edit route so tiers + images (which need an id) can be managed.
+        // Redirect to the edit route so variants, tiers and images — each of which needs an id —
+        // can be managed.
         router.replace(`/admin/products/${saved.id}`);
       }
     },
@@ -234,7 +236,9 @@ function ProductFields({ product }: { product?: AdminProduct }) {
 }
 
 // Create (no id) or edit (id) a product. In edit mode the row is fetched first so the fields,
-// price-tier ladder and image manager all initialize from live data.
+// the variants panel, the price-tier ladder and the image manager all initialize from live data.
+// The three child panels each need a product id, which is why none of them is offered until the
+// row exists — creating redirects to the edit route for exactly that reason.
 export function ProductForm({ id }: { id?: number }) {
   const t = useTranslations("Admin");
   const query = useQuery({ ...adminProductQuery(id ?? 0), enabled: id !== undefined });
@@ -261,6 +265,7 @@ export function ProductForm({ id }: { id?: number }) {
         <h1 className="mb-6 text-2xl font-bold">{t("editTitle")}</h1>
         <ProductFields product={query.data} />
       </section>
+      <VariantEditor product={query.data} />
       <PriceTierEditor productId={id} tiers={query.data.price_tiers} />
       <ProductImageManager productId={id} images={query.data.images} />
     </main>

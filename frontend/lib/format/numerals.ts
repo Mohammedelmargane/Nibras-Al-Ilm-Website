@@ -104,3 +104,19 @@ export function majorToMinorUnits(major: string): number {
   const fraction = Number((match[2] ?? "").slice(0, minorUnitDigits).padEnd(minorUnitDigits, "0"));
   return whole * currencyMinorUnitScale + fraction;
 }
+
+// The same parse for a field whose contract is **signed**. `ProductVariant.price_delta` is the
+// only one (`schemas/admin_catalogue`: "signed minor units") — a variant may legitimately cost less
+// than its product's base price, e.g. a smaller size of a printed sheet. `majorToMinorUnits` is
+// deliberately left non-negative, because every other money field it serves (`base_price`,
+// `unit_price`) is validated `ge=0` server-side and a minus typed into one of those should stay the
+// NaN that keeps it out of the payload.
+//
+// The sign is stripped before parsing and reapplied after, so the magnitude still goes through the
+// integer path — no fractional float is multiplied (§2), and `-0` cannot be produced.
+export function signedMajorToMinorUnits(major: string): number {
+  const trimmed = major.trim();
+  const negative = trimmed.startsWith("-");
+  const magnitude = majorToMinorUnits(negative ? trimmed.slice(1) : trimmed);
+  return negative && magnitude !== 0 ? -magnitude : magnitude;
+}

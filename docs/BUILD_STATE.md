@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T15 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T16 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,40 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T15 (Phase 7) — the §11 stock screen, and the low-stock alert that says a
+Last completed task: **T16 (Phase 7) — the variants panel, and the Phase-1 deferral that sat five
+phases without an owner** (2026-09-09) — §11's *"Catalogue CRUD"* for the one part of a product the
+dashboard could not touch. **The API has been complete since Phase-1 T6 and nothing ever called
+it:** `POST` / `PATCH` / `DELETE /admin/products/{id}/variants` shipped 2026-08-14, the T10 editor
+covered bilingual fields, price tiers and images, and a SKU, a size or a stock count could be
+changed only with an HTTP client or by re-running the seed. The original note said *"a later task
+(or Phase 2) can add the editor"* — it named no owner, so no one did, for five phases; that entry is
+the reason the working agreement has a backend-complete / UI-deferred rule at all.
+`/admin/products/{id}` now carries an options panel — create, edit, adjust stock, and delete behind
+a confirmation that names what is lost. **The one real design decision is the `attributes` dict.**
+It is free-form JSONB carrying *two* JSON types that both matter — bilingual labels as strings,
+printed dimensions as numbers — and the numbers are load-bearing: `variantOrderedSize` answers
+`null` for a width that comes back as `"210"`, so §9's DPI check would fall to `not_checked` with
+nobody told. A key/value editor that stored everything as text would have introduced exactly that,
+the first time an admin corrected a typo in a SKU, with no error raised anywhere. So each attribute
+row carries an explicit **type** — text, number, or a `json` lane that exists only so the editor
+cannot destroy a value it has no field for — and a mistyped one is **refused**, with its own
+row-level wording, rather than coerced (§13.1). **Stock is shown raw, with no band drawn over it**:
+the in/low/out label is derived server-side against a `Setting` the admin catalogue API does not
+serve, and T15 settled the general form — a threshold comparison written twice is one that
+eventually disagrees with itself. **`price_delta` needed a signed parser**, being the one money
+field whose contract is signed: the shared `majorToMinorUnits` answers `NaN` for a minus, which
+`JSON.stringify` writes as `null` and the API refuses with nothing on the screen to explain it.
+**Three `admin.*` codes got wording that had never existed** — `variant_sku_taken` and
+`variant_not_found` unworded since Phase-1 T6, `image_not_found` since the same day — and with them
+every `admin.*` code the backend can raise is answerable in both locales **for the first time**, so
+`test_message_parity` now asserts that as an invariant instead of trusting the next person to
+notice. `make lint` green, `make test` **1520** backend (+6) + **388** frontend (+33) green,
+`make test-e2e` **16/16 green** (15 before this task), including a new `ar` spec that walks the
+whole verify clause: an option created with a label and a measurement, the measurement read back off
+the API as a **number**, a duplicate code refused in words, stock driven to zero and the storefront
+agreeing, and the option removed from the table and from the shop.
+
+Previous task: **T15 (Phase 7) — the §11 stock screen, and the low-stock alert that says a
 roll is running out** (2026-09-09) — §11's *"Inventory: stole stock, vinyl roll remaining length
 with low-stock alerts"*. **The movement half has been automatic since Phase 4, and nothing ever said
 the numbers out loud:** `services/inventory` decrements on `in_production` and restocks on
@@ -42,7 +75,7 @@ payload — and walks the whole verify clause: a roll stocked and read back in m
 screen, driven down to the threshold, shown low, named in the dashboard banner, restocked, and the
 banner gone.
 
-Previous task: **T14d (Phase 7) — the clip-art and template screens: the last two of
+Earlier task: **T14d (Phase 7) — the clip-art and template screens: the last two of
 §11's five** (2026-09-08) — and with them **T14 is complete**: every resource §11 names under
 *"configurator inventory CRUD (stoles, vinyl colours, fonts, clip art, templates)"* is now editable
 by the shop, so §15's "no code deployment" claim is true of the dashboard and not only of the
@@ -67,7 +100,7 @@ path data rather than a stored file, that mark inserted on a canvas, the design 
 to a template, the template offered to a customer, and both retired out of the pickers with their
 rows intact. **All five configurator-inventory screens now exist.**
 
-Earlier task: **T14c (Phase 7) — the design-fonts screen, and the font a customer's canvas
+Before that: **T14c (Phase 7) — the design-fonts screen, and the font a customer's canvas
 actually shapes with** (2026-09-07) — §11's fonts half of "configurator inventory CRUD", plus the
 frontend half of a divergence open since Phase-4 T4. **The screen was the smaller part.** `TextTool`
 has listed every active `DesignFont` since Phase 3 and T12 made an uploaded one resolvable by the
@@ -94,7 +127,7 @@ including a spec whose own negative pre-check caught that `document.fonts.check(
 for a family nothing ever registered — it cannot see this bug, so the assertion is over the set's
 own contents instead. **One screen remains**: clip art + templates (T14d).
 
-Before that: **T14b (Phase 7) — the three stole screens: cuts, fabrics, and the pairs
+And before that: **T14b (Phase 7) — the three stole screens: cuts, fabrics, and the pairs
 they make** (2026-09-07) — §11's "configurator inventory CRUD" for the thing §15's acceptance
 sentence is actually about. T14a proved "no code deployment" for **vinyl**, the restocking surface;
 a *stole* took three more screens, because a stole is a **colour cut in a style** and its three
@@ -468,6 +501,105 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T16 (Phase 7) — Admin UI: product variants (frontend)** (2026-09-09). §11's *"Catalogue CRUD
+  including price tiers"*, for the part of the catalogue that had a write API and no screen.
+  deps: —. **Closes the Phase-1 T10 deferral**, the oldest entry in "Known gaps / deferred".
+  - **What existed and what did not.** Phase-1 T6 shipped `POST /admin/products/{id}/variants` and
+    `PATCH` / `DELETE /admin/products/{id}/variants/{variant_id}` on 2026-08-14, admin-guarded and
+    tested. Phase-1 T10 built the product editor over fields, price tiers and images and stopped
+    there, recording *"a later task (or Phase 2) can add the editor"*. **Nothing in
+    `frontend/app/[locale]/(shop)/admin/` has ever called those three routes.** So a `standard`
+    product's SKUs, its option labels and — the one that bites weekly — its **stock counts** could
+    be changed only with an HTTP client or by editing `scripts/seed.py` and re-seeding. This is the
+    surface T15 deliberately pointed at when it kept `ProductVariant` out of `inventory_view`
+    (*"still visible on the product screens that own it"*); until now those screens did not own it.
+  - **The panel.** `components/admin/VariantEditor.tsx` (the table, the create/edit switch and the
+    delete confirmation) and `VariantForm.tsx` (one row's fields), mounted by `ProductForm` in edit
+    mode beside `PriceTierEditor` and `ProductImageManager` — all three need a product id, which is
+    why creating a product still redirects to the edit route first. Rows are addressed **one at a
+    time**, unlike the tier ladder next door which is replaced whole: a tier is a rule about
+    quantity and only means anything as a set, while a variant is a sellable thing with its own SKU,
+    its own stock and, once sold, order lines that name it.
+  - **`attributes` is the whole design problem, and it is about JSON types, not strings.** The
+    column is free-form JSONB and the catalogue proves it carries two kinds at once: bilingual
+    labels as **strings** (`color_ar` / `color_en`, §12 at the database level) and printed
+    dimensions as **numbers** (`width_mm` / `height_mm`, phase-7 D12). The numbers are load-bearing
+    — `lib/preflight/findings.variantOrderedSize` answers `null` unless `typeof width === "number"`,
+    and `services/preflight.ordered_size` reads the same pair off the same JSONB — so a key/value
+    editor that round-tripped every value as text would have rewritten `210` as `"210"` the first
+    time somebody fixed a typo in a SKU, dropped §9's DPI check to `not_checked` with a reason, and
+    raised **no error anywhere**. `lib/admin/variant-attributes.ts` therefore decodes each entry to
+    a row with an explicit `kind`: `text`, `number`, or `json` — the last a residual lane that makes
+    the round trip lossless for a boolean, a null, an array or a nested object an API caller put
+    there. Nothing in the catalogue uses `json`; it exists so that *opening* a variant cannot
+    destroy a value the form has no field for. A number that is not a number, JSON that does not
+    parse, a blank key and a repeated key are all **refused with their own wording** (§13.1 — a
+    repeated key would silently drop one of the two values the shop entered), all rows at once so
+    one submit answers the whole form.
+  - **Stock is raw, deliberately.** The column shows `stock_qty` and draws no low-stock band over
+    it. The band the storefront renders is derived server-side against `inventory.low_stock_threshold`,
+    a `Setting` the admin catalogue API does not serve, and T15 already settled the general form of
+    this: a threshold comparison written twice is a threshold comparison that eventually disagrees
+    with itself, and the copy on the screen is the one the shop would believe.
+  - **`price_delta` needed a signed parser.** It is the only money field in the platform whose
+    contract is signed (`schemas/admin_catalogue`: *"signed minor units"*) — an option may cost less
+    than its product's base price. `majorToMinorUnits` matches a **non-negative** decimal and
+    answers `NaN` otherwise, which `JSON.stringify` writes as `null` and the API refuses with 422
+    and nothing on the screen to explain it. `signedMajorToMinorUnits` strips the sign, parses the
+    magnitude through the same integer path (§2 — no fractional float is ever multiplied) and
+    reapplies it, and cannot produce `-0`. The unsigned helper is left non-negative on purpose:
+    every other field it serves is validated `ge=0` server-side, and a minus typed into one of those
+    should stay the `NaN` that keeps it out of the payload.
+  - **Deleting is a hard delete, and the row says so before it happens.** `ProductVariant` carries
+    no `is_active`, so unlike every other admin screen there is no "retire" — the row goes, and
+    `cart_item.product_variant_id` cascades, so a line holding it disappears from that shopper's
+    cart. Placed orders are unaffected: `OrderItem` keeps a **no-FK reporting reference** beside a
+    frozen snapshot, which is exactly why order history survives this. The confirmation is inline in
+    the row and names both halves of that, rather than a `window.confirm` — no browser dialog exists
+    anywhere in this codebase and one could not be translated (Rule 5).
+  - **Three error codes got wording they had never had, and then the gap was closed structurally.**
+    `admin.variant_sku_taken` and `admin.variant_not_found` have existed since Phase-1 T6 and
+    `admin.image_not_found` since the same commit; with no key in any bag, `useApiErrorMessage` fell
+    through to *"Something went wrong. Please try again."* for a duplicate SKU. This is the third
+    task in a row to add `admin.*` wording after the fact (T13's nine codes waited for T14b), and
+    BUILD_STATE recorded it twice — a recorded gap is not a forcing function. **T16 is the first
+    moment every `admin.*` and `admin_orders.*` code the backend can raise is answerable in both
+    locales**, which is when the invariant becomes assertable, so `backend/tests/test_message_parity.py`
+    now asserts it, alongside `Admin` joining `ADMIN_BAGS` for whole-bag locale parity (the bag grew
+    by ~30 keys here, its first substantial growth since Phase 1). The codes are read **off the
+    source**, not off a constant: they have no enum — some are values in a router's `_ERROR_STATUS`
+    map, some are inline `HTTPException` literals, two are constructor arguments in
+    `services/admin_configurator` — and a scan for the quoted literal is the only enumeration that
+    sees all three shapes. It is a **floor, not a ceiling**: it proves some admin surface can say
+    what each code means, not that the right screen has it, which is the failure that has actually
+    happened. Proved red by deleting one key and watching it name it.
+  - **Beyond the task's file list, and why.** The `test_message_parity` addition and the
+    `signedMajorToMinorUnits` helper are not in the T16 plan's file list. The first is the guard for
+    the defect class this task spent its last hour fixing instances of, and it passes today for the
+    first time — waiting would mean adding it after the next code ships unworded. The second is what
+    lets the form express a contract the API already had.
+  - **Files.** New: `frontend/lib/admin/variant-attributes.ts` + `.test.ts`,
+    `frontend/components/admin/{VariantEditor,VariantForm}.tsx`,
+    `frontend/e2e/admin-variants.spec.ts`, `frontend/lib/format/numerals.test.ts`. Changed:
+    `frontend/lib/api/admin.ts` (`createVariant` / `updateVariant` / `deleteVariant`, the
+    `VariantCreateInput` / `VariantUpdateInput` types and an exported `AdminVariant`),
+    `frontend/lib/format/numerals.ts`, `frontend/components/admin/ProductForm.tsx`,
+    `frontend/app/[locale]/(shop)/admin/products/[id]/page.tsx` (comment),
+    `frontend/messages/{ar,en}.json`, `backend/tests/test_message_parity.py`. **No backend change
+    and no migration** — the API was complete.
+  - **Verified.** `make lint` green. `make test` **1520** backend (+6, all in `test_message_parity`)
+    + **388** frontend (+33: 28 for the attributes codec, 5 for the signed parse) green.
+    `make test-e2e` **16/16 green** (12 desktop + 4 mobile; 15 before this task), the new spec in
+    `ar` with `dir="rtl"` asserted, naming no seeded product, SKU, colour or size (Rule 4) and
+    asserting no price (Rule 2) — it types a negative price difference and asserts only its **sign**,
+    which is a fact about the contract rather than about a price, and it reads the availability band
+    off the public API rather than deriving one from the stock it entered. The spec walks: an option
+    created with a text label and a numeric measurement → the measurement read back through
+    `GET /admin/products/{id}` as a **JSON number** → the same SKU refused a second time with
+    `admin.variant_sku_taken`'s own wording → the stored attributes still in the form on re-open →
+    stock adjusted to zero, the public catalogue banding it `out_of_stock`, and the number lane still
+    a number after an unrelated field was edited → the option deleted through its confirmation and
+    gone from the table, the admin payload and the storefront.
 - **T15 (Phase 7) — Admin UI: inventory and low-stock alerting (frontend + backend)**
   (2026-09-09). §11's *"Inventory: stole stock, vinyl roll remaining length with low-stock alerts,
   automatic decrement on `in_production` and restock on cancellation"* — the two clauses of that
@@ -8843,16 +8975,33 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   shop is merely uninformed, and can read roll length through `GET /admin/configurator/vinyl-colors`
   in the meantime. Contrast the configurator CRUD UI above, which *is* launch-blocking because it
   sits on the path of a routine act.
-- **The admin variant CRUD UI does not exist; the T6 API does** (Phase-1 T10 deferral, surfaced into
-  this list by the 2026-09-02 re-check — it had sat in two task entries for five phases without a
-  closing phase named). §11 requires *"Catalogue CRUD including price tiers"*; the admin product
-  editor covers bilingual fields, price tiers and images, but a product's **variants** (SKU,
-  attributes, stock) can only be changed through the Phase-1 T6 API or the seed script. The original
-  note said "a later task (or Phase 2) can add the editor" — no owner, so no one did. **ASSIGNED to
-  Phase 7**, with the configurator CRUD screens it resembles. **Not launch-blocking** for the
-  configurator business: a graduation stole is a `configurable` product priced through the stole
-  matrix, not through variants, so the gap bites only the `standard` merchandise lines. Re-triage if
-  the shop starts selling standard stock in volume before the fix lands.
+- **~~The admin variant CRUD UI does not exist; the T6 API does~~ — CLOSED at phase-7 T16,
+  2026-09-09.** `components/admin/VariantEditor.tsx` is mounted on `/admin/products/{id}` beside the
+  price-tier ladder and the image manager, and `e2e/admin-variants.spec.ts` walks the whole loop in
+  `ar` — created, corrected, stock-adjusted, seen on the storefront product page, deleted. This was
+  the **oldest** entry in this list: the deferral was written at Phase-1 T10 on 2026-08-14 and its
+  wording, *"a later task (or Phase 2) can add the editor"*, is the sentence the working agreement's
+  backend-complete / UI-deferred rule was added to prevent. The original entry, kept for the
+  reasoning it records: (Phase-1 T10 deferral, surfaced into this list by the 2026-09-02 re-check —
+  it had sat in two task entries for five phases without a closing phase named). §11 requires
+  *"Catalogue CRUD including price tiers"*; the admin product editor covers bilingual fields, price
+  tiers and images, but a product's **variants** (SKU, attributes, stock) can only be changed
+  through the Phase-1 T6 API or the seed script. The original note said "a later task (or Phase 2)
+  can add the editor" — no owner, so no one did. **ASSIGNED to Phase 7**, with the configurator CRUD
+  screens it resembles. **Not launch-blocking** for the configurator business: a graduation stole is
+  a `configurable` product priced through the stole matrix, not through variants, so the gap bites
+  only the `standard` merchandise lines. Re-triage if the shop starts selling standard stock in
+  volume before the fix lands.
+- **~~`admin.*` refusal codes reach the dashboard as "something went wrong"~~ — CLOSED at phase-7
+  T16, 2026-09-09**, and closed *structurally*. This was never written down as its own entry, which
+  is part of why it kept happening: T13's nine codes waited for T14b, and
+  `admin.variant_sku_taken` / `admin.variant_not_found` / `admin.image_not_found` waited from
+  Phase-1 T6 until T16 — the whole life of the variant API before it had a screen. Every `admin.*`
+  and `admin_orders.*` code the backend can raise now has wording in both locales, and
+  `backend/tests/test_message_parity.py` asserts that as an invariant rather than trusting the next
+  task to notice. It is a **floor**: it proves *some* admin surface can say what a code means, not
+  that the screen raising it has its own better wording — a surface that wants to override still
+  just adds the key to its own bag and wins by being step 1 of `useApiErrorMessage`.
 - **~~§11 names a `viewer` role but never defines its scope~~ — RESOLVED 2026-09-04 by REMOVING
   the role** (commit `28efad8`, migration `c8e1b4d7f306`). **This supersedes the 2026-09-02
   disposition** recorded here by commit `087a946`, which was *"record the gap, decide the PII scope
