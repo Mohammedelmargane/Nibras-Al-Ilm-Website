@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T17 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T18 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,35 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T17 (Phase 7) — the five §11 report lines, and the sixty-graduate trap
+Last completed task: **T18 (Phase 7) — the reporting dashboard, and the chart that was drawing a
+timeline it did not have** (2026-09-10) — the screen for §11's *"Reports"*. T17 built all five
+figures and **nothing called them**: `GET /admin/reports` answered the whole dashboard in one
+payload and no page asked it anything, so the reports were readable by a developer with an HTTP
+client and not by the shop. `/admin/reports` now answers, linked from `AdminNav`, `admin`-only, with
+every figure a formatted server integer and **no arithmetic anywhere on a number** (Rule 2 — the
+average order value is the server's, rounded once, never `total / order_count` recomputed on the
+client). **Top products is ranked by revenue with units as a *column*, not a toggle** (product
+owner): the backend ranks by revenue and truncates to `reports.top_products_limit`, so re-sorting
+those rows by units would render "the top N by revenue, reordered" under a units heading — a
+different list whose omissions are exactly the rows a units ranking exists to surface. The walkthrough
+data makes the case visible: a 12-unit product ranks **fourth** on a four-row table, and the note
+under the heading says why. **The one real defect this task found is in the drawing, and only real
+data showed it:** the report is **sparse** — `_revenue` groups paid orders, so a day that sold
+nothing produces no row — and four sales spread over thirty days drew as **four adjacent bars**,
+which says "four comparable periods, back to back" about data that says nothing of the kind.
+`fillRevenueBuckets` puts the gaps back, and takes the grid's **phase off a bucket the server already
+returned** rather than writing "weeks start Monday" a second time in TypeScript; it invents no
+figure (the bars it adds are zero) and falls back to the raw series if the derived grid would lose a
+bucket, because a tidier chart missing a day's takings is worse than an untidy one. `formatDate` is
+new for the same class of reason: `formatDateTime` renders `2026-09-01` as a UTC *instant* in the
+browser's zone, filing every bucket a day early for a reader west of Greenwich and throwing away the
+D30 resolution that `reports.timezone` exists for. **§12's numerals resolve to Western digits on both
+locales**, per the shipped `numeralSystemForLocale` decision — a deviation from T18's verify clause
+as written, recorded below. `make lint` green, `make test` **1558** backend + **417** frontend (+29)
+green, `make test-e2e` **18** green (+2); walked live on `nibras_scratch` in both locales against
+seeded paid, refunded and unpaid orders. **Closes the T17 gap: §11's reports now have a screen.**
+
+Previous task: **T17 (Phase 7) — the five §11 report lines, and the sixty-graduate trap
 underneath one of them** (2026-09-09) — §11's *"Reports: revenue by period, top products, method
 mix, average order value, abandoned configurator sessions"*. **Nothing in the codebase read orders
 in aggregate:** `services/admin_orders` lists and filters them one at a time, so the shop could
@@ -40,7 +68,7 @@ production downloads stay `admin | production_staff` is checked rather than assu
 green, `make test` **1558** backend (+38) + **388** frontend green; walked live on `nibras_scratch`.
 **Recorded backend-complete / UI-deferred — the dashboard is Phase-7 T18.**
 
-Previous task: **T16 (Phase 7) — the variants panel, and the Phase-1 deferral that sat five
+Before that: **T16 (Phase 7) — the variants panel, and the Phase-1 deferral that sat five
 phases without an owner** (2026-09-09) — §11's *"Catalogue CRUD"* for the one part of a product the
 dashboard could not touch. **The API has been complete since Phase-1 T6 and nothing ever called
 it:** `POST` / `PATCH` / `DELETE /admin/products/{id}/variants` shipped 2026-08-14, the T10 editor
@@ -529,6 +557,101 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T18 (Phase 7) — Admin UI: the reporting dashboard (frontend)** (2026-09-10). The screen for
+  §11's *"Reports: revenue by period, top products, method mix, average order value, abandoned
+  configurator sessions"*. deps: T17. **Closes T17's backend-complete / UI-deferred gap.**
+  - **The API was the only way in.** T17 shipped the whole aggregation and nothing called it —
+    `frontend/app/[locale]/(shop)/admin/` had no reports route and `AdminNav` linked none — so §11's
+    reports were readable by a developer with an HTTP client and not by the shop, which is not what
+    §11 asks for. `app/[locale]/(shop)/admin/reports/page.tsx`, `components/admin/reports/` (six
+    components), `lib/api/reports.ts` (the Zod mirror), `lib/admin/reports.ts` (the view maths) and
+    `lib/format/numerals.formatDate` are new; `AdminNav` gained its sixth link.
+  - **One request for the whole screen**, as T17 designed it: five round trips would let the five
+    halves of one screen describe five slightly different windows.
+  - **Rule 2 is the constraint here as much as it was in T17.** Money is divided by the currency
+    scale for display and that is the only arithmetic that touches a figure. The average order value
+    is the server's — rounded once, §4 — and is never recomputed as `total / order_count`, which
+    would be a second rounding that disagrees with the first at the edges. What `lib/admin/reports`
+    computes is **bar heights and share widths**: drawing, not figures, and never rendered as a
+    number.
+  - **The defect the task found, and it took real data to see it.** The revenue series is
+    **sparse** — `services/reports._revenue` groups paid orders, so a period that sold nothing
+    produces no row and is simply absent. Four sales spread across thirty days therefore drew as
+    **four adjacent equal-width bars**: "four comparable periods, back to back", about data that
+    says nothing of the kind. The gaps are most of what a revenue chart is *for*.
+    `fillRevenueBuckets` restores them, and the interesting part is what it refuses to do: it takes
+    the grid's **phase from a bucket the server already returned** and steps by whole grains from
+    there, rather than writing "Postgres puts weeks on Monday" a second time in TypeScript — the
+    rule `_revenue` calls deliberate and not configurable, and the second copy is the one that
+    eventually disagrees. It invents no figure (added buckets are zero, and the total is unchanged),
+    and if the derived grid would **lose** a returned bucket it returns the raw series instead: a
+    tidier chart missing a day's takings is worse than an untidy one. Ten tests.
+  - **Top products: ranked by revenue, units as a column, no toggle** (product owner, 2026-09-09).
+    The server ranks by revenue and truncates to `reports.top_products_limit`, so a client-side
+    "by units" re-sort of those rows is **the top N by revenue, reordered** — a different list, and
+    the rows it omits are exactly the ones a units ranking exists to surface, with nothing on the
+    screen saying so. The walkthrough shows the case rather than describing it: a 12-unit catalogue
+    product ranks **fourth** of four, and the note under the heading states that the units column
+    counts the same rows and does not re-rank them. **The cost, recorded rather than hidden:** the
+    shop still cannot see "what sold the most copies" if that product fell outside the revenue top
+    N. Closing that needs a second ranked list from the backend, which is a T17 contract change and
+    was declined as out of scope for a task named "(frontend)". Entered under "Known gaps".
+  - **`formatDate` is new, and the bug it avoids is invisible from Libya.** `formatDateTime` does
+    `new Date("2026-09-01")` — a UTC *instant*, rendered in the browser's zone — so a staff member
+    west of Greenwich would read every bucket a day early, throwing away exactly the D30 resolution
+    `reports.timezone` exists to produce. `formatDate` rebuilds the date as UTC midnight and formats
+    **as** UTC, so the string on the screen is the string on the wire. Pinned by a test that renders
+    the same value the old way in `America/New_York` and shows it landing on 31 August.
+  - **The mix shares against the mix, never against the revenue tile above it.** `line_total`
+    excludes shipping and unpressed lines are not in the mix at all, so the two deliberately do not
+    add up — 660,000 of press revenue under an 870,000 total in the walkthrough. Sharing against the
+    tile would have rendered 48% + 28% and read as a missing slice. Stated in the copy as well as in
+    the code.
+  - **Rule 4.** The period presets are `data.period_presets` — the `Setting` row T17 put in the
+    response for this — so a shop that reports by fortnight edits a row. The three grains *are* a
+    TypeScript tuple, and deliberately: the schema names them a `Literal` and calls them
+    *"structural — three calendar grains, not shop data"*. Print-method names come from the
+    configurator's own `Configurator.method` bag, the same one the order queue reads, with a
+    `.has()` fallback to the raw machine value.
+  - **"Today" is the shop's, not the browser's.** A preset means "the last N days ending today", and
+    today in `reports.timezone` is not today in every browser — at 01:00 in Tripoli, London is still
+    on yesterday. The anchor is the `to_date` of the range the server resolved; nothing on this
+    screen reads the local clock.
+  - **Both range refusals are reachable, worded and recoverable.** A custom range that is inverted
+    or too long 400s, and `useApiErrorMessage("AdminReports.errors")` resolves T17's two codes to
+    their own wording rather than to "Something went wrong" — asserted in the browser, which is the
+    last step where §13.1's specificity is usually lost. The selector **survives the error** (a
+    screen that replaced itself with an error box would strand the staff member with no control to
+    fix it) and "back to the default period" clears both bounds to a window that cannot be refused.
+  - **`AdminReports` grew from 5 keys to 42, in both locales**, guarded by `test_message_parity`'s
+    `ADMIN_BAGS` — the guard T17 added for this exact moment. T17's five refusal strings are carried
+    **verbatim**; this task adds screen copy and does not retranslate shipped wording. **Four Arabic
+    plurals were wrong on the first pass and were found by looking at the rendered page**, not by a
+    test: `آخر 7 يوم` for "last 7 days" is understood and is not Arabic. Arabic pluralises a counted
+    noun six ways and the seeded presets land in three of them, so `presetDays`, `bucketLabel`,
+    `abandonedBody` and `abandonedNote` are full ICU plurals — `آخر 7 أيام`, `آخر 30 يوماً`.
+  - **No charting library** (the stack is pinned; SPEC §1 names none). A series is a row of boxes
+    with a height, and CSS already does that — which is also how the RTL behaviour comes out right
+    rather than being fought for: the bars are a logical flex row, so time runs start→end, which is
+    **right→left** on `/ar`. Verified on the rendered page, not asserted from the markup. Each bar
+    carries its date, revenue and order count as both `aria-label` and `title`; the axis names its
+    two ends, because thirty bars cannot each wear a visible date.
+  - **D2 holds by construction.** No component under `reports/` renders a customer name, phone,
+    email, address or order number, because the payload carries none.
+  - `make lint` green; `make test` **1558** backend + **417** frontend (+29); `make test-e2e`
+    **18** green (+2: `e2e/admin-reports.spec.ts` desktop in `ar` with `dir="rtl"`, and an
+    `@mobile` run asserting the document does not scroll sideways at 393 px while the chart still
+    can). Walked live on `nibras_scratch` in both locales against seeded paid, refunded and unpaid
+    orders — the refunded and unpaid ones stay out of revenue, which is D28 shown rather than
+    asserted.
+  - **Deviation from the task's own verify clause, stated rather than glossed.** T18 says *"every
+    figure renders in Arabic-Indic numerals on `/ar` and Western on `/en`"*. It does **not**:
+    `lib/format/numerals.ts:18` maps both locales to `latn`, because *"Libya writes numbers with
+    Western (Latin) digits in both languages — Arabic-Indic digits (٠١٢٣) are Egyptian/Levantine/Gulf
+    usage and read as foreign here"*. That decision is shipped and every other screen follows it, so
+    this one follows it too; §12's substance — no component formatting a number itself — is met by
+    routing every figure through `lib/format/numerals`. The `arab` branch stays reachable through
+    the explicit `numeralSystem` argument if §12's preference toggle is ever built.
 - **T17 (Phase 7) — Reports: the aggregation service and API (backend)** (2026-09-09). §11's
   *"Reports: revenue by period, top products, method mix, average order value, abandoned
   configurator sessions"* — five figures the shop has never been able to see. deps: —.
@@ -8750,20 +8873,30 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
-- **The §11 reporting dashboard has no screen — the API is the only way in** — phase-7 T17,
-  2026-09-09, **backend-complete / UI-deferred**. `GET /admin/reports` answers all five §11 report
-  lines and nothing in `frontend/app/[locale]/(shop)/admin/` calls it; `AdminNav.tsx` links no
-  reports page. Until it does, §11's *"Reports"* is readable by a developer with an HTTP client,
-  not by the shop — which is what §11 actually asks for. **This is the phase plan's own split, not a
-  shortfall of T17:** the task is named "(backend)" and **T18 (admin UI: the reporting dashboard)**
-  declares `Depends on: T17` and is the named closer. **Owner: Phase-7 T18.** What T18 inherits
-  ready-made: the response already carries `period_presets` (so the selector is data, not a
-  TypeScript array), the resolved `range.timezone` (so the page can state its own boundary), the
-  `currency` scale, and both revenue **and** units on every ranked row, so no chart needs a second
-  request. The `AdminReports` message bag exists with its two error codes and is guarded by
-  `test_message_parity`'s `ADMIN_BAGS`, so the dashboard's copy cannot land in `en.json` alone.
-  §12 still applies to every figure it renders: Arabic-Indic numerals on `/ar` through
-  `lib/format/numerals`, logical properties only.
+- **~~The §11 reporting dashboard has no screen — the API is the only way in~~ — CLOSED at
+  phase-7 T18, 2026-09-10.** `/admin/reports` exists, `AdminNav` links it, and every one of the five
+  §11 report lines renders. The entry's own list of what T18 inherited ready-made held up: the
+  presets came off `period_presets` rather than out of TypeScript, the resolved `range.timezone` is
+  stated on the screen, the `currency` scale drives every money field, and both measures ride on
+  every ranked row — though **only one of them can be a ranking**, which is the one thing the entry
+  did not anticipate and is carried as its own gap below. `AdminReports` went from the two error
+  codes to 42 keys in both locales, and `test_message_parity`'s `ADMIN_BAGS` guard did its job.
+  **One correction to this entry's last sentence, since it is now testable rather than aspirational:**
+  §12 does not put Arabic-Indic numerals on `/ar`. `numeralSystemForLocale` maps both locales to
+  `latn` for Libya and has since Phase 1; what §12 requires and what T18 does is route every figure
+  through `lib/format/numerals` rather than formatting in a component.
+- **Top products can be ranked by revenue or by units, and only revenue is available** — phase-7
+  T18, 2026-09-10, **a deliberate limit with a named cost**, not an oversight. `services/reports`
+  ranks by revenue and truncates to `reports.top_products_limit`; `units` rides on each surviving
+  row, so the dashboard can *show* units and cannot *rank* by them — a client-side re-sort would be
+  the revenue top N reordered, silently missing whichever cheap high-volume product fell outside the
+  cut. The screen is honest about it in copy rather than offering a toggle that lies. **What closing
+  it takes:** a second ranked list from the backend (`top_products_by_units`, truncated on its own
+  measure) plus its schema, Zod mirror and tests — a T17 contract change, declined inside a task
+  named "(frontend)". **Trigger:** the shop asking to see unit leaders, which it has not; the
+  product owner chose the column over the toggle on 2026-09-09 knowing this. **Owner if it is taken
+  up: whoever next touches `services/reports`** — there is no later phase to point at, and this is
+  a feature request rather than a defect.
 - **The §11 low-stock WhatsApp alert is silent until the shop gives its number** — phase-7 T15,
   2026-09-09, **deliberate (D25)**, and the same disposition as the platen ceiling seeded at 0
   (D24) and `configurator.min_text_height_mm` before it. `notifications.low_stock_recipient` ships

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { majorToMinorUnits, signedMajorToMinorUnits } from "./numerals";
+import { formatDate, majorToMinorUnits, signedMajorToMinorUnits } from "./numerals";
 
 // Only the signed parse is covered here, because it is the only one with a branch of its own:
 // `majorToMinorUnits` is exercised on every admin price field and by the §4 backend contract it
@@ -42,5 +42,47 @@ describe("signedMajorToMinorUnits", () => {
     // The other money fields are validated `ge=0` server-side; a minus typed into one of them
     // should stay NaN and never reach the wire.
     expect(majorToMinorUnits("-1")).toBeNaN();
+  });
+});
+
+// --- formatDate: the §11 report's calendar dates (phase-7 T18) ---------------------------------
+// The one formatter here whose bug is a **wrong date on the screen** rather than a wrong shape, and
+// it is invisible to anyone developing in Africa/Tripoli — which is every zone at or east of
+// Greenwich. `reports.timezone` (D30) exists because the shop's calendar day is not UTC's; a
+// formatter that then re-reads those already-resolved dates through the browser's zone throws that
+// away and files the whole revenue series a day early for a reader west of it.
+
+describe("formatDate", () => {
+  const options = { locale: "en", numeralSystem: "latn" } as const;
+
+  it("renders the calendar date it was given", () => {
+    // `Intl` chooses the punctuation; what this asserts is the three numbers, in a form that holds
+    // whatever `dateStyle: "medium"` does with them.
+    const rendered = formatDate("2026-09-01", options);
+
+    expect(rendered).toContain("2026");
+    expect(rendered).toContain("1");
+    expect(rendered).toMatch(/Sep/);
+  });
+
+  it("does not shift the date west of Greenwich, where an instant-based formatter would", () => {
+    // The bug, stated as a test rather than described in a comment. `new Date("2026-09-01")` is UTC
+    // midnight, so rendering that instant in a negative offset lands on **31 August** — every
+    // revenue bucket filed a day early for a reader west of Greenwich. The zone is named explicitly
+    // here rather than set through `process.env.TZ`, so the assertion does not depend on whether
+    // the runtime re-reads its default zone mid-process.
+    const asInstantInNewYork = new Intl.DateTimeFormat("en-LY", {
+      dateStyle: "medium",
+      timeZone: "America/New_York",
+    }).format(new Date("2026-09-01"));
+
+    expect(asInstantInNewYork).toContain("Aug");
+    expect(formatDate("2026-09-01", options)).toContain("Sep");
+  });
+
+  it('returns what it cannot parse, rather than rendering "Invalid Date"', () => {
+    for (const value of ["", "2026-09", "01/09/2026", "not-a-date"]) {
+      expect(formatDate(value, options)).toBe(value);
+    }
   });
 });

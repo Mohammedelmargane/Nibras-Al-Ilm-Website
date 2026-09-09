@@ -56,6 +56,36 @@ export function formatDateTime(value: string, { locale, numeralSystem }: FormatO
   }).format(new Date(value));
 }
 
+// Formats a bare calendar date — `YYYY-MM-DD`, as the §11 reporting contract sends its range
+// bounds and bucket starts — with **no timezone conversion at all**.
+//
+// `formatDateTime` above cannot serve this, and the difference is a real wrong number rather than a
+// stylistic one. It does `new Date("2026-09-01")`, which JavaScript reads as UTC midnight and Intl
+// then renders in the *browser's* zone: a staff member west of Greenwich would read every revenue
+// bucket a day early. These dates are not instants — they are calendar dates in `reports.timezone`
+// (phase-7 D30), already resolved server-side, and the shop's boundary is the whole reason that
+// setting exists. So the date is rebuilt as a UTC midnight and formatted **as** UTC, which makes
+// the string on the screen the string on the wire.
+//
+// A value that is not a well-formed `YYYY-MM-DD` is returned unchanged rather than rendered as
+// "Invalid Date": the caller is a report, and showing the raw wire value is the more diagnosable
+// failure of the two.
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function formatDate(value: string, { locale, numeralSystem }: FormatOptions): string {
+  const match = ISO_DATE.exec(value);
+  if (!match) {
+    return value;
+  }
+  const [, year, month, day] = match;
+  const at = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+  return new Intl.DateTimeFormat(bcp47(locale), {
+    dateStyle: "medium",
+    timeZone: "UTC",
+    numberingSystem: numeralSystem,
+  }).format(at);
+}
+
 // Joins a list for display in the reader's language — "A, B and C" / "أ وب وج". The §9 preflight
 // report interpolates one of these into a single ICU placeholder (the fonts finding carries an
 // array of names behind `{missing}`), and the separator and conjunction are locale conventions, not
@@ -68,10 +98,7 @@ export function formatList(values: readonly string[], { locale }: { locale: Loca
 // Formats integer minor units (dirham) for display only. Dividing by the scale is presentation,
 // not pricing math (Rule 2) — the server owns every real price. LYD carries three fraction
 // digits, matching the 1/1000 minor unit.
-export function formatMoney(
-  minorUnits: number,
-  { locale, numeralSystem }: FormatOptions,
-): string {
+export function formatMoney(minorUnits: number, { locale, numeralSystem }: FormatOptions): string {
   const major = minorUnits / currencyMinorUnitScale;
   return new Intl.NumberFormat(bcp47(locale), {
     style: "currency",

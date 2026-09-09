@@ -11,6 +11,8 @@ import {
   listAdminVinylColors,
 } from "./admin-configurator";
 import { getAdminInventory } from "./admin-inventory";
+import { getReports } from "./reports";
+import type { ReportParams } from "./reports";
 import { getDpiReport } from "./assets";
 import { getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
@@ -315,6 +317,24 @@ export function adminInventoryQuery() {
   return queryOptions({
     queryKey: ["admin-inventory"] as const,
     queryFn: getAdminInventory,
+  });
+}
+
+// The §11 reporting dashboard (phase-7 T17/T18) — all five report lines over one window, in one
+// response. Keyed on the window itself, so each period the shop looks at is its own cache entry and
+// going back to last month does not re-aggregate it. Locale-agnostic like the rest of the admin
+// contract: the payload carries both name columns and the screen picks one.
+//
+// **`retry: false`.** The only failures this route has are the two 400s about the *window the
+// caller asked for* — `from` after `to`, or a range wider than `reports.max_range_days`. Neither
+// becomes valid on the third attempt, and retrying them silently delays the specific wording
+// (§13.1) that tells the staff member which of the two dates to change.
+
+export function adminReportsQuery({ from, to, granularity }: ReportParams) {
+  return queryOptions({
+    queryKey: ["admin-reports", from ?? null, to ?? null, granularity] as const,
+    queryFn: () => getReports({ from, to, granularity }),
+    retry: false,
   });
 }
 
