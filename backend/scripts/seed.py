@@ -510,6 +510,55 @@ _SETTINGS: list[tuple[str, str, str]] = [
             "order is never swept, whatever this says."
         ),
     ),
+    # --- §11 reporting (Phase-7 T17) -------------------------------------------------------
+    # Six rows behind the reporting dashboard. None of them is a platform constant: what a period
+    # is, how far back the shop looks, and when a saved design counts as given up on are the
+    # shop's answers, not ours (Rule 4).
+    (
+        "reports.period_presets",
+        "7,30,90,365",
+        (
+            "Comma-separated day counts the §11 report period selector offers. One source for "
+            "both tiers — never a TypeScript array beside this row."
+        ),
+    ),
+    (
+        "reports.default_period_days",
+        "30",
+        "Window the §11 reports cover when the caller names no date range, in days.",
+    ),
+    (
+        "reports.max_range_days",
+        "366",
+        (
+            "Widest §11 report window that may be requested, in days; wider is refused with "
+            "admin.report_range_too_long. The guard against aggregating the whole history."
+        ),
+    ),
+    (
+        "reports.top_products_limit",
+        "10",
+        "How many rows §11's 'top products' returns, across catalogue products and stole pairs.",
+    ),
+    (
+        "reports.abandoned_after_days",
+        "7",
+        (
+            "Days a saved design may sit untouched — never carted, never ordered — before §11 "
+            "counts it as an abandoned configurator session (Q8)."
+        ),
+    ),
+    # The one place in the codebase where a date is not UTC, and deliberately: a revenue report is
+    # read in calendar days, and UTC buckets file every sale before 02:00 local under the previous
+    # day. An unresolvable zone name falls back to UTC and the response says so.
+    (
+        "reports.timezone",
+        "Africa/Tripoli",
+        (
+            "IANA zone the §11 reports measure calendar days in (revenue buckets and the "
+            "from/to bounds). Unrecognised names fall back to UTC."
+        ),
+    ),
 ]
 # Per-channel sublimation correction curve applied to any colour absent from the swatch map:
 # channel = clamp(gain * channel + offset). Identity (gain 1.0, offset 0) until calibrated (§6).

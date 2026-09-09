@@ -40,6 +40,7 @@ from app.api.admin import inventory as admin_inventory
 from app.api.admin import orders as admin_orders
 from app.api.admin import production as admin_production
 from app.api.admin import products as admin_products
+from app.api.admin import reports as admin_reports
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.core.storage import (
@@ -214,3 +215,4 @@ app.include_router(admin_orders.router)
 app.include_router(admin_configurator.router)
 app.include_router(admin_inventory.router)
 app.include_router(admin_production.router)
+app.include_router(admin_reports.router)

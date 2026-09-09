@@ -258,7 +258,11 @@ def test_no_preflight_message_is_blank(locale: str) -> None:
 # `Admin` (the §11 product editor's own bag) joined at phase-7 T16, which added ~30 keys to it for
 # the variants panel — the first substantial growth it has had since Phase 1, and therefore the
 # first real chance for the two locales to drift apart in it.
-ADMIN_BAGS = ("Admin", "AdminConfigurator", "AdminInventory")
+#
+# `AdminReports` (T17) joined at the moment the bag was created, before the T18 screen that
+# will fill it: it ships with the two range refusals its router raises, and the guard is what
+# stops the dashboard's copy from landing in `en.json` alone when T18 adds it.
+ADMIN_BAGS = ("Admin", "AdminConfigurator", "AdminInventory", "AdminReports")
 
 
 def _admin_bag(bag: str, locale: str) -> dict[str, object]:

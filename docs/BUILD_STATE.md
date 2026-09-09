@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T16 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T17 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,35 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T16 (Phase 7) — the variants panel, and the Phase-1 deferral that sat five
+Last completed task: **T17 (Phase 7) — the five §11 report lines, and the sixty-graduate trap
+underneath one of them** (2026-09-09) — §11's *"Reports: revenue by period, top products, method
+mix, average order value, abandoned configurator sessions"*. **Nothing in the codebase read orders
+in aggregate:** `services/admin_orders` lists and filters them one at a time, so the shop could
+answer "what is this order" and not "what sold last month". `GET /admin/reports` now answers all
+five over one window, `admin`-only, with **every figure a sum of frozen columns** — `grand_total`
+for revenue, `line_total`/`quantity` for the line metrics — and `PricingService` never called
+(Rule 2: re-pricing an August order under September's tiers is not a report, it is a different
+number). **Q8 is answered as D27** — an abandoned session is a `Design` with no cart line, no order
+item and **no roster entry**, stale past a `Setting` — and that third exclusion is the whole task in
+miniature: `materialise_units` writes one real `Design` row per graduate and none is referenced by a
+cart or an order, so excluding only the two obvious referents would have reported a **successful**
+sixty-name class order as **sixty abandoned sessions**, with the number growing alongside the shop's
+best orders. **Revenue is `payment_status = paid` on `grand_total` (D28)**, which needs no §8 status
+list to keep in sync — a refund stamps `refunded` and leaves on its own. **Figures are frozen,
+labels are live (D29):** grouping is on the frozen id, but a product renamed mid-period would
+otherwise rank as two rows summing to neither's total, and the frozen design-line snapshot carries a
+stole's colour and **not its cut**, so three pairs of the same colour would all read "Navy".
+**`reports.timezone` is the one non-UTC date in the codebase (D30)** — UTC buckets file every
+Libyan sale before 02:00 under the previous day, a wrong number nobody would notice because the
+totals still add up — and its fallback was a genuine bug until a test caught it: falling back in
+Python while still handing the raw row to Postgres' `timezone()` turns a typo in a `Setting` into a
+500 from the database. **D2 is asserted against the bytes**, not against a reading of the schema: no
+report body carries a customer name, phone, email, address or even an order number, and the pin that
+production downloads stay `admin | production_staff` is checked rather than assumed. `make lint`
+green, `make test` **1558** backend (+38) + **388** frontend green; walked live on `nibras_scratch`.
+**Recorded backend-complete / UI-deferred — the dashboard is Phase-7 T18.**
+
+Previous task: **T16 (Phase 7) — the variants panel, and the Phase-1 deferral that sat five
 phases without an owner** (2026-09-09) — §11's *"Catalogue CRUD"* for the one part of a product the
 dashboard could not touch. **The API has been complete since Phase-1 T6 and nothing ever called
 it:** `POST` / `PATCH` / `DELETE /admin/products/{id}/variants` shipped 2026-08-14, the T10 editor
@@ -45,7 +73,7 @@ whole verify clause: an option created with a label and a measurement, the measu
 the API as a **number**, a duplicate code refused in words, stock driven to zero and the storefront
 agreeing, and the option removed from the table and from the shop.
 
-Previous task: **T15 (Phase 7) — the §11 stock screen, and the low-stock alert that says a
+Before that: **T15 (Phase 7) — the §11 stock screen, and the low-stock alert that says a
 roll is running out** (2026-09-09) — §11's *"Inventory: stole stock, vinyl roll remaining length
 with low-stock alerts"*. **The movement half has been automatic since Phase 4, and nothing ever said
 the numbers out loud:** `services/inventory` decrements on `in_production` and restocks on
@@ -501,6 +529,86 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T17 (Phase 7) — Reports: the aggregation service and API (backend)** (2026-09-09). §11's
+  *"Reports: revenue by period, top products, method mix, average order value, abandoned
+  configurator sessions"* — five figures the shop has never been able to see. deps: —.
+  **backend-complete / UI-deferred; closed by Phase-7 T18 (the reporting dashboard).**
+  - **Nothing in the codebase read orders in aggregate.** `services/admin_orders` lists and filters
+    them one at a time, so the shop could answer "what is this order" and not "what sold last
+    month". `app/services/reports.py`, `app/schemas/reports.py` and `app/api/admin/reports.py` are
+    all new; `GET /admin/reports?from=&to=&granularity=` returns the whole dashboard in one payload,
+    following `admin_inventory`'s precedent — five round trips would let the five halves of one
+    screen describe five slightly different windows.
+  - **Q8 is answered as D27.** An abandoned configurator session is a `Design` with **no cart line,
+    no order item and no roster entry**, whose `updated_at` is older than
+    `reports.abandoned_after_days` (default 7), reported as a count plus the stole/method mix.
+    Session-level telemetry does not exist and inventing it is a separate feature. The period is
+    measured on `updated_at`, not `created_at`: the date being reported is the date they gave up.
+  - **The third exclusion is the whole trap, and it was found writing the query.**
+    `personalization.materialise_units:597` writes one real `Design` row per graduate and **not one
+    of them is referenced by a cart line or an order item** — the roster holds them through
+    `PersonalizationEntry.design_id`. Excluding only the cart and the order would have reported a
+    *successful* sixty-name class order as **sixty abandoned sessions**, and the number would have
+    grown with the shop's best orders. Pinned at sixty units by
+    `test_a_class_orders_derived_units_are_not_abandoned_sessions`, with its sibling pinning the
+    other half: an abandoned class master counts **once**, not sixty-one and not zero.
+  - **Revenue is `payment_status = paid` on the frozen `grand_total` (D28).** Money actually taken,
+    on the figure that reconciles against a bank statement — and it needs **no §8 status list**,
+    because a refund stamps `PaymentStatus.refunded` and leaves the report on its own. A list of
+    lifecycle statuses would be a second copy of the §8 machine, and the copy nobody updates is the
+    one that quietly reports the wrong number. The line metrics sum frozen `line_total`, which
+    excludes shipping, so top products and method mix deliberately do **not** add up to the revenue
+    beside them: shipping is not a product and belongs to no press method.
+  - **Rule 2 is the whole design constraint.** Every figure is a sum of frozen columns and
+    `PricingService` is never called from this module. Re-pricing an August order under September's
+    tiers is not a report, it is a different number.
+  - **Top products ranks catalogue products and configured stoles in one list, by revenue *and* by
+    units** (product owner, 2026-09-09) — the two measures routinely disagree, and the shop asked
+    for both rather than a second round trip. **Two queries, not one CASE:** the two line shapes
+    group on different frozen keys at different JSON paths (`product_id` vs `stole_base_id`) and
+    carry their own name pairs; merged and ranked in Python, ties broken on id so a refresh does not
+    reorder rows.
+  - **Figures frozen, labels live (D29).** Grouping is on the frozen id; the name beside it is read
+    from the current catalogue with the frozen snapshot as fallback. Two real failures forced it: a
+    product renamed mid-period would rank as **two rows** summing to neither's real total, and the
+    frozen design-line snapshot carries a stole's **colour and not its cut**, so three pairs of the
+    same colour would all read "Navy". No number changes — only the word next to it. Order *detail*
+    stays frozen end to end, because it answers a different question.
+  - **`reports.timezone` is the one place in the codebase where a date is not UTC (D30).** Libya is
+    UTC+2 with no DST, so UTC buckets file every sale between 00:00 and 02:00 local under the
+    **previous day** — a wrong number that nobody would notice, because the totals still add up.
+    Range bounds and buckets both resolve through the row. **The fallback was a bug until a test
+    caught it:** the first cut fell back to UTC in Python and still handed the raw row to Postgres'
+    `timezone()`, which raises `InvalidParameterValueError` — turning a typo in a `Setting` into a
+    500 from the database, the exact failure the forgiving-reader pattern exists to prevent.
+    `_resolve_zone` now returns `(ZoneInfo, name)` together and the response echoes the resolved
+    name. Weeks are Postgres ISO (Monday) and deliberately not configurable.
+  - **D2 holds unconditionally, and is asserted against the bytes.** No report response carries a
+    customer name, phone, email, address — or the order number.
+    `test_no_report_carries_customer_pii` scans the serialised body for each of the five, rather
+    than trusting a reading of the schema classes. The route is **`admin` only** (§11 scopes
+    `production_staff` to "order queue and files only"; D1 removed `viewer`), and **the D2 pin is
+    checked rather than assumed**: `test_production_downloads_still_admit_production_staff` proves
+    the production-file listing and the ZIP still answer `production_staff` with a 404 for a missing
+    order, not a 403.
+  - **Six `Setting` rows, no constants (Rule 4).** `reports.period_presets` (served in the response
+    so T18's selector is not a TypeScript array beside a Python tuple — the §9 accepted-type trap),
+    `reports.default_period_days`, `reports.max_range_days` (the guard against aggregating the whole
+    history), `reports.top_products_limit`, `reports.abandoned_after_days`, `reports.timezone`.
+    Seed count 56 → **62**.
+  - **Two refusals, worded in both locales.** `admin.report_range_invalid` (from after to) and
+    `admin.report_range_too_long`, both 400 — nothing is missing and nothing conflicts; the request
+    names a period that cannot be reported on. A new `AdminReports` message bag carries them, and
+    joins `ADMIN_BAGS` in `test_message_parity` so the T18 dashboard's copy cannot land in `en.json`
+    alone. **This is the only frontend change in the task** — wording, no screen.
+  - `make lint` green, `make test` **1558** backend (+38) + **388** frontend green. Walkthrough run
+    live on `nibras_scratch` after `make scratch-reset`: an order placed over HTTP and verified
+    (`NB-2026-0002`, 300 000 goods + 15 000 shipping) reports `revenue.total` **315 000** over one
+    bucket with AOV 315 000, `top_products` one row at **300 000 / 4 units** (the line total, so no
+    shipping), presets `[7,30,90,365]`, timezone `Africa/Tripoli`, and **none of the five PII
+    strings present**. An inverted range answered `400 admin.report_range_invalid`; a
+    `production_staff` account was refused the reports with `403 auth.forbidden` and still read
+    `/admin/orders/NB-2026-0002/production-files` with a 200.
 - **T16 (Phase 7) — Admin UI: product variants (frontend)** (2026-09-09). §11's *"Catalogue CRUD
   including price tiers"*, for the part of the catalogue that had a write API and no screen.
   deps: —. **Closes the Phase-1 T10 deferral**, the oldest entry in "Known gaps / deferred".
@@ -7754,6 +7862,36 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
 
 ## Decisions made
 
+### Phase 7 decisions (2026-09-09, during T17)
+Four decisions. One answers the plan's open **Q8**; three were raised by writing the aggregation.
+Full text in `docs/decisions/phase-7-decisions.md` D27–D30.
+
+- **D27 (Q8) — an abandoned configurator session is a saved design that was never carted, never
+  ordered and then left alone.** No cart line, no order item, **no roster entry**, and `updated_at`
+  older than `reports.abandoned_after_days` (default 7). Session-level telemetry does not exist and
+  inventing it is a separate feature. The period is measured on `updated_at`, because the date being
+  reported is the date they gave up. **The roster exclusion is the load-bearing one:**
+  `materialise_units` writes one real `Design` per graduate, referenced only by
+  `PersonalizationEntry.design_id` — without it a successful sixty-name class order reports as sixty
+  abandoned sessions.
+- **D28 — revenue is `payment_status = paid`, on the frozen `grand_total`.** Money actually taken,
+  on the figure that reconciles against a bank statement, and it needs **no §8 status list**: a
+  refund stamps `refunded` and leaves the report on its own. The line metrics sum frozen
+  `line_total` instead, which excludes shipping — so top products and method mix deliberately do not
+  add up to the revenue beside them.
+- **D29 — figures are frozen; the labels beside them are read live.** Grouping is on the frozen id
+  (Rule 2 untouched — no number changes), but the *name* comes from the current catalogue with the
+  snapshot as fallback: a rename mid-period would otherwise split one product into two rows, and the
+  frozen design-line snapshot carries a stole's colour and not its cut, so three pairs of the same
+  colour would all read "Navy". Order detail stays frozen end to end; it answers a different
+  question.
+- **D30 — reports measure calendar days in a `reports.timezone` row, and the *resolved* name is what
+  reaches Postgres.** The one non-UTC date in the codebase, because UTC buckets file every Libyan
+  sale before 02:00 under the previous day. The fallback resolving only the Python side was a real
+  bug — Postgres' `timezone()` raises on a name it does not know, so a typo in a `Setting` became a
+  500 — caught by `test_an_unresolvable_timezone_falls_back_to_utc`.
+
+
 ### Phase 7 decisions (2026-09-07, during T14b)
 Three decisions, all about how D24's geometry freeze is carried into a form. None needed a new
 answer from the spec: D24 settled *what* freezes, and these settle what a screen does about it.
@@ -8612,6 +8750,20 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **The §11 reporting dashboard has no screen — the API is the only way in** — phase-7 T17,
+  2026-09-09, **backend-complete / UI-deferred**. `GET /admin/reports` answers all five §11 report
+  lines and nothing in `frontend/app/[locale]/(shop)/admin/` calls it; `AdminNav.tsx` links no
+  reports page. Until it does, §11's *"Reports"* is readable by a developer with an HTTP client,
+  not by the shop — which is what §11 actually asks for. **This is the phase plan's own split, not a
+  shortfall of T17:** the task is named "(backend)" and **T18 (admin UI: the reporting dashboard)**
+  declares `Depends on: T17` and is the named closer. **Owner: Phase-7 T18.** What T18 inherits
+  ready-made: the response already carries `period_presets` (so the selector is data, not a
+  TypeScript array), the resolved `range.timezone` (so the page can state its own boundary), the
+  `currency` scale, and both revenue **and** units on every ranked row, so no chart needs a second
+  request. The `AdminReports` message bag exists with its two error codes and is guarded by
+  `test_message_parity`'s `ADMIN_BAGS`, so the dashboard's copy cannot land in `en.json` alone.
+  §12 still applies to every figure it renders: Arabic-Indic numerals on `/ar` through
+  `lib/format/numerals`, logical properties only.
 - **The §11 low-stock WhatsApp alert is silent until the shop gives its number** — phase-7 T15,
   2026-09-09, **deliberate (D25)**, and the same disposition as the platen ceiling seeded at 0
   (D24) and `configurator.min_text_height_mm` before it. `notifications.low_stock_recipient` ships

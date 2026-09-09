@@ -842,6 +842,15 @@
       "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى."
     }
   },
+  "AdminReports": {
+    "errors": {
+      "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
+      "auth_forbidden": "ليست لديك صلاحية للقيام بذلك.",
+      "auth_not_authenticated": "يرجى تسجيل الدخول للمتابعة.",
+      "admin_report_range_invalid": "تاريخ البداية يقع بعد تاريخ النهاية. اعكس التاريخين.",
+      "admin_report_range_too_long": "المدة المطلوبة أطول من الحد المسموح به. اختر مدة أقصر."
+    }
+  },
   "Configurator": {
     "title": "صمّم وشاحك",
     "canvasLoading": "جارٍ تحميل المصمّم…",

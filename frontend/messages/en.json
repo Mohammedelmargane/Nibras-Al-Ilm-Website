@@ -842,6 +842,15 @@
       "generic": "Something went wrong. Please try again."
     }
   },
+  "AdminReports": {
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "auth_forbidden": "You do not have permission to do that.",
+      "auth_not_authenticated": "Please sign in to continue.",
+      "admin_report_range_invalid": "The start date falls after the end date. Swap the two dates.",
+      "admin_report_range_too_long": "That period is longer than reports can cover. Choose a shorter one."
+    }
+  },
   "Configurator": {
     "title": "Design your stole",
     "canvasLoading": "Loading the designer…",

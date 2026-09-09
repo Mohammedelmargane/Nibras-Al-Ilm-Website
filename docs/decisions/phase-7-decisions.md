@@ -1216,3 +1216,120 @@ that follows it, the re-arm, the zero-threshold case and the retired row, and th
 order to `in_production` to prove the wiring.
 
 **Authorised by:** taken during T15 while implementing D25, 2026-09-09.
+
+---
+
+## D27 (Q8) — An abandoned configurator session is a saved design that was never carted, never ordered, and then left alone
+
+**Question.** §11 lists *"abandoned configurator sessions"* among the reports. The spec never
+defines the term, and nothing in the system records a session at all — there is no telemetry for
+"opened the configurator and closed it", and a `Design` row exists only once somebody saves one.
+
+**Decision.** A `Design` with **no cart line, no order item and no roster entry**, whose
+`updated_at` is older than a threshold `Setting` (`reports.abandoned_after_days`, default 7).
+Reported as a count over the period plus the stole/method mix — *what were they trying to make when
+they gave up*, which is the only part of the number a shop can act on.
+
+**Reasoning.** This is the widest definition the data actually supports. Session-level telemetry
+(started-but-never-saved) does not exist, and building it is a separate feature with its own privacy
+question, not a line on a report. The staleness window is what keeps the number meaningful: without
+it, every design saved this morning counts as abandoned and the current period always looks worst.
+
+**The period is measured on `updated_at`, not `created_at`.** The date being reported is the date
+they *gave up*. A design started in March and last touched in September was abandoned in September,
+and filing it under March attributes the loss to a period nobody can act on any more.
+
+**The third exclusion is the one that matters, and it was found while writing the query.**
+`services/personalization.materialise_units` writes one real `Design` row per graduate, and **not
+one of them is referenced by a cart line or an order item** — the roster holds them through
+`PersonalizationEntry.design_id`. Excluding only the cart and the order would have reported a
+*successful* sixty-name class order as **sixty abandoned sessions**, and the number would have grown
+with the shop's best orders. `test_reports.test_a_class_orders_derived_units_are_not_abandoned_sessions`
+pins it at sixty units, and its sibling pins the other half: an abandoned class master counts
+**once**, not sixty-one and not zero.
+
+**Authorised by:** the product owner, 2026-09-09, at the start of T17 — the plan's own
+recommendation, taken as written.
+
+---
+
+## D28 (new) — Revenue is `payment_status = paid`, on the frozen `grand_total`
+
+**Question.** T17 had to decide which orders are revenue and on which money column, and §11 says
+only *"revenue by period … average order value"*.
+
+**Decision.** Orders whose `payment_status` is `paid`, summed on `Order.grand_total` — the total the
+customer was actually charged, shipping, tax and discount included.
+
+**Reasoning.** Money actually taken, on the figure that reconciles against a bank statement. It also
+needs **no §8 status list**: a refund stamps `PaymentStatus.refunded` (`services/payments/*.py`), so
+refunded orders leave the report on their own. An explicit list of lifecycle statuses would be a
+second copy of the §8 machine to keep in sync every time it changes, and the copy that is not
+updated is the one that quietly reports the wrong number.
+
+**The line metrics use the frozen line totals instead**, which exclude shipping — so top products
+and method mix will not sum to the revenue figure beside them, deliberately: shipping is not a
+product and does not belong to any press method.
+
+**Rule 2 governs all of it.** Every figure is a sum of frozen columns; `PricingService` is never
+called from `services/reports`. Re-pricing an August order under September's tiers is not a report,
+it is a different number.
+
+**Authorised by:** the product owner, 2026-09-09, at the start of T17.
+
+---
+
+## D29 (new) — Report figures are frozen; the labels beside them are read live
+
+**Decision.** Aggregation groups on the **frozen id** (`product_snapshot['product_id']` /
+`['stole_base_id']`); the name printed next to each row is read from the current catalogue, falling
+back to the frozen snapshot name when the row is gone.
+
+**Reasoning, and it is about the aggregate rather than the line.** Two failures, both real:
+
+1. A product renamed mid-period would rank as **two rows** if the name were part of the group key,
+   summing to neither's real total. Grouping on the id fixes the arithmetic; using the frozen name
+   as the *label* would then leave an arbitrary choice between two names for one row.
+2. The frozen design-line snapshot carries a stole's **colour and not its cut** (`stole_name_ar` and
+   no style), so three pairs of the same colour in three different styles would all read "Navy" on
+   a "top products" table. The cut has to come from `StoleBase → StoleStyle`, live.
+
+This does **not** loosen Rule 2: no number changes, only the word next to it. Order *detail* remains
+frozen end to end — that surface answers "what did this customer buy", where the name they were sold
+is the correct one. A ranking answers "what is selling", read now, by staff who know the current
+names.
+
+`OrderItem` carries no foreign key to the catalogue by design (`models/order`: an order outlives
+what it points at), so a hard-deleted product is an ordinary outcome here, not an error — hence the
+frozen fallback rather than a join that drops the row.
+
+**Authorised by:** taken during T17, 2026-09-09, while writing the aggregation.
+
+---
+
+## D30 (new) — Reports measure calendar days in a `reports.timezone` row, and the resolved name is what reaches Postgres
+
+**Question.** Every date in this codebase is UTC and no feature before this one bucketed by calendar
+day. A revenue report does.
+
+**Decision.** The range bounds and the buckets both resolve through a `reports.timezone` `Setting`
+(default `Africa/Tripoli`). `from`/`to` are inclusive calendar dates **in that zone**, converted to
+UTC instants for the filter; `date_trunc` runs over `timezone(<zone>, created_at)`. The response
+echoes the zone actually used.
+
+**Reasoning.** Libya is UTC+2 with no DST, so UTC buckets file every sale between 00:00 and 02:00
+local under the **previous day**, and month boundaries move with it. That is a wrong number on the
+one screen whose whole purpose is a number, and it is wrong in a way nobody would notice — the
+totals still add up.
+
+**The fallback resolves the *name*, not just the object, and that was a bug before a test caught
+it.** The first implementation fell back to UTC in Python and still handed the raw row to Postgres'
+`timezone()`, which raises `InvalidParameterValueError` on a name it does not know — turning a typo
+in a `Setting` row into a 500 from the database, which is precisely what the forgiving-reader pattern
+exists to prevent. `_resolve_zone` now returns `(ZoneInfo, name)` together, and the response echoing
+the resolved name is how a shop sees its row was not understood.
+
+**Weeks start Monday (Postgres ISO 8601), and that is not configurable.** A report that let two
+screens disagree about where a week begins would show two different totals for the same takings.
+
+**Authorised by:** taken during T17, 2026-09-09.
