@@ -43,6 +43,9 @@ export function AdminNav() {
         <Link href="/admin/configurator/vinyl" className="text-sm underline">
           {t("configuratorNav")}
         </Link>
+        <Link href="/admin/inventory" className="text-sm underline">
+          {t("inventoryNav")}
+        </Link>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         {me?.email && <span className="text-sm">{me.email}</span>}

@@ -244,24 +244,28 @@ def test_no_preflight_message_is_blank(locale: str) -> None:
             assert message.strip(), f"{locale}.json {PREFLIGHT_BAG}.{key}.{severity} is blank"
 
 
-# --- The §11 configurator-inventory screens (phase-7 T14a) ------------------------------------
-# `AdminConfigurator` is the admin surface's own bag, and unlike the four above it mirrors no
-# backend enum — it is screen copy, so there is nothing to enumerate it against. What there *is* to
-# guard is drift between the locales: this is the bag a new inventory screen adds keys to, and
-# adding them to `en.json` alone is the exact way Arabic quietly becomes a translation layer added
-# later, which Rule 5 exists to prevent. Nothing else checks whole-bag parity for any namespace.
-CONFIGURATOR_BAG = "AdminConfigurator"
+# --- The §11 admin inventory screens (phase-7 T14a, T15) --------------------------------------
+# These two are the admin surface's own bags, and unlike the four above they mirror no backend enum
+# — they are screen copy, so there is nothing to enumerate them against. What there *is* to guard is
+# drift between the locales: these are the bags a new inventory screen adds keys to, and adding them
+# to `en.json` alone is the exact way Arabic quietly becomes a translation layer added later, which
+# Rule 5 exists to prevent. Nothing else checks whole-bag parity for any namespace.
+#
+# `AdminInventory` (T15) joined `AdminConfigurator` here rather than getting its own copy of the two
+# tests: it is the same invariant on a second bag, and the §11 admin surface will grow more of them.
+ADMIN_BAGS = ("AdminConfigurator", "AdminInventory")
 
 
-def _configurator_bag(locale: str) -> dict[str, object]:
+def _admin_bag(bag: str, locale: str) -> dict[str, object]:
     data = json.loads((MESSAGES_DIR / f"{locale}.json").read_text(encoding="utf-8"))
-    assert CONFIGURATOR_BAG in data, f"{locale}.json has no {CONFIGURATOR_BAG} bag"
-    return data[CONFIGURATOR_BAG]
+    assert bag in data, f"{locale}.json has no {bag} bag"
+    return data[bag]
 
 
-def test_both_locales_carry_the_same_configurator_admin_keys() -> None:
+@pytest.mark.parametrize("bag", ADMIN_BAGS)
+def test_both_locales_carry_the_same_admin_screen_keys(bag: str) -> None:
     """Arabic-first (Rule 5): the two bags rise together, nested groups included."""
-    ar, en = _configurator_bag("ar"), _configurator_bag("en")
+    ar, en = _admin_bag(bag, "ar"), _admin_bag(bag, "en")
     assert set(ar) == set(en)
     for key, value in ar.items():
         if isinstance(value, dict):
@@ -269,14 +273,15 @@ def test_both_locales_carry_the_same_configurator_admin_keys() -> None:
             assert set(value) == set(en[key]), f"{key} differs between locales"  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("bag", ADMIN_BAGS)
 @pytest.mark.parametrize("locale", LOCALES)
-def test_no_configurator_admin_message_is_blank(locale: str) -> None:
-    for key, value in _configurator_bag(locale).items():
+def test_no_admin_screen_message_is_blank(locale: str, bag: str) -> None:
+    for key, value in _admin_bag(bag, locale).items():
         if isinstance(value, str):
-            assert value.strip(), f"{locale}.json {CONFIGURATOR_BAG}.{key} is blank"
+            assert value.strip(), f"{locale}.json {bag}.{key} is blank"
             continue
         assert isinstance(value, dict)
         for name, message in value.items():
             assert isinstance(message, str) and message.strip(), (
-                f"{locale}.json {CONFIGURATOR_BAG}.{key}.{name} is blank"
+                f"{locale}.json {bag}.{key}.{name} is blank"
             )

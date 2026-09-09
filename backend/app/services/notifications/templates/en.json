@@ -42,5 +42,13 @@
   "proof_reminder": {
     "subject": "Reminder: order {order_number} is waiting for your approval",
     "body": "Hello {customer_name}, the proof for order {order_number} is still waiting for your approval. Review it here: {proof_url} — production does not start until then."
+  },
+  "low_stock_stole": {
+    "subject": "Low stock: {colour} {style}",
+    "body": "Stock alert — the {colour} {style} stole is down to {remaining} in stock, at or below the alert level of {threshold}. Order {order_number} has just been sent to production."
+  },
+  "low_stock_vinyl": {
+    "subject": "Low roll: {colour} vinyl",
+    "body": "Stock alert — the {colour} vinyl roll is down to {remaining} m, at or below the alert level of {threshold} m. Order {order_number} has just been sent to production."
   }
 }

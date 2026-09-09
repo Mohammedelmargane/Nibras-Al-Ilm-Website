@@ -361,7 +361,8 @@
     },
     "productsNav": "Products",
     "ordersNav": "Orders",
-    "configuratorNav": "Configurator inventory"
+    "configuratorNav": "Configurator inventory",
+    "inventoryNav": "Stock"
   },
   "AdminOrders": {
     "queueTitle": "Orders",
@@ -770,6 +771,34 @@
       "stoleLabel": "Stole",
       "stole": "#{id}",
       "stoleMissing": "The stole this template was made on no longer exists, so customers are not offered it."
+    }
+  },
+  "AdminInventory": {
+    "title": "Stock",
+    "intro": "What is left of every stole the shop sells and every vinyl roll it presses with. Read-only — restock a row on the screen that owns it.",
+    "loading": "Loading…",
+    "stolesTitle": "Stole stock",
+    "stolesEmpty": "No stoles are on sale yet.",
+    "vinylTitle": "Vinyl rolls",
+    "vinylEmpty": "No vinyl colours yet.",
+    "styleLabel": "Cut",
+    "colourLabel": "Colour",
+    "remainingLabel": "Remaining",
+    "statusLabel": "Status",
+    "actionsLabel": "Actions",
+    "restock": "Restock",
+    "low": "Low",
+    "ok": "In stock",
+    "outOfStock": "Out of stock",
+    "units": "{count} in stock",
+    "metres": "{metres} m",
+    "stoleThreshold": "A stole is flagged at {count} or fewer.",
+    "vinylThreshold": "A roll is flagged at {metres} m or less.",
+    "bannerTitle": "Low stock",
+    "bannerBody": "{count, plural, =1 {One material is at or below its alert level.} other {# materials are at or below their alert level.}}",
+    "bannerLink": "Open stock",
+    "errors": {
+      "generic": "Something went wrong. Please try again."
     }
   },
   "Configurator": {

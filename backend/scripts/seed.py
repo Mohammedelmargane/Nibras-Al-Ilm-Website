@@ -465,6 +465,38 @@ _SETTINGS: list[tuple[str, str, str]] = [
             "An estimate — calibrate against real offcuts; the stole count is exact, this is not."
         ),
     ),
+    # --- §11 low-stock alerting (Phase-7 T15; Q16/D25) -------------------------------------
+    # The vinyl half of §11's "low-stock alerts". The stole half reuses
+    # `inventory.low_stock_threshold` above — a stole is a countable item, so the row that already
+    # bands a variant "low_stock" means exactly the same thing here. A roll is measured in length,
+    # and millimetres are not a count, so the length gets its own row.
+    #
+    # 2 m is a starting number, not a platform rule: what "low" means is however much warning the
+    # shop's supplier needs, which is why it is a row (Rule 4). 0 does NOT switch the alert off — it
+    # narrows it to "tell me when the roll is empty", which is still worth knowing.
+    (
+        "inventory.vinyl_low_stock_mm",
+        "2000",
+        (
+            "§11 low-stock alert: remaining roll length in mm at or below which a vinyl colour is "
+            "low. Set it from the supplier's lead time; 0 alerts only when the roll is empty."
+        ),
+    ),
+    # Where the §11 alert is sent (Q16/D25). WhatsApp is §10's primary channel in this market, and
+    # the recipient is shop data, never a number in code.
+    #
+    # Ships **EMPTY**, unlike the demo bank details above: those are shown to a customer who can see
+    # they are wrong, whereas a made-up number here would dispatch real messages to whoever owns it.
+    # Empty means no message is sent — the dashboard banner, which is derived from current stock and
+    # needs no recipient, still shows.
+    (
+        "notifications.low_stock_recipient",
+        "",
+        (
+            "WhatsApp number the §11 low-stock alert is sent to (international format, e.g. "
+            "218911234567). Empty = no message; the admin dashboard banner still shows."
+        ),
+    ),
     # --- §13.5 asset retention (Phase-7 T11; Q13/D22) --------------------------------------
     # The one number in the retention sweep that is the shop's rather than the platform's. Only
     # *unreferenced* guest uploads are ever counted against it — an asset held by a design, a cart

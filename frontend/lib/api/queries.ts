@@ -10,6 +10,7 @@ import {
   listAdminTemplates,
   listAdminVinylColors,
 } from "./admin-configurator";
+import { getAdminInventory } from "./admin-inventory";
 import { getDpiReport } from "./assets";
 import { getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
@@ -301,6 +302,19 @@ export function adminTemplatesQuery() {
   return queryOptions({
     queryKey: ["admin-templates"] as const,
     queryFn: listAdminTemplates,
+  });
+}
+
+// The §11 stock view — every active stole pair and vinyl roll with what is left of it, already
+// banded against the shop's thresholds. Locale-agnostic like the rest of the admin contract.
+//
+// One entry serves both readers: the inventory screen and the dashboard's low-stock banner. That is
+// the point rather than an economy — the banner's "is anything low" and the screen's "here is what
+// is low" are the same question, and answering it twice is how the two of them start disagreeing.
+export function adminInventoryQuery() {
+  return queryOptions({
+    queryKey: ["admin-inventory"] as const,
+    queryFn: getAdminInventory,
   });
 }
 

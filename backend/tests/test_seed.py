@@ -262,6 +262,8 @@ async def test_seed_writes_font_binaries_into_storage(
         "production.document_font",
         "notifications.proof_reminder_hours",
         "inventory.vinyl_waste_margin_mm",
+        "inventory.vinyl_low_stock_mm",
+        "notifications.low_stock_recipient",
         "personalization.max_fields",
         "personalization.max_rows",
         "personalization.max_cell_length",
@@ -294,6 +296,14 @@ async def test_seed_writes_font_binaries_into_storage(
         select(Setting.value).where(Setting.key == "production.vinyl.mirror_cut")
     )
     assert mirror == "true"
+
+    # The §11 alert recipient ships **empty** (phase-7 D25), unlike the demo bank details above: a
+    # made-up number here would dispatch real WhatsApp messages to whoever owns it. Empty means the
+    # alert degrades to the dashboard banner, which needs no recipient.
+    recipient = await db_session.scalar(
+        select(Setting.value).where(Setting.key == "notifications.low_stock_recipient")
+    )
+    assert recipient == ""
 
 
 async def test_seed_is_idempotent(db_session: AsyncSession) -> None:

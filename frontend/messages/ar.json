@@ -361,7 +361,8 @@
     },
     "productsNav": "المنتجات",
     "ordersNav": "الطلبات",
-    "configuratorNav": "مخزون المصمم"
+    "configuratorNav": "مخزون المصمم",
+    "inventoryNav": "المخزون"
   },
   "AdminOrders": {
     "queueTitle": "الطلبات",
@@ -770,6 +771,34 @@
       "stoleLabel": "الوشاح",
       "stole": "#{id}",
       "stoleMissing": "الوشاح الذي صُنع عليه هذا القالب لم يعد موجودًا، لذا لا يُعرض على العملاء."
+    }
+  },
+  "AdminInventory": {
+    "title": "المخزون",
+    "intro": "ما تبقّى من كل وشاح يبيعه المحل وكل لفة فينيل يطبع بها. للعرض فقط — أعد التعبئة من الشاشة التي تملك الصف.",
+    "loading": "جارٍ التحميل…",
+    "stolesTitle": "مخزون الأوشحة",
+    "stolesEmpty": "لا توجد أوشحة معروضة للبيع بعد.",
+    "vinylTitle": "لفات الفينيل",
+    "vinylEmpty": "لا توجد ألوان فينيل بعد.",
+    "styleLabel": "القَصّة",
+    "colourLabel": "اللون",
+    "remainingLabel": "المتبقي",
+    "statusLabel": "الحالة",
+    "actionsLabel": "إجراءات",
+    "restock": "إعادة التعبئة",
+    "low": "منخفض",
+    "ok": "متوفر",
+    "outOfStock": "نفد المخزون",
+    "units": "{count} في المخزون",
+    "metres": "{metres} متر",
+    "stoleThreshold": "يُنبَّه على الوشاح عند {count} أو أقل.",
+    "vinylThreshold": "يُنبَّه على اللفة عند {metres} متر أو أقل.",
+    "bannerTitle": "مخزون منخفض",
+    "bannerBody": "{count, plural, =1 {مادة واحدة عند حد التنبيه أو أقل.} =2 {مادتان عند حد التنبيه أو أقل.} few {# مواد عند حد التنبيه أو أقل.} other {# مادة عند حد التنبيه أو أقل.}}",
+    "bannerLink": "فتح المخزون",
+    "errors": {
+      "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى."
     }
   },
   "Configurator": {

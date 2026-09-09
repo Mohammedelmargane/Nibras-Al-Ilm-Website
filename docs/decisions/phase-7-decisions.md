@@ -1125,3 +1125,94 @@ design's next quote fail re-validation, which is Rule 3 working as intended — 
 nothing about a colour moves ink the customer already placed.
 
 **Authorised by:** the product owner, 2026-09-07, choosing parts 1 and 2 at the start of T13.
+
+---
+
+## D25 (Q16) — A low-stock alert goes two places: a banner derived from stock, and one WhatsApp message on the crossing
+
+**Added 2026-09-09**, during Phase-7 T15. Answers the plan's Q16, which T15 declared as its
+dependency (`docs/phases/phase-7.md`, "Needs Q16 (the alert channel)").
+
+**Question.** §11 asks for *"vinyl roll remaining length with low-stock alerts"* and never says
+where an alert goes. Movement has been automatic since Phase 4 — `services/inventory` decrements on
+`in_production` and restocks on cancellation — so the numbers have always been right and nothing has
+ever said them out loud. Where does the shop hear it?
+
+**Decision. Both halves of the plan's recommendation, taken as written.**
+
+**1. A banner on the admin dashboard**, derived from current stock on every load
+(`LowStockBanner` over `GET /admin/inventory`'s `is_low` flags). It is the standing half: it appears
+without anything having to fire, it has no dismiss state to forget, and **it clears itself the
+moment the shop restocks** because there is nothing stored to clear.
+
+**2. One WhatsApp message per crossing**, through the §10 `NotificationChannel` the shop and its
+customers already use — the channel this market reads — enqueued onto the worker so an order
+transition never waits on a send.
+
+**The recipient is a `Setting` row and ships EMPTY** (`notifications.low_stock_recipient`, Rule 4).
+Unlike the demo bank details in the same seed — which a customer can see are wrong — a made-up
+number here would dispatch real messages to whoever owns it. **Empty is not an error and not a
+failure: it means no message,** and the alert degrades to the banner, which needs no recipient. A
+shop that never fills the row still sees every low material every time it opens the dashboard.
+
+**The message is written in `settings.default_locale`, not `order.language`.** Every other
+notification in the system is addressed to the customer and follows the customer's preference; this
+one is addressed to the shop. Reaching for `order.language` here would send the shop its own stock
+alert in whatever language the last buyer happened to pick.
+
+**Two templates, not one, and the unit is why** (`low_stock_stole`, `low_stock_vinyl`). A stole is
+*counted* and a roll is *measured in metres* — "3 left" and "1.5 m left" are different sentences,
+and under Rule 5 neither the word nor the unit belongs in Python. The millimetres the column stores
+are converted at the edge, exactly as the screen does it.
+
+**Only active rows alert, and only active rows appear on the screen.** A retired stole or colour
+cannot be sold or pressed, so "it is low" is not a fact anyone can act on — and a retired-at-zero
+row would pin a banner the shop has no way to clear without un-retiring something it deliberately
+withdrew. Retired rows keep their stock and stay visible on the configurator screens that own them.
+
+**Two thresholds, because two units** (Rule 4). The stole half **reuses**
+`inventory.low_stock_threshold`, the row that already bands a product variant "low stock" — the unit
+and the meaning are identical, and one "this many left is low" number is easier for a shop to keep
+true than two. The roll gets its own row, `inventory.vinyl_low_stock_mm`, seeded at 2 m as a
+starting point rather than a platform rule: what "low" means is however much warning the shop's
+supplier needs. **An absent or unset threshold alerts at empty**, never at an invented level — the
+platform has no business guessing, but running *out* is always worth saying.
+
+**Authorised by:** the phase plan's own Q16 recommendation, adopted unchanged at T15, 2026-09-09.
+
+---
+
+## D26 (new) — "Exactly once" is an edge, not a stored flag
+
+**Added 2026-09-09**, during Phase-7 T15. Surfaced by the task: the T15 Verify clause asks that
+consuming a roll past the threshold *"raises the alert exactly once (not on every subsequent
+order)"*, and the obvious way to satisfy it is a column.
+
+**Question.** What stops a busy day from sending forty identical "vinyl is low" messages?
+
+**Decision. The transition, measured across one row's own movement** — `_crossed(before, after,
+threshold)` is `before > threshold >= after`, evaluated per row inside
+`apply_stock_movement`. Strictly *above* to *at or below*. A second order while stock is already low
+starts below the line and says nothing. A restock, where `after >= before`, can never satisfy it,
+which is why giving stock back is silent by construction rather than by a filter. Restocking past
+the threshold **re-arms** the next crossing on its own.
+
+**There is deliberately no `low_stock_alerted` column.** A stored flag is a second piece of state
+that can disagree with the number it describes, and every path that raises stock would have to
+remember to clear it — the restock, the admin edit form, the seed, a manual `UPDATE`. Miss one and
+the row goes quiet forever, which is the failure mode that matters here: an alert that has stopped
+working looks exactly like stock that is fine. The stock column already carries everything the
+question needs.
+
+**What this costs, stated plainly.** The rule is about *movement*, so a threshold **raised** above a
+row's current stock does not fire on its own — the next decrement of that row does. And the single
+message can be missed or scrolled past, after which nothing pushes again while the material stays
+low. Both are why Q16 is answered with **two** surfaces and not one: the banner is derived from
+current stock, not from movement, so it is correct in exactly the cases the edge is silent.
+
+**It is tested as a property of the numbers, not of an order.** `apply_stock_movement` is public for
+that reason — `test_inventory_alerts.py` moves stock directly to assert the crossing, the silence
+that follows it, the re-arm, the zero-threshold case and the retired row, and then walks one real
+order to `in_production` to prove the wiring.
+
+**Authorised by:** taken during T15 while implementing D25, 2026-09-09.

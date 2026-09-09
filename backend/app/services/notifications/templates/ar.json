@@ -42,5 +42,13 @@
   "proof_reminder": {
     "subject": "تذكير: معاينة الطلب {order_number} بانتظار موافقتك",
     "body": "مرحباً {customer_name}، معاينة الطلب {order_number} ما زالت بانتظار موافقتك. للمراجعة: {proof_url} — لن نبدأ التنفيذ قبل ذلك."
+  },
+  "low_stock_stole": {
+    "subject": "مخزون منخفض: {style} {colour}",
+    "body": "تنبيه مخزون — لم يتبقَّ من وشاح {style} {colour} سوى {remaining}، وهو عند حد التنبيه {threshold} أو أقل. تم للتو إرسال الطلب {order_number} إلى التنفيذ."
+  },
+  "low_stock_vinyl": {
+    "subject": "لفة على وشك النفاد: فينيل {colour}",
+    "body": "تنبيه مخزون — لم يتبقَّ من لفة فينيل {colour} سوى {remaining} متر، وهو عند حد التنبيه {threshold} متر أو أقل. تم للتو إرسال الطلب {order_number} إلى التنفيذ."
   }
 }

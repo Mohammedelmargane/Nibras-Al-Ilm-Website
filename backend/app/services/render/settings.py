@@ -56,3 +56,19 @@ def to_bool(raw: str | None, default: bool) -> bool:
     if value in ("false", "0", "no", "off"):
         return False
     return default
+
+
+def to_int(raw: str | None, default: int) -> int:
+    """Parse a Setting value as an int, falling back to ``default`` when absent or malformed.
+
+    Accepts the decimal spellings a human types into a row (``"2000"``, ``" 2000 "``, and the
+    ``"2000.0"`` a spreadsheet export produces), truncating any fraction: every consumer of this
+    is a count or a whole millimetre, and half a millimetre of vinyl is not a quantity the shop
+    can measure.
+    """
+    if raw is None:
+        return default
+    try:
+        return int(float(raw.strip()))
+    except ValueError:
+        return default

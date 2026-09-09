@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T14 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T15 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,37 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T14d (Phase 7) — the clip-art and template screens: the last two of
+Last completed task: **T15 (Phase 7) — the §11 stock screen, and the low-stock alert that says a
+roll is running out** (2026-09-09) — §11's *"Inventory: stole stock, vinyl roll remaining length
+with low-stock alerts"*. **The movement half has been automatic since Phase 4, and nothing ever said
+the numbers out loud:** `services/inventory` decrements on `in_production` and restocks on
+cancellation, so the stock has always been right and only ever visible inside the edit forms that
+happen to carry it — a stole's count was not visible anywhere at all, and a roll ran down in a column
+nobody opened until press day. `/admin/inventory` now reads every **active** pair and roll in one
+payload, banded server-side against thresholds that are `Setting` rows (Rule 4), and **Q16 is
+answered as D25**: the alert goes two places — one WhatsApp message on the crossing, through §10's
+channel to a recipient held in a `Setting` row, and a dashboard banner **derived from current stock
+on every load**, which is what makes it clear itself the moment the shop restocks, with nothing to
+dismiss and no second state to update. **"Exactly once" is an edge, not a flag (D26):** the alert
+fires on the transition from *above* the threshold to at-or-below it, measured across a row's own
+decrement, so a busy day sends one message and not forty and a restock re-arms the next crossing by
+itself — there is deliberately no `low_stock_alerted` column, because a stored flag is a second piece
+of state that can disagree with the number it describes and would have to be cleared on every path
+that raises stock. **The route is read-only on purpose**: restocking is editing the row that carries
+the number, which the configurator screens already do, and two write paths onto one column is how the
+two of them drift — so the screen links out to that form rather than growing a control of its own.
+**`admin` only**, unlike the production routes: §11 scopes `production_staff` to "order queue and
+files". The recipient row **ships empty, and empty means no message** — an invented number would
+dispatch real messages to whoever owns it — so the alert degrades to the banner until the shop gives
+its own number, recorded as a gap with that as its trigger. Only active rows alert or appear: a
+retired colour cannot be pressed, so "it is low" is not a fact anyone can act on. `make lint` green,
+`make test` **1514** backend (+22) + **355** frontend (+5) green, `make test-e2e` **15/15 green**
+(14 before this task), including a new `ar` spec that names no threshold — it reads both off the
+payload — and walks the whole verify clause: a roll stocked and read back in metres on a different
+screen, driven down to the threshold, shown low, named in the dashboard banner, restocked, and the
+banner gone.
+
+Previous task: **T14d (Phase 7) — the clip-art and template screens: the last two of
 §11's five** (2026-09-08) — and with them **T14 is complete**: every resource §11 names under
 *"configurator inventory CRUD (stoles, vinyl colours, fonts, clip art, templates)"* is now editable
 by the shop, so §15's "no code deployment" claim is true of the dashboard and not only of the
@@ -37,7 +67,7 @@ path data rather than a stored file, that mark inserted on a canvas, the design 
 to a template, the template offered to a customer, and both retired out of the pickers with their
 rows intact. **All five configurator-inventory screens now exist.**
 
-Previous task: **T14c (Phase 7) — the design-fonts screen, and the font a customer's canvas
+Earlier task: **T14c (Phase 7) — the design-fonts screen, and the font a customer's canvas
 actually shapes with** (2026-09-07) — §11's fonts half of "configurator inventory CRUD", plus the
 frontend half of a divergence open since Phase-4 T4. **The screen was the smaller part.** `TextTool`
 has listed every active `DesignFont` since Phase 3 and T12 made an uploaded one resolvable by the
@@ -64,7 +94,7 @@ including a spec whose own negative pre-check caught that `document.fonts.check(
 for a family nothing ever registered — it cannot see this bug, so the assertion is over the set's
 own contents instead. **One screen remains**: clip art + templates (T14d).
 
-Earlier task: **T14b (Phase 7) — the three stole screens: cuts, fabrics, and the pairs
+Before that: **T14b (Phase 7) — the three stole screens: cuts, fabrics, and the pairs
 they make** (2026-09-07) — §11's "configurator inventory CRUD" for the thing §15's acceptance
 sentence is actually about. T14a proved "no code deployment" for **vinyl**, the restocking surface;
 a *stole* took three more screens, because a stole is a **colour cut in a style** and its three
@@ -89,7 +119,7 @@ editor, and the swatch leaving again when the pair is retired — naming no seed
 cut (Rule 4) and asserting no price (Rule 2). **Two screens remain**: fonts (T14c) and clip art +
 templates (T14d).
 
-Before that: **T14a (Phase 7) — configurator admin foundation + the vinyl-colour screen**
+And before it: **T14a (Phase 7) — configurator admin foundation + the vinyl-colour screen**
 (2026-09-07) — §11's "configurator inventory CRUD", launch-blocking because restocking is a routine
 weekly act. All five backends existed and **nothing in the frontend called any of them**, so §15's
 "no code deployment" claim was true of the database, true of the API, and not true of the shop.
@@ -438,6 +468,86 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T15 (Phase 7) — Admin UI: inventory and low-stock alerting (frontend + backend)**
+  (2026-09-09). §11's *"Inventory: stole stock, vinyl roll remaining length with low-stock alerts,
+  automatic decrement on `in_production` and restock on cancellation"* — the two clauses of that
+  sentence the shop could not see. deps: —. Answers **Q16** (**D25**), and raises **D26**.
+  - **What existed and what did not.** The movement half has been automatic since Phase 4:
+    `consume_for_order` / `restock_for_order` move `stole_base.stock_qty` and
+    `vinyl_color.stock_length_mm` on the two §8 transitions, and `inventory.low_stock_threshold` was
+    seeded and read. Nothing **reported**. A roll's remaining length was visible only inside the
+    vinyl edit form, a stole's count was not visible on any screen at all, and no threshold anywhere
+    produced a word. Stock that falls silently is discovered by an operator finding an empty roll on
+    press day.
+  - **`GET /admin/inventory` — one read, two readers** (`api/admin/inventory.py`,
+    `schemas/admin_inventory.py`, `services/inventory.inventory_view`). Every **active** stole pair
+    and vinyl colour with what is left of it, each row carrying the server's own `is_low` band and
+    the two thresholds riding along, so the screen can say what "low" currently means without a
+    second round trip **and cannot disagree with the message the shop received** (Rule 4). The
+    inventory screen and the dashboard banner share the one query key — the banner's "is anything
+    low" and the screen's "here is what is low" are the same question, and answering it twice is how
+    the two of them start to differ.
+  - **Read-only, deliberately.** There is no write shape in the schema and no control on the screen:
+    restocking is editing the row that holds the number, which `api/admin/configurator` already
+    does. A second write path onto `stock_qty` / `stock_length_mm` is how the two of them drift, so
+    each row links to the form that owns it instead.
+  - **`admin` only.** §11 scopes `production_staff` to *"order queue and files only"* — the shop
+    floor runs jobs, it does not manage stock — so unlike `api/admin/production` this router names
+    one role. Asserted at the route, not assumed
+    (`test_inventory_route_refuses_production_staff`).
+  - **The alert: one WhatsApp message on the crossing (D25).** `alert_low_stock` enqueues through
+    §10's existing `NotificationChannel` — the channel this market reads — onto the worker, so an
+    order transition never waits on a send. Two templates, `low_stock_stole` and `low_stock_vinyl`,
+    because the **unit** is a user-facing word: a stole is counted and a roll is measured in metres
+    (Rule 5). Written in `settings.default_locale`, **not** `order.language`: the shop reads this
+    one, not the customer.
+  - **"Exactly once" is an edge, not a stored flag (D26).** `_crossed(before, after, threshold)` is
+    `before > threshold >= after`, evaluated per row inside `apply_stock_movement`. A second order
+    while stock is already low starts below the line and says nothing; a restock — where
+    `after >= before` — can never satisfy it, so giving stock back is silent **by construction**
+    rather than by a filter, and restocking past the threshold re-arms the next crossing on its own.
+    No `low_stock_alerted` column: a stored flag is a second piece of state that can disagree with
+    the number it describes, and every path that raises stock would have to remember to clear it —
+    miss one and the row goes quiet forever, which looks exactly like stock that is fine.
+  - **Two thresholds, because two units (Rule 4).** The stole half **reuses**
+    `inventory.low_stock_threshold`, the row that already bands a product variant "low stock" — same
+    unit, same meaning, and one number is easier for a shop to keep true than two. The roll gets its
+    own `inventory.vinyl_low_stock_mm` (seeded 2 m, a starting point and not a platform rule). An
+    absent or unset threshold alerts **at empty** rather than at an invented level.
+    `notifications.low_stock_recipient` ships **empty**, and empty means no message — unlike the
+    seed's demo bank details, which a customer can see are wrong, a made-up number here would
+    dispatch real messages to whoever owns it. Recorded under "Known gaps" with the shop as trigger.
+  - **Only active rows alert and appear.** A retired stole or colour cannot be sold or pressed, so
+    "it is low" is not a fact anyone can act on — and a retired-at-zero row would pin a banner the
+    shop has no way to clear without un-retiring something it withdrew. Retired rows keep their
+    stock and stay visible on the configurator screens that own them.
+  - **The banner is derived, never stored** (`LowStockBanner`, `lib/admin/inventory.lowStockItems`).
+    Computed from current stock on every load of the dashboard — the surface staff open daily — so
+    it appears without anything having to fire and **clears itself the moment the shop restocks**.
+    Stoles lead the list: running out of a garment stops the order outright, while a short roll of
+    one colour usually stops only the designs that use it. It stays silent while the query is
+    loading or failing, because an error box above the dashboard about a *secondary* read is noise.
+  - **Millimetres on the wire, metres on the screen.** `stock_length_mm` is passed through exactly
+    as stored and converted at the view layer by the existing `lib/format/length`, the same
+    conversion the vinyl edit form uses; the backend's own `_metres` formats the fraction as an
+    integer count of millimetres rather than dividing, so 12500 mm is "12.5" and never
+    "12.499999999999998". `to_int` joins `to_float`/`to_bool` in `services/render/settings` as the
+    parser a count-valued `Setting` needed.
+  - **Closes the gap it was given.** The T5 entry left *"the §11 low-stock surface will show three
+    upload variants that can never run out"* with **Owner: T15**; the surface enumerates
+    `StoleBase` and `VinylColor` — the two things `services/inventory` actually moves — and never
+    touches `ProductVariant`, so a made-to-order `PRINT-UPLOAD-*` size cannot appear on it. No
+    filter to get wrong later.
+  - **Verified:** `make lint` green (ruff + eslint + `tsc --noEmit`); `make test` **1514** backend
+    (+22, `test_inventory_alerts.py`) + **355** frontend (+5) green; `make test-e2e` **15/15 green**
+    (14 before this task). The new `ar` spec `e2e/admin-inventory.spec.ts` walks the verify clause
+    through the browser — a roll stocked and read back **in metres on a different screen** than the
+    metres field it was typed into, driven down to the threshold, shown low, **named in the
+    dashboard banner**, restocked, the banner gone, then retired out of the screen with its row
+    intact. It names no threshold and no seeded material (Rule 4): both thresholds come off the
+    payload and every figure it types is derived from them, and it skips itself on a shop that
+    alerts only at empty. Its absence assertions wait on the banner's own response first, so "the
+    dashboard does not say this" is a claim about a dashboard that has finished asking.
 - **T14d (Phase 7) — Admin UI: clip art + templates, the last two configurator-inventory
   screens (frontend)** (2026-09-08). §11's *"configurator inventory CRUD (stoles, vinyl colours,
   fonts, clip art, templates)"* — the two that remained. **T14 is complete with this.** deps: T14a.
@@ -8370,6 +8480,15 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **The §11 low-stock WhatsApp alert is silent until the shop gives its number** — phase-7 T15,
+  2026-09-09, **deliberate (D25)**, and the same disposition as the platen ceiling seeded at 0
+  (D24) and `configurator.min_text_height_mm` before it. `notifications.low_stock_recipient` ships
+  **empty**, and an empty row means no message is sent — deliberately, because the seed's demo bank
+  details are shown to a customer who can see they are wrong, whereas an invented phone number here
+  would dispatch real WhatsApp messages to whoever owns it. Everything else is live: the crossing is
+  detected, the template exists in both locales, and the dashboard banner — which needs no
+  recipient, being derived from current stock — shows every low material on every load. **Trigger:**
+  the shop giving its own number. One `Setting` row, no code.
 - **~~One of the five configurator-inventory screens is still unbuilt~~ — CLOSED at phase-7
   T14d, 2026-09-08.** All five exist: **vinyl colours** (T14a), the three stole resources —
   **styles, fabric colours and the pairs** (T14b) — **design fonts** (T14c), and **clip art +
@@ -8450,8 +8569,16 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   generate. What remains is therefore **not a gap but a shape**: an upload order's "production file"
   is the customer's own file, served by the T7 route. If the shop later wants a job sheet or a
   ZIP for upload lines, that is new scope for a phase to pick up, not an unbuilt piece of this one.
-- **The §11 low-stock surface will show three upload variants that can never run out** — phase-7
-  T5, 2026-09-05. The seeded `PRINT-UPLOAD-*` variants carry a nominal `stock_qty`; `services/
+- **~~The §11 low-stock surface will show three upload variants that can never run out~~ — CLOSED
+  at phase-7 T15, 2026-09-09**, by the first of the two dispositions the entry named ("exclude
+  upload variants from it"), and structurally rather than by a filter: `inventory_view` enumerates
+  **`StoleBase` and `VinylColor`**, the two things `services/inventory` actually moves, and never
+  touches `ProductVariant` at all. There is no row to exclude, so there is no rule to get wrong
+  later. A `PRINT-UPLOAD-*` size cannot appear on the stock screen or in the banner, and cannot
+  raise an alert. **The variants' own `stock_qty` is untouched and still visible on the product
+  screens that own it** — §11's "catalogue CRUD" — which is where a nominal number on a
+  made-to-order line belongs. The original entry, for the record — (found at Phase-7 T5,
+  2026-09-05). The seeded `PRINT-UPLOAD-*` variants carry a nominal `stock_qty`; `services/
   inventory` moves stock only for design lines, so an upload order consumes nothing on
   `in_production` and restocks nothing on cancellation. That is correct — a print service is made to
   order and the variant is a *size*, not a countable item — and **the cart no longer measures a run
