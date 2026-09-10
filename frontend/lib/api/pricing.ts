@@ -8,10 +8,12 @@ import type { PrintMethod } from "./configurator";
 // source of prices (Rule 2) — the client holds no formula. It is unauthenticated and side-effect-
 // free (no CSRF; IP rate-limited server-side), so this is a plain POST.
 //
-// The response mirrors backend `schemas.pricing.PriceBreakdown`, but a **design** line differs from
-// the checkout mirror in `checkout.ts`: `variant_id`/`product_id` come back `null` and
-// `stole_base_id`/`method` carry the identity instead (the T5 `QuoteLineOut`). So this file models
-// the design-aware line rather than reusing the variant-only `priceBreakdownSchema`.
+// The response mirrors backend `schemas.pricing.PriceBreakdown`, and this file is where that mirror
+// lives — `checkout.ts` imports it for the §4 409 body rather than keeping a second copy. It kept
+// one until phase-7 T20, and the copy was **wrong in the way that matters**: it modelled a variant
+// line only, so `variant_id`/`product_id` were non-nullable and `item_type`/`stole_base_id`/`method`
+// were missing. A configured-stole line sends nulls there, so a price change during a stole
+// checkout failed to parse and the customer got a generic error instead of §4's re-confirm.
 
 export const quoteLineSchema = z.object({
   item_type: z.string(),
@@ -26,7 +28,9 @@ export const quoteLineSchema = z.object({
   method: z.string().nullable().optional(),
 });
 
-export const designQuoteSchema = z.object({
+// `schemas.pricing.PriceBreakdown` — the whole quote. `designQuoteSchema` below is this same shape
+// under the name the configurator's live quote reads it by.
+export const priceBreakdownSchema = z.object({
   lines: z.array(quoteLineSchema),
   subtotal: z.number().int(),
   discount: z.number().int(),
@@ -37,7 +41,10 @@ export const designQuoteSchema = z.object({
   currency: currencySchema,
 });
 
+export const designQuoteSchema = priceBreakdownSchema;
+
 export type QuoteLine = z.infer<typeof quoteLineSchema>;
+export type PriceBreakdown = z.infer<typeof priceBreakdownSchema>;
 export type DesignQuote = z.infer<typeof designQuoteSchema>;
 
 export type DesignQuoteInput = {

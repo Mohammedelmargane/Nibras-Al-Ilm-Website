@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+from app.models.configurator import VinylFinish
+
 
 class StoleStockOut(BaseModel):
     """One active stole pair — a colour cut in a style — and the count left of it."""
@@ -46,7 +48,8 @@ class VinylStockOut(BaseModel):
     name_ar: str
     name_en: str
     hex: str
-    finish: str
+    # The structural ``VinylFinish`` enum, not an open string — the screen groups by it (T20).
+    finish: VinylFinish
     stock_length_mm: int
     is_low: bool
 

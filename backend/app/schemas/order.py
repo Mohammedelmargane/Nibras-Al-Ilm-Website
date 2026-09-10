@@ -16,7 +16,7 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from app.schemas.pricing import CurrencyOut, PriceComponent
-from app.schemas.upload import PreflightFindingOut
+from app.schemas.upload import OrderedSizeOut, PreflightFindingOut
 
 
 class OrderLookupRequest(BaseModel):
@@ -78,7 +78,7 @@ class OrderArtworkOut(BaseModel):
     acknowledged: list[str] = Field(default_factory=list)
     acknowledged_at: str | None = None
     # The millimetres the DPI check was measured against, or ``None`` if the file was never sized.
-    ordered_size: dict | None = None
+    ordered_size: OrderedSizeOut | None = None
 
 
 class OrderItemOut(BaseModel):

@@ -70,12 +70,15 @@ class StolePanelOut(BaseModel):
 
     id: int
     position: int
-    role: str
+    # The same structural enums ``StolePanelIn`` validates on the way in. Declared here too so the
+    # closed set reaches the client: the admin styles screen switches on these, and a response typed
+    # ``str`` is a schema that does not say the set is closed (phase-7 T20).
+    role: PanelRole
     print_area_width_mm: int
     print_area_height_mm: int
-    orientation: str
-    line_policy: str
-    default_align: str
+    orientation: TextOrientation
+    line_policy: LinePolicy
+    default_align: TextAlign
 
 
 class StoleStyleGeometryIn(BaseModel):
@@ -136,7 +139,7 @@ class StoleStyleOut(BaseModel):
     name_en: str
     product_id: int | None = None
     panel_gap_mm: int
-    cross_align: str
+    cross_align: CrossAlign
     is_active: bool
     panels: list[StolePanelOut]
 
@@ -196,7 +199,7 @@ class StoleColourOut(BaseModel):
     name_en: str
     hex: str
     fabric_type: str
-    allowed_methods: list[str]
+    allowed_methods: list[PrintMethod]
     is_active: bool
 
 

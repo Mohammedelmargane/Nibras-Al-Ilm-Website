@@ -1,12 +1,11 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import { useLocale, useTranslations } from "next-intl";
+import { useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { uploadReceipt } from "../../lib/api/payments";
 import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
-import type { Locale } from "../../i18n/routing";
 
 // Bank-transfer proof-of-payment widget (§10 — the dominant, first-class flow). Shown after the
 // order exists (its Payment row is awaiting_verification): the customer uploads the receipt as
@@ -20,12 +19,11 @@ export function ReceiptUpload({
   phone: string;
 }) {
   const t = useTranslations("Checkout");
-  const locale = useLocale() as Locale;
   const errorMessage = useApiErrorMessage("Checkout.errors");
   const [file, setFile] = useState<File | null>(null);
 
   const mutation = useMutation({
-    mutationFn: (chosen: File) => uploadReceipt(orderNumber, phone, chosen, locale),
+    mutationFn: (chosen: File) => uploadReceipt(orderNumber, phone, chosen),
   });
 
   if (mutation.isSuccess) {

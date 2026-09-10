@@ -25,6 +25,12 @@ from pydantic import BaseModel, Field
 
 from app.models.configurator import PrintMethod
 
+# The verdict vocabulary lives next to the code that assigns it (``services/assets``), which
+# owns no schemas — so this import is one-way and stays that way. Declaring it here rather
+# than repeating three string literals is what puts the closed set into the OpenAPI schema,
+# where the T20 contract check can hold the client's `z.enum(["ok", "warn", "fail"])` to it.
+from app.services.assets import DpiStatus
+
 # Cap the accepted data-URL string so a huge body can't exhaust memory before the router's decoded
 # size guard runs (§13.6). ~2.8 MiB of base64 ≈ ~2 MiB decoded, matching _MAX_THUMBNAIL_BYTES.
 _MAX_THUMBNAIL_DATA_URL = 3 * 1024 * 1024
@@ -115,7 +121,7 @@ class DpiReportOut(BaseModel):
     the lower of the two axes — a placement is only as sharp as its worst one.
     """
 
-    status: str
+    status: DpiStatus
     effective_dpi: float
     dpi_x: float
     dpi_y: float

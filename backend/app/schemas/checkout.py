@@ -86,8 +86,27 @@ class CheckoutResponse(BaseModel):
 
 
 class PriceChangedResponse(BaseModel):
-    """The ``409`` body when the re-priced total differs from the client's (§4): fresh breakdown."""
+    """The ``409`` body when the re-priced total differs from the client's (§4): fresh breakdown.
 
-    code: str = "checkout.price_changed"
+    ``code`` is a ``Literal`` rather than a defaulted ``str`` because the client branches on it —
+    `lib/api/checkout.ts` parses this shape into a typed ``PriceChangedError`` and shows the
+    customer the new price. A value the client does not recognise is a re-confirm prompt that never
+    appears, so the constant belongs in the schema where the T20 contract check can see it.
+    """
+
+    code: Literal["checkout.price_changed"] = "checkout.price_changed"
     breakdown: PriceBreakdown
     grand_total: int
+
+
+class PriceChangedEnvelope(BaseModel):
+    """``PriceChangedResponse`` as it actually reaches the wire — inside FastAPI's ``detail``.
+
+    The route raises ``HTTPException(409, detail=body.model_dump())``, so the response body is
+    ``{"detail": {...}}`` and the client reads ``detail``. This model exists to *document* that
+    envelope in the OpenAPI schema: without it the §4 price-conflict body — the one refusal the
+    checkout UI has bespoke handling for — is the single response shape the schema does not carry,
+    and its Zod mirror would be the one mirror nothing could check (phase-7 T20).
+    """
+
+    detail: PriceChangedResponse

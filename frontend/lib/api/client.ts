@@ -78,6 +78,8 @@ export async function apiFetch<S extends ZodTypeAny>(
     );
   }
 
+  // contract: internal — the generic machinery, not a call site. The schema belongs to the
+  // caller, and `lib/api/contract.test.ts` checks it there against the route it was passed to.
   return schema.parse(body);
 }
 

@@ -25,7 +25,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.cart import get_cart_owner
 from app.api.deps import get_redis_client, require_csrf
 from app.db.session import get_session
-from app.schemas.checkout import CheckoutRequest, CheckoutResponse, PriceChangedResponse
+from app.schemas.checkout import (
+    CheckoutRequest,
+    CheckoutResponse,
+    PriceChangedEnvelope,
+    PriceChangedResponse,
+)
 from app.services import cart as cart_service
 from app.services import checkout as checkout_service
 from app.services import design_validation, personalization, pricing, shipping, virusscan
@@ -45,7 +50,19 @@ _ARTWORK_CODES = {
 }
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    # The §4 price conflict is the one refusal with a body the client parses rather than just
+    # localizes, so it is declared here: an undocumented shape is a shape the T20 contract
+    # check cannot compare `lib/api/checkout.ts` against.
+    responses={
+        status.HTTP_409_CONFLICT: {
+            "model": PriceChangedEnvelope,
+            "description": "The re-priced total differs from the client's; re-confirm (§4).",
+        }
+    },
+)
 async def create_order(
     payload: CheckoutRequest,
     owner: CartOwner = Depends(get_cart_owner),

@@ -34,6 +34,7 @@ seed exactly as ``configurator.max_vinyl_colors`` does.
 
 from __future__ import annotations
 
+import enum
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -92,10 +93,21 @@ _DEFAULT_BACKGROUND_REMOVAL_THRESHOLD = 240.0
 # Millimetres per inch — the DPI conversion, not a tunable.
 _MM_PER_INCH = 25.4
 
-# DPI report verdicts (§5.7 / phase-5 Q7).
-STATUS_OK = "ok"
-STATUS_WARN = "warn"
-STATUS_FAIL = "fail"
+
+# DPI report verdicts (§5.7 / phase-5 Q7). An enum rather than three loose strings so the wire
+# contract can name the closed set: `DpiReportOut.status` is typed with it, which is what puts the
+# three values into the OpenAPI schema and lets the T20 contract check hold the frontend's
+# `z.enum(["ok", "warn", "fail"])` to them. The module-level aliases are kept because the verdict
+# reads better as `STATUS_FAIL` at the comparison sites below.
+class DpiStatus(enum.StrEnum):
+    ok = "ok"
+    warn = "warn"
+    fail = "fail"
+
+
+STATUS_OK = DpiStatus.ok
+STATUS_WARN = DpiStatus.warn
+STATUS_FAIL = DpiStatus.fail
 
 
 # --- Errors ------------------------------------------------------------------------------------
@@ -280,7 +292,7 @@ class DpiReport:
     is only as sharp as its worst one, and that is the axis the press will show.
     """
 
-    status: str
+    status: DpiStatus
     effective_dpi: float
     dpi_x: float
     dpi_y: float

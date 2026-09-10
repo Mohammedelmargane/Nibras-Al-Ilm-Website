@@ -22,7 +22,8 @@ SCRATCH_DB_NAME ?= nibras_scratch
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
         dev-worker dev-worker-scratch \
         proof-reminders asset-sweep asset-sweep-scratch lighthouse-configure \
-        scratch-reset build build-web test test-api test-web test-fast test-e2e lint lint-api lint-web \
+        scratch-reset openapi contract \
+        build build-web test test-api test-web test-fast test-e2e lint lint-api lint-web \
         lint-changed format clean
 
 help: ## Show this help
@@ -125,6 +126,23 @@ scratch-reset: ## Drop, recreate, migrate and seed the throwaway scratch DB (fre
 	    -c "CREATE DATABASE $(SCRATCH_DB_NAME);"; \
 	  DATABASE_URL="$$url" .venv/bin/alembic upgrade head; \
 	  .venv/bin/python scripts/seed.py --database-url "$$url"
+
+## --- API contract ------------------------------------------------------------
+
+# The OpenAPI schema as a **committed file** (SPEC §16), regenerated from the live app. It is the
+# document the frontend's Zod mirrors are checked against, and the one §16's Bruno collection is
+# generated from. Committing it rather than generating it at test time is what makes a backend
+# contract change show up as a reviewed diff instead of a surprise in a customer's browser.
+# Run it after any change to a Pydantic response model, a route, or a status code.
+openapi: ## Regenerate the committed openapi.json from the FastAPI app
+	cd $(BACKEND_DIR) && .venv/bin/python scripts/dump_openapi.py
+
+# The T20 drift check on its own — the fast loop while fixing a contract change. Both halves also
+# run inside `make test` (the first under `test-api`, the second under `test-web`), so `make test`
+# is red on drift without this target; this one just skips the other 2 000 tests.
+contract: ## Check the Zod mirrors against openapi.json (the halves `make test` already runs)
+	cd $(BACKEND_DIR) && .venv/bin/python -m pytest tests/test_openapi_contract.py -q
+	cd $(FRONTEND_DIR) && npx vitest run lib/contract lib/api/contract.test.ts
 
 ## --- Build -------------------------------------------------------------------
 

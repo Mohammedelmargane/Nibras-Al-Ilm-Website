@@ -15,9 +15,12 @@ export const meResponseSchema = z.object({
   csrf_token: z.string(),
 });
 
-// A guest session carries no account — the backend only echoes the per-session CSRF token (§13.7).
+// A guest session carries no account — the backend echoes the per-session CSRF token (§13.7) and
+// says so with `is_guest`, which is constant `true` here and is carried anyway: it is on the wire,
+// and a mirror that omits a field makes it unreachable rather than absent (phase-7 T20).
 export const guestResponseSchema = z.object({
   csrf_token: z.string(),
+  is_guest: z.boolean(),
 });
 
 export const authResponseSchema = z.object({

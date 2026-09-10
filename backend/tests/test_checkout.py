@@ -407,6 +407,47 @@ async def test_tampered_price_returns_409_with_fresh_breakdown(checkout_client, 
     assert await db_session.scalar(select(Order)) is None
 
 
+async def test_price_conflict_on_a_design_line_carries_the_design_identity(
+    checkout_client, seed, db_session
+):
+    """The §4 409 body for a **configured stole**, which is not the shape a variant line sends.
+
+    A design line reports ``variant_id``/``product_id`` as ``None`` and carries
+    ``stole_base_id``/``method`` instead (``QuoteLineOut``). This is pinned because the client
+    branches on the whole body: ``lib/api/checkout.ts`` parses it into a typed ``PriceChangedError``
+    to show the customer the new price, and until phase-7 T20 its mirror declared a variant line
+    only — so a price change mid-stole-checkout failed to parse and the re-confirm §4 requires never
+    appeared. The mirror is now held to the schema by the T20 contract check; this holds the schema
+    to the bytes.
+    """
+    headers = await _guest(checkout_client)
+    design_id = await _create_design(checkout_client, headers, seed.stole_base_id)
+    await _add_design(checkout_client, headers, design_id, qty=1)
+
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id,
+            city="Tripoli",
+            region="Tripoli",
+            grand_total=1,  # tampered
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "checkout.price_changed"
+
+    (line,) = detail["breakdown"]["lines"]
+    assert line["variant_id"] is None
+    assert line["product_id"] is None
+    assert line["stole_base_id"] == seed.stole_base_id
+    assert line["method"] == "sublimation"
+    assert line["item_type"] == "design"
+
+    assert await db_session.scalar(select(Order)) is None
+
+
 # --- Re-validation at checkout ----------------------------------------------------------------
 
 

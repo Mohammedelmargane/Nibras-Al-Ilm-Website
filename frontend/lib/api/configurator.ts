@@ -118,6 +118,10 @@ export const clipArtSchema = z.object({
   view_height_mm: z.number().int(),
 });
 
+// The bare array `GET /configurator/fonts` answers with. Named rather than inlined at the call
+// site so the T20 contract check can resolve it to the mirror it is comparing (phase-7 T20).
+export const fontListSchema = z.array(fontSchema);
+
 export const clipArtListSchema = z.object({
   items: z.array(clipArtSchema),
   total: z.number().int(),
@@ -208,5 +212,5 @@ export function getTemplates(params: {
 // `supportsArabic` is the §5.7 filter, applied when the text contains Arabic.
 export function getFonts(supportsArabic?: boolean): Promise<DesignFont[]> {
   const supports_arabic = supportsArabic === undefined ? undefined : String(supportsArabic);
-  return apiFetch(`/configurator/fonts${queryString({ supports_arabic })}`, z.array(fontSchema));
+  return apiFetch(`/configurator/fonts${queryString({ supports_arabic })}`, fontListSchema);
 }

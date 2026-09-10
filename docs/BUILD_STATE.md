@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T19 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T20 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,30 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T19 (Phase 7) — Sentry, `/health` completion, and the two ways a customer's
+Last completed task: **T20 (Phase 7) — the OpenAPI contract test, and the checkout refusal a
+configured-stole customer could not see** (2026-09-10) — the Phase-6 §1 item 5 gap, deliberately
+deferred to here. The 23 Zod mirrors in `frontend/lib/api/` were hand-maintained copies of the
+Pydantic schemas and **nothing had ever compared them**; the check now does, from the committed
+`openapi.json`, at every one of the **97** places `lib/api` turns a response body into a typed
+value. **It found six drifts on its first run and one of them was a live defect on the checkout
+path.** `checkout.ts` kept its own copy of the §4 price-conflict breakdown, and the copy modelled a
+*variant* line only — `variant_id`/`product_id` non-nullable, `item_type`/`stole_base_id`/`method`
+absent. A **configured-stole** line sends nulls in exactly those two fields, so a price change
+mid-checkout failed `safeParse`, `PriceChangedError` was never thrown, and the customer got a
+generic error where §4 requires the fresh breakdown and an explicit re-confirm — on the one product
+line this business exists to sell. Demonstrated, not reasoned: the pre-T20 mirror was run against
+the bytes `test_checkout.py` now pins and rejects them. **The other five were the schema
+under-describing itself**, not the client being wrong: eight response fields typed `str` where the
+`In` schema beside them already used the enum (`PanelRole`, `TextOrientation`, `LinePolicy`,
+`TextAlign`, `CrossAlign`, `PrintMethod`, `VinylFinish`, the DPI verdict), two typed `dict` where
+both producers build the same two floats, `is_guest` missing from the guest-session mirror, and a
+`?locale=` the receipt route has never declared. **The §4 409 body was the one response shape the
+OpenAPI document did not carry at all** — `PriceChangedResponse` existed and was never declared in
+`responses=` — so the mirror nothing could check was the mirror that was wrong. It is declared now,
+envelope and all. `make lint` green, `make test` **1596** backend (+1) + **614** frontend (+189)
+green, `make test-e2e` 18/18, `make build` green at shared 103.0/115.0 kB.
+
+Previous task: **T19 (Phase 7) — Sentry, `/health` completion, and the two ways a customer's
 phone number reached an error report** (2026-09-10) — §14's third clause. **Two of its three parts
 existed; the third did not, and neither did the correlation id that makes any of them useful:**
 there was no error tracking of any kind, nothing structured ever logged a server error, and
@@ -49,7 +72,7 @@ DSN-less build never fetches it and §14's budget is untouched. `make lint` gree
 **1592** backend (+34) + **425** frontend (+8) green, `make test-e2e` 18/18, `make build` green at
 shared 102.0/115.0 kB.
 
-Previous task: **T18 (Phase 7) — the reporting dashboard, and the chart that was drawing a
+Before that: **T18 (Phase 7) — the reporting dashboard, and the chart that was drawing a
 timeline it did not have** (2026-09-10) — the screen for §11's *"Reports"*. T17 built all five
 figures and **nothing called them**: `GET /admin/reports` answered the whole dashboard in one
 payload and no page asked it anything, so the reports were readable by a developer with an HTTP
@@ -594,6 +617,127 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T20 (Phase 7) — OpenAPI contract test: the Zod mirrors against the schema (frontend + backend)**
+  (2026-09-10). §14, §16. deps: —. No open question. Closes the Phase-6 §1 item 5 gap, which was
+  deliberately deferred to Phase 7 *"where the OpenAPI surface has stopped moving"*.
+  - **What was missing was not a test but a comparison.** `frontend/lib/api/*.ts` holds 23
+    hand-written Zod copies of the Pydantic schemas, and nothing in six phases had ever put the two
+    side by side. Phase-6 T11's browser specs catch the defect class end to end **for the paths they
+    walk**; a mirror that drifted on a route no spec walks was silent. `/openapi.json` had been
+    exposed since Phase 1 and nothing consumed it.
+  - **The artefact is committed.** `backend/scripts/dump_openapi.py` writes `app.openapi()` to
+    repo-root `openapi.json` (11 995 lines), `make openapi` regenerates it, and
+    `tests/test_openapi_contract.py` fails when it goes stale, naming that target. Committed rather
+    than generated at test time for a reason worth the extra step: **a change to a response model
+    then arrives as a diff in a reviewed file** instead of as a surprise in a customer's browser.
+    It is also the document §16's Bruno collection (T21) is generated from, and it lets the frontend
+    suite run with no Python venv.
+  - **The check reads the source, not a list.** `lib/contract/callsites.ts` parses each
+    `lib/api/*.ts` with the TypeScript compiler API and extracts every place a response body becomes
+    a typed value — the path (parameters collapsed to `{}`, a trailing `queryString(…)` lifted out
+    as its keys), the method (a literal `method`, or the first argument of `csrfJson`/`jsonInit`),
+    and the schema. `lib/contract/openapi.ts` resolves `$ref`s, reads Pydantic's
+    `anyOf: [T, null]` as *nullable T*, matches the path against the route template and finds the
+    2xx body. `lib/contract/compare.ts` walks the two shapes together. **No endpoint, field or value
+    is written into the checker** (Rule 4): everything comes from the document and the source.
+  - **It reports both directions, for two different reasons.** A field the server sends that the
+    mirror does not declare is *silently stripped by `z.object`* — the UI cannot see it, which is
+    how `OrderItemOut.artwork` shipped with nothing rendering it. A field the mirror declares that
+    the server does not send throws `ZodError` in a customer's browser. Nullability is checked both
+    ways too: under-permissive is a live failure, over-permissive is drift that hides the next one.
+  - **Three rules keep it from going quietly green**, which is the only failure mode a checker of
+    this kind has. (1) An unrecognised schema type **throws** rather than passing — a checker that
+    shrugs at what it does not understand reports green on the shapes it understands least. (2) The
+    call-site count (**97**) is pinned, so a scan that found nothing fails instead of passing 0
+    assertions. (3) Every `.parse`/`.safeParse` in `lib/api` must be accounted for: pinned to a
+    route by a `// contract: <METHOD> <path> [<status>]` directive, or declared out of scope by
+    `// contract: internal — <why>` **with the reason in the source**. Three exist and all three are
+    named. A new bespoke fetcher cannot be added without one. `z.unknown()` is not an escape either
+    — it is accepted **only** where the operation has no body, and the three sites are exactly the
+    three 204s.
+  - **The engine is unit-tested from both sides** (`lib/contract/*.test.ts`, 65 tests): every rule
+    is pinned matching-pair-passes *and* each-specific-drift-reported, including the two directions
+    of nullability, `.int()` against a float, enum membership, a recursive component
+    (`CategoryNode.children`) terminating **and still reporting drift inside itself**, and the
+    unknown-type throw.
+
+  **The six drifts it found on its first run, and what each turned out to be.**
+  - **1. A live defect: the §4 price-conflict body a configured-stole customer could not parse.**
+    `checkout.ts` carried its own `priceBreakdownSchema` — a second copy of what `pricing.ts` already
+    mirrored — and the copy modelled a **variant** line only: `variant_id`/`product_id` non-nullable,
+    `item_type`/`stole_base_id`/`method` missing. A design line reports the first two as `null` and
+    carries the design identity instead (`QuoteLineOut`). So on a §4 price change during a
+    configured-stole checkout, `priceChangedDetailSchema.safeParse` **failed**, `PriceChangedError`
+    was never thrown, and the customer saw a generic error instead of the fresh breakdown and the
+    re-confirm §4 requires. `pricing.ts`'s own comment had *noticed* the two lines differed and left
+    the checkout copy variant-only. **Demonstrated rather than argued**: the pre-T20 schema was run
+    against the exact body `test_checkout.py::test_price_conflict_on_a_design_line_carries_the_
+    design_identity` now pins, and rejected it. Fixed by deleting the copy — `checkout.ts` imports
+    the one mirror in `pricing.ts` (CONVENTIONS §9: *"a second copy of a rule is a second copy that
+    drifts"*), and the new backend test holds the schema to the bytes the way the contract check
+    holds the mirror to the schema.
+  - **2. The §4 409 was the one response shape the OpenAPI document did not carry.**
+    `PriceChangedResponse` existed in `schemas/checkout.py` and was never named in `responses=`, so
+    the mirror with the most bespoke client handling was the mirror nothing could check — and it was
+    the one that was wrong. `POST /checkout` now declares `409 → PriceChangedEnvelope`, a two-line
+    model describing the `{"detail": …}` wrapper FastAPI actually sends, and `code` became a
+    `Literal` because the client branches on it. The frontend mirrors the envelope rather than
+    stripping it first, so the wrapper is checked too.
+  - **3. Eight response fields were typed `str` where the request beside them used the enum.**
+    `StolePanelIn.role` is a `PanelRole`; `StolePanelOut.role` was a `str`. Same for `orientation`,
+    `line_policy`, `default_align`, `StoleStyleOut.cross_align`, `StoleColourOut.allowed_methods`,
+    `VinylStockOut.finish` and the DPI verdict. The client mirrored all eight as `z.enum([…])` — it
+    was *right*, and the schema was not saying so. Narrowed to the enums the code already believes
+    in (`admin_configurator.py`'s own docstring already claimed as much), and `services/assets`'
+    three loose `STATUS_*` strings became a `DpiStatus` `StrEnum` so the verdict has one definition.
+    **Not a Rule 4 question:** these are structural classifications — `core/panels` says so in as
+    many words, and BUILD_STATE already disposed of the same question for `ProductType`.
+  - **4. Two fields were typed `dict` where both producers build the same two floats.**
+    `ArtworkAssetOut.checked_at_size` and `OrderArtworkOut.ordered_size` are always
+    `{"width_mm": …, "height_mm": …}` — `services/preflight` and `services/checkout` both build
+    exactly that — and the client had always mirrored those two floats. Now `OrderedSizeOut`, so the
+    two statements are one statement.
+  - **5. `is_guest` was on the wire and not in the mirror.** `GuestResponse` sends it; the mirror
+    omitted it, so `z.object` stripped it. Harmless today (a guest session is a guest by
+    construction) and precisely the shape of the defect that was not harmless in item 1.
+  - **6. A `?locale=` the receipt route has never declared.** `uploadReceipt` sent one to
+    `POST /orders/{order_number}/receipt`, which takes no such parameter and answers a stored URL
+    plus a status code with nothing in it to translate. Found by the query-parameter half of the
+    check, which compares statically visible keys against the operation's declared parameters.
+    Dropped, along with the now-unused `useLocale()` in `ReceiptUpload`.
+
+  - **Verified — the revert-proof discipline Phase-6 T11 set, in four directions.**
+    1. `ProductDetail.subtitle: str | None = None` added to the Pydantic model, **without**
+       regenerating → `test_openapi_contract.py` fails: *"The committed openapi.json is stale — the
+       app's schema has moved … run `make openapi`"*.
+    2. `make openapi`, then the frontend half → `lib/api/catalogue.ts:122` fails naming
+       *"response.subtitle: the schema sends this field; the mirror does not declare it, so
+       `z.object` strips it and the UI can never see it"*. **This is the task's own verify clause.**
+    3. `.nullable()` removed from `productDetailSchema.description` → *"response.description: the
+       schema sends null here; the mirror is not `.nullable()` — a real null throws ZodError in the
+       browser"*.
+    4. `/meta` renamed to `/site-meta` in the mirror → *"the API has no route matching `/site-meta`
+       at all"*; a `.parse` added with no directive → the completeness assertion names the file and
+       line. All four reverted; `make contract` green afterwards.
+  - **Files.** New: `openapi.json` (repo root), `backend/scripts/dump_openapi.py`,
+    `backend/tests/test_openapi_contract.py`, `frontend/lib/contract/{callsites,openapi,compare}.ts`
+    + their three test files, `frontend/lib/api/contract.test.ts`. Changed: `Makefile`
+    (`openapi`, `contract` — both halves also run inside `make test`, under `test-api` and
+    `test-web`, so `make test` is red on drift without the new target),
+    `backend/app/api/checkout.py`, `backend/app/schemas/{checkout,admin_configurator,
+    admin_inventory,design,order,upload}.py`, `backend/app/services/assets.py`,
+    `backend/tests/test_checkout.py`, `frontend/lib/api/{checkout,pricing,auth,payments,
+    configurator,assets,client}.ts`, `frontend/components/checkout/ReceiptUpload.tsx`,
+    `docs/CONVENTIONS.md`.
+  - **What the check deliberately does not cover, stated so it is not mistaken for coverage:**
+    **request bodies** (built as inline object literals at the call sites, with no Zod mirror to
+    compare), **error responses** other than a status a `// contract:` directive pins, and
+    **endpoints the frontend never calls** (the document's own coverage, not the mirrors'). Adding
+    request-body checking would mean mirroring the request shapes first, which is a change to how
+    the client is written rather than a check on how it already is. **Trigger:** the first request
+    mirror that is written for another reason. **No owner is named because nothing is deferred** —
+    this is the boundary of what T20 built, not a piece of T20 left undone.
+
 - **T19 (Phase 7) — Sentry, `/health` completion, structured-log review (backend + frontend)**
   (2026-09-10). §14's third clause: *"Structured JSON logging, Sentry, and a `/health` endpoint
   covering database, Redis and storage."* deps: —. **Answers Q20 as D31**; D32 and D33 are new.
@@ -9561,14 +9705,19 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   harness plus the checkout and configurator happy paths, run by a new `make test-e2e` rather than
   `make test`, which stays the fast hermetic gate. T11's own verification is that reverting the
   `lib/api/cart.ts` fix makes the configurator spec fail.
-- **Nothing verifies the frontend↔backend wire contract** (same root cause as above, worth naming
-  separately; **still open** after T11). The Zod mirrors in `frontend/lib/api/*.ts` are
-  hand-maintained copies of the Pydantic schemas, and when one side gains a nullable field the other
-  is not told. The cart defect was exactly this. T11's browser specs now catch that defect class
-  **end to end for the paths they exercise** — and only for those paths; a mirror that drifts on a
-  route no spec walks is still silent. A contract test generated from the exposed OpenAPI schema
-  would catch the whole class at once. **ASSIGNED to Phase 7** hardening (phase-6 §5), where the
-  OpenAPI surface has stopped moving — deliberately not Phase 6, which is still adding routes.
+- **~~Nothing verifies the frontend↔backend wire contract~~ — CLOSED by Phase-7 T20**
+  (2026-09-10). The Zod mirrors in `frontend/lib/api/*.ts` were hand-maintained copies of the
+  Pydantic schemas, and when one side gained a nullable field the other was not told — the Phase-5
+  T15 cart defect was exactly that, and it survived two phases. **Evidence it is closed:**
+  `frontend/lib/api/contract.test.ts` compares every one of the **97** places `lib/api` turns a
+  response body into a typed value against the committed `openapi.json`, in both directions and
+  including nullability; `backend/tests/test_openapi_contract.py` keeps that document fresh; and
+  `make test` is red on either half. The gate is revert-proved in four directions (the T20 entry
+  records the exact failure text for each). **It found six drifts on its first run**, one of them a
+  live checkout defect — a §4 price change during a configured-stole checkout failed to parse, so
+  the customer saw a generic error instead of the re-confirm §4 requires.
+  **What it does not cover is stated in the T20 entry as a boundary, not a deferral:** request
+  bodies, error statuses no `// contract:` directive pins, and endpoints the frontend never calls.
 - **~~A guest's uploaded assets are never reclaimed~~ — CLOSED by Phase-7 T11** (2026-09-07).
   `uploaded_asset.session_id` gave a guest ownership of their image, and nothing swept the rows (or
   the stored bytes) when the session lapsed without a design or an order. The retention rule was

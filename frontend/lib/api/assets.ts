@@ -70,6 +70,9 @@ export type DpiReport = z.infer<typeof dpiReportSchema>;
 // shape. Parsed rather than cast: the column is generic, and a tool that assumed otherwise would
 // insert an image at NaN millimetres.
 export function readImagePreflight(asset: UploadedAsset): ImagePreflight | null {
+  // contract: internal — `preflight_result` is a generic §9 record (`dict` in
+  // `schemas/design.py`), so the schema describes the column and not this shape. What pins
+  // the two together is `services/assets.build_preflight`, not the wire.
   const parsed = imagePreflightSchema.safeParse(asset.preflight_result);
   return parsed.success ? parsed.data : null;
 }

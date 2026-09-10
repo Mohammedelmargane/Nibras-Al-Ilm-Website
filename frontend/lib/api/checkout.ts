@@ -2,8 +2,13 @@ import { z } from "zod";
 
 import { API_BASE_URL, ApiError, extractCode } from "./client";
 import { CSRF_HEADER } from "./auth";
-import { currencySchema, priceComponentSchema } from "./cart";
+import { currencySchema } from "./cart";
 import type { PaymentMethod } from "./payments";
+// The §4 409 body carries `schemas.pricing.PriceBreakdown`, which `pricing.ts` already mirrors.
+// Imported rather than re-declared: this file kept its own copy until phase-7 T20, and the copy
+// modelled a *variant* line only — so a price change during a configured-stole checkout failed
+// to parse and the customer saw a generic error where §4 requires a re-confirm.
+import { priceBreakdownSchema, type PriceBreakdown } from "./pricing";
 
 // Zod schemas mirroring the T8 checkout contract (backend/app/schemas/checkout.py). The request
 // carries the customer identity (incl. the phone stored for §13.8 guest lookup), the delivery
@@ -51,34 +56,20 @@ export const checkoutResponseSchema = z.object({
 
 export type CheckoutResponse = z.infer<typeof checkoutResponseSchema>;
 
-// The §4 409 body: the freshly recomputed breakdown the customer must re-confirm. Mirrors
-// schemas.pricing.PriceBreakdown.
-export const priceBreakdownSchema = z.object({
-  lines: z.array(
-    z.object({
-      variant_id: z.number().int(),
-      product_id: z.number().int(),
-      quantity: z.number().int(),
-      unit_price: z.number().int(),
-      line_total: z.number().int(),
-      components: z.array(priceComponentSchema),
-    }),
-  ),
-  subtotal: z.number().int(),
-  discount: z.number().int(),
-  coupon_code: z.string().nullable(),
-  tax: z.number().int(),
-  shipping: z.number().int(),
-  grand_total: z.number().int(),
-  currency: currencySchema,
-});
+// Kept exported here because the checkout UI reaches for it through this module.
+export { priceBreakdownSchema };
+export type { PriceBreakdown };
 
-export type PriceBreakdown = z.infer<typeof priceBreakdownSchema>;
-
-const priceChangedDetailSchema = z.object({
-  code: z.literal("checkout.price_changed"),
-  breakdown: priceBreakdownSchema,
-  grand_total: z.number().int(),
+// The §4 409 body **as it reaches the wire**, envelope and all: FastAPI puts an `HTTPException`
+// detail under `detail`, so that wrapper is part of the contract rather than something to strip
+// before checking. Mirrors `schemas.checkout.PriceChangedEnvelope` (phase-7 T20 made the backend
+// declare it; before that this was the one response shape the OpenAPI schema did not carry).
+export const priceChangedEnvelopeSchema = z.object({
+  detail: z.object({
+    code: z.literal("checkout.price_changed"),
+    breakdown: priceBreakdownSchema,
+    grand_total: z.number().int(),
+  }),
 });
 
 // Thrown when the server re-prices to a different total (§4). Carries the fresh breakdown so the UI
@@ -114,13 +105,15 @@ export async function placeOrder(
   const body = await response.json().catch(() => null);
 
   if (response.ok) {
+    // contract: POST /checkout 201
     return checkoutResponseSchema.parse(body);
   }
 
-  const detail = (body as { detail?: unknown } | null)?.detail;
-  const priceChanged = priceChangedDetailSchema.safeParse(detail);
+  // contract: POST /checkout 409
+  const priceChanged = priceChangedEnvelopeSchema.safeParse(body);
   if (response.status === 409 && priceChanged.success) {
-    throw new PriceChangedError(priceChanged.data.breakdown, priceChanged.data.grand_total);
+    const { breakdown, grand_total: grandTotal } = priceChanged.data.detail;
+    throw new PriceChangedError(breakdown, grandTotal);
   }
 
   // The `X-Request-ID` header goes on this one too: checkout is the failure a customer is most

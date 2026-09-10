@@ -29,6 +29,19 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 
+class OrderedSizeOut(BaseModel):
+    """The millimetres a §9 preflight was measured against.
+
+    A two-field shape, not a free-form ``dict``: `services/preflight` and `services/checkout` both
+    build exactly ``{"width_mm": …, "height_mm": …}``, and the frontend has always mirrored it as
+    those two floats. Typing it here is what makes the two statements one statement — a ``dict``
+    told the client nothing and could be changed without the client hearing about it (phase-7 T20).
+    """
+
+    width_mm: float
+    height_mm: float
+
+
 class PreflightFindingOut(BaseModel):
     """One §9 check's answer: its message key, its severity, and the numbers to interpolate.
 
@@ -62,7 +75,7 @@ class ArtworkAssetOut(BaseModel):
     label: str
     mime: str
     size_bytes: int
-    checked_at_size: dict | None = None
+    checked_at_size: OrderedSizeOut | None = None
     findings: list[PreflightFindingOut] = Field(default_factory=list)
     acknowledged_warnings: list[str] | None = None
     acknowledged_at: datetime | None = None

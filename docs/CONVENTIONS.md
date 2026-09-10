@@ -452,7 +452,48 @@ follow these; the fuller picture is `docs/ARCHITECTURE.md`.
 
 ---
 
-## 10. Working agreement (process)
+## 10. The API contract (Phase 7) — realised patterns
+
+The convention T20 established. Any change to a route, a Pydantic response model, or a Zod mirror in
+`frontend/lib/api/` must follow it.
+
+- **`openapi.json` at the repo root is a committed artefact, and `make openapi` regenerates it.**
+  A change to a route or a response model is not finished until it has been run: `make test` goes
+  red otherwise (`backend/tests/test_openapi_contract.py`), naming the target. It is committed
+  rather than generated at test time so a wire change **arrives as a diff in a reviewed file** — the
+  drift this whole mechanism exists to catch is drift nobody was told about.
+- **The Zod mirrors are checked against it, in both directions.**
+  `frontend/lib/api/contract.test.ts` compares every place `lib/api` turns a response body into a
+  typed value with the operation's declared 2xx shape. A field the server sends that the mirror does
+  not declare is *stripped by `z.object` and unreachable*; a field the mirror declares that the
+  server does not send throws in a customer's browser. Both fail, and so does a nullability
+  disagreement either way.
+- **A response type is as narrow as the truth.** If the request schema beside it uses an enum, the
+  response schema uses that enum too — eight fields were `str` on the way out and typed on the way
+  in, and the client was mirroring the closed set the schema had stopped declaring. Likewise a
+  `dict` that is always the same two keys is a model (`OrderedSizeOut`), not a `dict`. **Structural
+  classifications are not the business data Rule 4 governs** (`core/panels` states this; the same
+  disposition was already recorded for `ProductType`) — colours, prices and stock stay rows.
+- **A refusal body the client parses is declared in `responses=`.** The §4 409 was the only response
+  shape the document did not carry, and it was the only mirror that was wrong. If the client
+  branches on a body, the schema describes it — including FastAPI's `{"detail": …}` envelope, which
+  is part of the wire and not something to strip before checking.
+- **Every `.parse` in `lib/api` is accounted for in the source.** `apiFetch` call sites are found
+  automatically. A bespoke fetcher carries `// contract: <METHOD> <path> [<status>]`; anything that
+  parses something which is *not* a response body carries `// contract: internal — <why>`. There is
+  no third option: an unaccounted parse fails the test. `z.unknown()` is accepted only where the
+  operation declares no body.
+- **The checker throws on what it does not understand, and its own count is pinned.** A contract
+  check's failure mode is silence — passing green on the shapes it models least. So an unrecognised
+  schema type is an error rather than a skip, the call-site count is asserted, and the comparator is
+  unit-tested from both sides (`lib/contract/*.test.ts`): matching pairs produce nothing, and each
+  specific drift produces exactly its own message. **Teaching it a new schema type is the fix; a
+  broader wildcard is not.**
+- **`make contract` is the fast loop** while fixing drift. Both halves also run inside `make test`.
+
+---
+
+## 11. Working agreement (process)
 
 - **One task per session.** Do not start the next task unprompted (`CLAUDE.md`).
 - Never scaffold placeholder files or tables for future phases.
@@ -466,7 +507,7 @@ follow these; the fuller picture is `docs/ARCHITECTURE.md`.
 
 ---
 
-## 11. Commands
+## 12. Commands
 
 - API dev: `make dev-api` (scratch: `make dev-api-scratch`)
 - Worker: `make dev-worker` (scratch: `make dev-worker-scratch` — pair it with the scratch API)
@@ -474,4 +515,5 @@ follow these; the fuller picture is `docs/ARCHITECTURE.md`.
 - Migrate: `make migrate`
 - Seed: `make seed`
 - Tests: `make test`
+- API contract: `make openapi` (regenerate `openapi.json`), `make contract` (check the mirrors)
 - Lint: `make lint`
