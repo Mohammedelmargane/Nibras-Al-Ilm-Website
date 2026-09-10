@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T18 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T19 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,44 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T18 (Phase 7) — the reporting dashboard, and the chart that was drawing a
+Last completed task: **T19 (Phase 7) — Sentry, `/health` completion, and the two ways a customer's
+phone number reached an error report** (2026-09-10) — §14's third clause. **Two of its three parts
+existed; the third did not, and neither did the correlation id that makes any of them useful:**
+there was no error tracking of any kind, nothing structured ever logged a server error, and
+`grep -rn "request_id" app/` returned nothing — no middleware, no contextvar, no header — so the
+task's own verify clause named an id the platform did not have. **Q20 is answered as D31: the shop
+has no Sentry account, so `SENTRY_DSN` ships empty and the structured JSON logs *are* the error
+tracker**, which RUNBOOK now says in as many words instead of implying one that does not exist. That
+answer is what made two latent logging defects load-bearing, and both were real: the failure path
+had no structured line at all, and **`exc_info=True` was rendering as the literal `true`** because
+the structlog chain had no `format_exc_info` — `services/assets` had been asking for a traceback
+since Phase 5 and getting a flag. **The finding of the task is that `send_default_pii=False` does not
+mean what its name suggests.** `sentry_sdk` attaches the request body regardless, and
+`POST /orders/lookup` carries the phone number §13.8 makes the *credential* for a guest order;
+`max_request_body_size="never"` shut that door and **the body arrived anyway through the other one**
+— with local capture on, FastAPI's own `routing.py` frame holds the raw request bytes, so the phone
+number reached the event *after* being correctly redacted out of `request.data`. A field-by-field
+assertion would have passed; serialising the envelope and searching the bytes is what caught it, and
+is how the test is written. **Over-scrubbing proved to be its own defect in the same hour**: adding
+`filename` for §9's `original_filename` blanked *every stack frame's source file*, so frames are now
+scrubbed structurally, and a bare `name` was rejected from the log list for the same reason —
+it would eat `queue_name` and every other structural label, damaging the very logs D31 just promoted.
+`/health` gains a **`queue`** probe (D32), gated like `virus_scan`, because a reachable broker is not
+a listening worker and a dead worker is the platform's one silent failure — and **that probe shipped
+wrong and the walkthrough caught it**: `Worker.count` counts registry *set members*, which a worker
+killed without a clean shutdown leaves behind, so against a dev Redis holding two corpses it reported
+**"up, 2 workers" while nothing was listening** — its own failure mode, as `healthy`. **Two further
+leaks only the live run could show**, both after `request.url` was already clean: `request.query_string`
+is a separate field `urlsplit` never sees, and a breadcrumb's `message` is uvicorn's access line
+carrying the whole request — so capability tokens are now matched by **shape** wherever they appear,
+while PII stays key-matched and a phone number in an exception message is deliberately left alone.
+(The first pass at that check searched the *compressed* bytes and proved nothing; decompressing is
+what found them.) The browser half is `@sentry/browser` **behind a dynamic import**, so the shipped
+DSN-less build never fetches it and §14's budget is untouched. `make lint` green, `make test`
+**1592** backend (+34) + **425** frontend (+8) green, `make test-e2e` 18/18, `make build` green at
+shared 102.0/115.0 kB.
+
+Previous task: **T18 (Phase 7) — the reporting dashboard, and the chart that was drawing a
 timeline it did not have** (2026-09-10) — the screen for §11's *"Reports"*. T17 built all five
 figures and **nothing called them**: `GET /admin/reports` answered the whole dashboard in one
 payload and no page asked it anything, so the reports were readable by a developer with an HTTP
@@ -40,7 +77,7 @@ as written, recorded below. `make lint` green, `make test` **1558** backend + **
 green, `make test-e2e` **18** green (+2); walked live on `nibras_scratch` in both locales against
 seeded paid, refunded and unpaid orders. **Closes the T17 gap: §11's reports now have a screen.**
 
-Previous task: **T17 (Phase 7) — the five §11 report lines, and the sixty-graduate trap
+Before that: **T17 (Phase 7) — the five §11 report lines, and the sixty-graduate trap
 underneath one of them** (2026-09-09) — §11's *"Reports: revenue by period, top products, method
 mix, average order value, abandoned configurator sessions"*. **Nothing in the codebase read orders
 in aggregate:** `services/admin_orders` lists and filters them one at a time, so the shop could
@@ -557,6 +594,130 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T19 (Phase 7) — Sentry, `/health` completion, structured-log review (backend + frontend)**
+  (2026-09-10). §14's third clause: *"Structured JSON logging, Sentry, and a `/health` endpoint
+  covering database, Redis and storage."* deps: —. **Answers Q20 as D31**; D32 and D33 are new.
+  - **Two of §14's three existed. The third did not, and neither did the thing that makes any of
+    them useful.** There was no error tracking of any kind, *and* nothing structured ever logged a
+    server error: an unhandled exception printed uvicorn's traceback to stderr with nothing tying it
+    to a request. Underneath that, `grep -rn "request_id" app/` returned **nothing** — no
+    middleware, no contextvar, no header — so T19's verify clause ("a deliberate exception reaches
+    it **with the request id**") named a correlation id the platform did not have. Building it was
+    part of the task, not an assumption it could make.
+  - **Q20 is answered as D31: there is no Sentry account, so the structured logs *are* the error
+    tracker.** `SENTRY_DSN` ships empty; `init_sentry` then never calls `sentry_sdk.init`, no client
+    exists, nothing is sent, and the app starts and logs exactly as it did before. The package is a
+    declared dependency and the *service* is what is optional — an `ImportError` branch would be a
+    second code path that only ever runs where nobody tests. `docs/RUNBOOK.md` gains an
+    **Operations** section that says this in as many words, with the `journalctl … | jq` lines to
+    read, rather than implying a tracker that does not exist.
+  - **That answer is what made two latent logging defects load-bearing, and both were real.**
+    (1) The failure path had no structured line at all — `RequestContextMiddleware` now writes one
+    `request.failed` carrying the method, the **route** (never the query string, never the body) and
+    the request id. (2) **`exc_info=True` was rendering as the literal `true`**: the structlog chain
+    had no `format_exc_info`, so `JSONRenderer` wrote the boolean through and the traceback was
+    discarded. `services/assets.storage_delete_failed` had been asking for a traceback since Phase 5
+    and getting a flag. Both are asserted, the second against the rendered JSON line.
+  - **The middleware is pure ASGI, and that is not a style choice.** `BaseHTTPMiddleware` runs the
+    downstream app in a *separate task*; `contextvars` are per-task, so an id bound there would not
+    reach a log line written by the endpoint — which is the entire point. Written at the ASGI level
+    it shares the endpoint's task and `structlog.contextvars` works as documented. It is mounted
+    **after** CORS (so, outermost), adopts a client's `X-Request-ID` when it is sane and mints a
+    uuid4 otherwise — **replaced, never truncated**, because a truncated id is a *wrong* id and two
+    requests would silently share it — and `expose_headers` gained `X-Request-ID`, the same CORS
+    trap already recorded there for `Content-Disposition`. `ApiError` carries it on all three throw
+    sites, so a browser report names the server's own log line.
+  - **The finding of the task is that `send_default_pii=False` does not do what its name suggests,
+    and it took asserting against the outbound bytes to see it.** `sentry_sdk` attaches the request
+    **body** independently of that flag (`integrations/_wsgi_common.py`) — and `POST /orders/lookup`
+    carries a customer phone number, which §13.8 makes the *credential* for a guest order, not
+    merely PII. `max_request_body_size="never"` shut that door. **The body then arrived anyway,
+    through the other one:** with `include_local_variables` at its default `True`, every stack
+    frame's variables ride along and FastAPI's own `routing.py` frame holds the raw request bytes,
+    so the phone number reached the event **after** being correctly redacted out of `request.data`.
+    A field-by-field assertion would have passed. Serialising the envelope and searching the string
+    is what caught it, and that is how the test is written (D33).
+  - **Over-scrubbing is its own defect, and it happened in the same hour.** `filename` joins the
+    sensitive-key list because §9's `original_filename` is a customer's own file name — and running
+    the key rule over Sentry stack frames replaced **every frame's source file** with the marker,
+    leaving a traceback that named nothing. Frames are now scrubbed structurally: their `vars` are,
+    their `filename`/`function`/`lineno` are not. For the same reason a bare `name` was **rejected**
+    from the log list: it would have eaten `queue_name`, `template_name` and every other structural
+    label — damaging the very logs D31 just made the error tracker. There is a test for each
+    direction.
+  - **`core.logging.is_sensitive_key` is now the single definition of "sensitive"**, asked by both
+    the log redactor and the Sentry scrubber. The log review also widened it to the PII columns that
+    exist on a model today (`filename`, `full_name`, `customer_name`, `address`, `field_values`) and
+    made `redact_pii` **recurse through lists**, not only dicts — §7 rosters reach a log call as
+    `{"rows": [{"full_name": …}]}`, the one shape a dict-only walk stepped straight over. **An audit
+    of all 13 existing log call sites found no live leak**: every one logs ids, counts and enum
+    values, and storage keys are UUID basenames. This widens a backstop; it does not fix a breach.
+  - **§7 and §8 put capability secrets in URLs, and an error tracker attaches the URL to every
+    event** (D33). `/proof/{token}` and `/class/{token}` hand their bearer a customer's order or a
+    graduating class's roster with **no session at all**, and §13.5's `?sig=` is a valid storage
+    capability for its whole TTL — so an event carrying one carries the credential. `scrub_url`
+    (backend) and `scrubUrl` (frontend) replace the token segment and the signature on both tiers,
+    written to the same rule and tested against the same cases. **The path survives**: which
+    endpoint failed is the entire diagnostic value of a URL.
+  - **The live run found three more defects that no unit test would have, and each is now pinned.**
+    The walkthrough drove real failures at a local ingest endpoint and **decompressed the envelope**
+    — the first attempt searched the compressed bytes and proved nothing, which is worth saying,
+    because "no phone number found" in brotli is a green light that means nothing.
+    (1) **`request.query_string` is its own event field and is not a URL**, so `urlsplit` never saw
+    it: the §13.5 signature went out in full, one key away from the `request.url` that had just been
+    correctly cleaned. (2) **A breadcrumb's `message` is uvicorn's access-log line**, captured
+    verbatim, carrying the whole request line — token, signature and all — and nothing about the key
+    `message` says it holds a URL, so no list of keys would reliably have caught it. Both are why
+    capability tokens are now matched by **shape** (`scrub_text`) wherever they appear rather than
+    only at URL-shaped keys. (3) **`/health` reported two live workers while nothing was listening**
+    — see the queue bullet below.
+  - **PII is scrubbed by key; capability tokens are scrubbed by shape, and the boundary is a test.**
+    A phone number formatted into an exception message is deliberately **not** matched — guessing at
+    PII inside arbitrary strings is a different discipline with a far worse false-positive cost, and
+    this codebase does not put customer data in error strings. A `/proof/<token>` path is
+    structurally recognisable; a person's phone number in a sentence is not. What defends PII is not
+    pattern matching at all — it is refusing the request body and frame locals at the option.
+  - **`/health` gains a `queue` probe (D32)** — non-critical, and reported **only when
+    `QUEUE_IS_ASYNC` is true**, the exact gate `virus_scan` already uses. §14 names three
+    dependencies; the platform has since grown a fourth, and it is the only one that fails
+    **silently**: with the RQ worker dead, §10 notifications and §6 production renders are accepted,
+    enqueued and never run — nothing errors, no customer is told, and orders just stop advancing.
+    `redis: up` does not cover it, so the probe counts **live workers** and reports the depth beside
+    them (zero workers with zero queued is a quiet Sunday; zero with thirty-seven is press day
+    stalled). With `QUEUE_IS_ASYNC` false, jobs run inline and there is no worker to be down, so the
+    key is absent — a probe for a dependency the deployment does not have is worse than no probe.
+    `health.py` calls **through `core.queue`** rather than binding the factory at import, or the
+    conftest fakeredis patch would be stepped around and every `/health` test would reach for a live
+    Redis.
+  - **The queue probe shipped wrong and the walkthrough caught it.** It first used `Worker.count`,
+    which counts members of `rq:workers:<queue>` — and a worker killed without a clean shutdown
+    leaves its **set member behind** while its hash expires on the heartbeat TTL. Against a dev
+    Redis holding two such corpses it answered **"up, 2 workers" while nothing was listening**:
+    this probe's own failure mode, reported as healthy. `Worker.all` can only build a worker from a
+    hash that still exists, so it answers the question actually being asked. The test reproduces a
+    stale registration exactly and is **red against `Worker.count`**, checked by reverting.
+  - **The browser SDK is `@sentry/browser` behind a dynamic import, not `@sentry/nextjs`.** The Next
+    SDK wraps `next.config`, wants an auth token for source maps and makes the *build* depend on
+    Sentry — the opposite of optional. Behind a dynamic import gated on the DSN, the shipped
+    (DSN-less) build never fetches the SDK at all, so §14's bundle budget is untouched: `make build`
+    green at **shared 102.0/115.0 kB** and **/configure 13.1 kB route / 169.0 kB first load**, with
+    the SDK's ~450 kB sitting in async chunks that are not in `rootMainFiles`. A static import would
+    have cleared the shared ceiling outright, and raising it to carry an error tracker no customer
+    benefits from would be the wrong trade on the one page §14 measures. **No browser tracing**
+    (`BrowserTracing` filtered out), which is why there is no frontend traces knob to match the
+    backend's — it is a materially bigger bundle answering a question §14 does not ask.
+  - Files: new `backend/app/core/observability.py`, `backend/tests/test_observability.py`,
+    `frontend/lib/observability/{config,scrub}.ts` + `scrub.test.ts`,
+    `frontend/components/ErrorTracking.tsx`; changed `core/logging.py`, `main.py`, `api/health.py`,
+    the three worker entrypoints (`worker.py`, `reminders.py`, `assetsweep.py`), `core/config.py`,
+    `lib/api/{client,checkout,binary}.ts`, `app/[locale]/layout.tsx`, both `.env.example`s,
+    `pyproject.toml`, `package.json`, `docs/CONVENTIONS.md` §3, `docs/RUNBOOK.md`.
+  - `make lint` green; `make test` **1592** backend (+34) and **425** frontend (+8) green;
+    `make test-e2e` **18/18** green; `make build` green with the §14 budget unmoved (shared
+    102.0/115.0 kB, `/configure` 13.1 kB route / 169.0 kB first load). Walked live on
+    `nibras_scratch` and against a local ingest endpoint: five secrets — proof token, storage
+    signature, phone, card number and session cookie — all absent from the **decompressed**
+    envelope, with the request id, the exception and the frame filenames all intact.
 - **T18 (Phase 7) — Admin UI: the reporting dashboard (frontend)** (2026-09-10). The screen for
   §11's *"Reports: revenue by period, top products, method mix, average order value, abandoned
   configurator sessions"*. deps: T17. **Closes T17's backend-complete / UI-deferred gap.**

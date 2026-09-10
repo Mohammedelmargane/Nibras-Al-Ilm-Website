@@ -18,7 +18,12 @@ export async function fetchBinary(path: string): Promise<Response> {
   const response = await fetch(`${API_BASE_URL}${path}`, { credentials: "include" });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new ApiError(response.status, extractCode(body));
+    throw new ApiError(
+      response.status,
+      extractCode(body),
+      null,
+      response.headers.get("X-Request-ID"),
+    );
   }
   return response;
 }

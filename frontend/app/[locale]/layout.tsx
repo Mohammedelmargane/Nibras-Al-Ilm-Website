@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { arabicFont, latinFont } from "../fonts";
 import { Providers } from "../providers";
 import { CurrencyEnvCheck } from "../../components/CurrencyEnvCheck";
+import { ErrorTracking } from "../../components/ErrorTracking";
 import { isValidLocale, localeDirection, routing } from "../../i18n/routing";
 import "../globals.css";
 
@@ -65,6 +66,10 @@ export default async function LocaleLayout({
         <NextIntlClientProvider messages={messages}>
           <Providers>
             {isDev && <CurrencyEnvCheck />}
+            {/* Renders nothing, and with no NEXT_PUBLIC_SENTRY_DSN set it fetches nothing either
+                (§14, phase-7 T19). Unlike CurrencyEnvCheck it is mounted in production too —
+                production is the environment whose errors nobody is watching. */}
+            <ErrorTracking />
             {children}
           </Providers>
         </NextIntlClientProvider>

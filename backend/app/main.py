@@ -1,7 +1,8 @@
 """FastAPI application entrypoint.
 
-Wires up structured logging, CORS from settings, and the health + meta + auth + catalogue +
-pricing + cart + shipping + admin product routers.
+Wires up structured logging, request correlation + DSN-gated error reporting (phase-7 T19,
+``core.observability``), CORS from settings, and the health + meta + auth + catalogue + pricing +
+cart + shipping + admin product routers.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ from app.api.admin import products as admin_products
 from app.api.admin import reports as admin_reports
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
+from app.core.observability import RequestContextMiddleware, init_sentry
 from app.core.storage import (
     PUBLIC_STORAGE_PREFIXES,
     SIGNED_URL_EXPIRES_PARAM,
@@ -55,7 +57,10 @@ from app.core.storage import (
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     configure_logging(settings.log_level)
-    get_logger("app").info("startup", app_env=settings.app_env)
+    # DSN-gated: with `SENTRY_DSN` empty — the shipped default and what the shop runs (Q20/D31) —
+    # this does nothing at all and the app starts exactly as it did before T19.
+    sentry_enabled = init_sentry()
+    get_logger("app").info("startup", app_env=settings.app_env, sentry=sentry_enabled)
     yield
 
 
@@ -80,8 +85,17 @@ app.add_middleware(
     # origins silently turned every saved file into the client's fallback name. Found in the
     # browser at T7, on a file that saved as `NB-2026-0001-artwork.png` while the server had called
     # it `NB-2026-0001-graduation-poster.png`.
-    expose_headers=["Content-Disposition"],
+    #
+    # `X-Request-ID` joins it at T19 for the same reason: `RequestContextMiddleware` sets it
+    # on every response so a customer's report can be traced to a log line, and CORS would
+    # otherwise hide it from the web app exactly as it hid `Content-Disposition`.
+    expose_headers=["Content-Disposition", "X-Request-ID"],
 )
+
+# **Added after CORS, which puts it outermost** (Starlette builds the stack in reverse), so a
+# request has an id before anything else can fail, and every response that carries one reaches
+# the client with it.
+app.add_middleware(RequestContextMiddleware)
 
 
 class SignedStaticFiles(StaticFiles):

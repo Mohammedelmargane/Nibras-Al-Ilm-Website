@@ -123,5 +123,7 @@ export async function placeOrder(
     throw new PriceChangedError(priceChanged.data.breakdown, priceChanged.data.grand_total);
   }
 
-  throw new ApiError(response.status, extractCode(body));
+  // The `X-Request-ID` header goes on this one too: checkout is the failure a customer is most
+  // likely to phone about, and it is the one call that does not go through `apiFetch` (phase-7 T19).
+  throw new ApiError(response.status, extractCode(body), null, response.headers.get("X-Request-ID"));
 }

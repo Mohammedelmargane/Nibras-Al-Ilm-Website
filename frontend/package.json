@@ -19,6 +19,7 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
+    "@sentry/browser": "^10.74.0",
     "@tanstack/react-query": "^5.51.0",
     "autoprefixer": "^10.4.0",
     "fabric": "6.9.1",

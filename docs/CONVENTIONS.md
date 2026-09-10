@@ -103,16 +103,54 @@ Rule 6 governs the live canvas. There is no longer any rule you can ignore as "n
   not shared. A new lifecycle notification adds a template key, never a Python string literal
   (Rule 4/5).
 - **Logging:** structured JSON logs with PII redaction (SPEC §13.7). `/health` covers
-  database, Redis, and storage (SPEC §14).
+  database, Redis, storage and the job queue (SPEC §14).
+  - **`core.logging.is_sensitive_key` is the single definition of "sensitive."** The Sentry event
+    scrubber (`core/observability.py`) asks the same function, so the rule cannot drift between the
+    two sinks. A new PII column on a model adds its field name there — not a second list.
+  - **These logs are the error tracker.** No Sentry account exists (phase-7 D31), so a structured
+    line is what an operator has when something breaks. Two consequences: over-redaction has a real
+    cost (never add a substring so broad it eats structural labels like `queue_name`), and
+    `exc_info=True` must keep producing a rendered traceback — `format_exc_info` is in the processor
+    chain for that reason, and a test asserts it.
+- **Request correlation:** `core/observability.RequestContextMiddleware` gives every request an
+  `X-Request-ID` (adopting the client's when sane, minting one otherwise), binds it via
+  `structlog.contextvars` so every line in that request carries it, returns it on the response, and
+  writes one `request.failed` line with a traceback when a request raises. It is mounted outermost
+  and the header is CORS-exposed, so a customer's report can be traced to a log line.
+- **Error tracking:** Sentry is **DSN-gated and optional** — no `SENTRY_DSN`, no client, no
+  behaviour change (SPEC §14, phase-7 D31). Never make it a hard dependency of a code path. Two
+  options are load-bearing rather than defensive and must not be relaxed: `max_request_body_size=
+  "never"` and `include_local_variables=False`. Both close a route by which a customer's request
+  body reaches an event, and the second was found only by asserting against the envelope bytes.
+  - **PII is scrubbed by key; capability tokens are scrubbed by shape.** `scrub_text` matches
+    `/proof/<seg>`, `/class/<seg>` and `sig=`/`exp=`/`token=` **anywhere in any string**, because
+    the fields that leaked were not URL-keyed — `request.query_string` is a bare query string and a
+    breadcrumb's `message` is uvicorn's access line. Do not extend that regex to PII values: a
+    phone number in an exception message is deliberately left alone, and the boundary is a test.
+    **A new capability-in-the-URL route adds its path segment in two places and only two**:
+    `_TOKEN_PATH_PARENTS` in `core/observability.py` and `TOKEN_PATH_PARENTS` in
+    `frontend/lib/observability/scrub.ts`. Both regexes are *derived* from those sets, so neither
+    tier needs a second edit — but the two tiers do send different URLs for the same failure, so a
+    rule added on one side only is half a rule.
 - **Health criticality:** `/health` classifies each dependency as **critical** or
-  **non-critical** and reports the flag per dependency. Database is critical; Redis and
-  storage are non-critical. Overall status derives from that:
+  **non-critical** and reports the flag per dependency. Database is critical; Redis,
+  storage and the job queue are non-critical. Overall status derives from that:
   - any **critical** dependency down → `"unhealthy"`, HTTP **503**;
   - only **non-critical** down → `"degraded"`, HTTP **200**;
   - all up → `"healthy"`, HTTP **200**.
   A probe failure is reported (`{"status": "down", "detail": …}`), never raised. When a new
   dependency is added, classify it here and in `app/api/health.py` — non-critical by default
   unless the app genuinely cannot serve requests without it.
+  - **A probe for a dependency the deployment does not have is worse than no probe.** Two are
+    conditional for that reason: `virus_scan` only when `VIRUS_SCAN_ENABLED`, and `queue` only when
+    `QUEUE_IS_ASYNC` (with it false, jobs run inline and there is no worker to be down). A dead
+    worker is the platform's one silent failure — notifications and production renders are
+    accepted, queued and never run — and a reachable broker is not a listening worker, so `redis:
+    up` does not cover it (phase-7 D32).
+  - **Count workers with `Worker.all`, never `Worker.count`.** RQ leaves a dead worker's key in
+    `rq:workers:<queue>` after its hash expires, and `Worker.count` counts set members — so it
+    reports corpses as live workers, which is this probe's own failure mode reported as healthy.
+    Caught live at T19 against a dev Redis holding two of them.
 - **Tests:** pytest. The pricing engine, rule engine, and production pipeline are
   non-negotiable to test when they exist (SPEC §14). Test the auth flow and migrations in
   Phase 1.

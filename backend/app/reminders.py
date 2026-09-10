@@ -21,6 +21,7 @@ import asyncio
 import app.models  # noqa: F401  (register ORM metadata)
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
+from app.core.observability import init_sentry
 from app.db.session import SessionLocal
 from app.services import proof as proof_service
 
@@ -37,6 +38,10 @@ async def _sweep() -> int:
 def main() -> None:
     """Run one reminder sweep and exit."""
     configure_logging(settings.log_level)
+    # Same DSN gate as the API (Q20/D31): a no-op without `SENTRY_DSN`. Out-of-request work
+    # has no client watching it, so an unreported failure here is one nobody learns about at
+    # all — a stalled render or an undelivered notification looks identical to a slow one.
+    init_sentry()
     sent = asyncio.run(_sweep())
     _logger.info("proof_reminders.swept", sent=sent)
 

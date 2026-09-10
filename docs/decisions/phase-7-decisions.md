@@ -1333,3 +1333,139 @@ the resolved name is how a shop sees its row was not understood.
 screens disagree about where a week begins would show two different totals for the same takings.
 
 **Authorised by:** taken during T17, 2026-09-09.
+
+---
+
+## D31 (Q20) — Sentry is DSN-gated, and with no account the structured logs *are* the error tracker
+
+**Question.** Q20: is a Sentry instance actually available, hosted or self-hosted — and does T19
+block on the answer?
+
+**Decision.** **No account exists.** Sentry is built, wired on both tiers, and **gated on
+`SENTRY_DSN`**: empty (the shipped default) means `init_sentry` never calls `sentry_sdk.init`, no
+client exists, nothing is sent, and the API starts and logs exactly as it did before T19. The
+frontend goes further — its SDK sits behind a dynamic import, so with no DSN the bytes are never
+even fetched. `docs/RUNBOOK.md` states plainly that **there is no error tracker and the structured
+JSON logs are it**, with the `journalctl` incantations to read them, rather than implying a Sentry
+that does not exist. Turning it on later is three env keys and a restart, no code change.
+
+**Reasoning.** Q20's own recommendation, adopted unchanged: the answer must not block the work, and
+a platform that assumes an error tracker it does not have is worse off than one that knows it is
+reading logs. The important consequence is not the gate — it is what the gate makes true of the
+logs. If the logs are the only record of a failure, then two things that were previously cosmetic
+become load-bearing, and both were defects when T19 looked:
+
+* **Nothing structured logged a server error at all.** An unhandled exception printed uvicorn's
+  traceback to stderr with nothing tying it to a request. `RequestContextMiddleware` now writes one
+  `request.failed` line carrying the method, the route and the request id.
+* **`exc_info=True` was rendering as the literal `true`.** The structlog chain had no
+  `format_exc_info`, so `JSONRenderer` wrote the boolean through and the traceback was discarded —
+  `services/assets.storage_delete_failed` had been asking for one since Phase 5 and getting a flag.
+
+**The package is a dependency; the service is what is optional.** `sentry-sdk` is declared in
+`pyproject.toml` rather than behind an extra, so `import sentry_sdk` needs no `try/except
+ImportError` — a second code path that only ever executes on a machine nobody tests.
+
+**Rule 4 does not reach these keys.** A DSN is deployment config and a credential, not a shop rule,
+on exactly the reasoning already recorded for `signed_url_ttl_seconds` in **D20**. It belongs in
+`.env`, never in a `Setting` row the admin API can read back.
+
+**Trigger that closes this:** the shop opening a Sentry account. Nothing in the codebase changes.
+
+**Authorised by:** the product owner, 2026-09-10, during T19.
+
+---
+
+## D32 (new) — `/health` gains a `queue` probe, and it counts workers rather than keys
+
+**Question.** T19 says to extend `/health` "to the queue if Q20 says so". Q20 is silent, and §14
+names only database, Redis and storage.
+
+**Decision.** **Add it**, non-critical, reported **only when `QUEUE_IS_ASYNC` is true**. It reports
+registered RQ workers and the queue depth; zero workers is `down`, which degrades the endpoint to
+`"degraded"` at HTTP **200** rather than failing it.
+
+**Reasoning.** §14's three are the dependencies the platform had when §14 was written. It has since
+grown a fourth, and that fourth is the only one that fails **silently**: with the RQ worker dead,
+§10 notifications and §6 production renders are accepted, enqueued and never run. Nothing errors,
+no customer is told, and the shop sees orders that simply stop advancing — a failure mode that
+looks like slowness for as long as nobody checks. `redis` being `up` does not cover it: a reachable
+broker is not a listening worker, which is exactly why the probe counts **`Worker.count`**, not keys.
+
+**Conditional for the same reason `virus_scan` is (D15's shape).** With `QUEUE_IS_ASYNC` false,
+`core.queue.enqueue` runs the job inline in-process and there is no worker to be down — reporting
+`down` would make every dev machine permanently degraded, and reporting `up` would say the opposite
+of what is true. A probe for a dependency the deployment does not have is worse than no probe.
+
+**Non-critical because requests are still served.** Work defers, it does not fail; a load balancer
+should not take the box out of rotation over it. `depth` rides alongside `workers` because the two
+together are what an operator reads: zero workers with zero queued is a quiet Sunday, zero workers
+with thirty-seven queued is press day stalled.
+
+**It counts `Worker.all`, not `Worker.count`, and only running it live showed why.** RQ registers a
+worker by adding its key to `rq:workers:<queue>` and writing a hash that expires on a heartbeat TTL.
+A worker killed without a clean shutdown leaves the **set member behind** while its hash expires —
+and `Worker.count` counts set members. Pointed at a dev Redis holding two such corpses it answered
+**2 live workers while nothing was listening**, which is this probe's own failure mode reported as
+`healthy`. `Worker.all` can only build a worker from a hash that still exists, so it answers the
+question being asked. The cost is one HGETALL per registered worker. A test reproduces the stale
+registration exactly and is red against `Worker.count`.
+
+**Authorised by:** the product owner, 2026-09-10, during T19.
+
+---
+
+## D33 (new) — One sensitivity predicate, two sinks; and capability tokens are scrubbed from URLs
+
+**Question.** What must an error event carry, and what must it never carry — given that D2 binds
+every new surface and §7/§8 put capability secrets in URLs?
+
+**Decision.** Three rules, all tested against the outbound bytes rather than against the options:
+
+1. **`core.logging.is_sensitive_key` is the single definition of "sensitive."** The Sentry scrubber
+   asks the same function the log redactor does. A redaction list written down twice is one that
+   eventually disagrees with itself, and the half that drifts is the half nobody reads.
+2. **Capability material is stripped from URLs on both tiers.** §8's `/proof/{token}` and §7's
+   `/class/{token}` hand their bearer a customer's order or a graduating class's roster with **no
+   session at all**, and §13.5's `?sig=`/`?exp=` is a valid storage capability for its whole TTL. An
+   event carrying one is an event carrying the credential. The path survives — *which* endpoint
+   failed is the entire diagnostic value of a URL; the token is the only part that is a secret.
+3. **The request body is refused at two doors, not one.** This is the finding of the task.
+   `send_default_pii=False` does **not** cover the body: `sentry_sdk` attaches it regardless
+   (`integrations/_wsgi_common.py`), and `POST /orders/lookup`'s body is a customer's phone number —
+   which §13.8 makes the *credential* for a guest order lookup, not merely PII. Setting
+   `max_request_body_size="never"` shuts that door. **The body then arrived anyway, through the
+   other one:** with `include_local_variables` at its default `True`, every stack frame's variables
+   ride along, and FastAPI's own `routing.py` frame holds the raw request bytes. The phone number
+   reached the event *after* being correctly redacted out of `request.data`. Both are now off.
+
+**PII is scrubbed by key; capability tokens are scrubbed by shape — and the difference was forced by
+what actually went over the wire.** Running the finished scrubber against a local ingest endpoint and
+decompressing the envelope showed `request.url` correctly redacted **and the token still in the
+payload twice**:
+
+* **`request.query_string`** is its own event field and is not a URL, so `urlsplit` never saw it —
+  the signature went out in full one key away from the URL that had just been cleaned;
+* **a breadcrumb's `message`** is uvicorn's access-log line, captured verbatim by the logging
+  integration, carrying the whole request line — token, signature and all.
+
+Neither field is URL-keyed, and no list of keys would reliably have caught the second: nothing about
+the key `message` says it holds a URL. So `scrub_text` matches the **shape** — a `/proof/<seg>` or
+`/class/<seg>` path, a `sig=`/`exp=`/`token=` parameter — wherever it appears in any string.
+
+**That rule stops precisely there, and the boundary is a test.** A phone number formatted into an
+exception message is *not* pattern-matched and deliberately survives: guessing at PII inside
+arbitrary strings is a different discipline with a far worse false-positive cost, and this codebase
+does not put customer data in error strings. A capability token in a URL path is structurally
+recognisable; a person's phone number in a sentence is not. What defends PII is not pattern matching
+at all — it is refusing the request body and frame locals at the option.
+
+**Over-scrubbing is its own defect, and it happened.** `filename` is on the sensitive list because
+§9's `original_filename` is a customer's own file name — and applying the key rule to Sentry stack
+frames replaced **every frame's source file** with the marker, leaving a traceback that named
+nothing. Frames are now scrubbed structurally: their `vars` are, their `filename`/`function`/
+`lineno` are not. For the same reason `name` was rejected as a bare substring on the log list: it
+would have eaten `queue_name`, `template_name` and every other structural label, damaging the very
+logs D31 makes the error tracker.
+
+**Authorised by:** the product owner, 2026-09-10, during T19.

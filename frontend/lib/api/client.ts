@@ -15,11 +15,18 @@ export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://loca
 // lets a representative fix their spreadsheet and "invalid file" sends them back to the shop
 // (§13.1). Dropping it here would waste specificity the server went to trouble to produce. Null
 // when the body has no structured detail; callers that only need the code ignore it.
+//
+// **`requestId` is the server's `X-Request-ID`** for the failed call (phase-7 T19). Every response
+// carries one, `RequestContextMiddleware` binds it to every log line written while serving that
+// request, and CORS is configured to expose the header — so a customer's "it broke" can be turned
+// into the exact server-side log line instead of a search through a day's traffic. Null when the
+// response carried no header (a network failure before the server answered, or an older API).
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     readonly code: string | null,
     readonly detail: Record<string, unknown> | null = null,
+    readonly requestId: string | null = null,
   ) {
     super(`API request failed (${status})${code ? `: ${code}` : ""}`);
     this.name = "ApiError";
@@ -63,7 +70,12 @@ export async function apiFetch<S extends ZodTypeAny>(
   const body = await response.json().catch(() => null);
 
   if (!response.ok) {
-    throw new ApiError(response.status, extractCode(body), extractDetail(body));
+    throw new ApiError(
+      response.status,
+      extractCode(body),
+      extractDetail(body),
+      response.headers.get("X-Request-ID"),
+    );
   }
 
   return schema.parse(body);

@@ -42,6 +42,13 @@ dependencies = [
     # `data_only=True` only: the sheet is streamed rather than loaded, and a formula yields its
     # cached value and is never evaluated. The CSV half needs nothing beyond the stdlib.
     "openpyxl>=3.1",
+    # --- Error tracking (SPEC §14, Phase-7 T19 / Q20 D31) ---
+    # A hard *package* dependency whose *service* is optional: with no `SENTRY_DSN` set (the
+    # shipped default, and what the shop runs today) `core.observability.init_sentry` never calls
+    # `sentry_sdk.init` and the client stays inert. Declared rather than made an extra so
+    # `import sentry_sdk` needs no `try/except ImportError` branch — a second code path that only
+    # ever runs on a machine nobody tests.
+    "sentry-sdk>=2.20",
 ]
 
 [project.optional-dependencies]

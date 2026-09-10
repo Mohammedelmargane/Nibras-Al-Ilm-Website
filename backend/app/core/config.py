@@ -155,6 +155,24 @@ class Settings(BaseSettings):
     # INSTREAM chunk size. clamd takes length-prefixed chunks; this is only how they are sliced.
     virus_scan_chunk_bytes: int = 64 * 1024
 
+    # --- Error tracking (SPEC §14, Phase-7 T19 / Q20 D31) -------------------
+    # Sentry is **DSN-gated and optional**. Empty (the shipped default) means no error tracker:
+    # `core.observability.init_sentry` returns without calling `sentry_sdk.init`, the client stays
+    # inert, and the app starts and logs exactly as it does with the key absent. The shop has no
+    # Sentry account today, so the structured JSON logs are the tracker (D31, docs/RUNBOOK.md).
+    #
+    # These are deployment config, not shop rules, so **Rule 4 does not reach them** — the same
+    # reasoning already recorded for `signed_url_ttl_seconds` in D20. A DSN is also a credential:
+    # it goes in `.env`, never in a `Setting` row the admin API can read back.
+    sentry_dsn: str = ""
+    # The `environment` tag on every event. Empty falls back to `app_env`, so a deployment that sets
+    # only APP_ENV still separates staging from production events rather than mixing them into one
+    # unlabelled stream.
+    sentry_environment: str = ""
+    # Performance-trace sampling. 0.0 = errors only, which is what §14 asks for; tracing is a
+    # separate, chattier product and every sampled transaction is a request billed and stored.
+    sentry_traces_sample_rate: float = 0.0
+
     # --- Currency (money as integer minor units — never floats, SPEC §2) ----
     currency_code: str = "LYD"
     # Minor-unit scale factor: 1 LYD = 1000 dirham. Single source of truth for the
