@@ -14,6 +14,17 @@ API_PORT ?= 8000
 # The page the §14 performance proxy measures: the configurator in its default locale.
 LIGHTHOUSE_URL ?= http://localhost:3000/ar/configure
 
+# The §13.4 quote budget `make loadcheck` gives its own API. Comfortably above the run's own
+# volume (2 x --requests) and nothing like unlimited: a runaway refetch loop still exhausts it.
+# LOADCHECK_ARGS passes the script's flags through — e.g. `make loadcheck LOADCHECK_ARGS="-h"`,
+# or `LOADCHECK_ARGS="--concurrency 10 --requests 100"` for a quick pass on a busy machine.
+LOADCHECK_QUOTE_LIMIT ?= 5000
+LOADCHECK_ARGS        ?=
+
+# Worker processes for `make loadcheck`'s API. Matches deploy/nibras-api.service's own
+# `Environment=WEB_CONCURRENCY=2` fallback, so the load check measures the deployed shape.
+WEB_CONCURRENCY ?= 2
+
 # Throwaway database for live acceptance walkthroughs (see CONVENTIONS §3). Its name is fixed
 # here (never taken from input) so the destructive scratch-reset can only ever hit this DB.
 SCRATCH_DB_NAME ?= nibras_scratch
@@ -21,7 +32,7 @@ SCRATCH_DB_NAME ?= nibras_scratch
 .DEFAULT_GOAL := help
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
         dev-worker dev-worker-scratch \
-        proof-reminders asset-sweep asset-sweep-scratch lighthouse-configure \
+        proof-reminders asset-sweep asset-sweep-scratch lighthouse-configure loadcheck \
         scratch-reset openapi contract backup \
         build build-web test test-api test-web test-fast test-e2e lint lint-api lint-web \
         lint-changed format clean
@@ -176,6 +187,57 @@ lighthouse-configure: ## Mobile-throttled Lighthouse run against /ar/configure (
 	npx --yes lighthouse "$(LIGHTHOUSE_URL)" \
 	  --form-factor=mobile --screenEmulation.mobile --throttling-method=simulate \
 	  --only-categories=performance --quiet --chrome-flags="--headless --no-sandbox"
+
+# The §15 "load check on the configurator" (phase-7 T24, Q15 / D44): p50/p95/p99 and an error rate
+# for `GET /configurator/config` and `POST /pricing/quote`, the two endpoints the editor leans on.
+# It **exits non-zero** when p95 goes over the target or any request errors, so it is a gate rather
+# than a printout. Like `lighthouse-configure` it is on demand and deliberately NOT in `make test`:
+# it needs a running API, and a latency measured on a dev laptop over loopback is not the number
+# the shop's VPS will produce — what `make test` must stay is fast and hermetic.
+#
+# **This target starts its own API, with the §13.4 quote budget raised.** That is the whole reason
+# it exists rather than being a line in the RUNBOOK: `quote_rate_limit_max` is 60 per 60 s **per
+# IP** and a load check is one IP, so the sanctioned run against `make dev-api` would 429 after the
+# first second and report a 100 % error rate that looks exactly like a broken server. Raised, not
+# disabled — the script still counts and names any 429 it sees. Same disposition as test-e2e's.
+#
+# **It runs $(WEB_CONCURRENCY) uvicorn workers, matching deploy/nibras-api.service.** A load check
+# against the single-process dev server measures a server nobody deploys, and the difference is not
+# cosmetic: the quote path is CPU-bound (see below), so worker count is the first-order term in
+# every number this prints. The default matches that unit file's own `Environment=` fallback, so
+# the two move together — change one and change the other.
+#
+# Bound to $(SCRATCH_DB_NAME): this places no order, but it quotes hundreds of times against live
+# rows and CONVENTIONS §3 keeps load off `nibras_dev`. Run `make scratch-reset` first if it is cold.
+loadcheck: ## §15 load check on the configurator (p95/error gate; starts its own scratch API)
+	@if python3 -c "import socket, sys; sys.exit(0 if socket.socket().connect_ex(('$(API_HOST)', $(API_PORT))) == 0 else 1)"; then \
+	  echo "make loadcheck: something is already listening on $(API_HOST):$(API_PORT)." >&2; \
+	  echo "  This target starts an API with QUOTE_RATE_LIMIT_MAX raised; a default-limited one" >&2; \
+	  echo "  would 429 the run and report it as an error rate. Stop it and run this again," >&2; \
+	  echo "  or point the script elsewhere: cd backend && .venv/bin/python scripts/loadcheck.py --base-url ..." >&2; \
+	  exit 2; \
+	fi
+	@cd $(BACKEND_DIR); \
+	  base="$$(sed -n 's/^DATABASE_URL=//p' .env 2>/dev/null | head -n1)"; \
+	  url="$${SCRATCH_DATABASE_URL:-$$(printf '%s' "$$base" | sed 's|/[^/]*$$|/$(SCRATCH_DB_NAME)|')}"; \
+	  if [ -z "$$url" ]; then \
+	    echo "make loadcheck: no DATABASE_URL in backend/.env and no SCRATCH_DATABASE_URL set" >&2; exit 2; \
+	  fi; \
+	  echo "loadcheck: API on $$url ($(WEB_CONCURRENCY) workers, QUOTE_RATE_LIMIT_MAX=$(LOADCHECK_QUOTE_LIMIT))"; \
+	  ( DATABASE_URL="$$url" \
+	    QUOTE_RATE_LIMIT_MAX=$(LOADCHECK_QUOTE_LIMIT) \
+	    .venv/bin/uvicorn app.main:app --workers $(WEB_CONCURRENCY) \
+	      --host $(API_HOST) --port $(API_PORT) --log-level warning ) & \
+	  api=$$!; \
+	  trap 'kill $$api 2>/dev/null; wait $$api 2>/dev/null' EXIT INT TERM; \
+	  for _ in $$(seq 1 60); do \
+	    curl -sf "http://$(API_HOST):$(API_PORT)/health" >/dev/null && break; \
+	    sleep 1; \
+	  done; \
+	  if ! curl -sf "http://$(API_HOST):$(API_PORT)/health" >/dev/null; then \
+	    echo "make loadcheck: the API never came up healthy on $(API_HOST):$(API_PORT)" >&2; exit 1; \
+	  fi; \
+	  .venv/bin/python scripts/loadcheck.py --base-url "http://$(API_HOST):$(API_PORT)" $(LOADCHECK_ARGS)
 
 ## --- Quality -----------------------------------------------------------------
 

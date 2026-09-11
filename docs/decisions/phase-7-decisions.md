@@ -1797,3 +1797,107 @@ where it belongs — `test_rows_endpoint_is_rate_limited`, which monkeypatches t
 the 429. **Raised, not disabled:** a runaway refetch loop still exhausts 200, which is the
 regression a browser suite could otherwise only notice as slowness. The reasoning is written at the
 `make test-e2e` recipe, not only here.
+
+---
+
+## D44 (Q15) — The §15 load check is a gate with a number, and the number is the product owner's
+
+**Date: 2026-09-11, at the start of T24.**
+
+§15 lists *"load check on the configurator"* among Phase 7's deliverables and defines neither what
+it measures nor what passes. Both halves are answered here, because a load check with no threshold
+is a number somebody reads once and a load check with a threshold nobody agreed to is a gate that
+gets deleted the first time it goes red.
+
+**What it measures:** `GET /configurator/config` and `POST /pricing/quote`, at a stated concurrency,
+reporting p50/p95/p99 and an error rate per endpoint. The quote is the hot path, not the catalogue:
+it re-runs on every debounced edit a customer makes.
+
+**What passes — the product owner's numbers, confirmed 2026-09-11: p95 < 500 ms at 50 concurrent
+quote requests, zero errors.** `scripts/loadcheck.py` exits non-zero when either half is missed.
+
+**What it does not measure, recorded so the two are never conflated.** §14's *"interactive within 3
+seconds on a mid-range Android over 4G"* is a **device** claim about bundle, parse and paint. No
+server-side timing can answer it; a green load check is not evidence for it. Its neighbour is
+`make lighthouse-configure`, and its real answer is a handset. That gap stays open and is named.
+
+**The payload is discovered, never written down** (Rule 4): the stole, its panel geometry, the
+method its colour allows, the font family and the swatch all come from the shop's rows through the
+public endpoints the editor itself uses. A hardcoded colour or method anywhere in the rule engine
+would have made this script impossible to write, so it doubles as a check on Rule 4.
+
+**It runs the deployed shape.** `make loadcheck` starts `uvicorn --workers $(WEB_CONCURRENCY)`,
+matching `deploy/nibras-api.service`. Measuring the single-process dev server would measure a server
+nobody deploys, and worker count turned out to be the first-order term in every figure.
+
+**It raises §13.4's quote budget for its own run, and says so.** `quote_rate_limit_max` is 60 per
+60 s **per IP**; a load check is one IP. Unraised, the sanctioned run 429s after the first second and
+reports a 100 % error rate that reads exactly like a broken server — the D43 failure mode, one
+endpoint over. Raised to 5000, never disabled, and 429s are counted and named separately from errors.
+
+## D45 (Q19) — The Safari desktop + iOS shaping gate is an accepted launch risk with a name on it
+
+**Date: 2026-09-11, T24. Decided by the product owner (Mohammed Elmargane).**
+
+ADR-001 requires the four spike strings to shape correctly in **Chromium, Firefox, Safari desktop
+and Safari on iOS**. Chromium 151 and Firefox 153 passed on 2026-08-13; the two WebKit engines have
+never been tested, because testing them needs Apple hardware nobody on this project has. It is the
+oldest unmet acceptance criterion in the repo and it has been carried as "untested" for four weeks.
+
+**It is closed as an accepted launch risk, dated, with the product owner's name against it** — not
+carried, not assigned, not deferred. There is no Phase 8 and there is no task here: this is hardware,
+not engineering. Recording it as an owned risk is the honest outcome; leaving it as "untested" in a
+gap list is how it reached a fourth week.
+
+**What the risk actually is, stated so it can be judged rather than feared.** WebKit shapes Arabic
+with CoreText where Chromium and Firefox both use HarfBuzz — so the untested engines are the two
+that share an implementation the tested pair does not. The §5.8 guardrail breakages reproduced
+*identically* in both tested engines, which is evidence they are engine-independent rather than
+Chromium workarounds, and the server renders every production artefact with its own HarfBuzz
+regardless of the browser (Rule 1) — so a WebKit divergence would mis-position the customer's
+*preview*, never the print file. The proof gate sits between the two.
+
+**The remedy, if it fires:** escalate to `HarfbuzzShaper` behind the existing `TextShaper` seam,
+which exists for exactly this and is why ADR-001 wrote it. **The trigger:** the first iOS customer
+reporting text that looks wrong, or anyone acquiring a Mac or an iPhone, whichever comes first —
+`spike/arabic-canvas.html` is self-contained and needs no server, so the check costs minutes.
+
+## D46 (Q23) — The parked npm advisories are taken where the pins allow, and the residue is named
+
+**Date: 2026-09-11, T24.**
+
+Phase 1 parked the frontend advisories for "Phase 7 hardening" with a hard constraint: `npm audit
+fix --force` would move the SPEC-required exact Fabric v6 pin and the framework majors, which is
+why it was parked rather than run. **The non-forced fix is taken; the constraint holds.**
+
+**Moved** (three real packages, the rest their platform binaries): `next` 15.5.23 → **15.5.25**,
+closing two *critical* advisories — an unauthenticated RCE on Windows-hosted servers, and one in the
+image-optimisation API via AVIF; `sharp` 0.34.5 → **0.35.4** (libvips/libheif CVEs); `js-yaml`
+4.3.1 → **4.3.2**. `package.json` ranges are untouched — every move was already inside a declared
+range, so this is a lockfile change. Re-proved after the bump: `make lint`, `make test`
+(1617 + 650), `make build` at an unchanged 103.0 kB shared, `make test-e2e` 23/23.
+
+**Held, with the reason each pin stands:**
+
+* **`fabric` 6.9.1** — the SPEC-required exact pin; the fix is `fabric@7`, a major. Both advisories
+  are **SVG-export XSS** (`toSVG()` serialization, and gradient `colorStops` escaping), and
+  `grep` over the whole frontend source finds **no `toSVG`, no `Gradient`, no `colorStops`**: the
+  editor serialises with `toObject()`/`toJSON()` and rasterises thumbnails with `toDataURL`. Phase 1
+  called these "dormant" because nothing used Fabric yet; that word is no longer right — the
+  configurator has been live since Phase 3 — but the **code path is still unreachable**, which is a
+  stronger statement than dormancy and is the one recorded here.
+* **`next-intl` 3.26.5** — the fix is 4.x, a major across every message-bag call site and the
+  middleware. The open redirect is the live half; the prototype pollution needs
+  `experimental.messages.precompile`, which this project does not use.
+
+**Two of the seven residual advisories are against packages that are not installed**, which is worth
+stating because a "critical" in `npm audit` output otherwise reads as a critical in the product.
+`tar` and `canvas@2.x` are reachable only through `fabric`'s **optional** `canvas ^2.11.2`; this
+project supplies its own `canvas@3.2.3` devDependency (the Node-side Fabric layout tests), npm dedupes
+to it, and `npm ls tar` returns empty. Neither is on disk and neither ships to a browser — and
+`canvas` is a devDependency in any case. The remaining `postcss 8.4.31` is `next`'s own bundled copy,
+used at build time.
+
+**Count: 9 advisories (2 critical, 6 high, 1 moderate) → 7 (1 critical, 4 high, 2 moderate)**, with
+the critical and two of the highs being the not-installed `tar`/`canvas` chain.
+**Trigger for revisiting:** a Fabric 7 migration, or `next-intl` 4, each its own task.

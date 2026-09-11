@@ -1,11 +1,44 @@
 # BUILD_STATE
 
 ## Current position
-Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T23 built — only **T24**, the phase's own
-verification and hand-over, remains). Phases 1–6 complete.
+Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built.
+**Phases 1–7 are complete and there is no Phase 8** — the project is feature-complete against
+`docs/SPEC.md`, §16's deliverables checklist is fully ticked, and both remaining §15 acceptances
+were run live at T24 rather than argued.
 
-Last completed task: **T23 (Phase 7) — the class-roster resume lookup, and the twenty-first request
+**The state of the gate, measured at T24 and not inherited:** `make lint` clean · `make test`
+**1617** backend + **650** frontend green · `make build` green with the §14 bundle budget at
+103.0/115.0 kB shared and 169.0/180.0 kB on `/configure` · `make test-e2e` **23/23** on both the
+desktop and mobile lanes · `make backup` dump→restore→compare verified at head (32 tables, 111
+rows) · `make loadcheck` **passes on `/configurator/config` and fails its p95 target on
+`/pricing/quote` at 50 concurrent, with zero errors** — a throughput ceiling that is carried, named
+and owned, not a defect (see "Known gaps / deferred").
+
+**What launch is waiting on is no longer engineering.** Three things stand between this repo and a
+shop that sells: hardware (the VPS, and its `WEB_CONCURRENCY`), a handful of `Setting` rows only the
+shop can fill (the low-stock WhatsApp recipient, the platen ceiling, a social card image), and the
+two measurements that need devices nobody here has — Safari/iOS Arabic shaping (an accepted launch
+risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
+
+Last completed task: **T24 (Phase 7) — the phase's own verification, and the six ledger entries that
+were describing a system that no longer existed** (2026-09-11). The §15 load check §15 asked for and
+never defined is built as a **gate** (`scripts/loadcheck.py`, `make loadcheck`, D44) whose payload is
+*discovered* from the shop's rows — it names no colour, method, font or price, so it doubles as a
+proof that the rule engine is data-driven. **It fails its own target on first run, and that is the
+finding**: `POST /pricing/quote` costs ~12 ms of server work because Rule 3 re-validates and
+harfbuzz-shapes the design on every quote, so one worker tops out near 80 quotes/s and 50 concurrent
+queues to p95 **579 ms** against D44's 500 ms — **zero errors at every concurrency tested**, and
+comfortably passing at c=16 (244 ms). The target was **not** quietly re-cut to match; it is carried
+with the product owner as owner and the VPS purchase as trigger. **The disposal pass found four
+entries reading as open against code that was built** — the two §11 admin-UI entries, the
+design-fonts headline, and *"Nothing scans an upload for viruses"*, which still said "ClamAV is
+**Phase 7**" six days after T4 shipped it — on top of the two the phase plan predicted. 50 entries
+now end 29 closed / 18 carried with a named trigger / 3 accepted risks, and none in "deferred".
+Q23's parked advisories were taken where the pins allow (9→7; the two Next.js criticals closed), and
+the Fabric pin now holds on evidence — nothing in the frontend calls `toSVG()` — rather than on the
+word "dormant", which stopped being true when the configurator shipped in Phase 3.
+
+Previous task: **T23 (Phase 7) — the class-roster resume lookup, and the twenty-first request
 that broke an unrelated spec** (2026-09-11). §1 item 11 is closed: the gap recorded on 2026-09-03,
 re-assigned twice and named a closer that never closed it, is gone — `GET /personalization-sets?
 master_design_id=…` exists, and the editor **resolves before it creates**. The defect was never
@@ -26,7 +59,7 @@ named anywhere. `make test-e2e` now runs its API at `PERSONALIZATION_RATE_LIMIT_
 not disabled. `make lint` green, `make test` **1617** backend (+5) + **650** frontend (+2) green,
 `make test-e2e` **23/23**, `make build` green at shared 103.0/115.0 kB.
 
-Previous task: **T22 (Phase 7) — SEO and static caching, and the three declarations that
+Before that: **T22 (Phase 7) — SEO and static caching, and the three declarations that
 were the difference between a cached page and a comment** (2026-09-11). §14's SEO clause is built:
 `sitemap.xml`, `robots.txt`, Open Graph, canonical + `hreflang`, and a JSON-LD `Product` document,
 all walked from database rows rather than written down. **Q21 is answered as D39 — in scope**,
@@ -687,6 +720,148 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T24 (Phase 7) — Phase-7 verification, docs and the gap-ledger disposal** (2026-09-11).
+  §15 (both acceptances + the load check), §16, §14, §9. deps: all of T1–T23.
+  Questions answered: **Q15, Q19, Q23**. New decisions: **D44–D46**.
+  - **The closing task of the last phase.** Its job was to prove the acceptances rather than assert
+    them, build the one §15 deliverable still missing, reconcile four documents against the code,
+    and leave a gap ledger a stranger can trust. The finding is in the fourth of those.
+
+  **1. The §15 load check, and the target it fails (D44)**
+  - §15 names *"load check on the configurator"* and defines neither what it measures nor what
+    passes. `backend/scripts/loadcheck.py` + `make loadcheck` answer both, as a **gate**: p50/p95/p99
+    and an error rate for `GET /configurator/config` and `POST /pricing/quote`, exiting non-zero when
+    the product owner's target (**p95 < 500 ms at 50 concurrent, zero errors**) is missed.
+  - **It builds its payload out of the shop's rows and names nothing** (Rule 4) — the stole, its
+    style's panel geometry, the method that stole's colour allows, an Arabic-capable font family and
+    a stocked swatch for the fill, all off the public endpoints the editor itself uses. Point it at a
+    differently-seeded database and it builds a different, equally valid design. **A hardcoded colour
+    or method anywhere in the rule engine would have made the script impossible to write**, so it is
+    also a standing check on Rule 4. Rule 2: it reads the breakdown and asserts nothing about money.
+  - **It refuses to measure a path it has not proved.** One warm-up quote must return 200; a refusal
+    prints the `{"code": …}` and exits 2 without timing anything. Without that, a misplaced design or
+    an unseeded database arrives as a fast, clean-looking run measuring the 422 path.
+  - **THE FINDING — it fails its own target on first run, and the cost is Rule 3's.** Measured, not
+    reasoned: `POST /pricing/quote` costs **~12 ms of server work** per request (p50 at c=1),
+    against 3.5 ms for the config endpoint, because a design line **re-validates and harfbuzz-shapes
+    its text to measure it on every quote** — which `services/pricing.py:285` already documents as
+    deliberate. So it does not get cheaper, and worker count is the first-order term:
+
+    | workers | c | quote p50 | quote p95 | errors | verdict |
+    |---|---|---|---|---|---|
+    | 1 | 50 | 476.0 ms | **579.0 ms** | 0/500 | FAIL |
+    | 2 | 50 | 264.7 ms | **540.5 ms** | 0/500 | FAIL |
+    | 2 | 16 | 147.6 ms | 244.2 ms | 0/300 | pass |
+    | 2 |  8 |  41.3 ms |  57.7 ms | 0/200 | pass |
+
+    Throughput plateaus near **100 quotes/s** whatever the concurrency, and holding p95 under 500 ms
+    with 50 in flight needs more than that sustained — so D44's target sits exactly on the boundary
+    and the tail loses it. `GET /configurator/config` passes throughout (p95 347.5 ms at c=50).
+  - **The target was not re-cut to match the code.** Redefining a threshold the moment it goes red
+    makes the gate meaningless, which is the one thing a gate must not be. It is **carried, owned by
+    the product owner, triggered on buying the VPS** — the number that matters is measured on that
+    box, not on a developer's laptop — with the first move named in order: raise `WEB_CONCURRENCY`
+    to the core count, then look at the SQLAlchemy pool, still `create_async_engine`'s default 5+10
+    and the likeliest source of the tail two workers did not improve. **Not launch-blocking: zero
+    requests failed at any concurrency tested.**
+  - **Two things the task changed after measuring.** `make loadcheck` now runs
+    `uvicorn --workers $(WEB_CONCURRENCY)`, matching `deploy/nibras-api.service` — measuring the
+    single-process dev server measures a server nobody deploys, and that is a factor-of-two error in
+    the headline number. And a missed p95 **with zero errors** now prints its own diagnosis, naming
+    the p50 as the server's per-request work and listing what to check in order, so the next reader
+    does not go hunting a defect that is not there.
+  - **§13.4 refuses this run, correctly, and the script says so.** `quote_rate_limit_max` is 60 per
+    60 s **per IP**; a load check is one IP. `make loadcheck` raises it to 5000 (raised, never
+    disabled — the D43 disposition), and 429s are counted and reported **separately from errors**
+    with `QUOTE_RATE_LIMIT_MAX` named. **Proved able to fail in both directions**: exit 1 on the p95
+    miss above, and exit 2 against a default-limited API, where the warm-up caught the 429 and
+    refused to measure.
+
+  **2. Both §15 acceptances, run live over HTTP on `nibras_scratch` (CONVENTIONS §3)**
+  - **Phase 6, proving T1 — 60 cut files, zero orphans.** The class order the browser suite had just
+    placed (`NB-2026-0003`, 60 graduates) was walked through the real §8 gate: payment verified,
+    `proof_sent`, **approved by the customer through the tokenised proof link** (not an admin
+    transition — the gate is customer-side by design), then generated on the RQ worker.
+    **The ZIP was re-opened and counted, never read off the API's own summary**: 123 members = **60
+    per-graduate folders each holding exactly one `cut` file and one `weeding_guide`** — programmatic
+    check for a folder lacking either returned **0** — plus the order-level job sheet, master index
+    and proof. Folder names are the zero-padded index and the graduate's name **in Arabic**
+    (`01_سارة_المبروك` … `60_أحمد_بن_سعيد`). This is the run that produced 54 cut files and six
+    orphans before T1.
+  - **Phase 7 — the low-DPI PDF, end to end.** Read off `GET /admin/orders/{n}`: `preflight.dpi`
+    **warn** at **96 dpi against 300 required** at the ordered 210×297 mm, beside `colour_mode` warn
+    (rgb), `bleed` warn (0.0 mm), `fonts` warn (1 missing: Helvetica), and `transparency` /
+    `page_count` **ok** — six findings for six checks, which is the `not_checked` rule holding.
+    The customer's acknowledgement of all four warnings is frozen into `artwork_snapshot` with its
+    timestamp, exactly as §9 requires, and `virus_scan_status: pending` with no ClamAV installed is
+    D15's fail-closed behaviour rather than a fault.
+  - Both are **repeatable**, not one-off walkthroughs: `e2e/upload-order.spec.ts` carries the Phase-7
+    acceptance on both lanes and `test_production.py::test_sixty_side_panel_graduates_…` pins 60/60.
+
+  **3. Q23's parked advisories, taken where the pins allow (D46)**
+  - `npm audit fix`, non-forced. **9 advisories (2 critical, 6 high, 1 moderate) → 7.** Three real
+    packages moved, all inside ranges `package.json` already declared: **`next` 15.5.23 → 15.5.25**
+    (closing two *critical* RCE advisories), **`sharp` 0.34.5 → 0.35.4**, **`js-yaml` 4.3.1 → 4.3.2**.
+  - **The Fabric pin now holds on evidence rather than on the word "dormant"**, which stopped being
+    true when the configurator shipped in Phase 3 and which this ledger had gone on repeating for
+    four phases. Both advisories are SVG-export XSS; `grep` over the whole frontend source finds **no
+    `toSVG`, no `Gradient`, no `colorStops`** — the editor serialises with `toObject()`/`toJSON()`
+    and rasterises with `toDataURL`. Unreachable beats dormant.
+  - **Two of the seven residuals are against packages that are not installed** — `tar` and
+    `canvas@2.x`, reachable only via `fabric`'s *optional* `canvas ^2.11.2`, where npm dedupes to
+    this project's own `canvas@3.2.3` devDependency and `npm ls tar` returns empty. Worth stating,
+    because a "critical" in `npm audit` output otherwise reads as a critical in the product.
+  - **Re-proved after the bump**, which is the point of doing it in a verification task: lint, 1617 +
+    650 tests, build at an unchanged 103.0 kB shared, e2e 23/23.
+
+  **4. The gap ledger — the substantive half (50 entries, 0 undisposed)**
+  - **29 closed with evidence · 18 carried with a named trigger and owner · 3 accepted risks with a
+    name against them. No entry ends in "deferred"**, and none points at a later phase.
+  - **Six entries were mis-stated, not merely undisposed — that is the finding of the pass.** The
+    phase plan predicted two (the curved-text entry, stale since Phase-5 T8; the class-roster entry,
+    which named T14 as its closer when T23 closed it). T24 found **four more reading as open against
+    code that was built**: §11's configurator-inventory UI (closed at T14a–d), §11's inventory /
+    low-stock UI (closed at T15), the design-fonts entry whose body recorded its own T12 closure
+    under an unstruck headline, and — the worst of them — *"Nothing scans an upload for viruses"*,
+    which **still said "ClamAV is Phase 7" six days after T4 shipped it**, in a file read at the
+    start of every session. Two more (`Storefront pages render dynamically`, the curved-text
+    original) were listed *twice*, once struck and once not.
+  - **Corrections are written into the entries, not appended**, so a reader meets the true state
+    first and the history second. Q19 lands as a **dated accepted launch risk owned by the product
+    owner** (D45), argued rather than feared: the server renders every artefact with its own
+    HarfBuzz (Rule 1) and the §8 proof gate sits in front of the press, so a WebKit divergence
+    mis-places the *preview*, not the print file.
+  - Entries that carried a trigger but **no owner** now have one — the public design thumbnail, the
+    currency build-time config, the §12 numeral preference, the personalised-field cap. One of those
+    also had a **factual error corrected**: the numeral entry had claimed `ar → Arabic-Indic` since
+    Phase 1, and `numeralSystemForLocale` maps **both** locales to `latn`, which is right for Libya.
+  - The ledger ends with the disposal rule, the resulting count, and **how to re-audit it in one
+    pass**, so the next reader can check the rule was kept rather than trusting that it was.
+
+  **5. Documents**
+  - `docs/ARCHITECTURE.md`: a new **"Upload orders (Phase 7)"** section — §9 as the *second* order
+    path, and the four things a maintainer will otherwise get wrong: warnings are not gates; the
+    acknowledgement is frozen because it records what was agreed, not what is true now; the scan gate
+    sits at the staff door and not at checkout; and **an upload order has no §6 artefact by shape**,
+    its production file being the customer's own file. Its "Not yet built" section, which still
+    listed the Caddyfile, the systemd units, `backup_db.sh` and the §11 screens as outstanding, is
+    replaced by "Not built, and why" — each item with the condition that reopens it.
+  - `docs/CONVENTIONS.md`: a new **§11 Operations** for the T19/T21 rules that **fail silently in
+    production** (the `/media/*` proxy, the registrable-domain cookie constraint, structured logs as
+    the error tracker, an unverified backup), and §13 Commands extended with the six targets that
+    existed and were unlisted.
+  - `backend/.env.example` **verified key-by-key against `core/config.py` — all 53 settings fields
+    documented, no drift**; the only two extra keys (`WEB_CONCURRENCY`, `BACKUP_KEEP`) are real,
+    read by the API unit and the backup script, and already explained at the head of the file. §16's
+    "every key documented" is checked rather than assumed. No change was needed.
+
+  **6. One thing this task fixed outside its own scope, because the check found it**
+  - **`nibras_dev` was two migrations behind head** (`d4f6a8c1b3e5`, T5's upload-order columns, and
+    `a2c4e6b8d0f1`, T12's `design_font.storage_key`), so `make dev-api` against it would have broken
+    on the §9 upload path. Found by `make backup`, which reports the `alembic_version` it restored —
+    the D36 check earning its keep on something it was not written to catch. Migrated; the backup
+    re-run restores at head.
+
 - **T23 (Phase 7) — The class-roster resume lookup (backend + frontend)** (2026-09-11). §7 item 1,
   §13.1, Rule 3/4. deps: —. No open question. New decisions: **D42–D43**.
   - **Closes §1 item 11** — the "a click-after-reload can open a second, empty class roster" gap,
@@ -9502,6 +9677,62 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+
+> **Disposed in full at phase-7 T24 (2026-09-11), and the rule is stated so it cannot be softened.**
+> Phase 7 was the last phase. There is no Phase 8, so **"deferred" is not an available outcome** —
+> the working agreement already records three entries that sat unbuilt for five phases behind
+> exactly that word. Every entry below ends in one of three states, and nothing else:
+>
+> 1. **closed with evidence** — struck through, naming the task that closed it and what proves it;
+> 2. **carried with a named trigger** — the condition that reopens it, and who owns it when it fires;
+> 3. **an accepted risk with a name against it** — dated, owned, and argued rather than assumed.
+>
+> **T24 found six entries mis-stated, not merely undisposed**, which is the finding of the disposal
+> pass and the reason it was worth doing as work rather than as tidying. Four read as *open* against
+> code that was built — the two §11 admin-UI entries (closed at T14a–d and T15), the virus-scanning
+> entry, which still pointed at "ClamAV is **Phase 7**" nine days after T4 shipped it, and the
+> design-fonts entry whose body recorded its own T12 closure under a headline nobody struck. The
+> other two are the ones the phase plan named in advance: the curved-text entry (stale since
+> Phase-5 T8) and the class-roster entry, which **named T14 as its closer and T14 did not close
+> it** — T23 did. A ledger carrying a fixed item and a false owner is worse than a short one.
+>
+> Each correction is written **into the entry** rather than appended as a note, so a later reader
+> meets the true state first and the history second.
+
+- **The §15 load check misses its p95 target at 50 concurrent quotes, and the cost is Rule 3's** —
+  phase-7 T24, 2026-09-11, **measured, and a throughput ceiling rather than a fault**. D44's target
+  is p95 < 500 ms at c=50 with zero errors. Measured on the T24 machine (12 cores, WSL2, load
+  generator sharing the box): **p95 579 ms on one worker, 540 ms on two, zero errors in both** —
+  every request answered correctly, none rate-limited. `GET /configurator/config` passes throughout
+  (p95 348 ms at c=50). **The cause is not a slow query and does not get cheaper**: a design line
+  re-validates and **shapes its text with harfbuzz to measure it** on every quote — ~12 ms of
+  server work, which `services/pricing.py:285` already documents as a deliberate cost — so one
+  worker tops out near 80 quotes/s and two near 100–160, and holding p95 under 500 ms with 50 in
+  flight needs more than 100/s sustained. The target sits exactly on that boundary and the tail
+  loses it. **At c=16 it passes with room (p95 244 ms); at c=8, 58 ms.**
+  - **Not silently re-targeted.** D44's numbers are the product owner's and `scripts/loadcheck.py`
+    still fails against them. Redefining the threshold to match what the code does would make the
+    gate meaningless, which is the one thing a gate must not be.
+  - **What 50 concurrent actually means**, since it is the assumption most worth checking before
+    anyone buys hardware for it: fifty *simultaneous* quote requests is fifty distinct customers
+    editing a design in the same instant — for a graduation-stole shop in Libya at launch, a heavy
+    assumption. §13.4's own budget caps a single IP at 60 quotes per 60 s.
+  - **Carried, with a name and a first move.** **Owner: the product owner**, because the decision is
+    hardware and target, not code. **Trigger:** buying the VPS — the number that matters is the one
+    measured on it, not on a developer's laptop. **First move if it is pursued, in order:** raise
+    `WEB_CONCURRENCY` to the box's core count (the first-order term, and a one-line unit-file
+    change), then look at the SQLAlchemy pool, which is still `create_async_engine`'s default 5+10
+    and is the likeliest source of the tail that two workers did not improve. **Not launch-blocking:
+    zero requests failed at any concurrency tested.**
+- **§14's "interactive within 3 seconds on a mid-range Android over 4G" has never been measured on a
+  device** — phase-7 T24, 2026-09-11, **carried, and distinct from the load check above**. §14's
+  claim is about bundle, parse and paint on a real handset over a real radio; nothing server-side
+  can answer it, and `make loadcheck` explicitly says so in its own output so the two are never
+  conflated. What exists: the §14 bundle budget is enforced in `make build` and fails it
+  (`/configure` 169.0/180.0 kB first load, 103.0/115.0 kB shared), and `make lighthouse-configure`
+  is a mobile-throttled proxy. **Neither is the measurement.** **Owner: the shop** — this needs a
+  mid-range Android on a Libyan 4G connection. **Trigger:** launch, or a customer reporting the
+  editor as slow on a phone. It shares its shape with D45's Safari gate: hardware, not engineering.
 - **The sitemap carries no `lastmod`** — phase-7 T22, 2026-09-11, **a deliberate omission**. The
   public `ProductSummary` / `CategoryNode` contracts carry no timestamp, and the alternative —
   `new Date()` per request — would tell every crawler the whole catalogue changes continuously,
@@ -9538,8 +9769,11 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   defect, recorded because it looks like one**. `revalidateTag` marks the entry stale and Next
   serves it `stale-while-revalidate` while regenerating, so an admin edit can need a second reload
   to appear. `e2e/seo.spec.ts` re-reads rather than reading once for exactly this reason, and
-  `docs/RUNBOOK.md` tells an operator to give it one more reload before hunting for a fault. No
-  action; it is the documented semantics of the mechanism §14 asked for.
+  `docs/RUNBOOK.md` tells an operator to give it one more reload before hunting for a fault.
+  **Accepted, with no action and no trigger** (T24): it is the documented semantics of the very
+  mechanism §14 asked for, so there is nothing to fix and nothing that would reopen it. It is in
+  this list only because it *looks* like a bug to whoever meets it first, which is the entry's
+  entire job.
 - **~~The §11 reporting dashboard has no screen — the API is the only way in~~ — CLOSED at
   phase-7 T18, 2026-09-10.** `/admin/reports` exists, `AdminNav` links it, and every one of the five
   §11 report lines renders. The entry's own list of what T18 inherited ready-made held up: the
@@ -9637,11 +9871,27 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   link. Its address is an unguessable UUIDv4 and the shop is the only party that ever emits one.
   What is *not* fully covered: a thumbnail composites the customer's own uploaded photo at low
   resolution, so signing `assets/` while leaving its thumbnail open is partial cover for that image.
-  **Trigger:** a shop that wants it closed. It is one line in `PUBLIC_STORAGE_POLICY` plus five read
+  **Trigger:** a shop that wants it closed. **Owner when it fires: whoever next changes
+  `PUBLIC_STORAGE_POLICY`** — that is the file the change lands in, and the §7 class link is the one
+  read site that needs thought rather than a mechanical edit (named below). It is one line there plus five read
   sites (designs, cart, template picker, class link, admin), each of which would call the same
   `storage.reissue_url` the receipts path already uses — and the §7 class link is the one that has
   to be thought about, since a signed thumbnail there needs a TTL longer than a mailed link's life.
-- **An upload order gets no proof and no production artefacts** — phase-7 T5, 2026-09-05. Every
+- **~~An upload order gets no proof and no production artefacts~~ — NOT A GAP: a shape, closed at
+  T7 and dispositioned here (T24, 2026-09-11).** The entry's own last paragraph already reached this
+  conclusion on 2026-09-05 and then went on sitting in the gap list under a headline that reads as
+  missing work — the same failure mode as the four mis-stated entries above, one step milder.
+  Stated positively, which is how it should have been written: **an upload order's production file
+  *is* the customer's own file**, served by `GET /admin/orders/{n}/artwork/{asset_id}` once the scan
+  is clean. It walks the **standard** §8 graph because `_allowed_targets` selects the configured
+  graph only for a design line, so it never reaches `proof_sent` or `in_production` and there is no
+  §6 artefact for it to be missing — §6 renders configured stoles from canvas JSON, and printing a
+  customer-supplied file is a different operation the spec does not describe. `ARCHITECTURE.md`
+  now documents this under "Upload orders (Phase 7)" so it is discoverable from the architecture
+  rather than only from a gap ledger. **Trigger, if the shop ever wants a job sheet or a ZIP for
+  upload lines: new scope, a new task** — everything it would need is already frozen and reachable
+  (`OrderItem.uploaded_asset_id` plus `artwork_snapshot.storage_key`). The original entry follows.
+  Phase-7 T5, 2026-09-05. Every
   production path filters on `design_id is not None` (`production.py:881`, `proof.py:108`,
   `inventory._configured_items`, `api/admin/production.py:168`), so an upload line checks out,
   freezes and is tracked, and then the shop has an order whose artwork is reachable only through
@@ -9887,8 +10137,18 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     **editor**, clicks through and asserts the same set id with one `GET` and no `POST` — and fails
     on the pre-fix handler; `e2e/class-order.spec.ts` asserts the *new* roster after a placed order.
     Five API tests in `test_personalization_api.py`. **Nothing carries forward from this entry.**
-- **§11's configurator-inventory admin UI does not exist; the routers behind it do** (found by the
-  2026-09-01 spec audit, recorded 2026-09-02). §11 lists *"configurator inventory CRUD (stoles,
+- **~~§11's configurator-inventory admin UI does not exist; the routers behind it do~~ — CLOSED at
+  phase-7 T14a–T14d (2026-09-07/08); struck at T24, which found it still reading as open.** All
+  five screens exist and `ConfiguratorNav` links every one: **vinyl colours** (T14a), **stole
+  styles, fabric colours and the pairs** (T14b, over the T13 write API this entry correctly
+  predicted would be needed first), **design fonts** (T14c) and **clip art + templates** (T14d).
+  `e2e/admin-stoles.spec.ts` performs the §15 "add a stole colour with no code deploy" loop in `ar`
+  through the UI, and `e2e/admin-clip-art.spec.ts` and `e2e/admin-fonts.spec.ts` walk the rest —
+  so the promise now holds **at the dashboard**, not only at the API, which is what this entry
+  was opened to say. Its launch-blocking triage was right and is discharged: restocking the
+  configurator no longer needs an engineer. **Nothing carries forward.** The original entry follows,
+  for the triage reasoning, which is the part still worth reading.
+  §11 lists *"configurator inventory CRUD (stoles,
   vinyl colours, fonts, clip art, templates)"* among the admin dashboard's surfaces. All five write
   surfaces are **built, guarded and tested** on the backend (`api/admin/configurator.py`, router-level
   `require_role(admin)` + `require_csrf`) — Phase-3 T4 for stoles/colours/fonts, Phase-5 T3 for clip
@@ -9930,8 +10190,15 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
       `StoleStyle`/`StolePanel`/`StoleColour` **write API first** (with the panel-geometry
       validation that `stole_layout` already implies), and only then the screens. Size the task
       accordingly.
-- **§11's inventory / low-stock UI does not exist; the backend does** (Phase-4 T12 deferral,
-  surfaced into this list by the 2026-09-02 re-check). §11 requires *"Inventory: stole stock, vinyl
+- **~~§11's inventory / low-stock UI does not exist; the backend does~~ — CLOSED at phase-7 T15
+  (2026-09-09); struck at T24, which found it still reading as open.** `inventory_view` enumerates
+  the two things `services/inventory` actually moves — `StoleBase` and `VinylColor` — the admin
+  dashboard carries a persistent low-stock banner derived from current stock, and the
+  threshold-crossing transition sends one deduped notification through the existing
+  `NotificationChannel` (D25). `e2e/admin-inventory.spec.ts` walks it. Roll length is on a screen
+  rather than behind `GET /admin/configurator/vinyl-colors`. The one thing still inert is the
+  WhatsApp recipient, which is its own entry above and is a `Setting` row, not code. The original
+  entry follows. §11 requires *"Inventory: stole stock, vinyl
   roll remaining length with low-stock alerts, automatic decrement on `in_production` and restock on
   cancellation"*. The **decrement/restock half is built and live** (Phase-4 T11); the
   `inventory.low_stock_threshold` Setting is seeded and read. What is missing is the admin **screen**
@@ -10060,7 +10327,10 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   cap could be exposed the same way, but the feedback here is immediate (the quote re-runs on every
   debounced edit), the cap is 5 against §7's "typically a name field, sometimes a department or
   year", and hardcoding a number in TypeScript to pre-empt it would be the Rule-4 violation the
-  phase plan names by name. Revisit if the shop asks for a pre-emptive warning.
+  phase plan names by name. **Carried with a trigger and an owner (T24): trigger** — the shop or a
+  customer asking for a pre-emptive warning; **owner: whoever takes it**, and the shape is settled —
+  put `max_fields` on `GET /configurator/config` beside `max_vinyl_colors`, which is the Rule-4-safe
+  way and the precedent already exists one field over.
 - **~~§14's Playwright coverage does not exist~~ — CLOSED by Phase-6 T11 (2026-09-02).** The
   harness exists: `frontend/playwright.config.ts`, `frontend/e2e/` and `make test-e2e`, covering both
   happy paths in `ar` on a desktop lane and a 393 px mobile lane, with the revert proof recorded in
@@ -10120,11 +10390,20 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   `sweep_expired_guest_assets` (the reference walk and the storage handling are already
   owner-agnostic) plus a second `Setting`, since a registered upload would almost certainly want a
   longer window than a guest one.
-- **Nothing scans an upload for viruses** (Phase 5, T9). `virus_scan_status` is recorded `pending`
-  and never advances: ClamAV is **Phase 7** (§9), and the column exists so the scanner has somewhere
-  to write. Uploads are customer-supplied bytes served from the local storage backend, so this is a
-  real gap, not a formality — it is closed before launch, with §13.6's separate-domain /
-  `Content-Disposition: attachment` serving rule.
+- **~~Nothing scans an upload for viruses~~ — CLOSED by phase-7 T4 (2026-09-05); struck at T24,
+  which found it still open *and still pointing at this phase as the future*.** This is the clearest
+  of the six mis-statements: T4 shipped the scanner on 2026-09-05 and this entry went on saying
+  "ClamAV is **Phase 7**" for six days, in a ledger read at the start of every session.
+  `services/virusscan` carries the `VirusScanner` interface with `ClamdScanner` (INSTREAM over a
+  unix socket, standard library, no pip dependency) and `NullScanner`, selected by config — and it
+  **fails closed**: no scanner means the status stays `pending`, which means the staff gate stays
+  shut, so a misconfigured production box refuses rather than serving unscanned bytes (D15). The
+  gate itself is `assert_order_assets_clean` on `generate_for_order` and on the admin artwork route,
+  not on checkout (D14). `virus_scan_status` advances, an `infected` result quarantines the object
+  to a non-public prefix and flags every live order naming it (D19), and §13.6's
+  `Content-Disposition: attachment` shipped at T10 as this entry asked. 26 tests in
+  `test_virusscan.py`. **The accepted cost, which is not a gap:** with no scanner installed the
+  status stays `pending` and no order carrying a customer image can reach production — by design.
 - **~~Curved text is shaped grapheme by grapheme until T8~~ — CLOSED by Phase-5 T8; the entry was
   never struck** (noticed 2026-09-04 during the Phase-7 re-verification, not by a new fix).
   `scene._curved_line_paths` shapes the line **once** and splits it by harfbuzz's own per-cluster
@@ -10132,16 +10411,23 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   shaped once and then split, not shaped character by character (Phase-5 T8)"*), so kerning and
   cross-character ligatures survive onto the arc. The text below describes the **pre-T8** behaviour
   and is kept only for the reasoning; it is no longer true of the code. Struck rather than deleted so
-  the ledger shows the entry was checked. Original entry follows.
-- **Curved text is shaped grapheme by grapheme until T8** (Phase 5, T7). `scene._curved_line_paths`
-  shapes each grapheme on its own to place it on the arc, which is what Fabric itself measures with
-  (`_measureChar` walks the string character by character), so the two tiers place the same way —
-  but it forgoes kerning and any cross-grapheme ligature, so a kerned Latin pair sits a fraction
-  wider than the editor drew it. Bounded by a few tenths of a millimetre per pair, and the ordinary
-  §5.5 divergence the proof gate surfaces. T8 replaces it with a single shaped run whose per-glyph
-  advances drive the same parameterisation.
-- **Admin-uploaded design fonts are not resolvable by the render/measure tier** (found at Phase-5
-  T2, 2026-08-25; a Phase-4 T4 gap, not a T2 regression). `POST /admin/configurator/fonts` saves the
+  the ledger shows the entry was checked. **Demoted from a top-level bullet at T24, 2026-09-11:**
+  the superseded text below was left sitting as its own entry, so the ledger listed the fixed
+  behaviour *twice* — once struck and once, immediately after, as though it were still true. That is
+  the "carries a fixed item" failure the disposal rule exists to prevent, and it is exactly what the
+  phase plan flagged this entry for. Original, **no longer true of the code**:
+  - *Curved text is shaped grapheme by grapheme until T8* (Phase 5, T7). `scene._curved_line_paths`
+    shapes each grapheme on its own to place it on the arc, which is what Fabric itself measures with
+    (`_measureChar` walks the string character by character), so the two tiers place the same way —
+    but it forgoes kerning and any cross-grapheme ligature, so a kerned Latin pair sits a fraction
+    wider than the editor drew it. Bounded by a few tenths of a millimetre per pair, and the ordinary
+    §5.5 divergence the proof gate surfaces. T8 replaces it with a single shaped run whose per-glyph
+    advances drive the same parameterisation.
+- **~~Admin-uploaded design fonts are not resolvable by the render/measure tier~~ — CLOSED by
+  phase-7 T12 (2026-09-07).** Struck at T24: the closure was already written into the body of this
+  entry and the headline was never struck, so the ledger read as though the gap were open. The
+  original entry follows. (Found at Phase-5
+  T2, 2026-08-25; a Phase-4 T4 gap, not a T2 regression.) `POST /admin/configurator/fonts` saves the
   binary through the `StorageBackend` as `fonts/<uuid>.woff2` and records its sha256, but
   `services/render/fonts.resolve_font` reads `<render_fonts_dir>/<family lowercased>.woff2` — so a
   font the shop adds through the admin UI resolves for **no** server tier. Before T2 the consequence
@@ -10196,15 +10482,26 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   objection is answered by a generator plus a freshness test rather than by discipline.
   **`ARCHITECTURE.md`** was written earlier (configurator at Phase 3, production pipeline at
   Phase-4 T13).
-- **Currency code + scale are build-time config (frontend env), not DB-driven** (T9). The
-  storefront formats prices from `NEXT_PUBLIC_CURRENCY_*`, asserted in dev against the backend
-  `GET /meta`. Revisit if multi-currency is ever needed; `lib/format/numerals.formatMoney` is
-  the single insertion point to make it API/DB-driven. Also reconcile the two backend sources
-  (`core.config` vs the T7-seeded `currency.*` Setting rows) at that time.
-- **Numeral system is locale-derived** (ar→Arabic-Indic, en→Western) (T9). The §12 *independent
-  user preference* is deferred; the formatter already takes an explicit `numeralSystem`, so the
-  toggle plugs into `lib/format/numerals.ts` without a refactor.
-- **Storefront pages render dynamically (SSR on demand); no static/CDN caching yet** (T9). §14
+- **Currency code + scale are build-time config (frontend env), not DB-driven** (T9) — **carried
+  with a trigger and an owner, T24.** The storefront formats prices from `NEXT_PUBLIC_CURRENCY_*`,
+  asserted in dev against the backend `GET /meta`. This is correct for a single-currency shop and
+  costs a rebuild only if the shop ever changes currency, which is not a thing a Libyan print shop
+  does casually. **Trigger:** multi-currency being wanted — one requester, not a hypothetical.
+  **Owner when it fires: whoever takes multi-currency**, which is the same task;
+  `lib/format/numerals.formatMoney` is the single insertion point, and the two backend sources
+  (`core.config` vs the T7-seeded `currency.*` Setting rows) get reconciled at the same time.
+- **Numeral system is locale-derived** (T9) — **carried with a trigger and an owner, T24.** §12 also
+  allows an *independent user preference*, which is not built. One correction worth making here,
+  since this entry has been repeating it since Phase 1: the parenthetical "(ar→Arabic-Indic,
+  en→Western)" is **wrong about what ships**. `numeralSystemForLocale` maps **both** locales to
+  `latn`, which is right for Libya and has been since Phase 1; what §12 requires and what the code
+  does is route every figure through `lib/format/numerals` rather than formatting in a component.
+  **Trigger:** a customer or the shop asking for Arabic-Indic digits. **Owner: whoever takes it** —
+  the formatter already accepts an explicit `numeralSystem`, so it is a preference store and a
+  toggle, not a refactor.
+- **~~Storefront pages render dynamically (SSR on demand); no static/CDN caching yet~~ — CLOSED at
+  phase-7 T22 (2026-09-11); headline struck at T24.** The closure was written into the body and the
+  headline left standing, the same one-step-milder version of the mis-statement above. Original: (T9). §14
   "statically cacheable" — cache headers + invalidation on admin edits — is Phase 7, alongside
   T5's deferred `Cache-Control`. **— CLOSED at phase-7 T22, 2026-09-11.** The catalogue pages now
   answer `s-maxage=3600, stale-while-revalidate` and an admin write drops the affected pages
@@ -10212,34 +10509,90 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   their own and deliberately so: the caching that §14 asks for is the **page** cache in the web
   tier, which is where the invalidation can be addressed to a slug — a header on the API response
   would be a second, uninvalidatable copy of the same policy. See D40 and D41.
-- No curved/arc Arabic text at launch (text-on-path breaks shaping in Fabric.js).
-- Cross-browser verification of Arabic shaping incomplete — 2 of 4 engines done as of
-  2026-08-13. Chromium 151 and Firefox 153 pass every check, and the §5.8 guardrail
-  breakages (per-char styles, charSpacing, justify, path) reproduce identically in both,
-  so those guardrails are engine-independent rather than Chromium workarounds. Safari
-  desktop and Safari on iOS are still untested and need Apple hardware — WebKit on Linux
-  is not a substitute, it shapes with HarfBuzz like the other two rather than CoreText.
-  Blocks Phase 3 acceptance only — not Phase 1 or Phase 2, neither of which touches the
-  canvas editor. To run it: open `spike/arabic-canvas.html` in the
-  browser under test (self-contained, no server or network) and read the results table
-  and user-agent banner it prints. Detail in `docs/decisions/ADR-001-arabic-text.md`.
+- **No curved/arc Arabic text at launch — CLOSED BY DECISION, not carried** (ADR-001; reconfirmed
+  2026-08-24 and dispositioned here at T24). Text-on-path breaks shaping in Fabric.js, so §5.8 item 4
+  disables curve for any text object containing Arabic, in the UI *and* at the API, with a bilingual
+  explanation rather than a greyed control with no reason. Phase 5's condition for revisiting was
+  *"if the shop confirms genuine customer demand for curved Arabic"*; it was **asked and answered no
+  on 2026-08-24**, so Latin-only stands and the ADR was not re-opened. This is a settled product
+  decision with a shipped, explained behaviour — not an unbuilt feature. **Trigger:** the shop
+  asking for it, which would reopen ADR-001 rather than start a task.
+- **Safari desktop and Safari on iOS have never been tested — AN ACCEPTED LAUNCH RISK, owned by the
+  product owner (Mohammed Elmargane), 2026-09-11 (D45).** Not "untested", not deferred, not a task:
+  it needs Apple hardware, which is a purchase and not engineering. This was the **oldest unmet
+  acceptance criterion in the project** — open since 2026-08-13, four weeks — and T24 was the last
+  task that could dispose of it, so it is disposed of rather than carried a fifth time.
+  - **What is known.** Chromium 151 and Firefox 153 pass every check. The §5.8 guardrail breakages
+    (per-char styles, `charSpacing`, justify, path) reproduce **identically** in both, which is
+    evidence they are engine-independent rather than Chromium workarounds. WebKit on Linux is not a
+    substitute: it shapes with HarfBuzz like the other two, and CoreText is the thing untested.
+  - **Why the risk is narrower than "two of four engines".** Every production artefact is rendered
+    server-side with the backend's own HarfBuzz (Rule 1), so a WebKit divergence would mis-place the
+    customer's **preview**, never the print file — and the §8 proof gate sits between the two, with
+    the customer looking at a server-rendered PDF before anything is pressed. The exposure is a
+    customer positioning text against metrics the press will not reproduce, which the proof catches.
+    It is real, and it is not "iOS customers cannot order".
+  - **The remedy if it fires:** escalate to `HarfbuzzShaper` behind the existing `TextShaper` seam —
+    which exists for precisely this, and is why ADR-001 wrote the seam before it was needed.
+  - **Trigger:** the first iOS customer reporting text that looks wrong, or anyone getting hold of a
+    Mac or an iPhone — whichever comes first. The check costs minutes: open
+    `spike/arabic-canvas.html` (self-contained, no server or network) **and** the shipped
+    `/ar/configure`, read the results table and the user-agent banner. Detail in
+    `docs/decisions/ADR-001-arabic-text.md` and D45.
 - ~~Server shaping stack not yet chosen.~~ **RESOLVED at Phase-4 Q1 (2026-08-23): Python** —
   `uharfbuzz` + `fontTools` in the existing RQ worker, no Node service. Rationale and the accepted
   trade-off (a small editor/server parity risk, which the proof gate exists to catch) are in the
   Phase 4 decisions section below.
-- `npm install` reports advisories from transitive/pinned deps of the fresh frontend
-  (as of 2026-08-13: 1 critical node-tar, high in postcss/sharp/fabric, moderate next-intl).
-  Not fixed in T1 because `npm audit fix --force` would break the SPEC-required exact Fabric
-  v6 pin and the framework majors. Fabric advisories are dormant (unused until Phase 3);
-  revisit dep bumps during Phase 7 hardening and re-check Fabric before Phase 3.
-- Local dev Python is 3.14; the project targets 3.12+ (`.python-version` pins `3.12`). All
-  deps incl. `asyncpg` built cleanly on 3.14 here — no action needed, just noting the drift.
-- **Phase 3 audit note — dormant Hard Rules become live once the configurator lands** (from the
-  2026-08-20 Phase 1–2 spec audit, which found zero violations in the completed phases). Hard
-  Rules 1, 3, 4 and 6 governing the canvas/Fabric/Zustand configurator and configurator inventory
-  are legitimately *untouched* today only because that surface arrives in Phase 3. They are NOT
-  satisfied — they are unexercised. When Phase 3 code is written, these are the first places
-  violations become possible and must be checked in the next audit:
+- **The parked npm advisories — TAKEN where the pins allow; the residue is named and argued**
+  (phase-7 T24, 2026-09-11, **D46**). Phase 1 parked them on 2026-08-13 with a hard constraint that
+  still holds: `npm audit fix --force` would move the SPEC-required exact Fabric v6 pin and the
+  framework majors. The **non-forced** fix was run and re-proved. **9 advisories (2 critical, 6
+  high, 1 moderate) → 7 (1 critical, 4 high, 2 moderate).**
+  - **Moved** — three real packages, the rest their platform binaries, all inside ranges
+    `package.json` already declared, so this is a lockfile change: **`next` 15.5.23 → 15.5.25**,
+    closing two *critical* advisories (unauthenticated RCE on Windows-hosted servers; RCE in the
+    image-optimisation API via AVIF); **`sharp` 0.34.5 → 0.35.4** (libvips/libheif CVEs);
+    **`js-yaml` 4.3.1 → 4.3.2**. Re-proved after the bump: `make lint`, `make test` (1617 + 650),
+    `make build` at an unchanged 103.0 kB shared, `make test-e2e` 23/23.
+  - **`fabric` 6.9.1 held, and "dormant" is retired as the reason.** Phase 1 called the Fabric
+    advisories dormant because nothing used Fabric yet; the configurator has been live since Phase 3,
+    so that word stopped being true and T24 re-checked rather than repeating it. Both advisories are
+    **SVG-export XSS** — `toSVG()` serialisation and gradient `colorStops` escaping — and a grep over
+    the whole frontend source finds **no `toSVG`, no `Gradient`, no `colorStops`**: the editor
+    serialises with `toObject()`/`toJSON()` and rasterises thumbnails with `toDataURL`. The path is
+    **unreachable**, which is a stronger claim than dormant and is the one that stands.
+  - **`next-intl` 3.26.5 held** — the fix is 4.x, a major across every message-bag call site and the
+    middleware. The open redirect is the live half; the prototype pollution needs
+    `experimental.messages.precompile`, which this project does not use.
+  - **Two of the seven are against packages that are not installed**, recorded because a "critical"
+    in `npm audit` otherwise reads as a critical in the product. `tar` and `canvas@2.x` are reachable
+    only through `fabric`'s **optional** `canvas ^2.11.2`; this project supplies its own
+    `canvas@3.2.3` devDependency for the Node-side Fabric layout tests, npm dedupes to it, and
+    `npm ls tar` returns empty. Neither is on disk; neither ships to a browser; `canvas` is a
+    devDependency regardless. The remaining `postcss 8.4.31` is `next`'s own bundled copy, build-time.
+  - **Trigger:** a Fabric 7 migration or a `next-intl` 4 migration, each its own task. **Owner when
+    either fires: whoever takes that migration** — the advisory is a reason to do it, not the work.
+- **Local dev Python is 3.14; the project targets 3.12+** (`.python-version` pins `3.12`) —
+  **an accepted, informational drift; no action, confirmed at T24.** Every dependency including
+  `asyncpg` builds cleanly on 3.14 here, and the full suite (1617 tests) is green on it. The pin is
+  the *floor* the deployment targets, not a ceiling, and `deploy/` installs against the VPS's own
+  interpreter. The value of the note is that a failure reproducible only here may be a 3.14 artefact,
+  which is a debugging hint rather than a gap. **Trigger:** a test that passes on 3.12 and fails on
+  3.14, or vice versa.
+- **~~Phase 3 audit note — dormant Hard Rules become live once the configurator lands~~ — DISCHARGED;
+  struck at phase-7 T24, 2026-09-11.** This was a *watch list* for a surface that had not been built
+  yet, and every item on it has since been built and audited. All six Hard Rules have been live since
+  Phase 4 and `docs/CONVENTIONS.md` §1 says so in as many words ("There is no longer any rule you can
+  ignore as 'not yet reached'"). Each of its four warnings was acted on rather than merely watched:
+  Rule 4's colour/method literals are why the rule engine reads `allowed_methods` off rows — T24's
+  own `scripts/loadcheck.py` is the proof, since it builds a priced design **without naming a single
+  colour, method, font or price** and could not have been written against a hardcoded engine;
+  Rule 2's display-only hint and the §4 409 re-confirm are pinned by `test_checkout.py` and were what
+  T20 found a live defect in; Rule 3's design re-validation runs on every quote and again at
+  checkout (and is the ~12 ms the load-check entry above measures); Rule 1/6's canvas boundary is
+  covered by `lib/canvas/viewport.test.ts` and the T20 contract check. The two gating items it
+  ended on are both disposed above — the Fabric advisories (D46) and the Safari/iOS gate (D45).
+  **Nothing carries forward.** The original watch list follows, for the record of what was checked:
   - **Rule 4 (no hardcoded rules):** colour names and print-method names must come from DB rows.
     Watch for literals like `if color === "Black"`, hardcoded method lists, or price/vinyl deltas
     baked into components instead of read from the catalogue/rules tables.
@@ -10256,6 +10609,20 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   - Also re-check the Fabric v6 advisories (currently dormant, see the `npm install` note above)
     and re-run the §5.8 Arabic-shaping cross-browser verification (Safari desktop + iOS still
     untested) — both gate Phase 3 acceptance.
+
+> **Disposal result, phase-7 T24, 2026-09-11 — 50 entries, nothing left undisposed.**
+> **29 closed with evidence**, **18 carried with a named trigger**, **3 accepted risks with a name
+> against them** (the Safari/iOS shaping gate, owned by the product owner; §13.6's second media host,
+> decided by the product owner at D35; and the stale-once cache tag, which is documented behaviour
+> with nothing to fix). **No entry ends in "deferred", and no entry points at a later phase** —
+> there is none. Every carried entry names both the condition that reopens it *and* who owns it when
+> it fires, which is the half the working agreement added after three entries closed with "a later
+> task can add it" and sat unbuilt for five phases.
+>
+> **How to re-audit this in one pass:** every entry's first line is either struck through (closed) or
+> its body contains a bolded **Trigger:** with an owner beside it. An entry that satisfies neither
+> has been added without being dispositioned, and the rule at the top of this section is the one it
+> failed.
 
 ## Deviations from spec
 - **`DesignFont` gains a `storage_key`, beyond §3's column list** (Phase 7, T12 —

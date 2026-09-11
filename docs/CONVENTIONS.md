@@ -527,7 +527,36 @@ The convention T20 established. Any change to a route, a Pydantic response model
 
 ---
 
-## 11. Working agreement (process)
+## 11. Operations (Phase 7) — realised patterns
+
+Four constraints T19/T21 established. Each fails **silently in production** if broken — no error,
+no log line, just a platform that has quietly stopped doing something — which is why they are rules
+here and not just comments in `deploy/`.
+
+- **The edge proxies `/media/*`; it never serves it.** Putting a `file_server` at the Caddy layer is
+  the obvious performance win and it would republish every customer photograph and every
+  bank-transfer receipt to anyone holding a URL. `SignedStaticFiles` in the application is the only
+  thing enforcing §13.5's signature and D21's per-prefix headers, and a request that never reaches
+  the application is never checked. The reasoning is written at the line someone would edit
+  (`deploy/Caddyfile`), not only in the decision log.
+- **The API host and the site must share a registrable domain.** The session cookie is
+  `SameSite=Lax`, which browsers judge on the registrable domain — `api.nibras.ly` beside
+  `nibras.ly` works, `nibras-api.net` means every authenticated request silently stops carrying the
+  session, with CORS configured perfectly and nothing logged anywhere. `credentials: "include"` does
+  not override SameSite. Moving the API off the domain means making the cookie `SameSite=None;
+  Secure` **first**.
+- **With no `SENTRY_DSN`, the structured JSON logs *are* the error tracker** (D31) — not a
+  degraded mode to apologise for, and `RUNBOOK.md` says so in as many words rather than implying an
+  error tracker that does not exist. Which means a failure path without a structured log line is a
+  failure nobody can see: log the failure branch, not only the success one, and pass `exc_info=True`
+  through a chain that actually has `format_exc_info` in it.
+- **A backup that has not been restored is not a backup.** `backup_db.sh --check` restores what it
+  just wrote and compares it table by table, and the nightly timer runs that form. A dump job whose
+  output has never been read back is the third of this platform's silent failures.
+
+---
+
+## 12. Working agreement (process)
 
 - **One task per session.** Do not start the next task unprompted (`CLAUDE.md`).
 - Never scaffold placeholder files or tables for future phases.
@@ -541,7 +570,7 @@ The convention T20 established. Any change to a route, a Pydantic response model
 
 ---
 
-## 12. Commands
+## 13. Commands
 
 - API dev: `make dev-api` (scratch: `make dev-api-scratch`)
 - Worker: `make dev-worker` (scratch: `make dev-worker-scratch` — pair it with the scratch API)
@@ -551,3 +580,13 @@ The convention T20 established. Any change to a route, a Pydantic response model
 - Tests: `make test`
 - API contract: `make openapi` (regenerate `openapi.json`), `make contract` (check the mirrors)
 - Lint: `make lint`
+- Browser specs: `make test-e2e` — resets the scratch DB and starts its own API; **not** in
+  `make test`, which stays the fast hermetic gate
+- Production build: `make build` (`next build` plus the §14 bundle budget, which fails the build)
+- Scratch DB: `make scratch-reset` — the throwaway database every data-mutating walkthrough runs
+  against (§3). Destructive, and its name is fixed in the Makefile so it can only hit that one.
+- Backup + restore drill: `make backup` (dump, rotate, then restore what it just wrote and compare)
+- Measurements, on demand and never in `make test`: `make loadcheck` (the §15 load check — a p95
+  and error-rate gate that exits non-zero) and `make lighthouse-configure` (the §14 mobile proxy).
+  Both need a running server and neither is reproducible across machines, which is why they are
+  run deliberately and their results recorded rather than asserted in CI.

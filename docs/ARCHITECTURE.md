@@ -2,8 +2,9 @@
 
 For whoever maintains this next. This documents the parts of the system whose design is not obvious
 from the code alone — chiefly the **stole configurator** (the Fabric/Zustand boundary and the two-tier
-Arabic model) and the **production pipeline** (SPEC §16). It describes **what exists today**
-(through Phase 5). The full requirements are
+Arabic model) and the **production pipeline** (SPEC §16). It describes **what exists today**, which
+as of Phase 7 is the whole system: all seven phases are built and §16's checklist is complete. The
+full requirements are
 `docs/SPEC.md`; the decision record for Arabic is `docs/decisions/ADR-001-arabic-text.md`; conventions a
 change must follow are `docs/CONVENTIONS.md`; current build state is `docs/BUILD_STATE.md`.
 
@@ -309,6 +310,58 @@ generation commits incrementally and the ZIP download streams rather than being 
 memory. Storage keys keep their existing `production/{order_number}/…` namespace: §7's nested shape
 is the **ZIP member path**, which is what the acceptance opens.
 
+## Upload orders (Phase 7)
+
+Every phase up to here rendered what the shop's own editor produced. §9 adds the opposite: the
+**customer supplies the finished file**, and the platform's job stops being *make the artwork* and
+becomes *tell them what is wrong with theirs, then print it anyway if they say so*. It is the second
+order path, and almost every instinct carried over from the first one is wrong on it.
+
+### Warnings are not gates, and that is the product decision
+A print customer usually knows their file is unconventional and wants it printed regardless, so §9's
+checks — effective DPI at the ordered size, colour mode, bleed, embedded fonts, transparency, page
+count — are **warnings the customer acknowledges**, never refusals. The one hard block is a file
+that cannot be read at all (`preflight.corrupt`). The shape that makes this honest is the
+`not_checked` rule: every result carries **exactly one finding per check**, and a check that cannot
+run on a given format says so with a reason. A warning list that silently omitted what it could not
+inspect would read as a clean bill of health, which is the opposite of what §9 is for.
+
+### The acknowledgement is frozen, because it is a record of what was agreed
+`UploadedAsset` holds the codes the customer accepted and when, and checkout copies both into
+`OrderItem.artwork_snapshot` alongside the storage key (Rule 3's freeze, one line over from
+`design_json`). Both copies exist deliberately: the asset row can change afterwards — a customer can
+re-acknowledge, a re-scan can land — and §9 asks what the customer accepted **at the time they
+ordered**. The live row answers "what does this file look like now"; the snapshot answers "what was
+agreed", and only one of those is evidence.
+
+### The scan gate sits at the staff door, not at checkout
+`VirusScanner` is the same interface shape as `PaymentProvider` and `NotificationChannel`
+(`ClamdScanner` over a unix socket, `NullScanner` otherwise), and it **fails closed**: no scanner
+means status stays `pending`, which means the gate stays shut. The gate itself is on
+`generate_for_order` and the admin artwork route — the manufacturing artefacts staff download — and
+*not* on checkout, because blocking a sale on an async scan turns a slow scanner into a lost order
+(§9's words are "before the file is accessible to staff"). The customer's own proof is outside the
+gate too, for the same reason it would otherwise arrive through the side door: showing customers
+their own file is not staff access. An `infected` result quarantines the object to a non-public
+prefix and appends a §8 event to every live order naming it — an event that **changes no status**,
+because §8 has no "flagged" state and inventing a thirteenth one would strand orders in a state
+neither transition table can leave.
+
+### An upload order has no §6 artefact, and that is a shape rather than a gap
+`_allowed_targets` picks the configured §8 graph only for a **design** line, so an upload order walks
+the *standard* graph: it never reaches `proof_sent` or `in_production`, and the pipeline generates
+nothing for it. This is correct and is the thing most likely to be misread as missing work. §6
+renders configured stoles from canvas JSON; printing a customer-supplied file is a different
+operation the spec does not describe. An upload order's "production file" **is the customer's own
+file**, served by the admin artwork route once the scan is clean. What the checkout guarantees is
+that everything a pipeline would need is frozen and reachable — `OrderItem.uploaded_asset_id` plus
+the snapshot's `storage_key`.
+
+The line itself is an ordinary `ProductVariant` line (the `PRINT-UPLOAD-*` sizes), so it prices
+through `VariantPricing` with no second pricing path; the size is variant data and the artwork
+changes no money. It is exempt from the stock check, because a print service is made to order and
+the variant is a *size*, not a countable item.
+
 ## Backend shape (brief)
 Routers (`api/`) stay thin; business logic lives in `services/`; Pydantic `schemas/` are the wire
 contract; domain errors surface as machine `{"code": …}` keys the client localizes. Rules that gate the
@@ -317,12 +370,30 @@ colour or rewording a disabled-method reason is a row change with no deploy. Con
 `BaseSettings` over `.env` (documented in `.env.example`); files go through the `StorageBackend`
 interface.
 
-## Not yet built
-- **Upload orders + hardening (Phase 7).** Model-based **background removal** is deferred there
-  (Phase-5 Q8): Phase 5 ships a plain white-background threshold removal instead, because whether
-  customers put photographs on stoles at all is the least-validated assumption in the product, and
-  an ML dependency for unproven demand is the wrong trade. If the threshold starts failing on real
-  uploads, that is the evidence that justifies the model. §11's production-day view and low-stock
-  alerting UI, and the configurator-inventory admin pages, are Phase 7 too — their routers exist.
-- **Deployment deliverables still outstanding (§16, Phase 7):** the `nibras-api`/`nibras-web` systemd
-  units, the `Caddyfile`, and `scripts/backup_db.sh`. The worker + proof-reminder units ship today.
+## Not built, and why
+
+Phase 7 was the last phase; §16's checklist is complete and every §15 acceptance passes. What
+follows is therefore not a backlog — there is no phase to point at — but the short list of things a
+reader will look for and not find, each with the condition that would bring it back. The full ledger,
+with evidence and owners, is "Known gaps / deferred" in `docs/BUILD_STATE.md`.
+
+- **Model-based background removal — closed, not deferred** (phase-7 D5). Its Phase-5 condition was
+  *"build it only if sublimation photo uploads have proven to be real demand"*; there is no
+  production traffic, so that proof cannot exist before launch, and it had already been deferred
+  three times. The white-background threshold remover beside it (`services/assets.
+  remove_white_background`) is a shipped §5.7 feature and covers the logos and marks customers
+  actually upload. Reopens if photo uploads appear in real orders.
+- **Weight-based shipping.** The seam is right — `ShippingRateType` takes a fourth member and
+  `services/shipping` branches per type — and the missing input is **shop data entry**: nothing in
+  the catalogue carries a weight. Reopens when the shop asks for it *and* commits to weighing the
+  catalogue, in that order.
+- **An admin user-management router.** `viewer` was removed rather than scoped (D1) because a role
+  that can only be created by hand-written SQL is not a role; this router is the actual work behind
+  ever having a read-only account. Reopens when the shop wants one without direct SQL.
+- **An S3 `StorageBackend`.** The interface exists so it drops in. Reopens on outgrowing one box.
+- **PDF and EPS preflight previews.** Rasterising either needs Ghostscript, poppler or pdfium, none
+  of which is installed on a no-container VPS; both record `no_rasterizer_for_format` and the admin
+  view shows format, pages, page size and colour mode instead. One function changes when it fires.
+- **Safari desktop and iOS Arabic shaping are unverified** — an accepted launch risk, not a task
+  (it needs Apple hardware). The escalation path is `HarfbuzzShaper` through the existing
+  `TextShaper` seam, which exists for exactly this.
