@@ -1,0 +1,43 @@
+meta {
+  name: Replace Price Tiers
+  type: http
+  seq: 55
+}
+
+put {
+  url: {{baseUrl}}/admin/products/:product_id/price-tiers
+  body: json
+  auth: none
+}
+
+params:path {
+  product_id: {{product_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "tiers": [
+      {
+        "min_qty": 0,
+        "max_qty": 0,
+        "unit_price": 0
+      }
+    ]
+  }
+}
+
+docs {
+  Replace Price Tiers
+  
+  `PUT /admin/products/{product_id}/price-tiers` — operationId `replace_price_tiers_admin_products__product_id__price_tiers_put`.
+  
+  Path variables (set them in the environment): {{product_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

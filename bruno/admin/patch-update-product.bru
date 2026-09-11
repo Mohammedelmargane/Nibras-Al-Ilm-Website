@@ -1,0 +1,49 @@
+meta {
+  name: Update Product
+  type: http
+  seq: 52
+}
+
+patch {
+  url: {{baseUrl}}/admin/products/:product_id
+  body: json
+  auth: none
+}
+
+params:path {
+  product_id: {{product_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "category_id": 0,
+    "slug": "",
+    "name_ar": "",
+    "name_en": "",
+    "description_ar": "",
+    "description_en": "",
+    "type": "standard",
+    "base_price": 0,
+    "is_active": false,
+    "meta_title_ar": "",
+    "meta_title_en": "",
+    "meta_description_ar": "",
+    "meta_description_en": ""
+  }
+}
+
+docs {
+  Update Product
+  
+  `PATCH /admin/products/{product_id}` — operationId `update_product_admin_products__product_id__patch`.
+  
+  Path variables (set them in the environment): {{product_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

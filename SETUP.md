@@ -178,11 +178,43 @@ order, they never render a production artefact.
 A failing run leaves a screenshot and a trace under `frontend/test-results/`; open one with
 `cd frontend && npx playwright show-trace test-results/<dir>/trace.zip`.
 
+## 8. Deploying to a server
+
+Everything above is a development machine. Production is a **single VPS, no containers** (SPEC §1):
+uvicorn and `next start` on loopback ports, both reverse-proxied by Caddy, with the API, the web
+process, the RQ worker and three timers all as systemd units. The artefacts are in `deploy/` and
+`backend/scripts/`:
+
+| File | What it is |
+|---|---|
+| `deploy/nibras-api.service` | uvicorn, `app.main:app` |
+| `deploy/nibras-web.service` | `next start` — serves an existing build, does not make one |
+| `deploy/nibras-worker.service` | the RQ consumer (renders + notifications) |
+| `deploy/nibras-{asset-sweep,proof-reminder,backup}.timer` | the three scheduled jobs |
+| `deploy/Caddyfile` | two vhosts, automatic HTTPS, and §13.6's optional `media.` host |
+| `backend/scripts/backup_db.sh` | `pg_dump` + rotation + a **verified restore** (`--check`) |
+| `bruno/` | the §16 API collection, generated from `openapi.json` |
+
+**The full install, release and operations procedure is `docs/RUNBOOK.md` → "Production
+operations".** Three things from it are worth knowing before you start, because each one fails
+quietly rather than loudly:
+
+1. **The API host and the site must share a registrable domain** (`nibras.ly` +
+   `api.nibras.ly`). The session cookie is `SameSite=Lax`, judged on the registrable domain, so an
+   unrelated API domain means authenticated requests silently stop carrying the session.
+2. **`make build` before restarting `nibras-web`, every release.** `next build` inlines every
+   `NEXT_PUBLIC_*` value and every component; restart without it and the site serves the previous
+   release with no error anywhere.
+3. **Caddy must proxy `/media/*` to the API, never serve it from disk.** The signature gate on
+   §13.5's uploaded assets and on bank-transfer receipts lives *in the application*. The shipped
+   Caddyfile does this correctly and says why in a comment.
+
 ## Make targets
 
 Run `make help` for the full list: `install`, `dev-api`, `dev-web`, `migrate`, `seed`,
 `build`, `test`, `test-e2e`, `lint`, `format`, `clean` (plus `dev-api-scratch` /
-`scratch-reset` for acceptance walkthroughs).
+`scratch-reset` for acceptance walkthroughs, `openapi` / `contract` for the API contract
+artefacts, and `backup` for the database dump + restore check).
 
 > **Phase note:** Phases 1–5 are complete — every target above is functional, and each phase's
 > SPEC §15 acceptance walkthrough has been run live and passes. Phase 5's was run on a phone-sized

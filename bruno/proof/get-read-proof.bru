@@ -1,0 +1,28 @@
+meta {
+  name: Read Proof
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/proof/:token
+  body: none
+  auth: none
+}
+
+params:path {
+  token: {{token}}
+}
+
+docs {
+  Read Proof
+  
+  The proof under review — no login, the token is the capability (§8).
+  
+  `GET /proof/{token}` — operationId `read_proof_proof__token__get`.
+  
+  Path variables (set them in the environment): {{token}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

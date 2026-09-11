@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T20 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T21 built). Phases 1–6 complete.
 
 **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
@@ -12,7 +12,33 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T20 (Phase 7) — the OpenAPI contract test, and the checkout refusal a
+Last completed task: **T21 (Phase 7) — the §16 deployment deliverables, and the two ways this
+platform breaks quietly on a real host** (2026-09-11). §16's checklist is now complete: the
+`nibras-api` and `nibras-web` units, `deploy/Caddyfile`, `backend/scripts/backup_db.sh`, and the
+Bruno collection — **generated from the `openapi.json` T20 committed**, which is what answered the
+Phase-1 objection that a hand-authored collection "would go stale immediately". **Two findings
+came from reading the code rather than from the spec, and both fail silently in production.**
+(1) **The Caddyfile must *proxy* `/media/*`, never serve it.** `SignedStaticFiles` in the
+application is the only thing enforcing §13.5's signature on `assets/` and `receipts/` and D21's
+per-prefix headers; a `file_server` at the edge — the obvious performance win — would republish
+every customer photograph and every bank-transfer receipt to anyone holding a URL, re-opening
+exactly the hole T10 closed. The reasoning is written at the line someone would edit, not only in
+the decision log (D35). (2) **The API host and the site must share a registrable domain.** The
+session cookie is `SameSite=Lax`, judged on the registrable domain — so `api.nibras.ly` works and
+`nibras-api.net` would mean every authenticated request silently stops carrying the session, with
+CORS configured perfectly and no error anywhere (D34). Nothing in the repo had stated it; four
+files do now. The backup **verifies its own restore nightly** (D36) rather than leaving that as a
+drill someone remembers: `--check` restores what it just wrote, compares it table by table
+one-directionally (the live source may have gained rows, never lost them), and asserts the restored
+`alembic_version` — proved working against `nibras_scratch` (32 tables, 142 rows) **and proved able
+to fail**, exit 1 on a truncated dump. The same hardening block went on **all five** units rather
+than only the two new ones, at `ProtectSystem=full` not `strict`, because a directive that turns an
+upload into a 500 gets deleted by whoever is on call (D38). **`docs/RUNBOOK.md` was owned by
+`root` and unwritable** — which is why T19's claimed Operations section never existed; it is written
+now. `make lint` green, `make test` **1600** backend (+4) + **614** frontend green,
+`systemd-analyze verify` clean on 5 units + 3 timers, `caddy validate` valid in both vhost states.
+
+Previous task: **T20 (Phase 7) — the OpenAPI contract test, and the checkout refusal a
 configured-stole customer could not see** (2026-09-10) — the Phase-6 §1 item 5 gap, deliberately
 deferred to here. The 23 Zod mirrors in `frontend/lib/api/` were hand-maintained copies of the
 Pydantic schemas and **nothing had ever compared them**; the check now does, from the committed
@@ -35,7 +61,7 @@ OpenAPI document did not carry at all** — `PriceChangedResponse` existed and w
 envelope and all. `make lint` green, `make test` **1596** backend (+1) + **614** frontend (+189)
 green, `make test-e2e` 18/18, `make build` green at shared 103.0/115.0 kB.
 
-Previous task: **T19 (Phase 7) — Sentry, `/health` completion, and the two ways a customer's
+Before that: **T19 (Phase 7) — Sentry, `/health` completion, and the two ways a customer's
 phone number reached an error report** (2026-09-10) — §14's third clause. **Two of its three parts
 existed; the third did not, and neither did the correlation id that makes any of them useful:**
 there was no error tracking of any kind, nothing structured ever logged a server error, and
@@ -72,7 +98,7 @@ DSN-less build never fetches it and §14's budget is untouched. `make lint` gree
 **1592** backend (+34) + **425** frontend (+8) green, `make test-e2e` 18/18, `make build` green at
 shared 102.0/115.0 kB.
 
-Before that: **T18 (Phase 7) — the reporting dashboard, and the chart that was drawing a
+And before that: **T18 (Phase 7) — the reporting dashboard, and the chart that was drawing a
 timeline it did not have** (2026-09-10) — the screen for §11's *"Reports"*. T17 built all five
 figures and **nothing called them**: `GET /admin/reports` answered the whole dashboard in one
 payload and no page asked it anything, so the reports were readable by a developer with an HTTP
@@ -617,6 +643,129 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T21 (Phase 7) — §16 deployment deliverables (ops)** (2026-09-11). §16, §1 "Deployment (no
+  containers)", §13.6. deps: —. **Q12 was already answered as D21** (T10, 2026-09-07), which names
+  T21 as the `media.` vhost's owner; the phase plan's "still open" list was stale. New decisions:
+  **D34–D38**.
+  - **What existed and what did not.** `deploy/` held the worker, proof-reminder and asset-sweep
+    units; there was **no `nibras-api` unit, no `nibras-web` unit, no `Caddyfile`, no
+    `backup_db.sh` and no API collection**. All five now exist, and `systemd-analyze verify` is
+    clean on five units and three timers (the `/opt/nibras` "not executable" notices are the same
+    baseline the three pre-existing units give on a dev box, not a regression).
+  - **The Caddyfile proxies `/media/*` to the application, and the file says why at the line
+    someone would edit (D35).** This is the finding of the task. `app.main._mount_local_storage`
+    serves the public prefixes through `core.storage.SignedStaticFiles`, which is the **only** thing
+    enforcing §13.5's expiring signature on `assets/` and `receipts/` and D21's per-prefix
+    `Content-Disposition` / `Cache-Control`. A `file_server` rooted at `storage/` — faster, and the
+    obviously correct thing to write — knows none of it: it would publish every customer's uploaded
+    photograph and every bank-transfer receipt, an account name and an amount, to anyone holding or
+    guessing a URL, forever. That is the hole phase-7 T10 was written to close, re-opened by a
+    performance tweak. **The wrong version is the attractive one**, which is why the reasoning is
+    inline rather than only in the decision log. Two corollaries: `Cache-Control` and
+    `Content-Disposition` are never set at the edge (D21 decides them per prefix, and one edge-wide
+    value flattens all five into whichever is wrong for the receipt), and there is no
+    `request_body { max_size }` (the §9 ceiling is a `Setting` row the app refuses with a
+    localizable 413; a smaller edge limit answers with Caddy's HTML error page, in neither of the
+    shop's languages).
+  - **The API host and the site must share a registrable domain, and nothing said so (D34).** The
+    second finding, also from reading rather than deploying. `_set_session_cookie`
+    (`api/auth.py:41`) sets a **host-only** cookie with `SameSite` from config, documented `lax` in
+    production. SameSite is judged on the **registrable domain**, so `nibras.ly` + `api.nibras.ly`
+    are same-site and it works — but give the API an unrelated domain and **every authenticated
+    request silently stops carrying the session**: `credentials: "include"` does not override
+    SameSite, and a correct CORS allowlist does not help, because CORS governs whether the response
+    may be *read* while SameSite governs whether the cookie is *sent*. The symptom is a site that
+    logs you in and then behaves as a guest. Now stated in four places (both `.env.example`s, the
+    Caddyfile header, the runbook) with the `SameSite=None; Secure` escape hatch named.
+  - **`--proxy-headers` on the API unit is load-bearing, not decoration.** Seven routes rate-limit
+    by `request.client.host` (§13.4 — design saves, quotes, uploads, the class form, the proof
+    endpoint, the order lookup, the receipt upload). Behind Caddy without it, every client is
+    `127.0.0.1` and all seven buckets collapse into **one shared bucket**, so one person exhausts
+    the limit for everybody. The unit sets `--proxy-headers --forwarded-allow-ips 127.0.0.1`.
+  - **The backup proves its own restore, every night (D36).** §16 asks for "pg_dump + rotation";
+    `backup_db.sh --check` also restores the dump it just wrote into a throwaway database, compares
+    it table by table, asserts the restored `alembic_version`, and drops it — and
+    `deploy/nibras-backup.service` passes the flag. T21's own verify clause says an unverified
+    backup script is worse than none, and a flag is the difference between a property that holds
+    and a sentence in a document. **The comparison is deliberately one-directional**: the live
+    source may have *more* rows than the dump (writes after the snapshot) and never fewer, which is
+    what makes it safe to run nightly against a live database without paging someone every time an
+    order arrives mid-dump. A **timer, not cron** (§1 says cron; phase-4 Q8 already chose timers for
+    the same job shape, and a timer adds journal capture, `Persistent=true` catch-up and
+    `systemctl list-timers`); the cron one-liner is in the runbook.
+  - **The Bruno collection is generated and pinned (D37)** — 128 files, 109 operations, one folder
+    per OpenAPI tag. The Phase-1 deferral was right that a hand-authored collection "would go stale
+    immediately"; **T20 is what made the other answer possible**. `backend/scripts/gen_bruno.py`
+    reads the committed `openapi.json`, `make openapi` regenerates both in order, and
+    `tests/test_bruno_collection.py` fails when the collection falls behind — including a count
+    assertion, so a generator that silently emitted nothing cannot pass the diff. Path parameters
+    bind to environment variables (fill `order_number` in once, not per request) and **every
+    variable ships empty**, `csrfToken` included, with a test asserting it stays that way: an
+    environment file is exactly where a real token gets pasted "just for a minute" and committed.
+    Two things a generated collection cannot know are named in the runbook rather than papered over:
+    **order** (log in before `/cart`) and **which namespace a shared variable means** (`slug` is a
+    category slug on one route and a product slug on another, so one value cannot satisfy both).
+  - **One hardening block, on all five units, at `ProtectSystem=full` (D38).** Hardening only the
+    two new files would make `deploy/` look like a considered split when it was really chronology —
+    and the worker is the process that opens customer-uploaded files. `full` not `strict`: `strict`
+    would need `STORAGE_LOCAL_ROOT`, `BACKUP_DIR` and the font cache named again as
+    `ReadWritePaths=`, and the day one moves in `.env` the unit keeps starting while uploads fail
+    from inside a directive nobody remembers adding. **A hardening directive that turns an upload
+    into a 500 gets deleted by whoever is on call**, which ends with less hardening than this.
+  - **`docs/RUNBOOK.md` was `root:root` and unwritable, and that is why T19's Operations section did
+    not exist.** Found while writing this task's own deliverable — T19's entry claims the file
+    gained an Operations section with `journalctl … | jq` lines; it never did, and T19 was not
+    careless, it was blocked by a file permission with no error it could act on. Reported in the
+    T19 commit message when the T19/T20 commits were split, and **closed here**, inside the task
+    that owns the file. (`docs/CLAUDE_CODE_SETUP.md` had the same ownership; both were chowned by
+    the product owner on 2026-09-11 — `sudo` cannot authenticate without a TTY in this session.)
+    The new **Production operations** half covers the install, the release order, log reading,
+    `/health` interpretation, the restore drill and the collection.
+  - **Verified.**
+    1. `systemd-analyze verify` — clean on `nibras-{api,web,worker,proof-reminder,asset-sweep,backup}.service`
+       and the three timers.
+    2. `caddy validate --adapter caddyfile` — **valid**, and valid again with the `media.` vhost
+       uncommented, so the half that ships commented out is known to parse. `caddy fmt` clean.
+       (Caddy is not installed on this box; the v2.11.4 release binary was fetched to the session
+       scratchpad, which is where it stayed.)
+    3. `backup_db.sh --check` against `nibras_scratch` after `make scratch-reset`: **32 tables, 142
+       rows, restored at migration `a2c4e6b8d0f1`**. Rotation proved with `BACKUP_KEEP=3` — five
+       dumps written, three survive. Refuses to guess a target (exit 2 with no `DATABASE_URL` and no
+       reachable `.env`). **Proved able to fail:** a copy that truncates its own dump before the
+       restore exits **1** at `pg_restore: could not read from input file`, and the `trap` drops the
+       throwaway database (confirmed: no `%restorecheck%` rows left in `pg_database`).
+    4. The collection **executed**, not merely parsed: `npx @usebruno/cli run` against a scratch API
+       — all three `catalogue` requests 200 with a real slug filled in, and all five `auth` requests
+       reaching the right routes with the right refusals (200 guest, 200 me, 422 on an empty login
+       body, 403 with no CSRF token). The environment was restored empty afterwards.
+    5. Revert-proof for the new test: a route added to `api/meta.py` with the schema regenerated and
+       the collection not makes `test_bruno_collection.py` fail with *"the schema has 110 operations
+       and the collection has 109 requests. run `make openapi`"*. Reverted; `make openapi` produces
+       no diff.
+    6. `make lint` green; `make test` **1600** backend (+4) + **614** frontend green.
+  - **Files.** New: `deploy/nibras-api.service`, `deploy/nibras-web.service`,
+    `deploy/nibras-backup.service` + `.timer`, `deploy/Caddyfile`, `backend/scripts/backup_db.sh`,
+    `backend/scripts/gen_bruno.py`, `bruno/` (128 files), `backend/tests/test_bruno_collection.py`.
+    Changed: the three existing units (the hardening block), `Makefile` (`make openapi` does both
+    artefacts, `make contract` covers both, new `make backup`), `backend/.env.example` (production
+    values, the cookie constraint, `WEB_CONCURRENCY` / `BACKUP_DIR` / `BACKUP_KEEP` marked `[ops]`
+    as not read by the app), `frontend/.env.example` (the rebuild-or-nothing-changes rule),
+    `SETUP.md` (§8 "Deploying to a server"), `docs/RUNBOOK.md`, `.gitignore` (`backups/`),
+    `docs/decisions/phase-7-decisions.md`.
+  - **`systemd-analyze security` was planned and not run.** Unlike `verify`, it queries the
+    *installed* unit through the running systemd, so it needs the file in `/etc/systemd/system` and
+    a `daemon-reload` — root on this box. `verify`, which is what T21's clause asks for, passes.
+    **Not a deferral and not a gap:** it is a score, not a check, and D38 records the reasoning the
+    score would have summarised. Whoever installs these units gets it for free with one command,
+    and the runbook's install section is where it belongs if the shop wants it recorded.
+  - **What §16 still does not automate, listed in the runbook rather than implied by silence:** no
+    monitoring polls `/health`; no log shipping or journal retention policy; **no off-host copy of
+    the dumps** (local disk only — survives a dropped table, not a dead host); and **no `storage/`
+    backup** — the database dump does not contain customer uploads, and while §6 artefacts can be
+    re-rendered from a restored database, a customer's uploaded artwork cannot. Each is an
+    **accepted risk with the shop named against it**, not a task: they are host-provisioning
+    choices, not code.
+
 - **T20 (Phase 7) — OpenAPI contract test: the Zod mirrors against the schema (frontend + backend)**
   (2026-09-10). §14, §16. deps: —. No open question. Closes the Phase-6 §1 item 5 gap, which was
   deliberately deferred to Phase 7 *"where the OpenAPI surface has stopped moving"*.
@@ -9257,13 +9406,17 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   number here would be the hardcoded manufacturing rule Rule 4 exists to prevent. **Trigger:** the
   shop measuring its press bed. Two `Setting` rows, no code. The structural checks (a repeated role,
   ≥1 panel, dimensions ≥ 1 mm, valid behaviour enums) are live regardless.
-- **§13.6's *separate domain* half is not built; only the header is** — phase-7 T10, 2026-09-07.
-  §13.6 offers "a separate domain **or** `Content-Disposition: attachment`". D21 takes the header,
-  which ships and is enforced on `assets/` and `receipts/`, and defers the second domain — a `media.`
-  host in the Caddyfile that a deployment can switch on without touching application code. **The
-  Caddyfile does not exist yet:** it is part of §16's deployment deliverables, which are **T21**.
-  Nothing in the application changes when it lands; the header stays either way, because the two
-  measures are additive rather than alternatives once the host exists. **Owner: T21.**
+- **§13.6's *separate domain* half is ready to switch on, and off by default** — phase-7 T10 took
+  the header (D21); **T21 wrote the vhost** (2026-09-11), which is what it was waiting for. §13.6
+  offers "a separate domain **or** `Content-Disposition: attachment`". The header ships and is
+  enforced on `assets/` and `receipts/`; `deploy/Caddyfile` now carries a **commented
+  `{$NIBRAS_MEDIA_HOST}` vhost** proxying only `/media/*`, with the four steps to enable it in
+  place — and it is **validated in both states**, so the half that ships commented is known to
+  parse. Switching it on touches no application code: every stored URL derives from
+  `STORAGE_LOCAL_BASE_URL`. **This is an accepted risk with a name against it, not a deferral:**
+  the two measures are additive, the header alone closes the actual risk (a served file executing
+  in the app's origin), and a second host is a DNS and certificate obligation the shop takes on.
+  **Decided by the product owner, 2026-09-11 (D35); the shop turns it on when it wants it.**
 - **A design thumbnail is public to whoever holds its URL** — phase-7 T10, 2026-09-07, **deliberate
   and recorded as D21**, not an oversight. `designs/` is unsigned because a thumbnail is generated
   rather than uploaded (§13.5's noun), because Q12 names it as content meant to render inline, and
@@ -9809,14 +9962,18 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   thing anyone would try to use. The predicted fix was right in outline; what it did not
   anticipate was that the loader's `format("woff2")` would have refused half the containers the
   upload route accepts.
-- **§16 deliverables not needed for Phase-1 acceptance are deferred** (T11, user-confirmed).
-  The **Bruno/Postman API collection** is deferred (the API surface grows substantially in
-  Phase 2, so a collection authored now would go stale immediately; OpenAPI is already
-  auto-exposed at `/openapi.json` + `/docs`). **`ARCHITECTURE.md`** (the Fabric/Zustand
-  boundary + production pipeline) was deferred until those systems existed — **now written**
-  (configurator at Phase 3, production pipeline at Phase-4 T13). The **`Caddyfile` +
-  `scripts/backup_db.sh` + the `nibras-api`/`nibras-web` units** remain deferred to Phase 7
-  (decision Q7); the **worker + proof-reminder units ship today** (`deploy/`).
+- **~~§16 deliverables not needed for Phase-1 acceptance are deferred~~ — CLOSED by Phase-7 T21**
+  (2026-09-11). Every item on §16's checklist now exists. The original deferral (T11,
+  user-confirmed, decision Q7) held back four things and each is now built with evidence:
+  **`deploy/nibras-api.service` + `deploy/nibras-web.service`** (`systemd-analyze verify` clean),
+  **`deploy/Caddyfile`** (`caddy validate` — valid both with §13.6's `media.` vhost commented and
+  uncommented), **`backend/scripts/backup_db.sh`** (dump + rotation + a `--check` that restores and
+  compares; run against `nibras_scratch`, and proved able to *fail* on a truncated dump), and the
+  **Bruno collection** — which the deferral was right about and which T20 is what made possible:
+  it is **generated from `openapi.json`**, not authored, so the "would go stale immediately"
+  objection is answered by a generator plus a freshness test rather than by discipline.
+  **`ARCHITECTURE.md`** was written earlier (configurator at Phase 3, production pipeline at
+  Phase-4 T13).
 - **Currency code + scale are build-time config (frontend env), not DB-driven** (T9). The
   storefront formats prices from `NEXT_PUBLIC_CURRENCY_*`, asserted in dev against the backend
   `GET /meta`. Revisit if multi-currency is ever needed; `lib/format/numerals.formatMoney` is

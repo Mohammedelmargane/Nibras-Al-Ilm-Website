@@ -1,0 +1,41 @@
+meta {
+  name: Download File
+  type: http
+  seq: 45
+}
+
+get {
+  url: {{baseUrl}}/admin/orders/:order_number/production-files/:file_id
+  body: none
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+  file_id: {{file_id}}
+}
+
+docs {
+  Download File
+  
+  Stream one stored artefact to staff (§11, §13.5).
+  
+  The single-file counterpart to the ZIP, and the **only** way a production artefact reaches a
+  browser on the staff side. §13.5: "Production files are never publicly reachable" — these live
+  under the ``production/`` prefix, which ``app.main`` does not serve, so the bytes are read back
+  through the storage backend behind this router's ``require_role(admin | production_staff)``.
+  
+  The file is looked up *within the named order* rather than by id alone, so a guessed id cannot
+  reach across to another order's artefacts; a mismatch answers the same 404 as a missing row.
+  
+  Sent as an **attachment** with ``nosniff`` (§13.6). Half of these are SVG cut files, which a
+  browser would otherwise render as a document; the admin panel fetches this endpoint and builds
+  its own object URL for the proof preview, so nothing here depends on inline rendering.
+  
+  `GET /admin/orders/{order_number}/production-files/{file_id}` — operationId `download_file_admin_orders__order_number__production_files__file_id__get`.
+  
+  Path variables (set them in the environment): {{order_number}}, {{file_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

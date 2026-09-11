@@ -1,0 +1,38 @@
+meta {
+  name: Create Clip Art
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/admin/configurator/clip-art
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:multipart-form {
+  file: @file()
+  name_ar: 
+  name_en: 
+  category: 
+}
+
+docs {
+  Create Clip Art
+  
+  Upload a mark: sanitise, normalise, persist the geometry — the document is discarded.
+  
+  The uploaded SVG is never stored or served. :func:`~app.core.svgclipart.sanitise_clip_art`
+  reduces it to closed contours in millimetres (§13.6 — judged by content, never by the
+  filename), and only that geometry reaches the row, so no unsanitised markup can ever be handed
+  back to a browser or to the render tier.
+  
+  `POST /admin/configurator/clip-art` — operationId `create_clip_art_admin_configurator_clip_art_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

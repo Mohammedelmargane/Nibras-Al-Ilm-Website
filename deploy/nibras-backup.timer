@@ -1,0 +1,21 @@
+# Nightly trigger for the §16 database dump.
+#
+# 02:30 local rather than `OnCalendar=daily` (midnight): the shop's own evening orders are in, and
+# pg_dump's read load lands where there is none. `RandomizedDelaySec` is small and deliberate —
+# unlike the asset sweep, there is nothing to spread across a fleet here, and an operator asking
+# "did last night's backup run" wants a predictable answer.
+#
+# `Persistent=true`: if the VPS was down at 02:30, take the dump on the next boot rather than
+# skipping a day. A day with no dump is the gap a restore discovers.
+
+[Unit]
+Description=Take the Nibras Al-Ilm database backup nightly
+Requires=nibras-backup.service
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

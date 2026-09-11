@@ -1,0 +1,32 @@
+meta {
+  name: Download Zip
+  type: http
+  seq: 44
+}
+
+get {
+  url: {{baseUrl}}/admin/orders/:order_number/production-files.zip
+  body: none
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+docs {
+  Download Zip
+  
+  Download every stored artefact for an order as one ZIP (§6, §11 one-click).
+  
+  **Streamed**, not assembled: a class order is one folder per graduate (§7 item 6), so this can
+  be several hundred artefacts, and building the whole archive in memory before answering is
+  where a 60-unit order stops fitting.
+  
+  `GET /admin/orders/{order_number}/production-files.zip` — operationId `download_zip_admin_orders__order_number__production_files_zip_get`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

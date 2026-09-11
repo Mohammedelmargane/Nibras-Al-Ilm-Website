@@ -1,0 +1,40 @@
+meta {
+  name: Update Font
+  type: http
+  seq: 10
+}
+
+patch {
+  url: {{baseUrl}}/admin/configurator/fonts/:font_id
+  body: json
+  auth: none
+}
+
+params:path {
+  font_id: {{font_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "family_name": "",
+    "supports_arabic": false,
+    "google_font_name": "",
+    "is_active": false
+  }
+}
+
+docs {
+  Update Font
+  
+  `PATCH /admin/configurator/fonts/{font_id}` — operationId `update_font_admin_configurator_fonts__font_id__patch`.
+  
+  Path variables (set them in the environment): {{font_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

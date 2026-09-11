@@ -1,0 +1,55 @@
+# Nibras Al-Ilm — the Next.js storefront and admin (SPEC §1 "Deployment (no containers)", §16).
+#
+# Install to /etc/systemd/system/nibras-web.service, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now nibras-web
+#
+# Adjust User/WorkingDirectory/paths to the deploy host. Assumes the app is checked out at
+# /opt/nibras with node_modules installed and **a build already present**.
+#
+# **`next start` serves a build; it does not make one.** There must be a `.next/` from
+# `npm run build:budget` before this unit will start, and a deploy that pulls new code without
+# rebuilding serves the previous release — silently, with no error anywhere. That is why the
+# runbook's upgrade order is build-then-restart, and why this is stated here as well: the unit is
+# what an operator reads at 2 a.m.
+#
+# **The build is where the frontend's configuration is frozen.** Every `NEXT_PUBLIC_*` value is
+# inlined by `next build`, so changing `NEXT_PUBLIC_API_BASE_URL` in frontend/.env.local and
+# restarting this unit changes nothing at all. It needs a rebuild. (`make test-e2e` rebuilds for
+# exactly this reason — see its comment in the Makefile.)
+#
+# **After the API, not because it needs it at boot** — server components fetch the catalogue on
+# first render, and a web process that comes up first answers its first few requests with an error
+# page. Ordering costs nothing and removes that window.
+
+[Unit]
+Description=Nibras Al-Ilm web (Next.js)
+Documentation=https://github.com/Mohammedelmargane/nibras-al-ilm/blob/main/docs/RUNBOOK.md
+After=network.target nibras-api.service
+Wants=nibras-api.service
+
+[Service]
+Type=simple
+User=nibras
+Group=nibras
+WorkingDirectory=/opt/nibras/frontend
+# Next.js reads .env.production / .env.local from the working directory itself (its own
+# convention, not Pydantic's) — so there is no EnvironmentFile here. PORT is the one value systemd
+# passes, because `next start -p` and the Caddyfile's upstream have to agree.
+Environment=NODE_ENV=production
+Environment=PORT=3000
+ExecStart=/usr/bin/npm run start -- --port ${PORT} --hostname 127.0.0.1
+Restart=always
+RestartSec=5
+TimeoutStopSec=10
+
+# --- Hardening (shared across every nibras unit; see nibras-worker.service) --------------------
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

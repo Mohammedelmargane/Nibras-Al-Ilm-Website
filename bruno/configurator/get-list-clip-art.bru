@@ -1,0 +1,28 @@
+meta {
+  name: List Clip Art
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/configurator/clip-art
+  body: none
+  auth: none
+}
+
+params:query {
+  ~locale: ar
+  ~q: 
+  ~category: 
+  ~limit: 60
+  ~offset: 0
+}
+
+docs {
+  List Clip Art
+  
+  `GET /configurator/clip-art` — operationId `list_clip_art_configurator_clip_art_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

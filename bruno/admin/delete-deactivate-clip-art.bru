@@ -1,0 +1,32 @@
+meta {
+  name: Deactivate Clip Art
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{baseUrl}}/admin/configurator/clip-art/:clip_art_id
+  body: none
+  auth: none
+}
+
+params:path {
+  clip_art_id: {{clip_art_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Deactivate Clip Art
+  
+  Deactivate (soft-delete). Returns the updated row; never hard-deletes.
+  
+  `DELETE /admin/configurator/clip-art/{clip_art_id}` — operationId `deactivate_clip_art_admin_configurator_clip_art__clip_art_id__delete`.
+  
+  Path variables (set them in the environment): {{clip_art_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

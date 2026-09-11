@@ -1,0 +1,40 @@
+meta {
+  name: Update Clip Art
+  type: http
+  seq: 5
+}
+
+patch {
+  url: {{baseUrl}}/admin/configurator/clip-art/:clip_art_id
+  body: json
+  auth: none
+}
+
+params:path {
+  clip_art_id: {{clip_art_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name_ar": "",
+    "name_en": "",
+    "category": "",
+    "is_active": false
+  }
+}
+
+docs {
+  Update Clip Art
+  
+  `PATCH /admin/configurator/clip-art/{clip_art_id}` — operationId `update_clip_art_admin_configurator_clip_art__clip_art_id__patch`.
+  
+  Path variables (set them in the environment): {{clip_art_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

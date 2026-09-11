@@ -1,0 +1,28 @@
+meta {
+  name: Get Shared Design
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/designs/shared/:share_token
+  body: none
+  auth: none
+}
+
+params:path {
+  share_token: {{share_token}}
+}
+
+docs {
+  Get Shared Design
+  
+  Resume a design by its share credential (§3) — any session with the token.
+  
+  `GET /designs/shared/{share_token}` — operationId `get_shared_design_designs_shared__share_token__get`.
+  
+  Path variables (set them in the environment): {{share_token}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

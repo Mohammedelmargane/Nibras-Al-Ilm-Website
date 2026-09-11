@@ -1,0 +1,39 @@
+meta {
+  name: List Files
+  type: http
+  seq: 42
+}
+
+get {
+  url: {{baseUrl}}/admin/orders/:order_number/production-files
+  body: none
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+params:query {
+  ~job_id: 
+}
+
+docs {
+  List Files
+  
+  List an order's stored artefacts, optionally with the status of a generation job.
+  
+  The client passes back the ``job_id`` it received from the POST; the server keeps no job
+  bookkeeping of its own, so an id it has never seen simply reports ``None``.
+  
+  **No address is returned** — §13.5. A row carries its ``id``, and the bytes come from
+  :func:`download_file` under this same router's role check. Handing back a URL is what made the
+  storage address the real access control; the id is useless without a staff session.
+  
+  `GET /admin/orders/{order_number}/production-files` — operationId `list_files_admin_orders__order_number__production_files_get`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

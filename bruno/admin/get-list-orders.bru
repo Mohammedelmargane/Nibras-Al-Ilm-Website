@@ -1,0 +1,26 @@
+meta {
+  name: List Orders
+  type: http
+  seq: 38
+}
+
+get {
+  url: {{baseUrl}}/admin/orders
+  body: none
+  auth: none
+}
+
+params:query {
+  ~status: draft
+  ~payment_method: bank_transfer
+  ~print_method: sublimation
+}
+
+docs {
+  List Orders
+  
+  `GET /admin/orders` — operationId `list_orders_admin_orders_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

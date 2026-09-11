@@ -35,6 +35,10 @@ production_files/
 # RENDER_FONT_CACHE_DIR — font binaries fetched back from storage, content-addressed and
 # re-verified on every read (phase-7 T12). Disposable; never the source of truth.
 backend/var/
+# scripts/backup_db.sh's default output when BACKUP_DIR is unset (phase-7 T21). Production puts
+# them in /var/backups/nibras; a dump taken from a checkout is a customer database on disk and
+# must never be committable.
+backups/
 
 # OS / editor
 .DS_Store

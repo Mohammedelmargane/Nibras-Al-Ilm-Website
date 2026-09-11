@@ -25,5 +25,19 @@ RestartSec=5
 # Give an in-flight render time to finish on stop before SIGKILL.
 TimeoutStopSec=30
 
+# --- Hardening (SPEC §13.7 "security headers … standard set", applied uniformly across every
+# nibras unit at phase-7 T21). Conservative on purpose: `ProtectSystem=full` makes /usr and /boot
+# read-only and leaves /opt and /var writable, so STORAGE_LOCAL_ROOT and the backup directory keep
+# working. `strict` would need every writable path named again here, and would break silently the
+# day one of them moves — a hardening directive that turns an upload into a 500 gets removed by
+# whoever is on call, which leaves the unit less hardened than this does.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
 [Install]
 WantedBy=multi-user.target

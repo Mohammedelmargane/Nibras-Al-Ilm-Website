@@ -1,0 +1,42 @@
+meta {
+  name: Download Artwork
+  type: http
+  seq: 40
+}
+
+get {
+  url: {{baseUrl}}/admin/orders/:order_number/artwork/:asset_id
+  body: none
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+  asset_id: {{asset_id}}
+}
+
+docs {
+  Download Artwork
+  
+  Stream one order's §9 artwork to staff — the file the job actually prints (§9, §11, §13.5).
+  
+  **Gated on the scan** (§9's last sentence): ``pending`` and ``infected`` both refuse, with
+  ``virusscan.pending`` / ``virusscan.infected`` and a 409 — the same codes and the same wall the
+  production render and the ``in_production`` transition put up, because it is the same wall.
+  A box with no scanner configured leaves everything ``pending`` and therefore serves nothing
+  (D15, fail closed).
+  
+  Read from the **live** asset row's key rather than the frozen snapshot's, because quarantine
+  moves the object and the live row is the only thing that knows where the bytes are now. The two
+  agree in every case this route actually serves.
+  
+  Named for the order it belongs to, so a folder of downloaded artwork does not become twelve
+  files called ``poster.pdf``.
+  
+  `GET /admin/orders/{order_number}/artwork/{asset_id}` — operationId `download_artwork_admin_orders__order_number__artwork__asset_id__get`.
+  
+  Path variables (set them in the environment): {{order_number}}, {{asset_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

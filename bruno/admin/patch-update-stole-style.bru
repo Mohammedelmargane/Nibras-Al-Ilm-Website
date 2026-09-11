@@ -1,0 +1,43 @@
+meta {
+  name: Update Stole Style
+  type: http
+  seq: 20
+}
+
+patch {
+  url: {{baseUrl}}/admin/configurator/stole-styles/:style_id
+  body: json
+  auth: none
+}
+
+params:path {
+  style_id: {{style_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "code": "",
+    "name_ar": "",
+    "name_en": "",
+    "product_id": 0,
+    "is_active": false
+  }
+}
+
+docs {
+  Update Stole Style
+  
+  Labels, ``code``, the ``PriceTier`` edge and ``is_active`` — never geometry (D24 / Q14).
+  
+  `PATCH /admin/configurator/stole-styles/{style_id}` — operationId `update_stole_style_admin_configurator_stole_styles__style_id__patch`.
+  
+  Path variables (set them in the environment): {{style_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

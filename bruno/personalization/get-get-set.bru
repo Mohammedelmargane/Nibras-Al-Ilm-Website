@@ -1,0 +1,28 @@
+meta {
+  name: Get Set
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/personalization-sets/:set_id
+  body: none
+  auth: none
+}
+
+params:path {
+  set_id: {{set_id}}
+}
+
+docs {
+  Get Set
+  
+  The roster's own facts — its master, its class link, its size. No verdicts, no measuring.
+  
+  `GET /personalization-sets/{set_id}` — operationId `get_set_personalization_sets__set_id__get`.
+  
+  Path variables (set them in the environment): {{set_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

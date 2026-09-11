@@ -1,0 +1,41 @@
+meta {
+  name: Update Stole
+  type: http
+  seq: 26
+}
+
+patch {
+  url: {{baseUrl}}/admin/configurator/stoles/:stole_id
+  body: json
+  auth: none
+}
+
+params:path {
+  stole_id: {{stole_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "stole_colour_id": 0,
+    "stole_style_id": 0,
+    "base_price": 0,
+    "stock_qty": 0,
+    "is_active": false
+  }
+}
+
+docs {
+  Update Stole
+  
+  `PATCH /admin/configurator/stoles/{stole_id}` — operationId `update_stole_admin_configurator_stoles__stole_id__patch`.
+  
+  Path variables (set them in the environment): {{stole_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

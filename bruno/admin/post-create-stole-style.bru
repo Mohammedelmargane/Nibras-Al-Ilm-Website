@@ -1,0 +1,49 @@
+meta {
+  name: Create Stole Style
+  type: http
+  seq: 17
+}
+
+post {
+  url: {{baseUrl}}/admin/configurator/stole-styles
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "panels": [
+      {
+        "role": "LEFT",
+        "print_area_width_mm": 0,
+        "print_area_height_mm": 0,
+        "orientation": "ALONG_LENGTH",
+        "line_policy": "SINGLE_LINE_AUTOFIT",
+        "default_align": "start"
+      }
+    ],
+    "panel_gap_mm": 0,
+    "cross_align": "TOP",
+    "code": "",
+    "name_ar": "",
+    "name_en": "",
+    "product_id": 0,
+    "is_active": true
+  }
+}
+
+docs {
+  Create Stole Style
+  
+  A new cut of stole, with its panels, in one request (§11, Rule 4).
+  
+  `POST /admin/configurator/stole-styles` — operationId `create_stole_style_admin_configurator_stole_styles_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -22,7 +22,7 @@ SCRATCH_DB_NAME ?= nibras_scratch
 .PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
         dev-worker dev-worker-scratch \
         proof-reminders asset-sweep asset-sweep-scratch lighthouse-configure \
-        scratch-reset openapi contract \
+        scratch-reset openapi contract backup \
         build build-web test test-api test-web test-fast test-e2e lint lint-api lint-web \
         lint-changed format clean
 
@@ -134,15 +134,27 @@ scratch-reset: ## Drop, recreate, migrate and seed the throwaway scratch DB (fre
 # generated from. Committing it rather than generating it at test time is what makes a backend
 # contract change show up as a reviewed diff instead of a surprise in a customer's browser.
 # Run it after any change to a Pydantic response model, a route, or a status code.
-openapi: ## Regenerate the committed openapi.json from the FastAPI app
+# Both artefacts, in order: the collection is generated FROM openapi.json, so regenerating one
+# without the other is how they drift (`tests/test_bruno_collection.py` catches it and says so).
+openapi: ## Regenerate the committed openapi.json + the §16 Bruno collection
 	cd $(BACKEND_DIR) && .venv/bin/python scripts/dump_openapi.py
+	cd $(BACKEND_DIR) && .venv/bin/python scripts/gen_bruno.py
 
 # The T20 drift check on its own — the fast loop while fixing a contract change. Both halves also
 # run inside `make test` (the first under `test-api`, the second under `test-web`), so `make test`
 # is red on drift without this target; this one just skips the other 2 000 tests.
-contract: ## Check the Zod mirrors against openapi.json (the halves `make test` already runs)
-	cd $(BACKEND_DIR) && .venv/bin/python -m pytest tests/test_openapi_contract.py -q
+contract: ## Check the Zod mirrors + Bruno collection against openapi.json (`make test` runs these too)
+	cd $(BACKEND_DIR) && .venv/bin/python -m pytest tests/test_openapi_contract.py tests/test_bruno_collection.py -q
 	cd $(FRONTEND_DIR) && npx vitest run lib/contract lib/api/contract.test.ts
+
+## --- Backup ------------------------------------------------------------------
+
+# The §16 nightly dump, run by hand. `--check` restores what it just wrote into a throwaway
+# database and compares it, so this is also the restore drill: an unverified backup is worse than
+# none. Production runs the same script from deploy/nibras-backup.timer.
+# Target: DATABASE_URL, else backend/.env. Output: BACKUP_DIR, else ./backups (git-ignored).
+backup: ## Dump the database, rotate old dumps, and verify the dump restores
+	$(BACKEND_DIR)/scripts/backup_db.sh --check
 
 ## --- Build -------------------------------------------------------------------
 

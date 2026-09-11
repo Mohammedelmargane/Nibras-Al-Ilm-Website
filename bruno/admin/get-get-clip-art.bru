@@ -1,0 +1,26 @@
+meta {
+  name: Get Clip Art
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/admin/configurator/clip-art/:clip_art_id
+  body: none
+  auth: none
+}
+
+params:path {
+  clip_art_id: {{clip_art_id}}
+}
+
+docs {
+  Get Clip Art
+  
+  `GET /admin/configurator/clip-art/{clip_art_id}` — operationId `get_clip_art_admin_configurator_clip_art__clip_art_id__get`.
+  
+  Path variables (set them in the environment): {{clip_art_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,30 @@
+meta {
+  name: Get Order
+  type: http
+  seq: 39
+}
+
+get {
+  url: {{baseUrl}}/admin/orders/:order_number
+  body: none
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+params:query {
+  ~locale: ar
+}
+
+docs {
+  Get Order
+  
+  `GET /admin/orders/{order_number}` — operationId `get_order_admin_orders__order_number__get`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

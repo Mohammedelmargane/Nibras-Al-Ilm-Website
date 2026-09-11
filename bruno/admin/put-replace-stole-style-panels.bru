@@ -1,0 +1,54 @@
+meta {
+  name: Replace Stole Style Panels
+  type: http
+  seq: 21
+}
+
+put {
+  url: {{baseUrl}}/admin/configurator/stole-styles/:style_id/panels
+  body: json
+  auth: none
+}
+
+params:path {
+  style_id: {{style_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "panels": [
+      {
+        "role": "LEFT",
+        "print_area_width_mm": 0,
+        "print_area_height_mm": 0,
+        "orientation": "ALONG_LENGTH",
+        "line_policy": "SINGLE_LINE_AUTOFIT",
+        "default_align": "start"
+      }
+    ],
+    "panel_gap_mm": 0,
+    "cross_align": "TOP"
+  }
+}
+
+docs {
+  Replace Stole Style Panels
+  
+  Replace the style's whole geometry — the panel set, the gap and the cross-axis alignment.
+  
+  ``PUT`` and not ``PATCH`` because the three are one thing: they all feed ``panel_layout``, and a
+  design's absolute canvas coordinates mean nothing without every one of them. Refused with
+  ``admin.style_in_use`` once a design references the style (phase-7 D24 / Q14).
+  
+  `PUT /admin/configurator/stole-styles/{style_id}/panels` — operationId `replace_stole_style_panels_admin_configurator_stole_styles__style_id__panels_put`.
+  
+  Path variables (set them in the environment): {{style_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,30 @@
+meta {
+  name: Upload Asset
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/assets
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:multipart-form {
+  file: @file()
+}
+
+docs {
+  Upload Asset
+  
+  Accept one customer image (§5.7). Type is decided by magic bytes, never the name (§13.6).
+  
+  `POST /assets` — operationId `upload_asset_assets_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

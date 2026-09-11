@@ -1,0 +1,32 @@
+meta {
+  name: Deactivate Stole
+  type: http
+  seq: 24
+}
+
+delete {
+  url: {{baseUrl}}/admin/configurator/stoles/:stole_id
+  body: none
+  auth: none
+}
+
+params:path {
+  stole_id: {{stole_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Deactivate Stole
+  
+  Deactivate (soft-delete). Returns the updated row; never hard-deletes.
+  
+  `DELETE /admin/configurator/stoles/{stole_id}` — operationId `deactivate_stole_admin_configurator_stoles__stole_id__delete`.
+  
+  Path variables (set them in the environment): {{stole_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

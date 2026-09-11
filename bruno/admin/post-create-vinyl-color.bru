@@ -1,0 +1,37 @@
+meta {
+  name: Create Vinyl Color
+  type: http
+  seq: 33
+}
+
+post {
+  url: {{baseUrl}}/admin/configurator/vinyl-colors
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name_ar": "",
+    "name_en": "",
+    "hex": "",
+    "finish": "standard",
+    "price_per_press": 0,
+    "stock_length_mm": 0,
+    "is_active": true
+  }
+}
+
+docs {
+  Create Vinyl Color
+  
+  `POST /admin/configurator/vinyl-colors` — operationId `create_vinyl_color_admin_configurator_vinyl_colors_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1469,3 +1469,169 @@ would have eaten `queue_name`, `template_name` and every other structural label,
 logs D31 makes the error tracker.
 
 **Authorised by:** the product owner, 2026-09-10, during T19.
+
+
+---
+
+## D34 (new) — Production is two hostnames on one registrable domain, and that is a constraint, not a preference
+
+**Question.** §1 says "single VPS … frontend served by `next start` on a separate port,
+reverse-proxied by the same web server". One hostname or two? And is that free?
+
+**Decision.** **Two** — `nibras.ly` for the site and `api.nibras.ly` for the API — and they **must
+share a registrable domain**. Not stylistic: it is what the code already assumes and what the
+cookie requires.
+
+**Why two.** The frontend reaches the API by absolute URL (`NEXT_PUBLIC_API_BASE_URL`), the backend
+knows the site by absolute URL (`PUBLIC_WEB_BASE_URL`, which builds §8's tokenised proof link), and
+`app/main.py` runs `CORSMiddleware` with an explicit origin allowlist and `allow_credentials=True`.
+That is a two-origin design, built in since Phase 1. Folding the API under `/api` on one host would
+mean rewriting every one of those and re-testing the CSRF and cookie paths, to save one DNS record.
+
+**Why the shared domain is load-bearing.** `_set_session_cookie` (`api/auth.py:41`) sets a
+**host-only** cookie with `SameSite` from `SESSION_COOKIE_SAMESITE`, documented as `lax` in
+production. SameSite is evaluated on the **registrable domain**, not the hostname — so
+`nibras.ly` and `api.nibras.ly` are same-site and the cookie is sent. Give the API an unrelated
+domain (`nibras-api.net`) and **every authenticated request silently stops carrying the session**:
+`credentials: "include"` does not override SameSite, and a correctly configured CORS allowlist does
+not help, because CORS governs whether the *response* may be read and SameSite governs whether the
+*cookie* is sent at all. The symptom is a site that logs you in and then behaves as a guest.
+
+**Found by reading, not by deploying**, and that is the point of recording it: nothing in the repo
+stated it, so the first person to buy a separate API domain would have found it at launch. It is now
+written beside `SESSION_COOKIE_SAMESITE` in `backend/.env.example`, at the top of
+`deploy/Caddyfile`, beside `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.example`, and in the
+runbook's install section. **If the API ever must live elsewhere**, the cookie becomes
+`SameSite=None` with `SESSION_COOKIE_SECURE=true` — one config change, but it has to be a decision
+rather than a discovery.
+
+**Authorised by:** the product owner, 2026-09-11, during T21.
+
+---
+
+## D35 (new) — Caddy proxies `/media/*` to the application and never serves it from disk
+
+**Question.** The public storage prefixes are files on the VPS's disk and Caddy is sitting in front
+of them. Why pay uvicorn to serve a JPEG?
+
+**Decision.** **Because the authorisation is in the application.** `app.main._mount_local_storage`
+mounts every public prefix through `core.storage.SignedStaticFiles`, which is the only thing
+enforcing §13.5's expiring signature on `assets/` and `receipts/` and D21's per-prefix
+`Content-Disposition` / `Cache-Control`. A `file_server` at the edge knows none of it: it would
+publish every customer's uploaded photograph and every bank-transfer receipt — an account name and
+an amount — to anyone holding or guessing a URL, forever. That is the exact hole phase-7 T10 closed,
+and it would be re-opened by a change that looks like an obvious performance win.
+
+This is recorded as a decision rather than left implicit because **the wrong version is the
+attractive one**. The Caddyfile therefore carries the reasoning inline, at the place someone would
+edit, rather than only here.
+
+Two consequences worth stating:
+
+- **`Cache-Control` and `Content-Disposition` are never set at the edge.** D21 decides them per
+  prefix — `assets` immutable and an attachment, `receipts` `no-store` and an attachment, `products`
+  publicly cacheable — and one edge-wide value would flatten all five into whichever is wrong for
+  the receipt.
+- **No `request_body { max_size }` either.** The §9 upload ceiling is a `Setting` row the
+  application reads (Rule 4) and refuses with a localizable 413. A smaller limit at the edge would
+  answer with Caddy's own HTML error page, in neither of the shop's languages.
+
+**The escape hatch, if the bytes ever matter:** move the objects to S3 and let the bucket presign
+them. `core/storage` already documents that seam (`url_for(key, expires_in=n)` ↔
+`generate_presigned_url`), and it moves the authorisation with the bytes instead of dropping it.
+
+**Authorised by:** the product owner, 2026-09-11, during T21.
+
+---
+
+## D36 (new) — The backup verifies its own restore every night
+
+**Question.** §16 asks for `scripts/backup_db.sh` (pg_dump + rotation). Is that the deliverable?
+
+**Decision.** No — the script takes a dump **and restores it**, nightly, via a `--check` flag that
+`deploy/nibras-backup.service` passes. It restores into a throwaway database, compares it table by
+table against the source, asserts the restored `alembic_version`, and drops it.
+
+**Why this is not gold-plating.** An unverified backup script is worse than no backup script,
+because it converts *"we have no backups"* — a state someone would act on — into *"we have
+backups"*, which nobody checks until the night it matters. The task's own verify clause says so.
+Making it a flag rather than a one-off drill I performed at T21 is the difference between a property
+that holds and a sentence in a document.
+
+**The comparison is deliberately one-directional.** The live source may have **more** rows than the
+dump (writes landed after `pg_dump` took its snapshot); it may never have fewer, and no table may
+be missing. That asymmetry is what makes the check safe to run nightly against a live database
+without false alarms — a two-sided equality check would page someone every time an order arrived
+during the dump.
+
+**Cost:** it roughly doubles the run (seconds on this dataset) and needs the role to hold
+`CREATEDB`. A deployment that cannot grant that drops the flag and owes the restore drill in the
+runbook on a written schedule instead.
+
+**A timer, not cron** (§1 says "intended for a nightly cron entry"): the same nightly entry, plus
+journal capture, a `Persistent=true` catch-up after downtime, and `systemctl list-timers` to show an
+operator when it last ran. Phase-4 Q8 already chose timers for the proof reminder for the same
+reasons. The cron one-liner is in the runbook for a host that prefers it.
+
+**What is still not covered, named rather than implied:** the dumps are written to local disk and
+rotated there, so they survive a dropped table and not a dead host; and the dump does not contain
+`storage/`, so customer uploads and production artefacts need their own copy. Both are in the
+runbook's "What is not automated".
+
+**Authorised by:** the product owner, 2026-09-11, during T21.
+
+---
+
+## D37 (new) — The §16 API collection is generated from `openapi.json`, and pinned
+
+**Question.** §16 wants "a Postman/Bruno collection". Hand-written or generated?
+
+**Decision.** **Generated**, by `backend/scripts/gen_bruno.py`, from the artefact T20 committed —
+and pinned by `tests/test_bruno_collection.py`, so `make test` is red when the collection falls
+behind the schema. `make openapi` regenerates both, in order, because the second derives from the
+first.
+
+**Why.** A request collection that 404s is worse than none: the person holding it concludes the API
+is broken rather than that their tool is old. This is the same argument T20 made about the Zod
+mirrors, applied to the second hand-maintained copy of the same contract — and the phase already
+recorded (phase-2 note) that a collection authored by hand *"would go stale immediately"*.
+
+**What a generated collection cannot give you, stated so it is not mistaken for a scenario suite.**
+Every route, verb, path parameter, query parameter and body shape is correct by construction. Two
+things are not derivable and are therefore the operator's: **order** (log in before calling
+`/cart`) and **which namespace a shared variable means** — `slug` is a *category* slug on
+`/catalogue/categories/{slug}/products` and a *product* slug on `/catalogue/products/{slug}`, so one
+value cannot satisfy both. Each request's `docs` block names the variables it reads, and the runbook
+says this in as many words.
+
+**Nothing secret is committed.** Path parameters bind to environment variables so a value is filled
+in once rather than per request, and every variable — `csrfToken` included — ships **empty**, with a
+test asserting it stays empty. An environment file is exactly where a real token gets pasted "just
+for a minute" and then committed.
+
+**Authorised by:** the product owner, 2026-09-11, during T21.
+
+---
+
+## D38 (new) — One hardening block, on all five units, at `ProtectSystem=full`
+
+**Question.** The two new units are the public-facing ones. Do they get systemd hardening, and do
+the three that shipped in earlier phases?
+
+**Decision.** **All five, identically**: `NoNewPrivileges`, `PrivateTmp`, `ProtectSystem=full`,
+`ProtectHome`, `ProtectKernelTunables`, `ProtectControlGroups`, `RestrictSUIDSGID`. Hardening only
+the new files would leave `deploy/` looking like a considered split when it was really just
+chronology — and the worker is the process that opens customer-uploaded files.
+
+**`full`, not `strict`, and that is the whole decision.** `strict` makes the entire filesystem
+read-only and would need every writable path named again as `ReadWritePaths=` — `STORAGE_LOCAL_ROOT`,
+`BACKUP_DIR`, the render font cache. The day one of those moves in `.env`, the unit keeps starting
+and uploads start failing with a permission error from inside a hardening directive nobody
+remembers adding. `full` makes `/usr` and `/boot` read-only, leaves `/opt` and `/var` writable, and
+needs no second list to stay correct. **A hardening directive that turns an upload into a 500 gets
+deleted by whoever is on call**, which ends with less hardening than this.
+
+Verified with `systemd-analyze verify` on all five units and all three timers, and
+`systemd-analyze security` on the two new ones.
+
+**Authorised by:** the product owner, 2026-09-11, during T21.

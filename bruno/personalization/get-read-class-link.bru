@@ -1,0 +1,32 @@
+meta {
+  name: Read Class Link
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/class/:share_token
+  body: none
+  auth: none
+}
+
+params:path {
+  share_token: {{share_token}}
+}
+
+docs {
+  Read Class Link
+  
+  What the class link opens on: the fields to fill in, and which stole they go on (§7).
+  
+  Not the roster (phase-6 Q12) — see :class:`~app.schemas.personalization.ClassLinkOut` for what
+  is absent and why. A closed link still answers ``200`` with ``entries_open: false``, so the page
+  can say "this class has already ordered" rather than showing a broken link.
+  
+  `GET /class/{share_token}` — operationId `read_class_link_class__share_token__get`.
+  
+  Path variables (set them in the environment): {{share_token}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

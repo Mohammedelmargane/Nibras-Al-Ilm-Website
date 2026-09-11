@@ -1,0 +1,44 @@
+meta {
+  name: Update Stole Colour
+  type: http
+  seq: 15
+}
+
+patch {
+  url: {{baseUrl}}/admin/configurator/stole-colours/:colour_id
+  body: json
+  auth: none
+}
+
+params:path {
+  colour_id: {{colour_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name_ar": "",
+    "name_en": "",
+    "hex": "",
+    "fabric_type": "",
+    "allowed_methods": [
+      "sublimation"
+    ],
+    "is_active": false
+  }
+}
+
+docs {
+  Update Stole Colour
+  
+  `PATCH /admin/configurator/stole-colours/{colour_id}` — operationId `update_stole_colour_admin_configurator_stole_colours__colour_id__patch`.
+  
+  Path variables (set them in the environment): {{colour_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

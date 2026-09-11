@@ -1,0 +1,41 @@
+meta {
+  name: Verify Payment
+  type: http
+  seq: 47
+}
+
+post {
+  url: {{baseUrl}}/admin/orders/:order_number/verify-payment
+  body: json
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+params:query {
+  ~locale: ar
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "reference": ""
+  }
+}
+
+docs {
+  Verify Payment
+  
+  `POST /admin/orders/{order_number}/verify-payment` — operationId `verify_payment_admin_orders__order_number__verify_payment_post`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,33 @@
+meta {
+  name: Get Reports
+  type: http
+  seq: 59
+}
+
+get {
+  url: {{baseUrl}}/admin/reports
+  body: none
+  auth: none
+}
+
+params:query {
+  ~from: 2026-01-01
+  ~to: 2026-01-01
+  ~granularity: day
+}
+
+docs {
+  Get Reports
+  
+  Every §11 report line over one period.
+  
+  ``from``/``to`` are inclusive calendar dates **in the reporting timezone** (``reports.timezone``
+  — the response echoes which one), so "1 to 9 September" is nine whole days. Omit either and the
+  service fills it in from ``reports.default_period_days``; omit both for the default window
+  ending today.
+  
+  `GET /admin/reports` — operationId `get_reports_admin_reports_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,41 @@
+meta {
+  name: Import Rows
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/personalization-sets/:set_id/import
+  body: multipartForm
+  auth: none
+}
+
+params:path {
+  set_id: {{set_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:multipart-form {
+  file: @file()
+}
+
+docs {
+  Import Rows
+  
+  Parse an uploaded class list and hand it back for review — **nothing is committed**.
+  
+  The format is decided by the file's leading bytes and never by its name or declared type
+  (§13.6): a ``.csv`` whose bytes are a workbook is read as XLSX. The rows come back measured, so
+  the representative sees the warnings before choosing to commit them with ``PUT /rows``
+  (phase-6 Q16).
+  
+  `POST /personalization-sets/{set_id}/import` — operationId `import_rows_personalization_sets__set_id__import_post`.
+  
+  Path variables (set them in the environment): {{set_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

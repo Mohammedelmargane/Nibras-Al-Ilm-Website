@@ -1,0 +1,32 @@
+meta {
+  name: Deactivate Font
+  type: http
+  seq: 8
+}
+
+delete {
+  url: {{baseUrl}}/admin/configurator/fonts/:font_id
+  body: none
+  auth: none
+}
+
+params:path {
+  font_id: {{font_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Deactivate Font
+  
+  Deactivate (soft-delete). Returns the updated row; never hard-deletes.
+  
+  `DELETE /admin/configurator/fonts/{font_id}` — operationId `deactivate_font_admin_configurator_fonts__font_id__delete`.
+  
+  Path variables (set them in the environment): {{font_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

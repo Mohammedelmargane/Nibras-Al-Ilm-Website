@@ -1,0 +1,20 @@
+meta {
+  name: Site Meta
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/meta
+  body: none
+  auth: none
+}
+
+docs {
+  Site Meta
+  
+  `GET /meta` — operationId `site_meta_meta_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}
