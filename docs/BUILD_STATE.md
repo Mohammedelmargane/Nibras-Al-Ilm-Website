@@ -2,9 +2,31 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T22 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T23 built — only **T24**, the phase's own
+verification and hand-over, remains). Phases 1–6 complete.
 
-Last completed task: **T22 (Phase 7) — SEO and static caching, and the three declarations that
+Last completed task: **T23 (Phase 7) — the class-roster resume lookup, and the twenty-first request
+that broke an unrelated spec** (2026-09-11). §1 item 11 is closed: the gap recorded on 2026-09-03,
+re-assigned twice and named a closer that never closed it, is gone — `GET /personalization-sets?
+master_design_id=…` exists, and the editor **resolves before it creates**. The defect was never
+visible in the roster it returns; it was visible in the *second* one, because the set id lived only
+in the configurator store and a reload clears it — so a representative who came back to a saved
+design got an empty table beside their sixty names, **with the class link their graduates were
+already holding still pointing at the first roster**. **The resume reopens the oldest roster still
+open** (D42), and `entries_open` is doing real work there: checkout freezes a roster, and resolving
+onto a frozen one would trap the shop's repeat customer — a second graduating class off the same
+design — on names already pressed, in a table that refuses every edit. Both branches are browser
+assertions, and both were proved able to fail. **The finding is in the harness and names nothing
+close to its cause (D43):** the added table-open was the **21st** rate-limited personalisation
+request of the suite, against §13.4's 20-per-60-s **per-IP** budget — Playwright is one worker on
+one address and the desktop project finishes inside one window, so the three class specs and their
+`@mobile` twins share one counter. Counted off the access log, the suite was sitting at exactly 20.
+It surfaced as a 90-second `waitForResponse` timeout in an unrelated `@mobile` spec with no 429
+named anywhere. `make test-e2e` now runs its API at `PERSONALIZATION_RATE_LIMIT_MAX=200` — raised,
+not disabled. `make lint` green, `make test` **1617** backend (+5) + **650** frontend (+2) green,
+`make test-e2e` **23/23**, `make build` green at shared 103.0/115.0 kB.
+
+Previous task: **T22 (Phase 7) — SEO and static caching, and the three declarations that
 were the difference between a cached page and a comment** (2026-09-11). §14's SEO clause is built:
 `sitemap.xml`, `robots.txt`, Open Graph, canonical + `hreflang`, and a JSON-LD `Product` document,
 all walked from database rows rather than written down. **Q21 is answered as D39 — in scope**,
@@ -34,7 +56,7 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Previous task: **T21 (Phase 7) — the §16 deployment deliverables, and the two ways this
+Before that: **T21 (Phase 7) — the §16 deployment deliverables, and the two ways this
 platform breaks quietly on a real host** (2026-09-11). §16's checklist is now complete: the
 `nibras-api` and `nibras-web` units, `deploy/Caddyfile`, `backend/scripts/backup_db.sh`, and the
 Bruno collection — **generated from the `openapi.json` T20 committed**, which is what answered the
@@ -60,7 +82,7 @@ upload into a 500 gets deleted by whoever is on call (D38). **`docs/RUNBOOK.md` 
 now. `make lint` green, `make test` **1600** backend (+4) + **614** frontend green,
 `systemd-analyze verify` clean on 5 units + 3 timers, `caddy validate` valid in both vhost states.
 
-Before that: **T20 (Phase 7) — the OpenAPI contract test, and the checkout refusal a
+And before that: **T20 (Phase 7) — the OpenAPI contract test, and the checkout refusal a
 configured-stole customer could not see** (2026-09-10) — the Phase-6 §1 item 5 gap, deliberately
 deferred to here. The 23 Zod mirrors in `frontend/lib/api/` were hand-maintained copies of the
 Pydantic schemas and **nothing had ever compared them**; the check now does, from the committed
@@ -665,6 +687,60 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T23 (Phase 7) — The class-roster resume lookup (backend + frontend)** (2026-09-11). §7 item 1,
+  §13.1, Rule 3/4. deps: —. No open question. New decisions: **D42–D43**.
+  - **Closes §1 item 11** — the "a click-after-reload can open a second, empty class roster" gap,
+    recorded 2026-09-03, whose entry named Phase-6 T14 as its closer and which T14 did not close.
+    The entry under "Known gaps / deferred" is **struck in this same commit**, with evidence rather
+    than a pointer.
+  - **What the platform could not ask.** `POST /personalization-sets` creates and
+    `GET /personalization-sets/{id}` reads one by id; there was **no lookup by master design**. The
+    editor's only memory of a roster was `useConfiguratorStore.personalizationSetId`, which
+    `setDesignId` clears — so resuming a saved design with `?design=…` and clicking "class list"
+    again opened an empty table beside the sixty names, **with the class link the graduates were
+    already holding still pointing at the first one**. Their self-service submissions kept arriving
+    in a roster the representative could no longer reach.
+  - **`GET /personalization-sets?master_design_id=…`**, owner-scoped, oldest first, with each
+    roster's `row_count` and `entries_open`. `services.personalization.sets_for_master` resolves the
+    master through `design_service.get_design` — the line `create_set` already had — so an unknown
+    **or** foreign master is the one generic `personalization.set_not_found` and never an empty
+    list, which would answer whether that design id is real (§13.1). A master with no roster yet
+    answers `[]`: the precondition `POST` exists for, and the one case the two must not be confused
+    in. Ownership is re-checked per row through the existing `_owns` rather than restated as a SQL
+    clause, so the predicate cannot drift from the one `get_set` applies. Row counts come from one
+    grouped `row_counts_for`, not N calls to `row_count`. **Not rate-limited**, like the cheap
+    `GET /{set_id}`: it measures nothing, and it runs on the same click as the limited `POST`.
+  - **The editor resolves before it creates** (`DesignActions.onOpenClassList`). The in-session
+    store hit still short-circuits with **no request at all**; a click with no memory asks, and
+    reopens **the oldest roster still open** (D42). `entries_open` is the predicate because checkout
+    sets it false (`services/checkout.py:424`) — so the shop's *repeat* customer, a second
+    graduating class off the same master, is not trapped on sixty names already pressed in a table
+    that refuses every edit (`personalization.set_in_cart`). The list route itself filters nothing:
+    a roster hidden there is hidden from every future reader of it.
+  - **Both halves are browser assertions, and both were proved able to fail.** `class-table.spec.ts`
+    reloads the **editor** (not the table — the table's id is in its URL and proves nothing), clicks
+    through, and asserts the same `setId`, the names still in it, and one `GET` with **no `POST`**;
+    reverted to the pre-fix handler and rebuilt, it fails on the URL with a different roster id.
+    `class-order.spec.ts` goes back to the editor **after the order is placed** and asserts a
+    *different*, empty roster — the `entries_open` branch nothing else exercises.
+  - **The finding is in the harness, and it names nothing close to its cause (D43).** The added
+    table-open was the **21st** rate-limited personalisation request of the suite, and §13.4's
+    budget is 20 per 60 s **per IP**: Playwright is one worker on `127.0.0.1`, and the desktop
+    project finishes in ~45 s, so `class-link`, `class-order`, `class-table` and their `@mobile`
+    twins share one counter inside one window. Counted off the API's access log, the suite was
+    sitting at **exactly 20** — on the ceiling, where whatever anyone added next would tip it. What
+    it looked like was a 90-second `waitForResponse` timeout in *`@mobile the class table is usable
+    on a phone`*, a spec unrelated to the change, with no 429 named anywhere in the failure; the
+    only trace was the rate-limit message in the page snapshot. `make test-e2e` now starts its API
+    with `PERSONALIZATION_RATE_LIMIT_MAX=200` — raised, not disabled, so a runaway refetch still
+    exhausts it — and the reasoning is written at the recipe. The limiter itself stays pinned by
+    `test_rows_endpoint_is_rate_limited`.
+  - **Contract artefacts regenerated** (`make openapi`): `openapi.json` carries the new operation
+    and the Bruno collection gains `get-list-sets.bru` (the `seq` renumbering in that folder is the
+    generator's, not a hand edit). The Zod mirror `personalizationSetListSchema` is checked against
+    the schema at its call site like the other 97; `EXPECTED_CALL_SITES` is 98.
+  - `make lint` green, `make test` **1617** backend (+5) + **650** frontend (+2) green,
+    `make test-e2e` **23/23**, `make build` green at shared 103.0/115.0 kB.
 - **T22 (Phase 7) — SEO and static caching (§14) (frontend + backend)** (2026-09-11). §14, §12,
   §3, §11, §13.1. deps: —. **Q21 answered as D39** (in scope). New decisions: **D39–D41**.
   - **What existed: title and description, and nothing else.** No `sitemap.xml`, no `robots.txt`,
@@ -9778,7 +9854,7 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     The fixture typed a non-alef sample with a comment explaining the bug; it now types «إبراهيم»,
     so a regression in `crossAxisBand` breaks the class flow in a browser instead of hiding.
     `e2e/class-order.spec.ts` never worked around it, and passes on its **unchanged** `NAME_POOL`.
-- **A click-after-reload can open a second, empty class roster** (recorded 2026-09-03 with T12).
+- **~~A click-after-reload can open a second, empty class roster~~ — CLOSED by Phase-7 T23** (2026-09-11; recorded 2026-09-03 with T12).
   `POST /personalization-sets` creates; `GET /personalization-sets/{id}` reads one by id; there is
   **no lookup by master design**. T12's entry point remembers the set it created in
   `useConfiguratorStore.personalizationSetId` (cleared whenever `designId` changes), so a second
@@ -9802,6 +9878,15 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     `GET /personalization-sets?master_design_id=…`, owner-scoped, with the same generic-404
     boundary the other routes use.
   - Not launch-blocking: the failure is a confusing empty table, not lost data or a wrong order.
+  - **CLOSED 2026-09-11 by T23, with evidence.** The lookup this entry described as the fallback
+    shape is built: `GET /personalization-sets?master_design_id=…`, owner-scoped, oldest first, with
+    the same generic-404 boundary (`api/personalization.py`, `services.personalization.
+    sets_for_master`). `DesignActions.onOpenClassList` resolves before it creates, and reopens the
+    oldest roster still open — `entries_open`, so a second class off the same master is not sent to
+    a frozen one (D42). Proved in a browser rather than argued: `e2e/class-table.spec.ts` reloads the
+    **editor**, clicks through and asserts the same set id with one `GET` and no `POST` — and fails
+    on the pre-fix handler; `e2e/class-order.spec.ts` asserts the *new* roster after a placed order.
+    Five API tests in `test_personalization_api.py`. **Nothing carries forward from this entry.**
 - **§11's configurator-inventory admin UI does not exist; the routers behind it do** (found by the
   2026-09-01 spec audit, recorded 2026-09-02). §11 lists *"configurator inventory CRUD (stoles,
   vinyl colours, fonts, clip art, templates)"* among the admin dashboard's surfaces. All five write

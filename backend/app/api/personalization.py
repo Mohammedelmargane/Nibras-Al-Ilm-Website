@@ -20,14 +20,14 @@ and nothing about the set has changed when the response is written (phase-6 Q16)
 harfbuzz against the master's panel geometry, so "this name will not fit" is the server's answer
 and never the table UI's (Rule 3). That costs one scene build per request and a shaping advance per
 row (T3's measured budget), which is why the two measuring routes are rate-limited alongside the
-writes and the cheap ``GET /{set_id}`` is not.
+writes and the two cheap reads — ``GET /{set_id}`` and the T23 lookup by master — are not.
 """
 
 from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, status
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -233,6 +233,46 @@ async def create_set(
         raise _http_error(exc) from exc
     await db.commit()
     return _set_out(personalization_set, master, row_count=0)
+
+
+@router.get("")
+async def list_sets(
+    master_design_id: uuid.UUID = Query(...),
+    owner: DesignOwner = Depends(get_set_owner),
+    db: AsyncSession = Depends(get_session),
+) -> list[PersonalizationSetOut]:
+    """The rosters this session already opened against one master design (§7 item 1, phase-7 T23).
+
+    **What this route exists for is resuming, not browsing.** The editor remembers the set it
+    created for as long as the page lives; a reload ends that, and before this route the next click
+    on "class list" had no way to ask whether a roster existed and so created a second, empty one
+    beside the sixty names already typed — with the class link the graduates hold still pointing at
+    the first. Answering "which rosters does this master have" is the whole fix.
+
+    ``master_design_id`` is required: this is a lookup, not a listing of everything a session
+    owns, and the filter is what carries the ownership check — an unknown or foreign master gets
+    the generic ``personalization.set_not_found`` a foreign design gets, never an empty list
+    (§13.1, anti-enumeration). A master that simply has no roster yet answers ``[]``, which is the
+    precondition ``POST`` is for.
+
+    **Oldest first**, and **closed rosters are included**: the service orders them so the original
+    table leads (see :func:`~app.services.personalization.sets_for_master`), and ``entries_open``
+    rides on each one so the caller can tell a roster still being filled in from one checkout has
+    frozen — deciding that here would hide a finished class order from every future reader of this
+    route.
+
+    Not rate-limited, like the cheap ``GET /{set_id}``: it measures nothing. Two indexed queries and
+    no scene build, which is also why it is safe on the same click as the limited ``POST``.
+    """
+    try:
+        master, sets = await personalization_service.sets_for_master(
+            db, owner, master_design_id=master_design_id
+        )
+    except personalization_service.PersonalizationError as exc:
+        raise _http_error(exc) from exc
+    return [
+        _set_out(personalization_set, master, row_count=rows) for personalization_set, rows in sets
+    ]
 
 
 @router.get("/{set_id}")

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { addCartDesignItem } from "../../lib/api/cart";
 import { createDesign, keepaliveUpdateDesign, updateDesign } from "../../lib/api/designs";
-import { createPersonalizationSet } from "../../lib/api/personalization";
+import { createPersonalizationSet, listPersonalizationSets } from "../../lib/api/personalization";
 import { sessionQuery } from "../../lib/api/queries";
 import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
 import { useConfiguratorStore } from "../../lib/store/configurator";
@@ -122,9 +122,19 @@ export function DesignActions() {
   //
   // The save is the **same** `doSave` the two buttons above use: a set is created from a saved
   // `design_id`, so an unsaved master would have nothing to reference, and a second save path is
-  // how the two would drift. `personalizationSetId` is remembered for the session so a second click
-  // returns the customer to the table they have been filling in rather than opening an empty one
-  // beside it.
+  // how the two would drift.
+  //
+  // **Resolve, then create** (phase-7 T23). `personalizationSetId` short-circuits a second click
+  // inside this editor session with no request at all, but it is session memory and a reload clears
+  // it — and this click used to go straight to `create`, which always creates. The customer got an
+  // empty roster beside the sixty names they had typed, while the class link their graduates were
+  // holding still pointed at the first one. So a click with no memory *asks* first.
+  //
+  // The roster it reopens is the oldest one still open. `entries_open` is false once checkout has
+  // frozen the order (`services/checkout.py`), and that is the honest boundary between the two
+  // cases: an unordered roster is the table this customer is still filling in, and a frozen one is
+  // a class order that is done — a second class from the same master gets a roster of its own
+  // rather than landing on names that have already been pressed.
   const onOpenClassList = async () => {
     setError(null);
     setBusy(true);
@@ -137,9 +147,10 @@ export function DesignActions() {
       const id = await doSave();
       const token = csrfRef.current;
       if (!id || !token) return;
-      const created = await createPersonalizationSet(id, token);
-      useConfiguratorStore.getState().setPersonalizationSetId(created.id);
-      router.push(`/configure/class/${created.id}`);
+      const open = (await listPersonalizationSets(id)).find((set) => set.entries_open);
+      const setId = open?.id ?? (await createPersonalizationSet(id, token)).id;
+      useConfiguratorStore.getState().setPersonalizationSetId(setId);
+      router.push(`/configure/class/${setId}`);
     } catch (classListError) {
       setError(errorMessage(classListError));
     } finally {

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { waitForApiJson, type PlacedOrder } from "./fixtures/api";
+import { getApiJson, waitForApiJson, type PlacedOrder } from "./fixtures/api";
 import { GUEST } from "./fixtures/checkout-data";
 import { FIELD_KEY, LOCALE, NAME_POOL, openClassList, pasteColumn } from "./fixtures/class-master";
 import { t, tPrefix } from "./fixtures/messages";
@@ -235,5 +235,31 @@ test("a class representative orders sixty stoles, three of which do not fit at f
     // Phase-6 cart line exists.
     expect(order.order_number).toMatch(/^NB-\d{4}-\d{4}$/);
     await expect(page.getByText(order.order_number)).toBeVisible();
+  });
+
+  await test.step("the next class off the same master gets a roster of its own", async () => {
+    // The other half of phase-7 T23, and the one a resume could plausibly have broken. Reopening
+    // the editor now resolves a roster instead of creating one — and this roster has been **ordered**
+    // (checkout closed it), so resolving onto it would trap the shop's repeat customer on sixty
+    // names already pressed, with the table refusing every edit because a cart line was sold
+    // against it. `entries_open` is the line between the two, so the second class starts clean.
+    const frozen = await getApiJson<{ master_design_id: string; entries_open: boolean }>(
+      page,
+      `/personalization-sets/${setId}`,
+    );
+    expect(frozen.entries_open).toBe(false);
+
+    await page.goto(`/${LOCALE}/configure?design=${frozen.master_design_id}`);
+    const created = waitForApiJson<{ id: string }>(page, "POST", "/personalization-sets");
+    await page
+      .getByRole("button", { name: t(LOCALE, "Configurator.actions.classList") })
+      .click();
+    const second = await created;
+
+    expect(second.id).not.toBe(setId);
+    await expect(page).toHaveURL(new RegExp(`/${LOCALE}/configure/class/${second.id}$`));
+    await expect(
+      page.getByText(t(LOCALE, "Personalization.summary.rows", { count: "0" })),
+    ).toBeVisible();
   });
 });

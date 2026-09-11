@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { apiFetch } from "./client";
+import { apiFetch, queryString } from "./client";
 import { CSRF_HEADER } from "./auth";
 
 // Zod mirror + fetchers for the §7 class-roster API (backend/app/schemas/personalization.py,
@@ -76,6 +76,9 @@ export const personalizationSetSchema = z.object({
 
 export type PersonalizationSet = z.infer<typeof personalizationSetSchema>;
 
+// The same shape, listed. One mirror for one roster and for many, like `fontListSchema`.
+export const personalizationSetListSchema = z.array(personalizationSetSchema);
+
 // `flagged_count` and `blocks_checkout` are the server's own counts. They are derivable from
 // `rows` and are returned anyway so no client re-derives the rule that an empty cell blocks and a
 // shrink does not (Rule 3) — the table prints these numbers, it does not count them.
@@ -131,6 +134,22 @@ export function createPersonalizationSet(
     "/personalization-sets",
     personalizationSetSchema,
     jsonInit("POST", csrfToken, { master_design_id: masterDesignId }),
+  );
+}
+
+// The rosters this session already opened against one master (phase-7 T23) — **oldest first**, the
+// order the server decided, because the first roster is the one holding the names and the one whose
+// class link the graduates were given.
+//
+// This is the question the editor asks before creating one. A set id lives in the configurator
+// store only as long as the page does, so without this a reload followed by a second click on
+// "class list" opened an empty roster beside the sixty names already typed. Owner-scoped on the
+// **master**: a design this session does not own answers the same generic 404 as a missing one,
+// never an empty list. A master with no roster yet answers `[]`, which is what `create` is for.
+export function listPersonalizationSets(masterDesignId: string): Promise<PersonalizationSet[]> {
+  return apiFetch(
+    `/personalization-sets${queryString({ master_design_id: masterDesignId })}`,
+    personalizationSetListSchema,
   );
 }
 

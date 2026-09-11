@@ -1,0 +1,47 @@
+meta {
+  name: List Sets
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/personalization-sets
+  body: none
+  auth: none
+}
+
+params:query {
+  master_design_id: 00000000-0000-0000-0000-000000000000
+}
+
+docs {
+  List Sets
+  
+  The rosters this session already opened against one master design (§7 item 1, phase-7 T23).
+  
+  **What this route exists for is resuming, not browsing.** The editor remembers the set it
+  created for as long as the page lives; a reload ends that, and before this route the next click
+  on "class list" had no way to ask whether a roster existed and so created a second, empty one
+  beside the sixty names already typed — with the class link the graduates hold still pointing at
+  the first. Answering "which rosters does this master have" is the whole fix.
+  
+  ``master_design_id`` is required: this is a lookup, not a listing of everything a session
+  owns, and the filter is what carries the ownership check — an unknown or foreign master gets
+  the generic ``personalization.set_not_found`` a foreign design gets, never an empty list
+  (§13.1, anti-enumeration). A master that simply has no roster yet answers ``[]``, which is the
+  precondition ``POST`` is for.
+  
+  **Oldest first**, and **closed rosters are included**: the service orders them so the original
+  table leads (see :func:`~app.services.personalization.sets_for_master`), and ``entries_open``
+  rides on each one so the caller can tell a roster still being filled in from one checkout has
+  frozen — deciding that here would hide a finished class order from every future reader of this
+  route.
+  
+  Not rate-limited, like the cheap ``GET /{set_id}``: it measures nothing. Two indexed queries and
+  no scene build, which is also why it is safe on the same click as the limited ``POST``.
+  
+  `GET /personalization-sets` — operationId `list_sets_personalization_sets_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

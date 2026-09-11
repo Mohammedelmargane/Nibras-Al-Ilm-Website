@@ -334,6 +334,55 @@ async def get_set(
     return personalization_set, master
 
 
+async def sets_for_master(
+    db: AsyncSession,
+    owner: DesignOwner,
+    *,
+    master_design_id: uuid.UUID,
+) -> tuple[Design, list[tuple[PersonalizationSet, int]]]:
+    """Every roster this owner holds against one master, oldest first, with its row count.
+
+    The lookup :func:`create_set` has needed since Phase 6 and did not have (phase-7 T23). Without
+    it the editor could only remember the set it created in *this* browser session, so a reload
+    followed by a second click opened a **second, empty roster beside the first** — and the class
+    link the graduates were already given belongs to the first, so their self-service names kept
+    arriving in a table the representative could no longer reach.
+
+    The master is resolved through :func:`app.services.design.get_design`, exactly as
+    :func:`create_set` resolves it, so "not yours" and "does not exist" are one
+    :class:`SetNotFound`: a lookup keyed on someone else's design id must not be able to tell the
+    caller that the design is real (§13.1).
+
+    **Ownership is then re-checked on each set through :func:`_owns`** rather than restated as a
+    SQL clause. The master check already implies it — a set's owner is its master's owner at
+    creation — so this is the guard that survives the day designs grow a transfer, and reusing the
+    predicate is what keeps it identical to the one :func:`get_set` applies. There is nothing to
+    page: the rows for one master are the rosters one person opened against it.
+
+    **Oldest first, and that is the resume order.** The first roster opened against a master is the
+    one holding the names and the one whose ``share_token`` was handed out; a duplicate created by
+    the defect above is always the younger, emptier row. ``id`` breaks the tie because
+    ``created_at`` defaults to ``func.now()`` — the *transaction* clock — so two sets created inside
+    one transaction carry the same instant.
+
+    Returns the master alongside them for the same reason :func:`get_set` hands it back: a set's
+    ``fields`` are read off the master's canvas and never stored.
+    """
+    try:
+        master = await design_service.get_design(db, owner, master_design_id)
+    except design_service.DesignNotFound as exc:
+        raise SetNotFound(master_design_id) from exc
+
+    result = await db.execute(
+        select(PersonalizationSet)
+        .where(PersonalizationSet.master_design_id == master.id)
+        .order_by(PersonalizationSet.created_at, PersonalizationSet.id)
+    )
+    sets = [row for row in result.scalars().all() if _owns(owner, row)]
+    counts = await row_counts_for(db, [row.id for row in sets])
+    return master, [(row, counts.get(row.id, 0)) for row in sets]
+
+
 def _owns(owner: DesignOwner, personalization_set: PersonalizationSet) -> bool:
     """Whether ``owner`` may see this set — its user, or a matching guest session.
 
@@ -473,6 +522,24 @@ async def row_count(db: AsyncSession, set_id: uuid.UUID) -> int:
         )
         or 0
     )
+
+
+async def row_counts_for(db: AsyncSession, set_ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """How many rows each of several rosters holds — one grouped count, not one query per set.
+
+    The list shape of :func:`row_count`, for :func:`sets_for_master` (phase-7 T23). A set with no
+    rows has no group and is therefore **absent** from the result, not zero — callers read it with
+    a default, which is what keeps the empty roster the resume defect created from needing a second
+    query of its own. Owner scoping belongs to the caller, which does it on the master first.
+    """
+    if not set_ids:
+        return {}
+    result = await db.execute(
+        select(PersonalizationEntry.set_id, func.count())
+        .where(PersonalizationEntry.set_id.in_(set_ids))
+        .group_by(PersonalizationEntry.set_id)
+    )
+    return {set_id: int(count) for set_id, count in result.all()}
 
 
 async def verdicts_for(

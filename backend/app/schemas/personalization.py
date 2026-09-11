@@ -66,6 +66,11 @@ class PersonalizationSetOut(BaseModel):
 
     ``share_token`` is the **set's own** class-link credential, never the master design's (phase-6
     Q11): a design token opens the editor on the whole design, this one opens a name form.
+
+    One shape for one roster and for a **list** of them (the phase-7 T23 lookup by master answers
+    ``list[PersonalizationSetOut]``). The lookup's caller chooses which roster to reopen, and it
+    chooses on ``entries_open`` and ``row_count`` — which is why neither is trimmed from the list
+    view: a second shape would be a second place for the resume decision to be made differently.
     """
 
     id: uuid.UUID

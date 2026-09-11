@@ -1626,14 +1626,14 @@
         "description": "Open a roster against a master design this session owns (§7 item 1).",
         "operationId": "create_set_personalization_sets_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PersonalizationSetCreateRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -1642,6 +1642,52 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PersonalizationSetOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "personalization"
+        ],
+        "summary": "List Sets",
+        "description": "The rosters this session already opened against one master design (§7 item 1, phase-7 T23).\n\n**What this route exists for is resuming, not browsing.** The editor remembers the set it\ncreated for as long as the page lives; a reload ends that, and before this route the next click\non \"class list\" had no way to ask whether a roster existed and so created a second, empty one\nbeside the sixty names already typed — with the class link the graduates hold still pointing at\nthe first. Answering \"which rosters does this master have\" is the whole fix.\n\n``master_design_id`` is required: this is a lookup, not a listing of everything a session\nowns, and the filter is what carries the ownership check — an unknown or foreign master gets\nthe generic ``personalization.set_not_found`` a foreign design gets, never an empty list\n(§13.1, anti-enumeration). A master that simply has no roster yet answers ``[]``, which is the\nprecondition ``POST`` is for.\n\n**Oldest first**, and **closed rosters are included**: the service orders them so the original\ntable leads (see :func:`~app.services.personalization.sets_for_master`), and ``entries_open``\nrides on each one so the caller can tell a roster still being filled in from one checkout has\nfrozen — deciding that here would hide a finished class order from every future reader of this\nroute.\n\nNot rate-limited, like the cheap ``GET /{set_id}``: it measures nothing. Two indexed queries and\nno scene build, which is also why it is safe on the same click as the limited ``POST``.",
+        "operationId": "list_sets_personalization_sets_get",
+        "parameters": [
+          {
+            "name": "master_design_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Master Design Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PersonalizationSetOut"
+                  },
+                  "title": "Response List Sets Personalization Sets Get"
                 }
               }
             }
@@ -8459,7 +8505,7 @@
           "updated_at"
         ],
         "title": "PersonalizationSetOut",
-        "description": "A roster: what it personalises, who may fill it in, and how big it currently is.\n\n``share_token`` is the **set's own** class-link credential, never the master design's (phase-6\nQ11): a design token opens the editor on the whole design, this one opens a name form."
+        "description": "A roster: what it personalises, who may fill it in, and how big it currently is.\n\n``share_token`` is the **set's own** class-link credential, never the master design's (phase-6\nQ11): a design token opens the editor on the whole design, this one opens a name form.\n\nOne shape for one roster and for a **list** of them (the phase-7 T23 lookup by master answers\n``list[PersonalizationSetOut]``). The lookup's caller chooses which roster to reopen, and it\nchooses on ``entries_open`` and ``row_count`` — which is why neither is trimmed from the list\nview: a second shape would be a second place for the resume decision to be made differently."
       },
       "PreflightFindingOut": {
         "properties": {

@@ -1730,3 +1730,70 @@ stale-while-revalidate`. `lib/seo/revalidate-config.test.ts` pins (3) and the ab
 `force-dynamic`; `e2e/seo.spec.ts` asserts the `HIT` itself, which is the only check that covers
 all three at once. The consequence worth carrying: **a dropped tag is served stale once while Next
 regenerates**, so an edit shows on the second read, not always the first.
+
+---
+
+## D42 (new) — The resume lookup returns every roster; the *editor* picks the oldest one still open
+
+**Date: 2026-09-11, during T23.**
+
+**Question.** T23 gives the editor a way to find the roster it forgot:
+`GET /personalization-sets?master_design_id=…`. A master can have several — the defect it closes is
+what created them — so two things had to be decided: which one the click reopens, and where that
+choice lives.
+
+**Decision.** The route answers **every** roster the owner holds against that master, **oldest
+first**, `entries_open` on each. The editor reopens **the first one that is still open**, and
+creates only when there is none.
+
+**Oldest, not newest.** The first roster is the one holding the names *and* the one whose
+`share_token` was handed to the graduating class — §7's shareable link. A duplicate made by the
+defect is always the younger, emptier row, and reopening it would leave the classmates' own
+submissions arriving somewhere the representative still could not see. (`id` breaks the tie, because
+`created_at` defaults to `func.now()` — the transaction clock — so two sets written in one
+transaction carry the same instant. Only a test does that; the ordering assertion would otherwise
+have been decided by a random UUID.)
+
+**Open, not merely existing, and this is the half a resume could have broken.** `entries_open` is
+false once checkout froze the order (`services/checkout.py:424`). Resolving onto a frozen roster
+would trap the shop's *repeat* customer — a second graduating class off the same design — on sixty
+names already pressed, in a table that refuses every edit because a cart line was sold against it
+(`personalization.set_in_cart`). So a frozen roster is skipped and the next class starts clean.
+`e2e/class-order.spec.ts` asserts exactly that, after the order it just placed.
+
+**The filter is not in the service.** The route reports what exists and the caller decides, because
+a roster hidden from this route is hidden from every future reader of it — the admin surface that
+wants to see a finished class order among the duplicates included. `entries_open` and `row_count`
+are on the wire for that decision, which is why neither is trimmed from the list view.
+
+**The 404 stays on the master.** An unknown *or* foreign `master_design_id` is the generic
+`personalization.set_not_found`, never an empty list: an empty list would answer whether that design
+id is real (§13.1). A master that simply has no roster yet answers `[]` — the precondition `POST`
+exists for, and the one case the two must not be confused in.
+
+---
+
+## D43 (new) — The §13.4 personalisation budget is raised for the e2e API, because the whole suite is one IP
+
+**Date: 2026-09-11, during T23.**
+
+**Not a question anyone asked.** Recorded because the symptom names nothing close to the cause, and
+the next person to add a class-flow assertion will meet it.
+
+`personalization_rate_limit_max` is **20 requests per 60 s per client IP** (§13.4). Playwright runs
+`workers: 1` from `127.0.0.1`, and the desktop project finishes in ~45 s — so `class-link`,
+`class-order`, `class-table` and their `@mobile` twins **share one counter inside one window**.
+Counted off the API's access log at T23, the suite made exactly **20** rate-limited personalisation
+requests. It was sitting on the ceiling.
+
+T23's one added table-open was the 21st. What that looks like is a **90-second
+`waitForResponse` timeout** in `@mobile the class table is usable on a phone` — a spec that has
+nothing to do with the change, reported as a frontend hang, with no 429 named anywhere in the
+failure. The only trace of the real cause was the rate-limit message rendered in the page snapshot.
+
+**`make test-e2e` now starts its API with `PERSONALIZATION_RATE_LIMIT_MAX=200`.** §13.4 bounds one
+abuser, not twenty-three browser tests behind one address, and the limiter's own behaviour is pinned
+where it belongs — `test_rows_endpoint_is_rate_limited`, which monkeypatches the setting and asserts
+the 429. **Raised, not disabled:** a runaway refetch loop still exhausts 200, which is the
+regression a browser suite could otherwise only notice as slowness. The reasoning is written at the
+`make test-e2e` recipe, not only here.

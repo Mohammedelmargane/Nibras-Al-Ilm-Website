@@ -18,8 +18,10 @@ binary — not estimated from ``len()``, which for Arabic is not even monotonic 
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import timedelta
 
 import pytest
 from app.api.deps import get_redis_client, get_session_store
@@ -28,6 +30,7 @@ from app.core.session import SessionStore
 from app.db.session import get_session
 from app.main import app
 from app.models.configurator import DesignFont, StoleBase
+from app.models.personalization import PersonalizationSet
 from app.models.setting import Setting
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
@@ -317,6 +320,117 @@ async def test_another_session_gets_404_never_403(client, db_session, seed):
             headers=other,
         )
         assert write.status_code == 404, write.text
+
+
+# --- The resume lookup (phase-7 T23) ------------------------------------------------------------
+#
+# `GET /personalization-sets?master_design_id=…`, and the defect it closes is not visible in the
+# roster it returns — it is visible in the *second* roster that used to appear beside it. The editor
+# remembered the set it created for as long as the page lived; a reload ended that, and the next
+# click created an empty table next to the sixty names, with the class link the graduates hold
+# still pointing at the first.
+
+
+async def test_the_roster_a_reload_forgot_is_found_by_its_master(client, seed):
+    """The question the editor now asks before creating: does this master already have a roster?"""
+    headers = await _guest(client)
+    created = await _set(client, headers, seed)
+    filled = await client.put(
+        f"/personalization-sets/{created['id']}/rows",
+        json={"rows": _rows(*_FITS)},
+        headers=headers,
+    )
+    assert filled.status_code == 200, filled.text
+
+    found = await client.get(
+        "/personalization-sets",
+        params={"master_design_id": created["master"]["id"]},
+        headers=headers,
+    )
+    assert found.status_code == 200, found.text
+    body = found.json()
+    assert [row["id"] for row in body] == [created["id"]]
+    # The same roster, with the names still in it — and the same class link, which is the half the
+    # graduates already hold and the reason a second roster is not an acceptable answer.
+    assert body[0]["row_count"] == len(_FITS)
+    assert body[0]["share_token"] == created["share_token"]
+    assert body[0]["fields"] == ["name"]
+
+
+async def test_a_master_with_two_rosters_lists_the_original_first(client, db_session, seed):
+    """Oldest first: the older roster is the one holding the names and the shared link.
+
+    Duplicates already exist in the wild — the defect made them — so the lookup has to be *decided*
+    about which one leads, not merely return both. The two ``created_at`` values are pushed apart
+    here because the column defaults to ``func.now()``, the **transaction** clock, and these two
+    requests share one transaction.
+    """
+    headers = await _guest(client)
+    first = await _set(client, headers, seed)
+    original = await db_session.get(PersonalizationSet, uuid.UUID(first["id"]))
+    original.created_at = original.created_at - timedelta(hours=1)
+    await db_session.flush()
+
+    duplicate = await client.post(
+        "/personalization-sets",
+        json={"master_design_id": first["master"]["id"]},
+        headers=headers,
+    )
+    assert duplicate.status_code == 201, duplicate.text
+
+    found = await client.get(
+        "/personalization-sets",
+        params={"master_design_id": first["master"]["id"]},
+        headers=headers,
+    )
+    assert found.status_code == 200, found.text
+    assert [row["id"] for row in found.json()] == [first["id"], duplicate.json()["id"]]
+
+
+async def test_a_master_with_no_roster_yet_lists_nothing(client, seed):
+    """An empty list, not a 404: "no roster yet" is the precondition ``POST`` exists for."""
+    headers = await _guest(client)
+    master = await _master(client, headers, seed)
+    found = await client.get(
+        "/personalization-sets", params={"master_design_id": master["id"]}, headers=headers
+    )
+    assert found.status_code == 200, found.text
+    assert found.json() == []
+
+
+async def test_the_lookup_hides_a_foreign_master_behind_the_same_404(client, db_session, seed):
+    """A stranger's master is the generic ``set_not_found``, never an empty list.
+
+    An empty list would answer a question this route must not answer — whether that design id is
+    real (§13.1). Unknown and foreign are the same sentence here, exactly as they are on ``POST``.
+    """
+    headers = await _guest(client)
+    created = await _set(client, headers, seed)
+
+    async with _make_client(db_session) as stranger:
+        other = await _guest(stranger)
+        foreign = await stranger.get(
+            "/personalization-sets",
+            params={"master_design_id": created["master"]["id"]},
+            headers=other,
+        )
+        assert foreign.status_code == 404, foreign.text
+        assert foreign.json()["detail"]["code"] == "personalization.set_not_found"
+
+        unknown = await stranger.get(
+            "/personalization-sets",
+            params={"master_design_id": "00000000-0000-0000-0000-000000000000"},
+            headers=other,
+        )
+        assert unknown.status_code == 404
+        assert unknown.json() == foreign.json()
+
+
+async def test_the_lookup_refuses_to_list_without_a_master(client, seed):
+    """The filter is the route's whole subject — it is a lookup, not a listing of the session."""
+    headers = await _guest(client)
+    resp = await client.get("/personalization-sets", headers=headers)
+    assert resp.status_code == 422, resp.text
 
 
 # --- The write path's refusals (§13.1: reject, never silently correct) ---------------------------

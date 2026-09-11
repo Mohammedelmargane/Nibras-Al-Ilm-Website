@@ -166,6 +166,16 @@ Rule 6 governs the live canvas. There is no longer any rule you can ignore as "n
   - If `TEST_DATABASE_URL` is unset or unreachable, the DB tests **fail with a clear
     message** rather than skipping — a green suite that silently ran nothing is worse than
     a red one.
+  - **A §13.4 rate limit is a per-IP budget, and the whole Playwright suite is one IP.** `workers:
+    1` from `127.0.0.1`, and the desktop project finishes inside one 60-second window, so every
+    spec touching the same router shares one counter. Measured at T23, the class specs sat at
+    **exactly 20/20** of the personalisation budget; the next assertion anyone added surfaced as a
+    90-second `waitForResponse` timeout in an unrelated `@mobile` spec, with no 429 named anywhere
+    in the failure. `make test-e2e` raises that one budget for its own API
+    (`PERSONALIZATION_RATE_LIMIT_MAX=200`, phase-7 D43). **If a browser spec hangs on a request that
+    works by hand, suspect a 429 first** — and if a new limited route joins the suite, raise its
+    budget in the same recipe rather than trimming the assertion. Limiter behaviour is asserted at
+    the API (`test_rows_endpoint_is_rate_limited`), never in a browser.
 - **Frontend tests:** vitest, `make test-web` (folded into `make test`). Scope is deliberately
   narrow — the **pure** modules under `frontend/lib`, run in vitest's `node` environment so the
   runner needs no jsdom and no browser. That covers the geometry and derivation helpers that must

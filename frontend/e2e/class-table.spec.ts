@@ -36,7 +36,7 @@ function classList(): string[] {
 
 /** What the rows endpoint answers. Only the counts the spec reads back — not a mirror of the schema. */
 type RowsResponse = { set_id: string; row_count: number; flagged_count: number };
-type SetResponse = { id: string; row_count: number };
+type SetResponse = { id: string; row_count: number; master_design_id: string };
 
 // A class list as a phone's spreadsheet app exports it: a header row naming the design's field,
 // then one graduate per line. UTF-8 Arabic, because that is what the file will actually contain.
@@ -213,6 +213,48 @@ test("a representative pastes a class list and sees the rows the server flagged"
 
   await test.step("the class table never asks for a price", async () => {
     expect(pricingRequests).toEqual([]);
+  });
+
+  // Last on purpose: this step goes back to the **editor**, which quotes on every edit and is
+  // supposed to, so it has to run after the assertion above has been made.
+  await test.step("clicking through after a reload reopens the same roster", async () => {
+    // Phase-7 T23. The set id lives in the configurator store, which a reload clears, and the
+    // button used to go straight to `POST` — so the representative got an empty roster beside the
+    // sixty names, with the class link their graduates hold still pointing at the first one.
+    //
+    // Reloading the class table proves nothing about that (the id is in its URL). The reload that
+    // matters is the *editor's*, resumed the way a customer returns to a saved design.
+    const { master_design_id } = await getApiJson<SetResponse>(
+      page,
+      `/personalization-sets/${setId}`,
+    );
+
+    const lookups: string[] = [];
+    const collect = (request: Request) => {
+      if (new URL(request.url()).pathname === "/personalization-sets") {
+        lookups.push(request.method());
+      }
+    };
+    await page.goto(`/${LOCALE}/configure?design=${master_design_id}`);
+    page.on("request", collect);
+
+    // The button's own presence is the assertion that the resume landed: it exists only once the
+    // canvas has pushed a marked field into the store.
+    const classList = page.getByRole("button", {
+      name: t(LOCALE, "Configurator.actions.classList"),
+    });
+    await expect(classList).toBeVisible();
+    await classList.click();
+
+    // The same roster — the one holding the names — and it was **resolved, not created**.
+    await expect(page).toHaveURL(new RegExp(`/${LOCALE}/configure/class/${setId}$`));
+    await expect(
+      page.getByText(
+        t(LOCALE, "Personalization.summary.rows", { count: String(IMPORT_NAMES.length) }),
+      ),
+    ).toBeVisible();
+    page.off("request", collect);
+    expect(lookups).toEqual(["GET"]);
   });
 });
 

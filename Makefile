@@ -210,6 +210,15 @@ test-fast: ## Run only the DB-free unit tests (no Postgres required)
 #
 # No worker is needed: these paths place an order, they never render a production artefact.
 # Playwright serves the build on :3000 itself (see frontend/playwright.config.ts).
+# **The §13.4 personalisation budget is raised for this API and only this one** (phase-7 T23).
+# It is 20 requests per 60 s **per client IP**, and the whole suite is one Playwright worker on
+# 127.0.0.1: the three class specs and their @mobile twins share one counter, and the desktop
+# project finishes inside a single window. Measured at T23, the suite made exactly 20 limited
+# requests — sitting on the ceiling, where the next assertion anyone added would tip it over and be
+# reported as a 90-second `waitForResponse` timeout with no mention of a 429 anywhere. What §13.4
+# bounds is one abuser, not twenty-three browser tests behind one address, and the limiter itself is
+# pinned where it belongs: `tests/test_personalization_api.py::test_rows_endpoint_is_rate_limited`.
+# Raised, not disabled — a runaway refetch loop still exhausts 200.
 test-e2e: ## Playwright checkout + configurator specs (§14); resets the scratch DB and runs its own API
 	@if python3 -c "import socket, sys; sys.exit(0 if socket.socket().connect_ex(('$(API_HOST)', $(API_PORT))) == 0 else 1)"; then \
 	  echo "make test-e2e: something is already listening on $(API_HOST):$(API_PORT)." >&2; \
@@ -228,6 +237,7 @@ test-e2e: ## Playwright checkout + configurator specs (§14); resets the scratch
 	  echo "test-e2e: API on $$url"; \
 	  ( DATABASE_URL="$$url" \
 	    WEB_REVALIDATE_SECRET="$${E2E_REVALIDATE_SECRET:-e2e-revalidate-secret}" \
+	    PERSONALIZATION_RATE_LIMIT_MAX=200 \
 	    .venv/bin/uvicorn app.main:app \
 	      --host $(API_HOST) --port $(API_PORT) --log-level warning ) & \
 	  api=$$!; \
