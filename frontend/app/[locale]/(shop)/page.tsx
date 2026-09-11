@@ -8,10 +8,16 @@ import { categoriesQuery } from "../../../lib/api/queries";
 import { getServerQueryClient } from "../../../lib/api/server-query";
 import { isValidLocale } from "../../../i18n/routing";
 
-// Rendered on demand (SSR): the category tree comes from the API, which need not be reachable
-// at build time. Static/CDN caching of catalogue pages is deferred to Phase 7 (matches T5's
-// "no Cache-Control yet" decision), where an invalidation story lands alongside admin edits.
-export const dynamic = "force-dynamic";
+// Rendered on demand and then **cached** (§14, phase-7 T22 — this is the deferral this comment
+// used to name). Still no `generateStaticParams`: the category tree comes from the API, which need
+// not be reachable at build time, so the first request renders it and the rest are served from
+// cache. `revalidate` is only the staleness backstop; the tree fetch carries `catalogue:tree`, so
+// an admin catalogue edit drops this page through `app/api/revalidate` within the second.
+// The literal is required: Next statically analyses this export at build time and rejects
+// an imported identifier ("Unknown identifier ... at revalidate"). It must stay equal to
+// `CATALOGUE_REVALIDATE_SECONDS` in `lib/seo/tags.ts`, and `lib/seo/revalidate-config.test.ts`
+// reads these files and fails if it does not.
+export const revalidate = 3600;
 
 export default async function HomePage({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;

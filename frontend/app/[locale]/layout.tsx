@@ -8,7 +8,14 @@ import { arabicFont, latinFont } from "../fonts";
 import { Providers } from "../providers";
 import { CurrencyEnvCheck } from "../../components/CurrencyEnvCheck";
 import { ErrorTracking } from "../../components/ErrorTracking";
-import { isValidLocale, localeDirection, routing } from "../../i18n/routing";
+import { absoluteUrl, localeAlternates, localePath, siteUrl } from "../../lib/seo/urls";
+import {
+  isValidLocale,
+  localeDirection,
+  openGraphLocale,
+  routing,
+  type Locale,
+} from "../../i18n/routing";
 import "../globals.css";
 
 const isDev = process.env.NODE_ENV !== "production";
@@ -20,8 +27,9 @@ export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }));
 }
 
-// Minimal per-page metadata sourced from message files (SPEC §12 — no literals; Q8 defers
-// sitemap/robots/JSON-LD to Phase 7).
+// Site-wide metadata, sourced from message files (SPEC §12 — no literals). Every page under
+// `/[locale]` inherits this and overrides what it has something better to say about; §14's full
+// set — canonical, `hreflang`, Open Graph, Twitter — starts here so no page can forget it.
 export async function generateMetadata({
   params,
 }: {
@@ -29,9 +37,37 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: "Metadata" });
+  const base = siteUrl();
+  const activeLocale: Locale = isValidLocale(locale) ? locale : routing.defaultLocale;
+  const url = absoluteUrl(localePath(activeLocale), base);
+
   return {
-    title: t("title"),
+    // Resolves every relative URL any page's metadata produces. Without it Next emits relative
+    // `og:url`/`og:image`, which no scraper follows.
+    metadataBase: new URL(base),
+    title: {
+      default: t("title"),
+      // A product page sets a bare product name and gets "Name — Nibras Al-Ilm" in the tab and in
+      // search results, rather than repeating the shop name in every `generateMetadata`.
+      template: `%s — ${t("siteName")}`,
+    },
     description: t("description"),
+    alternates: { canonical: url, languages: localeAlternates("", base) },
+    openGraph: {
+      type: "website",
+      siteName: t("siteName"),
+      title: t("title"),
+      description: t("description"),
+      url,
+      locale: openGraphLocale(activeLocale),
+      alternateLocale: routing.locales
+        .filter((other) => other !== activeLocale)
+        .map(openGraphLocale),
+    },
+    // `summary`, not `summary_large_image`: the shop has supplied no social card, and claiming a
+    // large-image card with no image renders as a broken one. The product pages, which do have an
+    // image, upgrade it themselves.
+    twitter: { card: "summary", title: t("title"), description: t("description") },
   };
 }
 

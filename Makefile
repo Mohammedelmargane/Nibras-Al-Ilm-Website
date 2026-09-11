@@ -226,7 +226,9 @@ test-e2e: ## Playwright checkout + configurator specs (§14); resets the scratch
 	    echo "make test-e2e: no DATABASE_URL in backend/.env and no SCRATCH_DATABASE_URL set" >&2; exit 2; \
 	  fi; \
 	  echo "test-e2e: API on $$url"; \
-	  ( DATABASE_URL="$$url" .venv/bin/uvicorn app.main:app \
+	  ( DATABASE_URL="$$url" \
+	    WEB_REVALIDATE_SECRET="$${E2E_REVALIDATE_SECRET:-e2e-revalidate-secret}" \
+	    .venv/bin/uvicorn app.main:app \
 	      --host $(API_HOST) --port $(API_PORT) --log-level warning ) & \
 	  api=$$!; \
 	  trap 'kill $$api 2>/dev/null; wait $$api 2>/dev/null' EXIT INT TERM; \

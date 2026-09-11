@@ -1,7 +1,8 @@
 {
   "Metadata": {
     "title": "Nibras Al-Ilm",
-    "description": "Print shop and graduation stole configurator"
+    "description": "Print shop and graduation stole configurator",
+    "siteName": "Nibras Al-Ilm"
   },
   "Common": {
     "siteName": "Nibras Al-Ilm",
@@ -18,7 +19,8 @@
     "intro": "Browse the product categories at Nibras Al-Ilm."
   },
   "Category": {
-    "empty": "No products in this category."
+    "empty": "No products in this category.",
+    "metaDescription": "Browse {category} at Nibras Al-Ilm — printing and graduation stoles in Libya."
   },
   "Product": {
     "priceHint": "Price",

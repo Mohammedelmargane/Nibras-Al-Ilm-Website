@@ -8,11 +8,16 @@ value comes from the validated request; money stays integer minor units.
 Uniqueness (product ``slug``, variant ``sku``) is guarded two ways: an explicit pre-check for a
 clear error code, backed by a catch on the DB's ``IntegrityError`` so a race still fails safely
 rather than 500-ing.
+
+**Every write here invalidates the storefront's cache for what it touched** (§14, phase-7 T22) —
+see :func:`_revalidate_product`. The hook lives in this service rather than in the router because
+this is the layer that knows *what changed*: a renamed slug retires a URL, a re-categorised product
+leaves a listing behind, and neither is visible from the response body.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -32,6 +37,10 @@ from app.schemas.admin_catalogue import (
     ProductUpdate,
     VariantCreate,
     VariantUpdate,
+)
+from app.services.revalidation import (
+    request_catalogue_revalidation,
+    revalidation_enabled,
 )
 
 
@@ -72,6 +81,50 @@ _PRODUCT_LOADS = (
     selectinload(Product.variants),
     selectinload(Product.price_tiers),
 )
+
+
+async def _category_slug(db: AsyncSession, category_id: int) -> str | None:
+    return await db.scalar(select(Category.slug).where(Category.id == category_id))
+
+
+async def _revalidate_product(
+    db: AsyncSession,
+    product_id: int,
+    *,
+    also_products: Iterable[str] = (),
+    also_categories: Iterable[str] = (),
+) -> None:
+    """Drop the storefront's cached pages for a product and the listing it sits in (§14).
+
+    **Call after the commit, never before**: the web tier re-fetches as soon as it is told, and a
+    pre-commit call makes it cache the row the write was about to replace — an invalidation that
+    entrenches the stale page rather than clearing it.
+
+    ``also_products`` / ``also_categories`` carry the slugs the row no longer has: a renamed
+    product still has a cached page under its old slug, and a re-categorised one still appears in
+    the listing it left.
+
+    Off by default (``WEB_REVALIDATE_SECRET`` empty), and the gate is checked before the query so
+    the common case costs nothing.
+    """
+    if not revalidation_enabled():
+        return
+
+    row = (
+        await db.execute(
+            select(Product.slug, Category.slug)
+            .join(Category, Category.id == Product.category_id)
+            .where(Product.id == product_id)
+        )
+    ).first()
+
+    products = list(also_products)
+    categories = list(also_categories)
+    if row is not None:
+        products.append(row[0])
+        categories.append(row[1])
+
+    await request_catalogue_revalidation(products=products, categories=categories)
 
 
 # --- Products ---------------------------------------------------------------
@@ -118,7 +171,9 @@ async def create_product(db: AsyncSession, data: ProductCreate) -> Product:
     except IntegrityError as exc:
         await db.rollback()
         raise SlugTaken from exc
-    return await get_product(db, product.id)
+    created = await get_product(db, product.id)
+    await _revalidate_product(db, product.id)
+    return created
 
 
 async def update_product(db: AsyncSession, product_id: int, data: ProductUpdate) -> Product:
@@ -130,6 +185,9 @@ async def update_product(db: AsyncSession, product_id: int, data: ProductUpdate)
     if "slug" in fields and await _slug_conflict(db, fields["slug"], exclude_id=product_id):
         raise SlugTaken
 
+    previous_slug = product.slug
+    previous_category_id = product.category_id
+
     for key, value in fields.items():
         setattr(product, key, value)
     try:
@@ -137,7 +195,21 @@ async def update_product(db: AsyncSession, product_id: int, data: ProductUpdate)
     except IntegrityError as exc:
         await db.rollback()
         raise SlugTaken from exc
-    return await get_product(db, product_id)
+
+    updated = await get_product(db, product_id)
+    retired_products = [previous_slug] if previous_slug != updated.slug else []
+    retired_categories: list[str] = []
+    if previous_category_id != updated.category_id:
+        left_behind = await _category_slug(db, previous_category_id)
+        if left_behind is not None:
+            retired_categories.append(left_behind)
+    await _revalidate_product(
+        db,
+        product_id,
+        also_products=retired_products,
+        also_categories=retired_categories,
+    )
+    return updated
 
 
 async def deactivate_product(db: AsyncSession, product_id: int) -> Product:
@@ -146,7 +218,11 @@ async def deactivate_product(db: AsyncSession, product_id: int) -> Product:
     product = await get_product(db, product_id)
     product.is_active = False
     await db.commit()
-    return await get_product(db, product_id)
+    deactivated = await get_product(db, product_id)
+    # The public routes serve active products only, so this turns a live page into a 404. A cached
+    # copy of the old page would keep selling it for the length of the backstop.
+    await _revalidate_product(db, product_id)
+    return deactivated
 
 
 # --- Variants ---------------------------------------------------------------
@@ -183,6 +259,7 @@ async def create_variant(db: AsyncSession, product_id: int, data: VariantCreate)
         await db.rollback()
         raise SkuTaken from exc
     await db.refresh(variant)
+    await _revalidate_product(db, product_id)
     return variant
 
 
@@ -202,6 +279,7 @@ async def update_variant(
         await db.rollback()
         raise SkuTaken from exc
     await db.refresh(variant)
+    await _revalidate_product(db, product_id)
     return variant
 
 
@@ -209,6 +287,7 @@ async def delete_variant(db: AsyncSession, product_id: int, variant_id: int) -> 
     variant = await _get_variant(db, product_id, variant_id)
     await db.delete(variant)
     await db.commit()
+    await _revalidate_product(db, product_id)
 
 
 # --- Price tiers (replace-the-whole-set) ------------------------------------
@@ -258,6 +337,7 @@ async def replace_price_tiers(
         .where(PriceTier.product_id == product_id)
         .order_by(PriceTier.min_qty, PriceTier.id)
     )
+    await _revalidate_product(db, product_id)
     return result.scalars().all()
 
 
@@ -285,6 +365,7 @@ async def create_image(
     db.add(image)
     await db.commit()
     await db.refresh(image)
+    await _revalidate_product(db, product_id)
     return image
 
 
@@ -305,4 +386,5 @@ async def delete_image(db: AsyncSession, product_id: int, image_id: int) -> str:
     url = image.url
     await db.delete(image)
     await db.commit()
+    await _revalidate_product(db, product_id)
     return url

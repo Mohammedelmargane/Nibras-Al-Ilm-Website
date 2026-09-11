@@ -35,6 +35,14 @@ WorkingDirectory=/opt/nibras/frontend
 # Next.js reads .env.production / .env.local from the working directory itself (its own
 # convention, not Pydantic's) — so there is no EnvironmentFile here. PORT is the one value systemd
 # passes, because `next start -p` and the Caddyfile's upstream have to agree.
+#
+# **Two of the keys in that file are NOT `NEXT_PUBLIC_`, and the difference is operational, not
+# cosmetic** (§14, phase-7 T22). `SITE_URL` (the origin every canonical link, `sitemap.xml` entry
+# and Open Graph tag is built from) and `REVALIDATE_SECRET` (the shared secret the API uses to drop
+# cached catalogue pages after an admin edit) are read at **run time**. So unlike everything above,
+# changing either one needs `systemctl restart nibras-web` and **not** a rebuild. `REVALIDATE_SECRET`
+# must equal `WEB_REVALIDATE_SECRET` in backend/.env; leave both empty and invalidation is simply
+# off, with the catalogue pages an hour stale at worst.
 Environment=NODE_ENV=production
 Environment=PORT=3000
 ExecStart=/usr/bin/npm run start -- --port ${PORT} --hostname 127.0.0.1

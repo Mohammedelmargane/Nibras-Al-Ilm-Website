@@ -49,6 +49,13 @@ dependencies = [
     # `import sentry_sdk` needs no `try/except ImportError` branch — a second code path that only
     # ever runs on a machine nobody tests.
     "sentry-sdk>=2.20",
+    # --- Outbound HTTP (SPEC §14, Phase-7 T22) ---
+    # The §14 cache-invalidation webhook (`services/revalidation`) is the application's **only**
+    # live outbound HTTP call, and it runs on the worker rather than the request path. httpx was
+    # already here as a dev dependency (the pytest ASGI transport); it is declared at runtime now
+    # because application code imports it, which a dev-only extra would make a production
+    # ImportError nobody sees until the first admin save on a configured host.
+    "httpx>=0.27",
 ]
 
 [project.optional-dependencies]

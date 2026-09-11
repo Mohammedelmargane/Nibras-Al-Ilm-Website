@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { apiFetch, queryString } from "./client";
+import { CATALOGUE_REVALIDATE_SECONDS, catalogueTags } from "../seo/tags";
 import type { Locale } from "../../i18n/routing";
 
 // Zod schemas mirroring the T5 Pydantic contract (backend/app/schemas/catalogue.py). The
@@ -104,17 +105,37 @@ export type ProductDetail = z.infer<typeof productDetailSchema>;
 export type ProductListResponse = z.infer<typeof productListResponseSchema>;
 
 // Typed fetchers for the T5 public read endpoints (all locale-parameterised, active-only).
+//
+// **These three are the only `lib/api` calls that may carry Next cache options, and that is a
+// rule rather than an accident of what has been done so far** (§14, phase-7 T22). They are the
+// public, cookie-free, identical-for-every-visitor GETs the backend router says are "inherently
+// cacheable" (`backend/app/api/catalogue.py`). Putting `next: { revalidate }` on anything
+// session-scoped — a cart, an order, `/auth/me` — would let Next serve one customer's response to
+// the next visitor out of a shared server-side cache. Nothing in the type system stops that; this
+// comment and the review are what stop it.
+//
+// The `next` key is inert in the browser, where these same fetchers run under TanStack Query, so
+// there is still one code path per endpoint. `revalidate` is only the staleness backstop — the
+// real mechanism is the tag, dropped by `app/api/revalidate` when the API reports an admin edit.
+
 export function getCategories(locale: Locale): Promise<CategoryNode[]> {
-  return apiFetch(`/catalogue/categories${queryString({ locale })}`, categoryTreeSchema);
+  return apiFetch(`/catalogue/categories${queryString({ locale })}`, categoryTreeSchema, {
+    next: { revalidate: CATALOGUE_REVALIDATE_SECONDS, tags: [catalogueTags.tree()] },
+  });
 }
 
-export function getCategoryProducts(
-  slug: string,
-  locale: Locale,
-): Promise<ProductListResponse> {
+export function getCategoryProducts(slug: string, locale: Locale): Promise<ProductListResponse> {
   return apiFetch(
     `/catalogue/categories/${encodeURIComponent(slug)}/products${queryString({ locale })}`,
     productListResponseSchema,
+    {
+      next: {
+        revalidate: CATALOGUE_REVALIDATE_SECONDS,
+        // The tree tag as well: a listing changes when the category itself is renamed or moved,
+        // not only when its own products change.
+        tags: [catalogueTags.category(slug), catalogueTags.tree()],
+      },
+    },
   );
 }
 
@@ -122,5 +143,11 @@ export function getProduct(slug: string, locale: Locale): Promise<ProductDetail>
   return apiFetch(
     `/catalogue/products/${encodeURIComponent(slug)}${queryString({ locale })}`,
     productDetailSchema,
+    {
+      next: {
+        revalidate: CATALOGUE_REVALIDATE_SECONDS,
+        tags: [catalogueTags.product(slug)],
+      },
+    },
   );
 }

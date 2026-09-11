@@ -15,6 +15,13 @@ export const BASE_URL = process.env.E2E_BASE_URL ?? "http://localhost:3000";
 // globalSetup probe and for response-matching in the specs, not to point the app anywhere.
 export const API_BASE_URL = process.env.E2E_API_BASE_URL ?? "http://localhost:8000";
 
+// The §14 revalidation secret the harness runs with (phase-7 T22). Both tiers need the same value:
+// this file passes it to `next start` below, and `make test-e2e` passes it to the API it starts as
+// `WEB_REVALIDATE_SECRET`. Named through an env var with a default for the same reason the seed
+// admin credentials are (`e2e/fixtures/admin.ts`) — one place to override, and no value here that
+// is true anywhere but a throwaway stack.
+export const REVALIDATE_SECRET = process.env.E2E_REVALIDATE_SECRET ?? "e2e-revalidate-secret";
+
 export default defineConfig({
   testDir: "./e2e",
   globalSetup: "./e2e/fixtures/global-setup.ts",
@@ -76,5 +83,10 @@ export default defineConfig({
     timeout: 120_000,
     stdout: "ignore",
     stderr: "pipe",
+    // Neither of these is a `NEXT_PUBLIC_` var, so unlike the API base URL they are read at run
+    // time and do not need to have been present at build time. `SITE_URL` is what `sitemap.xml`,
+    // `robots.txt` and every canonical link are built from, so without it here the SEO spec would
+    // be asserting against whatever a developer left in `.env.local`.
+    env: { SITE_URL: BASE_URL, REVALIDATE_SECRET },
   },
 });

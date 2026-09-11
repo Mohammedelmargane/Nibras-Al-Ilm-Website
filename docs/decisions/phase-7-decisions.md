@@ -1635,3 +1635,98 @@ Verified with `systemd-analyze verify` on all five units and all three timers, a
 `systemd-analyze security` on the two new ones.
 
 **Authorised by:** the product owner, 2026-09-11, during T21.
+
+---
+
+## D39 (Q21) — §14's SEO work and static caching are in scope, and this is the phase that has it
+
+**Question.** §15's Phase-7 list does not name sitemap, robots, Open Graph, JSON-LD or static
+caching. §14 does name all of them as requirements. Build it, or record the omission?
+
+**Decision.** **Build it, as T22.** §14 is not ambiguous — it lists `sitemap.xml`, `robots.txt`,
+full SEO metadata, Open Graph and JSON-LD `Product` by name, and adds its own reason in the same
+sentence: *"the reference site invests heavily here — it is how a print shop is found."* §15's
+phase list is an execution order, not a scope filter, and **there is no later phase**. Three
+deferral pointers in the tree already named this one: `docs/CONVENTIONS.md` §4 ("SEO (Q8
+decision) … are Phase 7"), `frontend/app/[locale]/(shop)/page.tsx` and
+`backend/app/api/catalogue.py`. Closing them here is what keeps the Phase-1 deferral from becoming
+the kind of unowned pointer the working agreement exists to prevent.
+
+The alternative — launching without it — was a legitimate call for the product owner to make, and
+would have been recorded here rather than left as an omission. It was not made.
+
+**Authorised by:** the product owner, 2026-09-11, at the start of T22.
+
+---
+
+## D40 (new) — Cache invalidation is server-to-server, awaited in the request, and speaks slugs
+
+**Question.** §14 wants the catalogue pages cached. T22's verify clause wants an admin edit to
+invalidate them. What calls what?
+
+**Decision.** **The API posts to the site**, awaited inside the admin request, with a shared
+secret, carrying **slugs**. Three parts, each ruling something out.
+
+**1. Not browser-initiated, because it cannot be authenticated.** The obvious design is the admin
+page calling `/api/revalidate` after a successful save. It does not work: the session cookie is
+host-only on the API origin — there is no cookie `Domain` anywhere in `backend/app/core/config.py`
+— so a Next server on the site host **never receives it**. The endpoint would have to accept
+anyone, which makes it a cache-churn lever for any visitor. This is the second time the
+two-hostname shape has decided a design (D34 was the first); it is a property of the deployment,
+not a detail of this feature.
+
+**2. Not on the worker, reversing how it was first written.** Every other piece of out-of-band work
+here is an RQ job, and this was one too. The argument against is **D32's own**: *a dead worker is
+this platform's one silent failure.* Notifications and production renders already stop silently
+when it dies; routing the storefront's freshness through the same queue would make a shop editing
+prices into a site that never changes — with the API perfectly healthy and nothing in any log. So
+the POST is awaited in the request, capped by `WEB_REVALIDATE_TIMEOUT_SECONDS` (2 s). The cost is
+real and bounded: when the site is unreachable an admin save takes that much longer and **still
+succeeds**. Admin catalogue writes are human-paced and rare; a silently frozen storefront is
+neither. `make test-e2e` proved the reversal rather than argued it — on the queue version,
+`admin-variants.spec.ts`'s "the option reaches the storefront" failed, because nothing was
+delivering.
+
+**3. The body names slugs, never cache tags.** `{"products": [...], "categories": [...]}`. The tag
+format (`catalogue:product:<slug>`) lives only in `frontend/lib/seo/tags.ts`. A literal string
+format shared between the Python and TypeScript tiers is something two languages must keep agreeing
+about with nothing checking — the drift `core/arabic.py` and `_TOKEN_PATH_PARENTS` are each
+documented guards against. Here it is avoidable, so it is avoided;
+`test_the_body_names_slugs_and_never_a_cache_tag` keeps it that way.
+
+**Empty `WEB_REVALIDATE_SECRET` means off**, the `SENTRY_DSN` gate shape (D31), and off is shipped.
+A mismatch between the two tiers is loud rather than silent: the site answers 401 and the API
+writes `web.revalidate.failed` with the status.
+
+---
+
+## D41 (new) — Three declarations that look like dead weight are what make the pages cacheable
+
+**Not a question anyone asked.** Recorded because it cost most of T22 to find and would be deleted
+by a reasonable reviewer.
+
+Setting `export const revalidate` on the catalogue routes achieved **nothing**. Every page still
+answered `Cache-Control: private, no-cache, no-store`. The build output reported the routes as
+cacheable throughout; the only way to see it was to `curl -I` a real `next start`. Three separate
+causes, each sufficient on its own:
+
+1. **next-intl's middleware writes a `NEXT_LOCALE` cookie.** A response carrying `Set-Cookie` is
+   one Next refuses to cache — so *every* storefront page was uncacheable no matter what any route
+   declared. `localeCookie: false` in `i18n/routing.ts`. Nothing §12 asks for is lost: `/` still
+   redirects by `Accept-Language` (`localeDetection` is untouched); what goes is the cookie
+   *memory* of a previous choice, which only applied to a bare `/` visit — and with
+   `localePrefix: "always"` every real address already carries its locale.
+2. **`app/[locale]/(shop)/layout.tsx` never called `setRequestLocale`.** `SiteHeader` is a *server*
+   component calling `getTranslations()`, and with no locale in next-intl's request store that call
+   falls back to `headers()` — opting the **entire storefront subtree** out of static rendering.
+   A latent defect since the route group was introduced, invisible until something wanted to cache.
+3. **A dynamic segment is not cached unless it declares `generateStaticParams` at all** — even when
+   the function returns nothing. The two `[slug]` routes return `[]`, which is exactly the shape
+   Phase 1 chose: nothing prerendered at build (so a clean `next build` still needs no running
+   API), each slug rendered once on first request and cached after.
+
+Measured after, not assumed: `x-nextjs-cache: MISS` then `HIT`, `Cache-Control: s-maxage=3600,
+stale-while-revalidate`. `lib/seo/revalidate-config.test.ts` pins (3) and the absence of
+`force-dynamic`; `e2e/seo.spec.ts` asserts the `HIT` itself, which is the only check that covers
+all three at once. The consequence worth carrying: **a dropped tag is served stale once while Next
+regenerates**, so an edit shows on the second read, not always the first.

@@ -209,8 +209,32 @@ Rule 6 governs the live canvas. There is no longer any rule you can ignore as "n
   (SPEC §1). Prefer typed API-client functions over ad-hoc `fetch`.
 - **Fonts:** loaded via `next/font`; Arabic fonts are pinned and shipped, never CDN-loaded at
   runtime (SPEC §5.8 item 6). No deprecated Web Font Loader.
-- **SEO (Q8 decision):** minimal per-page title/OG metadata in Phase 1; `sitemap.xml`,
-  `robots.txt`, and JSON-LD `Product` schema are Phase 7.
+- **SEO and catalogue caching (§14) — realised at phase-7 T22.** The Phase-1 Q8 deferral is
+  closed: `app/sitemap.ts`, `app/robots.ts`, full Open Graph / canonical / `hreflang` metadata and a
+  JSON-LD `Product` document all exist. Four rules a change must not break:
+  - **The shaping lives in `lib/seo/` as pure functions, tested off-DOM**, the same split as
+    `lib/canvas/bounds.ts`: the route file fetches, the builder shapes. A sitemap entry or a
+    robots rule assembled inside a route is untestable.
+  - **Locales are expanded from `routing.locales`, never written out.** Every page route is
+    locale-prefixed, so `Disallow: /admin/` matches nothing real — a third locale must not be able
+    to ship with its admin panel crawlable.
+  - **Only the three public catalogue reads may carry Next cache options** (`lib/api/catalogue.ts`).
+    They are cookie-free and identical for every visitor. `next: { revalidate }` on anything
+    session-scoped would let Next serve one customer's response to the next visitor.
+  - **Three declarations are load-bearing and look like dead weight.** `localeCookie: false`
+    (`i18n/routing.ts`), `setRequestLocale` in `app/[locale]/(shop)/layout.tsx`, and the empty
+    `generateStaticParams` on the two `[slug]` routes. Remove any one and every catalogue page goes
+    back to `Cache-Control: no-store` with its `revalidate` still sitting there looking correct —
+    the build output reports the routes as cacheable either way. `lib/seo/revalidate-config.test.ts`
+    pins two of them; the third is `i18n/routing.ts`'s own comment.
+- **Cache invalidation is server-to-server, and it is awaited in the request.** An admin catalogue
+  write posts the touched slugs to the site's `/api/revalidate`
+  (`backend/app/services/revalidation.py`). Two decisions there are not free to revisit casually:
+  it is **not** browser-initiated (the session cookie is host-only on the API origin, so the site
+  could never authenticate the caller — phase-7 D40), and it is **not** on the worker (D32 already
+  names a dead worker as the platform's one silent failure; the storefront's freshness must not
+  become the fourth thing that stops without a sound). The API sends **slugs**; the tag vocabulary
+  belongs to `frontend/lib/seo/tags.ts` alone.
 
 ---
 

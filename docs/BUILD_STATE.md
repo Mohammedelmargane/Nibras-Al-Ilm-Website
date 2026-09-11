@@ -2,9 +2,31 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, IN PROGRESS** (planned in `docs/phases/phase-7.md`,
-revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T21 built). Phases 1–6 complete.
+revised 2026-09-04 at `8b066c2`; **24 tasks**, T1–T22 built). Phases 1–6 complete.
 
-**The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
+Last completed task: **T22 (Phase 7) — SEO and static caching, and the three declarations that
+were the difference between a cached page and a comment** (2026-09-11). §14's SEO clause is built:
+`sitemap.xml`, `robots.txt`, Open Graph, canonical + `hreflang`, and a JSON-LD `Product` document,
+all walked from database rows rather than written down. **Q21 is answered as D39 — in scope**,
+because §14 names every one of those as a requirement and there is no later phase.
+**The finding is that setting `revalidate` on the catalogue routes achieved nothing and nothing
+said so.** Every storefront page kept answering `Cache-Control: no-store`; `next build` reported
+the routes as cacheable, `make test` was green, and only `curl -I` against a real `next start`
+showed it. Three independent causes (D41), each sufficient alone: next-intl's middleware wrote a
+`NEXT_LOCALE` cookie and Next will not cache a response carrying `Set-Cookie`; the `(shop)` layout
+never called `setRequestLocale`, so `SiteHeader` — a *server* component calling `getTranslations()`
+— fell back to `headers()` and opted the whole subtree out of static rendering; and a dynamic
+segment is not cached at all unless it declares `generateStaticParams`, even returning `[]`. Fixed
+and measured: MISS→HIT at `s-maxage=3600` on every catalogue page in both locales.
+**Invalidation is server-to-server because the obvious design cannot be authenticated** (D40): the
+session cookie is host-only on the API origin, so the site could never identify an admin browser
+calling it. It was written on RQ first and `make test-e2e` reversed that — with nothing delivering,
+`admin-variants.spec.ts` failed — and the deeper reason is D32's own, that a dead worker is this
+platform's one silent failure and the storefront's freshness must not become the fourth thing that
+stops quietly. `make lint` green, `make test` **1612** backend (+12) + **648** frontend (+34)
+green, `make test-e2e` **23/23** (+5), `make build` green with the API down.
+
+**The Phase-6 launch blocker is closed.** **The Phase-6 launch blocker is closed.** The §15 Phase-6 acceptance order is now fulfillable in
 full: the six derived units whose ink fell 0.10 mm off the platen — 54 `vinyl_cut` files against 60
 `weeding_guide`s, six of them orphans, with nothing anywhere saying which graduates were missing —
 are fixed at the placement and refused at the table if they ever recur. `test_production.py`'s
@@ -12,7 +34,7 @@ are fixed at the placement and refused at the table if they ever recur. `test_pr
 fails loudly at the pre-fix placement, so the count is a test rather than a walkthrough. Full
 measurements in the T1 entry under "Completed tasks".
 
-Last completed task: **T21 (Phase 7) — the §16 deployment deliverables, and the two ways this
+Previous task: **T21 (Phase 7) — the §16 deployment deliverables, and the two ways this
 platform breaks quietly on a real host** (2026-09-11). §16's checklist is now complete: the
 `nibras-api` and `nibras-web` units, `deploy/Caddyfile`, `backend/scripts/backup_db.sh`, and the
 Bruno collection — **generated from the `openapi.json` T20 committed**, which is what answered the
@@ -38,7 +60,7 @@ upload into a 500 gets deleted by whoever is on call (D38). **`docs/RUNBOOK.md` 
 now. `make lint` green, `make test` **1600** backend (+4) + **614** frontend green,
 `systemd-analyze verify` clean on 5 units + 3 timers, `caddy validate` valid in both vhost states.
 
-Previous task: **T20 (Phase 7) — the OpenAPI contract test, and the checkout refusal a
+Before that: **T20 (Phase 7) — the OpenAPI contract test, and the checkout refusal a
 configured-stole customer could not see** (2026-09-10) — the Phase-6 §1 item 5 gap, deliberately
 deferred to here. The 23 Zod mirrors in `frontend/lib/api/` were hand-maintained copies of the
 Pydantic schemas and **nothing had ever compared them**; the check now does, from the committed
@@ -61,7 +83,7 @@ OpenAPI document did not carry at all** — `PriceChangedResponse` existed and w
 envelope and all. `make lint` green, `make test` **1596** backend (+1) + **614** frontend (+189)
 green, `make test-e2e` 18/18, `make build` green at shared 103.0/115.0 kB.
 
-Before that: **T19 (Phase 7) — Sentry, `/health` completion, and the two ways a customer's
+And before that: **T19 (Phase 7) — Sentry, `/health` completion, and the two ways a customer's
 phone number reached an error report** (2026-09-10) — §14's third clause. **Two of its three parts
 existed; the third did not, and neither did the correlation id that makes any of them useful:**
 there was no error tracking of any kind, nothing structured ever logged a server error, and
@@ -643,6 +665,76 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T22 (Phase 7) — SEO and static caching (§14) (frontend + backend)** (2026-09-11). §14, §12,
+  §3, §11, §13.1. deps: —. **Q21 answered as D39** (in scope). New decisions: **D39–D41**.
+  - **What existed: title and description, and nothing else.** No `sitemap.xml`, no `robots.txt`,
+    no Open Graph, no JSON-LD, no canonical link, no `hreflang`, and no cache header on any
+    catalogue page. Three deferral pointers in the tree named this task — `CONVENTIONS.md` §4,
+    `app/[locale]/(shop)/page.tsx:13` and `backend/app/api/catalogue.py:9` — and all three are now
+    closed rather than moved.
+  - **The finding of the task: `export const revalidate` on the catalogue routes achieved nothing,
+    and nothing said so.** Every storefront page kept answering `Cache-Control: private, no-cache,
+    no-store`. `next build` reported the routes as cacheable throughout; `make test` was green; the
+    only thing that showed it was `curl -I` against a real `next start`. **Three separate causes,
+    each sufficient on its own** (D41): (1) next-intl's middleware writes a `NEXT_LOCALE` cookie and
+    Next refuses to cache a response carrying `Set-Cookie`, so *no* route could be cached whatever
+    it declared — `localeCookie: false`; (2) `app/[locale]/(shop)/layout.tsx` never called
+    `setRequestLocale`, and `SiteHeader` is a **server** component calling `getTranslations()`,
+    which then falls back to `headers()` and opts the whole storefront subtree out of static
+    rendering — a latent defect since the route group was introduced, invisible until something
+    wanted to cache; (3) Next caches a dynamic segment only if it declares `generateStaticParams`
+    **at all**, even returning `[]`. Measured after: `x-nextjs-cache` MISS then HIT,
+    `Cache-Control: s-maxage=3600, stale-while-revalidate=31532400`, on `/ar`, both `[slug]` routes
+    and both locales. All three look like dead weight and `lib/seo/revalidate-config.test.ts` plus
+    `e2e/seo.spec.ts` are what stop them being deleted as such.
+  - **Invalidation is server-to-server, and the obvious design could not have worked (D40).** The
+    admin browser calling `/api/revalidate` cannot be authenticated: the session cookie is host-only
+    on the API origin (no cookie `Domain` exists in `core/config.py`), so a Next server on the site
+    host never receives it and the endpoint would accept anyone. The API posts it instead, with a
+    shared secret, carrying **slugs** — the tag vocabulary (`catalogue:product:<slug>`) lives only
+    in `frontend/lib/seo/tags.ts`, so the two tiers share a payload shape rather than a string
+    format nothing checks.
+  - **It was written on RQ first, and `make test-e2e` reversed that.** With delivery queued and no
+    worker running, `admin-variants.spec.ts`'s "the option reaches the storefront" failed — the
+    caching regression the queue could not close. The deeper argument is D32's own: *a dead worker
+    is this platform's one silent failure*, and the storefront's freshness must not become the
+    fourth thing that stops without a sound. The POST is now awaited in the admin request, capped
+    at `WEB_REVALIDATE_TIMEOUT_SECONDS` (2 s); an unreachable site makes a save slower, never
+    failed. **Empty `WEB_REVALIDATE_SECRET` means off**, the `SENTRY_DSN` gate shape (D31), and off
+    is shipped — a mismatch between the two tiers is loud (401 + `web.revalidate.failed`), not
+    silent.
+  - **A slug change retires two URLs, not one**, and a re-categorised product invalidates the
+    listing it left. `update_product` captures the previous slug and category before mutating and
+    sends both; `_revalidate_product` is called after **every** commit in `services/admin_catalogue`
+    (nine of them), after rather than before, because a pre-commit webhook makes the web tier cache
+    the row the write was about to replace.
+  - **Rule 2 held at the JSON-LD boundary.** `Offer.price` is `base_price` alone — exactly what
+    `ProductDetailView` displays — because nothing on the client adds `price_delta` and an
+    `AggregateOffer` range would have meant inventing client-side price arithmetic for a rich
+    snippet. `availability` is derived from the variants' §13 bands and **omitted entirely** when a
+    product has no variants, rather than asserting `InStock` with no evidence. Prices serialise
+    through a new `formatMoneyDecimal` in `lib/format/numerals` (the only module that reads the
+    minor-unit scale, CONVENTIONS §2), built from integer minor units so `45001` cannot render as
+    `45.000999999999998`.
+  - **`<` is escaped in the JSON-LD payload.** `dangerouslySetInnerHTML` does no escaping and
+    `JSON.stringify` does not either, so a product named `</script>…` would close the tag. Product
+    names arrive through an admin form, not a code review; the test asserts the escape *and* that
+    the document still parses back to the original name.
+  - **The sitemap emits one URL per locale per page**, each carrying the full `hreflang` set
+    including itself — Google's actual requirement, where the common one-entry-with-alternates
+    shorthand declares only half the set. It walks the category tree from the database and falls
+    back to the static routes when the API is unreachable, preserving the Phase-1 property that a
+    clean `next build` needs no running API (verified: `make build` green with port 8000 closed).
+    `robots.txt` expands every disallowed prefix across `routing.locales`, because `Disallow:
+    /admin/` matches nothing real when every route is locale-prefixed.
+  - **Scope.** The task's file list is frontend-only; the invalidation clause in its own verify
+    section needed a backend half (`services/revalidation.py`, a config key, the hooks in
+    `services/admin_catalogue`, `httpx` promoted from a dev to a runtime dependency). Precedent:
+    `/meta` shipped inside frontend-focused Phase-1 T9 for the same reason. `generateMetadata` was
+    added to the **category** page too, which the file list does not name and §14's "product **and
+    category** pages" does.
+  - `make lint` green, `make test` **1612** backend (+12) + **648** frontend (+34) green,
+    `make test-e2e` **23/23** (+5), `make build` green at shared 103.0/115.0 kB.
 - **T21 (Phase 7) — §16 deployment deliverables (ops)** (2026-09-11). §16, §1 "Deployment (no
   containers)", §13.6. deps: —. **Q12 was already answered as D21** (T10, 2026-09-07), which names
   T21 as the `media.` vhost's owner; the phase plan's "still open" list was stale. New decisions:
@@ -9072,7 +9164,10 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 - **Deploy artefacts (Q7):** systemd units, Caddyfile and backup script are deferred to
   Phase 7 hardening. Phase 1 ships a working dev environment + `SETUP.md` only.
 - **SEO depth (Q8):** minimal per-page title/OG metadata in Phase 1; sitemap.xml,
-  robots.txt and JSON-LD `Product` schema deferred to Phase 7.
+  robots.txt and JSON-LD `Product` schema deferred to Phase 7. **— CLOSED at phase-7 T22,
+  2026-09-11.** All of it exists, plus canonical + `hreflang` and Open Graph on the product and
+  category pages. Q21 (is §14's SEO work in scope at all, given §15's Phase-7 list does not name
+  it) is answered as D39: yes.
 
 ### Phase 2 decisions (2026-08-18, resolving docs/phases/phase-2.md §4 Q1–Q4)
 - **Cart lines are always variant-based (Q1).** Every purchasable `standard` product must have
@@ -9186,7 +9281,11 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   products is a T6/T10 concern on a separate, role-guarded surface.
 - **No `Cache-Control` header yet.** The read routes are pure, cookie-free GETs (inherently
   CDN/SSR-cacheable, §14); explicit cache headers + an invalidation story that survives admin
-  edits (T6) are deferred to Phase 7 hardening.
+  edits (T6) are deferred to Phase 7 hardening. **— ADDRESSED at phase-7 T22, 2026-09-11, in the
+  web tier rather than here.** These three routes are the only `lib/api` calls allowed to carry
+  Next cache options, precisely because of the property this note states; the pages built on them
+  are cached and invalidated by slug. No header was added to the API response itself — that would
+  be a second copy of the policy with nothing able to invalidate it.
 - **Category tree built in Python from one flat, `sort_order`-ordered query** rather than a
   recursive CTE — adequate for Phase-1 catalogue sizes and dialect-agnostic. Revisit if the
   tree grows large.
@@ -9327,6 +9426,44 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   Recorded in `docs/CONVENTIONS.md` §3.
 
 ## Known gaps / deferred
+- **The sitemap carries no `lastmod`** — phase-7 T22, 2026-09-11, **a deliberate omission**. The
+  public `ProductSummary` / `CategoryNode` contracts carry no timestamp, and the alternative —
+  `new Date()` per request — would tell every crawler the whole catalogue changes continuously,
+  which is worse for ranking than saying nothing. **What closing it takes:** an `updated_at` on
+  `schemas/catalogue.ProductSummary` (and the category tree), its Zod mirror, the T20 contract
+  check and `openapi.json` — a backend contract change, declined inside a task named "(frontend)"
+  for the same reason T18 declined one. **Owner if it is taken up: whoever next changes
+  `backend/app/schemas/catalogue.py`**, since that is the file the change lands in and it is a
+  two-line addition once someone is already there. **Trigger:** Search Console reporting crawl
+  staleness, or the catalogue growing past a few hundred products.
+- **There is no default social card image** — phase-7 T22, 2026-09-11. `frontend/public/` holds the
+  four pinned fonts and the §5.6 stole assets and nothing else, so the site-level Open Graph tags
+  ship with no `og:image` and `twitter:card` is `summary` rather than `summary_large_image`.
+  Product pages are unaffected — they use the product's own first image, with its `alt`. Inventing
+  a brand card the shop has not supplied would be fabricating an asset, which is why the field is
+  absent rather than pointing at a placeholder. **Owner: the shop** — this needs a designed
+  1200×630 image, not code. **What closing it takes:** drop the file in `frontend/public/`, add
+  `openGraph.images` and switch `twitter.card` in `app/[locale]/layout.tsx` — under ten lines.
+  **Trigger:** the shop supplying the image.
+- **`next/image` optimisation is unbuilt, and the comment that deferred it named no owner** —
+  raised at phase-7 T22, 2026-09-11. `components/ProductCard.tsx` and `ProductDetailView.tsx` use
+  plain `<img>` with a comment reading *"next/image domain config and optimisation are deferred to
+  Phase 7 (§14)"*. **That pointer is wrong on both halves and is corrected here rather than
+  carried:** §14's text never asks for image optimisation (it asks for lazy-loading Fabric and the
+  clip-art library, which Phase 5 did), and T22 — the only §14 frontend task — did not take it,
+  because its file list does not name those components and the change needs
+  `next.config` `remotePatterns` for the storage host plus a look at what that does to the §14
+  bundle budget. It is a **performance improvement, not a defect**: the images render, they are
+  storage-hosted and already reasonably sized by the seed. **Owner if it is taken up: whoever next
+  works on storefront performance**, with T24's load check the natural moment. **Trigger:** the
+  load check finding image weight on the critical path, or the shop uploading unoptimised
+  photographs at full camera resolution.
+- **A dropped cache tag is served stale once** — phase-7 T22, 2026-09-11, **behaviour, not a
+  defect, recorded because it looks like one**. `revalidateTag` marks the entry stale and Next
+  serves it `stale-while-revalidate` while regenerating, so an admin edit can need a second reload
+  to appear. `e2e/seo.spec.ts` re-reads rather than reading once for exactly this reason, and
+  `docs/RUNBOOK.md` tells an operator to give it one more reload before hunting for a fault. No
+  action; it is the documented semantics of the mechanism §14 asked for.
 - **~~The §11 reporting dashboard has no screen — the API is the only way in~~ — CLOSED at
   phase-7 T18, 2026-09-10.** `/admin/reports` exists, `AdminNav` links it, and every one of the five
   §11 report lines renders. The entry's own list of what T18 inherited ready-made held up: the
@@ -9984,7 +10121,12 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   toggle plugs into `lib/format/numerals.ts` without a refactor.
 - **Storefront pages render dynamically (SSR on demand); no static/CDN caching yet** (T9). §14
   "statically cacheable" — cache headers + invalidation on admin edits — is Phase 7, alongside
-  T5's deferred `Cache-Control`.
+  T5's deferred `Cache-Control`. **— CLOSED at phase-7 T22, 2026-09-11.** The catalogue pages now
+  answer `s-maxage=3600, stale-while-revalidate` and an admin write drops the affected pages
+  through the site's `/api/revalidate`. The backend read routes still set no `Cache-Control` of
+  their own and deliberately so: the caching that §14 asks for is the **page** cache in the web
+  tier, which is where the invalidation can be addressed to a slug — a header on the API response
+  would be a second, uninvalidatable copy of the same policy. See D40 and D41.
 - No curved/arc Arabic text at launch (text-on-path breaks shaping in Fabric.js).
 - Cross-browser verification of Arabic shaping incomplete — 2 of 4 engines done as of
   2026-08-13. Chromium 151 and Firefox 153 pass every check, and the §5.8 guardrail

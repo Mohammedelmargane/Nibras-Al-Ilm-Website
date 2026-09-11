@@ -1,5 +1,5 @@
 import { currencyCode, currencyMinorUnitScale } from "../config";
-import type { Locale } from "../../i18n/routing";
+import { bcp47Locale, type Locale } from "../../i18n/routing";
 
 // Numeral-system + money formatting (SPEC §12, §2). The core formatters take an **explicit**
 // `numeralSystem` so a future user-preference store (independent of locale, §12) plugs in here
@@ -31,10 +31,9 @@ type FormatOptions = {
 };
 
 // Libyan region tag (ar-LY / en-LY) so separators and currency conventions resolve correctly;
-// `numberingSystem` overrides the digit set per the explicit numeral-system choice.
-function bcp47(locale: Locale): string {
-  return `${locale}-LY`;
-}
+// `numberingSystem` overrides the digit set per the explicit numeral-system choice. The region
+// itself lives in `i18n/routing` — Open Graph needs the same tag in a different shape (§14).
+const bcp47 = bcp47Locale;
 
 export function formatNumber(
   value: number,
@@ -116,6 +115,27 @@ export function minorUnitsToMajor(minorUnits: number): number {
 
 // Fractional digits the money scale carries (1000 → 3); the scale is always a power of ten.
 const minorUnitDigits = String(currencyMinorUnitScale).length - 1;
+
+// A **machine-readable** decimal for the same integer minor units: no locale, no numeral system,
+// no currency symbol — `45001` -> `"45.001"`. `formatMoney` is for a human reading a page; this is
+// for a consumer that parses, which today means the §14 JSON-LD `Offer.price` (schema.org requires
+// a plain decimal with a `.` separator, and would read `formatMoney`'s grouping separators or
+// Arabic-Indic digits as a malformed price).
+//
+// Derived from the integer minor units, never from `minorUnitsToMajor`'s float: `45001 / 1000` is
+// not exactly 45.001 in binary floating point, and a price that renders as `45.000999999999998`
+// is a rich snippet Google rejects.
+export function formatMoneyDecimal(minorUnits: number): string {
+  const rounded = Math.trunc(minorUnits);
+  const abs = Math.abs(rounded);
+  const whole = Math.floor(abs / currencyMinorUnitScale);
+  const fraction = abs % currencyMinorUnitScale;
+  const body =
+    minorUnitDigits === 0
+      ? String(whole)
+      : `${whole}.${String(fraction).padStart(minorUnitDigits, "0")}`;
+  return rounded < 0 ? `-${body}` : body;
+}
 
 // Parses a major-unit price *string* — the raw value of a number input, e.g. "45.5" — straight
 // into integer minor units, reading the fractional digits as integer dirham so no fractional

@@ -14,8 +14,11 @@ export function ProductCard({ product, locale }: { product: ProductSummary; loca
 
   return (
     <Link href={`/product/${product.slug}`} className="block rounded border p-4">
-      {/* Plain <img>: catalogue images are absolute storage URLs; next/image domain config
-          and optimisation are deferred to Phase 7 (§14). */}
+      {/* Plain <img>: catalogue images are absolute storage URLs. This comment used to defer
+          `next/image` to "Phase 7 (§14)" — wrong on both halves, and corrected at phase-7 T22
+          rather than carried: §14 never asks for image optimisation, and Phase 7 is where this is
+          now. It is a performance improvement with a named owner and trigger under BUILD_STATE
+          "Known gaps", not a pointer at a phase that is already here. */}
       {image ? (
         <img
           src={image.url}

@@ -417,9 +417,61 @@ every component is inlined by `next build`; `next start` serves whatever is in `
 code, restart `nibras-web` without rebuilding, and the site serves the previous release with no
 error in any log. The same applies to editing `frontend/.env.production`.
 
+**Two keys in that file are the exception, and knowing which way round saves an argument.**
+`SITE_URL` and `REVALIDATE_SECRET` are deliberately *not* `NEXT_PUBLIC_` — they are read at run
+time, so changing either needs a restart and **not** a rebuild. Everything else in the file needs
+the rebuild.
+
 Restart the **worker** on every release too. It loads the render code at start, so a worker left on
 the old code renders production files with the old geometry — the one defect class that reaches a
 customer as a physical object.
+
+## The storefront cache, and the SEO surfaces
+
+The catalogue pages — `/`, `/<locale>/category/<slug>`, `/<locale>/product/<slug>` — are served
+from Next's cache with a **one-hour** staleness backstop (§14 "statically cacheable"). They are not
+rebuilt on every request, so an admin edit does not appear by itself.
+
+**What closes that gap:** after every admin catalogue write the API posts the touched slugs to
+`POST {PUBLIC_WEB_BASE_URL}/api/revalidate`, and the site drops those pages. Switch it on by
+setting the *same* secret in two places:
+
+| File | Key | Note |
+|---|---|---|
+| `backend/.env` | `WEB_REVALIDATE_SECRET` | restart `nibras-api` |
+| `frontend/.env.production` | `REVALIDATE_SECRET` | restart `nibras-web` — **no rebuild** |
+
+**Empty means off**, and off is the shipped default: nothing is sent, nothing errors, and the
+catalogue is at most an hour behind. That is a legitimate way to run; it is just not the one anyone
+expects after editing a price.
+
+**When an edit does not show up**, read the API log for the one line that says so:
+
+```bash
+journalctl -u nibras-api | grep web.revalidate
+```
+
+- `web.revalidate.sent` — delivered. If the page is still old, give it one more reload: a dropped
+  page is served stale once while it regenerates.
+- `web.revalidate.failed` with `status_code: 401` — **the two secrets do not match.** This is the
+  common one, and nothing else anywhere reports it.
+- `web.revalidate.failed` with a connection error — `nibras-web` was down or restarting. The edit
+  is saved; only the cache is stale. Re-save the product, or wait out the hour.
+- *nothing at all* — the webhook is switched off (no `WEB_REVALIDATE_SECRET`), which is the
+  default.
+
+**To force a full refresh** without an admin edit, restart `nibras-web`: the cache does not survive
+a restart.
+
+`/sitemap.xml` and `/robots.txt` are generated from the live catalogue and need no maintenance —
+but both are built from **`SITE_URL`**, so if that is wrong every canonical link, `hreflang` and
+sitemap entry points at the wrong host and the site is effectively unindexable. Check it after any
+domain change:
+
+```bash
+curl -s https://nibras.ly/robots.txt
+curl -s https://nibras.ly/sitemap.xml | head -20
+```
 
 ## Reading the logs
 

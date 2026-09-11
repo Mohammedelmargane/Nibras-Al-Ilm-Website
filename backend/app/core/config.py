@@ -186,8 +186,17 @@ class Settings(BaseSettings):
     cors_allow_origins: str = "http://localhost:3000"
     next_public_api_base_url: str = "http://localhost:8000"
     # Where the customer-facing site lives — the base of the §8 tokenised proof link that goes out
-    # in a notification. Not derivable from CORS origins (that list may hold several).
+    # in a notification, and (phase-7 T22) the host of the §14 cache-invalidation webhook. Not
+    # derivable from CORS origins (that list may hold several).
     public_web_base_url: str = "http://localhost:3000"
+
+    # --- §14 web cache invalidation (phase-7 T22) ---------------------------
+    # Shared secret for ``POST {public_web_base_url}/api/revalidate``, which tells the Next.js
+    # tier to drop its cached catalogue pages after an admin edit. **Empty means off** — the same
+    # gate shape as ``sentry_dsn`` (D31): dev and the test suite need no configuration, and a
+    # deployment opts in by setting this to the value in the frontend's ``REVALIDATE_SECRET``.
+    web_revalidate_secret: str = ""
+    web_revalidate_timeout_seconds: float = 2.0
 
     @property
     def cors_origins(self) -> list[str]:
