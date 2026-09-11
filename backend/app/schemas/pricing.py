@@ -66,10 +66,17 @@ class QuoteDesignLineRequest(BaseModel):
 
 
 class QuoteRequest(BaseModel):
-    """A cart's worth of lines (variant and/or design) plus an optional coupon code."""
+    """A cart's worth of lines (variant and/or design) plus the order-level modifiers.
+
+    ``rush`` is §4's ``rush_fee(if requested)`` — a request for rush turnaround, never an amount
+    (Rule 2): the fee comes from the ``pricing.rush_fee`` Setting, and a shop with no such row
+    charges nothing. Like ``coupon_code`` it is order-level and is stored on the **cart**, so the
+    total the customer is looking at and the total checkout re-computes are the same number.
+    """
 
     lines: list[QuoteLineRequest | QuoteDesignLineRequest] = Field(..., min_length=1)
     coupon_code: str | None = None
+    rush: bool = False
 
 
 class PriceComponent(BaseModel):
@@ -96,6 +103,13 @@ class QuoteLineOut(BaseModel):
     ``stole_base_id``/``method`` instead (the other pair is ``None``). ``item_type`` says which,
     and on a variant line it is the product's own ``type`` — ``"standard"`` or, for an §9 upload
     order, ``"upload"`` (Phase-7 T5).
+
+    **Two component lists, because §4 has two kinds of charge.** ``components`` sum to
+    ``unit_price`` — the per-unit terms, multiplied by the quantity. ``line_components`` are the
+    one-off charges §4 puts inside ``line_total`` instead: ``setup_fee``, and ``rush_fee`` when the
+    cart asked for rush. So ``line_total == unit_price * quantity + sum(line_components)``, and a
+    renderer must not add the second list into the first — that would charge a per-order fee once
+    per stole. Empty on a variant line, which has neither.
     """
 
     item_type: str = "standard"
@@ -103,6 +117,7 @@ class QuoteLineOut(BaseModel):
     unit_price: int
     line_total: int
     components: list[PriceComponent]
+    line_components: list[PriceComponent] = Field(default_factory=list)
     # Variant lines (standard products).
     variant_id: int | None = None
     product_id: int | None = None

@@ -291,6 +291,12 @@ class DesignFont(IntPKMixin, TimestampMixin, Base):
     # SHA-256 of the font binary — the §5.8-item-6 / ADR-001 guard that the two tiers use identical
     # binaries. Nullable until the binaries + hashes are shipped (T4/T7).
     file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # §4's `font_licensing_surcharge`: what this family costs to use on one design, integer dirham.
+    # The rate hangs on the row it describes, exactly as `VinylColor.price_per_press` does, rather
+    # than on a Setting keyed by family name (Rule 4 — a newly licensed font is a row edit, never a
+    # deploy). Defaults to 0 because §4 calls the term "optional, usually zero": a font the shop
+    # owns outright charges nothing and contributes no breakdown component.
+    licensing_fee: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 

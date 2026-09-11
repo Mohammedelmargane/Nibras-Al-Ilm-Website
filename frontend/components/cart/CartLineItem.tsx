@@ -14,6 +14,12 @@ import type { Locale } from "../../i18n/routing";
 // server (Rule 2) — nothing is computed here. Component labels resolve from message files keyed by
 // the code suffix (Rule 4/5); an unmapped code degrades to the raw code rather than throwing.
 //
+// **Two component lists, shown apart, because §4 charges two different ways.** `components` are
+// per-unit and sum to `unit_price`, so they are listed above it; `line_components` are §4's
+// one-off charges — `setup_fee`, and `rush_fee` when the cart asked for rush — which sit outside
+// the unit price and are added to the line once. Folding the second list into the first would
+// charge a per-order fee once per stole, which on a sixty-name class roster is sixty rush fees.
+//
 // **A personalised line has no stepper, and that is a rule rather than a layout choice (phase-6
 // Q5).** Its quantity *is* the roster's row count, derived server-side: sixty names at quantity two
 // is either a hundred and twenty stoles or a bug, and nothing in the payload says which. So the
@@ -80,6 +86,14 @@ export function CartLineItem({
           <span>{t("unitPrice")}</span>
           <span>{money(item.unit_price)}</span>
         </li>
+        {/* Below the unit price, and labelled as one-offs, because that is exactly what separates
+            them: these are charged once for the line however many stoles it is. */}
+        {item.line_components.map((component) => (
+          <li key={component.code} className="flex justify-between gap-4">
+            <span>{t("onceOff", { charge: componentLabel(component.code) })}</span>
+            <span>{money(component.amount)}</span>
+          </li>
+        ))}
       </ul>
 
       <div className="flex items-center gap-3">

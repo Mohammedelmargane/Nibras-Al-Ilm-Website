@@ -310,6 +310,10 @@ export const adminFontSchema = z.object({
   family_name: z.string(),
   supports_arabic: z.boolean(),
   google_font_name: z.string().nullable(),
+  // §4's `font_licensing_surcharge` for this family, integer dirham. The rate hangs on the row it
+  // describes, exactly as a vinyl colour's `price_per_press` does (Rule 4). 0 for a face the shop
+  // owns outright, which is every seeded one.
+  licensing_fee: z.number().int(),
   // A stored URL, never base64 (§13.3). The editor loads the face from here.
   file_path: z.string(),
   // SHA-256 of the uploaded binary — the identity half of the §5.8-6 guard. Null only for a row
@@ -331,6 +335,8 @@ export type FontCreateInput = {
   // never fetched at render time. Empty means "not a Google font", and is sent as an omitted part
   // rather than an empty string, so the column stays null.
   google_font_name: string;
+  // Dirham, already converted from the LYD the form collects.
+  licensing_fee: number;
 };
 
 // Update is metadata only: the binary and its hash are fixed at create.
@@ -338,6 +344,8 @@ export type FontUpdateInput = Partial<{
   family_name: string;
   supports_arabic: boolean;
   google_font_name: string | null;
+  // Editable unlike the binary: a licence is renegotiated without the face changing.
+  licensing_fee: number;
   is_active: boolean;
 }>;
 
@@ -358,6 +366,7 @@ export function createFont(payload: FontCreateInput, csrfToken: string): Promise
   if (payload.google_font_name !== "") {
     form.append("google_font_name", payload.google_font_name);
   }
+  form.append("licensing_fee", String(payload.licensing_fee));
   return apiFetch("/admin/configurator/fonts", adminFontSchema, {
     method: "POST",
     headers: { [CSRF_HEADER]: csrfToken },

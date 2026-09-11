@@ -254,6 +254,9 @@ async def test_seed_writes_font_binaries_into_storage(
         "pricing.method_surcharge.sublimation",
         "pricing.method_surcharge.vinyl",
         "pricing.setup_fee",
+        # §4's last term. Ships at 0 — "the shop does not sell rush" — so what is asserted here is
+        # that the row *exists* for the shop to set, not that the platform picked a price.
+        "pricing.rush_fee",
         "production.sublimation.bleed_mm",
         "production.sublimation.correction.swatches",
         "production.vinyl.mirror_cut",

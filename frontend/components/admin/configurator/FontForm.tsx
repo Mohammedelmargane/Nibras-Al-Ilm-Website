@@ -10,6 +10,7 @@ import {
   type AdminFont,
   type FontUpdateInput,
 } from "../../../lib/api/admin-configurator";
+import { majorToMinorUnits, minorUnitsToMajor } from "../../../lib/format/numerals";
 import { useApiErrorMessage } from "../../../lib/hooks/useApiErrorMessage";
 import { useAuth } from "../../../lib/hooks/useAuth";
 
@@ -26,6 +27,11 @@ import { useAuth } from "../../../lib/hooks/useAuth";
 // `supports_arabic` is the §5.7 filter the text tool applies when the customer is typing Arabic.
 // It is the shop's claim about the face, not something inferred here — a face without the Arabic
 // block would shape as boxes, and the person uploading it is the one who knows.
+//
+// The licence fee is §4's `font_licensing_surcharge`, typed in **LYD** and sent in dirham — the
+// same boundary conversion the vinyl-colour form makes, and the only arithmetic this file does on
+// a price (Rule 2). It is the one field here a *quote* reads, which is also why it stays editable
+// while the binary does not: a licence is renegotiated without the face changing.
 
 export function FontForm({ font, onDone }: { font?: AdminFont; onDone: () => void }) {
   const t = useTranslations("AdminConfigurator");
@@ -37,10 +43,21 @@ export function FontForm({ font, onDone }: { font?: AdminFont; onDone: () => voi
   const [familyName, setFamilyName] = useState(font?.family_name ?? "");
   const [supportsArabic, setSupportsArabic] = useState(font?.supports_arabic ?? false);
   const [googleFontName, setGoogleFontName] = useState(font?.google_font_name ?? "");
+  // String-backed so the field stays controlled and an empty box means "nothing to pay" rather
+  // than NaN; converted on submit. Blank on create, so the common unlicensed upload sends 0.
+  const [licensingFee, setLicensingFee] = useState(
+    font ? String(minorUnitsToMajor(font.licensing_fee)) : "",
+  );
   const [isActive, setIsActive] = useState(font?.is_active ?? true);
   // Set only when the create path is submitted with no file chosen, which `required` already
   // prevents in a browser that honours it.
   const [missingFile, setMissingFile] = useState(false);
+
+  // Blank is not missing data here, it is the answer "nothing to pay" — the field is optional
+  // because §4 calls the term "optional, usually zero", so an untouched box has to mean 0 rather
+  // than `majorToMinorUnits`'s NaN.
+  const licensingFeeMinor = () =>
+    licensingFee.trim() === "" ? 0 : majorToMinorUnits(licensingFee);
 
   const mutation = useMutation({
     mutationFn: () => {
@@ -52,6 +69,7 @@ export function FontForm({ font, onDone }: { font?: AdminFont; onDone: () => voi
           // "" clears the column rather than storing an empty string, so "not a Google font" has
           // one representation on the row.
           google_font_name: googleFontName.trim() === "" ? null : googleFontName.trim(),
+          licensing_fee: licensingFeeMinor(),
           is_active: isActive,
         };
         return updateFont(font.id, payload, csrf);
@@ -67,6 +85,7 @@ export function FontForm({ font, onDone }: { font?: AdminFont; onDone: () => voi
           family_name: familyName.trim(),
           supports_arabic: supportsArabic,
           google_font_name: googleFontName.trim(),
+          licensing_fee: licensingFeeMinor(),
         },
         csrf,
       );
@@ -137,6 +156,21 @@ export function FontForm({ font, onDone }: { font?: AdminFont; onDone: () => voi
           />
           <span className="mt-1 block text-xs text-neutral-600">
             {t("fonts.googleFontNameHint")}
+          </span>
+        </label>
+
+        <label className="block">
+          <span className="mb-1 block text-sm">{t("fonts.licensingFee")}</span>
+          <input
+            type="number"
+            min={0}
+            step="0.001"
+            value={licensingFee}
+            onChange={(event) => setLicensingFee(event.target.value)}
+            className="w-full rounded border px-3 py-2"
+          />
+          <span className="mt-1 block text-xs text-neutral-600">
+            {t("fonts.licensingFeeHint")}
           </span>
         </label>
       </div>

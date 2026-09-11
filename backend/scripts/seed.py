@@ -235,6 +235,16 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "personalisation set and itemised as its own breakdown component. 0 = the shop does not "
         "charge for it.",
     ),
+    # §4's `rush_fee(if requested)`, the last term of the formula (audited 2026-09-11). Ships at 0
+    # for the same reason `printed_area_rate` does: what a rush job is worth — and what turnaround
+    # the shop is promising in exchange — is a policy only the shop holds, and a default here would
+    # be a price the platform invented. At 0 the checkout toggle costs nothing and itemises nothing.
+    (
+        "pricing.rush_fee",
+        "0",
+        "§4 rush_fee: flat charge added to each configured line's total when the cart asks for "
+        "rush turnaround (dirham). Ships at 0 = the shop does not sell rush.",
+    ),
     (
         "pricing.printed_area_rate",
         "0",

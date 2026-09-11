@@ -48,7 +48,7 @@ hardcoded colours, methods, caps or thresholds.
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -165,12 +165,18 @@ class ValidatedDesign:
     **per panel** it appears on (empty for sublimation) — the §4 ``press_pass_cost`` is their sum.
     Each panel is pressed as its own job, so the same colour on both panels of a stole is two
     passes; the list length is therefore a count of *pressings*, not of distinct colours.
+
+    ``font_licensing_fees`` holds one ``DesignFont.licensing_fee`` per distinct **licensed** family
+    the design uses — the §4 ``font_licensing_surcharge`` is their sum. Unlike the press passes it
+    is charged once per family however many times the family appears: a licence is bought for the
+    design, not for each line of text set in it.
     """
 
     stole_base_id: int
     base_price: int
     method: str
     press_pass_prices: list[int]
+    font_licensing_fees: list[int] = field(default_factory=list)
     # Exact inked area in mm², measured through the renderer — the §4 `printed_area_cost` input.
     # Measured here rather than in the pricing service so a design is shaped once per quote.
     printed_area_mm2: float = 0.0
@@ -442,7 +448,7 @@ def _check_arabic_constraints(objects: list[dict]) -> None:
             raise DesignValidationError(ARABIC_CURVED)
 
 
-async def _resolve_fonts(db: AsyncSession, objects: list[dict]) -> dict:
+async def _resolve_fonts(db: AsyncSession, objects: list[dict]) -> tuple[dict, list[int]]:
     """Every family used must be an active ``DesignFont`` **whose server binary resolves** (§5.8-6).
 
     Two distinct failures, two codes. ``font_not_found`` means the catalogue has no such active
@@ -450,6 +456,14 @@ async def _resolve_fonts(db: AsyncSession, objects: list[dict]) -> dict:
     cannot verify a binary for it, which is a shop configuration problem: the design cannot be
     shaped here, so it cannot be measured, priced or manufactured here either. Refusing at
     validation surfaces that while the customer is still designing rather than after they have paid.
+
+    Returns the shaped fonts **and** §4's ``font_licensing_surcharge`` inputs: one
+    ``DesignFont.licensing_fee`` per distinct licensed family the design actually uses, ordered by
+    family name so a quote is stable between reads. Fee-free families contribute nothing rather
+    than a zero, so an unlicensed design carries an empty list and no breakdown component. It is
+    returned from here, beside the resolution, for the reason :func:`_check_vinyl_colors` returns
+    ``press_pass_prices``: the rows are loaded here and nowhere else, and re-reading them in the
+    pricing service would be a second query that could disagree with this one (Rule 3).
     """
     families: set[str] = set()
     for obj in objects:
@@ -464,7 +478,7 @@ async def _resolve_fonts(db: AsyncSession, objects: list[dict]) -> dict:
         families.add(family)
 
     if not families:
-        return {}
+        return {}, []
 
     rows = (
         (
@@ -480,8 +494,14 @@ async def _resolve_fonts(db: AsyncSession, objects: list[dict]) -> dict:
     if families - {row.family_name for row in rows}:
         raise DesignValidationError(FONT_NOT_FOUND)
 
+    licensing_fees = [
+        row.licensing_fee
+        for row in sorted(rows, key=lambda r: r.family_name)
+        if row.licensing_fee > 0
+    ]
+
     try:
-        return design_metrics.resolve_fonts(list(rows))
+        return design_metrics.resolve_fonts(list(rows)), licensing_fees
     except design_metrics.FontUnavailable as exc:
         raise DesignValidationError(FONT_UNAVAILABLE) from exc
 
@@ -747,7 +767,7 @@ async def validate_design(
     objects = canvas_objects(canvas_json)
     _check_object_types(objects)
     await _check_personalization_fields(db, objects)
-    fonts = await _resolve_fonts(db, objects)
+    fonts, font_licensing_fees = await _resolve_fonts(db, objects)
     clip_art = await _resolve_clip_art(db, objects)
     image_assets = await _resolve_images(db, asset_owner, objects, method_value)
     _check_arabic_constraints(objects)
@@ -771,6 +791,7 @@ async def validate_design(
         base_price=stole.base_price,
         method=method_value,
         press_pass_prices=press_pass_prices,
+        font_licensing_fees=font_licensing_fees,
         printed_area_mm2=metrics.inked_area_mm2,
         # `style` is a selectin relationship, so this costs nothing beyond the load above.
         tier_product_id=stole.style.product_id,
@@ -827,7 +848,9 @@ async def resolve_geometry(
         raise DesignValidationError(STOLE_NOT_FOUND)
 
     objects = canvas_objects(canvas_json)
-    fonts = await _resolve_fonts(db, objects)
+    # Measurement needs the shaped fonts, never their prices: this resolves a design to *measure*
+    # it, and the §7 row verdicts that call it are not a pricing path (Rule 2).
+    fonts, _ = await _resolve_fonts(db, objects)
     clip_art = await _resolve_clip_art(db, objects)
     image_assets = await _resolve_images(db, asset_owner, objects, method.value)
     return DesignGeometry(

@@ -1,18 +1,30 @@
 # BUILD_STATE
 
 ## Current position
-Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built.
-**Phases 1–7 are complete and there is no Phase 8** — the project is feature-complete against
-`docs/SPEC.md`, §16's deliverables checklist is fully ticked, and both remaining §15 acceptances
-were run live at T24 rather than argued.
+Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
+**T25**, a post-phase task closing a §4 gap T24's own completeness claim had missed.
+**Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
+and both remaining §15 acceptances were run live at T24 rather than argued.
 
-**The state of the gate, measured at T24 and not inherited:** `make lint` clean · `make test`
-**1617** backend + **650** frontend green · `make build` green with the §14 bundle budget at
-103.0/115.0 kB shared and 169.0/180.0 kB on `/configure` · `make test-e2e` **23/23** on both the
-desktop and mobile lanes · `make backup` dump→restore→compare verified at head (32 tables, 111
-rows) · `make loadcheck` **passes on `/configurator/config` and fails its p95 target on
-`/pricing/quote` at 50 concurrent, with zero errors** — a throughput ceiling that is carried, named
-and owned, not a defect (see "Known gaps / deferred").
+**The "feature-complete against `docs/SPEC.md`" claim written here at T24 was not true, and is
+corrected rather than quietly dropped.** §4's configured-stole formula has six terms in
+`unit_price` and two in `line_total`; **two of them had never been built** —
+`font_licensing_surcharge(fonts)` and `rush_fee(if requested)`. Neither was in the gap register.
+The only record of them anywhere was one clause in `docs/phases/phase-5.md`'s
+"deferred out of phase" list — *"both usually zero and neither requested"* — which is a reason to
+schedule something late, never a reason for a completeness claim to stop seeing it. **T25 builds
+both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
+never promoted to "Known gaps / deferred" is invisible to every audit that follows.
+
+**The state of the gate, re-measured at T25 and not inherited:** `make lint` clean · `make test`
+**1637** backend + **652** frontend green · `make build` green with the §14 bundle budget
+at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
+reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
+**23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
+dump→restore→compare verified at head (32 tables, 111 rows), measured at T24 · `make loadcheck`
+**passes on `/configurator/config` and fails its p95 target on `/pricing/quote` at 50 concurrent,
+with zero errors** — a throughput ceiling that is carried, named and owned, not a defect (see
+"Known gaps / deferred").
 
 **What launch is waiting on is no longer engineering.** Three things stand between this repo and a
 shop that sells: hardware (the VPS, and its `WEB_CONCURRENCY`), a handful of `Setting` rows only the
@@ -20,7 +32,22 @@ shop can fill (the low-stock WhatsApp recipient, the platen ceiling, a social ca
 two measurements that need devices nobody here has — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T24 (Phase 7) — the phase's own verification, and the six ledger entries that
+Last completed task: **T25 (post-Phase-7) — §4's last two terms, and the completeness claim that
+could not see them** (2026-09-11). `font_licensing_surcharge` and `rush_fee` are built, which makes
+`services/pricing.py` implement §4's formula in full for the first time. A font's licence is a rate
+on the **row it describes** (`design_font.licensing_fee`), exactly as a vinyl colour's
+`price_per_press` is, so licensing a face is a shop edit and not a deploy (Rule 4); rush is a
+**flag on the cart** beside the coupon (`cart.is_rush`, frozen to `order.is_rush` at checkout),
+because a flag that travelled only on the checkout request would price an order against an input
+the customer never saw and trip §4's 409 re-confirm on every rush purchase. The structural half is
+that §4 has **two kinds of charge and the breakdown now says which**: `QuoteLineOut.components` are
+per-unit and sum to `unit_price`; `line_components` are the one-off charges — `setup_fee` and
+`rush_fee` — that sit outside it. Folding them together would have multiplied a per-order fee by
+the quantity, which on a sixty-name class roster is sixty rush fees. **What is carried, not
+closed:** whether setup and rush are charged once per *configured line* or once per *order* is a
+question §4 does not settle and the shop must — see "Known gaps / deferred".
+
+Previous task: **T24 (Phase 7) — the phase's own verification, and the six ledger entries that
 were describing a system that no longer existed** (2026-09-11). The §15 load check §15 asked for and
 never defined is built as a **gate** (`scripts/loadcheck.py`, `make loadcheck`, D44) whose payload is
 *discovered* from the shop's rows — it names no colour, method, font or price, so it doubles as a
@@ -38,7 +65,7 @@ Q23's parked advisories were taken where the pins allow (9→7; the two Next.js 
 the Fabric pin now holds on evidence — nothing in the frontend calls `toSVG()` — rather than on the
 word "dormant", which stopped being true when the configurator shipped in Phase 3.
 
-Previous task: **T23 (Phase 7) — the class-roster resume lookup, and the twenty-first request
+Before that: **T23 (Phase 7) — the class-roster resume lookup, and the twenty-first request
 that broke an unrelated spec** (2026-09-11). §1 item 11 is closed: the gap recorded on 2026-09-03,
 re-assigned twice and named a closer that never closed it, is gone — `GET /personalization-sets?
 master_design_id=…` exists, and the editor **resolves before it creates**. The defect was never
@@ -720,6 +747,105 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T25 (post-Phase-7) — §4's last two terms: `font_licensing_surcharge` and `rush_fee`**
+  (2026-09-11). SPEC §4 (the configured-stole formula), §11 (the font inventory screen), §13.1.
+  deps: Phase-3 T5 (the design quote path), Phase-7 T14c (the design-fonts admin screen).
+  New decisions: **D47–D49**.
+  - **Why there is a task after the last task.** T24 closed Phase 7 with "the project is
+    feature-complete against `docs/SPEC.md`". Reading §4's formula against `services/pricing.py`
+    line by line says otherwise: of its eight terms, **two had never been written**. They were not
+    in "Known gaps / deferred" either — the only trace was one clause in `docs/phases/phase-5.md`'s
+    deferred list, *"both usually zero and neither requested"*. That is a fair reason to build
+    something late and **not** a reason a completeness claim should stop seeing it, so the claim is
+    corrected under "Current position" rather than dropped.
+
+  **1. `font_licensing_surcharge(fonts)` — a rate on the row it describes (D47)**
+  - `design_font.licensing_fee` (BigInteger, `NOT NULL DEFAULT 0`, migration `b3d5f7a9c1e2`). The
+    charge hangs on the **family**, exactly as `vinyl_color.price_per_press` hangs on the colour —
+    not on a `Setting` keyed by family name, which would make a licence a string match against a
+    row's own identity. Licensing a new face is then a row edit and never a deploy (Rule 4).
+  - **Resolved by the validator, not re-read by the pricing service.** `_resolve_fonts` already
+    loads exactly the active `DesignFont` rows a design uses, and returns the fees beside the shaped
+    faces on `ValidatedDesign.font_licensing_fees` — the same shape `press_pass_prices` has, for the
+    same reason: a second query in the pricing service could disagree with the one Rule 3 validated
+    against. Fee-free families contribute **nothing rather than a zero**, so an unlicensed design
+    carries an empty list and produces no breakdown component (§4 calls the term "optional, usually
+    zero", and an itemised 0 LYD is noise on a customer's breakdown).
+  - **Charged once per distinct family however often it is used**, and this is where it diverges
+    from the press pass it otherwise resembles: a second colour is a second *pressing* and costs
+    again, a second textbox in an already-licensed family does not. Asserted directly
+    (`test_a_licence_is_charged_once_however_often_the_family_is_used`), which also pins the
+    press-pass term counting twice in the same quote.
+  - Fees are ordered by family name so a quote is byte-stable between reads.
+  - **It is a per-unit term, so a §7 class order pays it per graduate** — sixty stoles in a licensed
+    family is sixty licence fees. That is §4 read literally (the term sits in `unit_price`, not in
+    `line_total`) and it matches how a per-item font licence is usually sold, but it is the one
+    consequence of this build a shop should be told before it sets the first non-zero fee.
+
+  **2. `rush_fee(if requested)` — a flag on the cart, an amount from a row (D48)**
+  - `cart.is_rush` → `order.is_rush` (both `NOT NULL DEFAULT false`, same migration), plus
+    `PUT /cart/rush` and `QuoteRequest.rush`. The amount is the `pricing.rush_fee` `Setting`
+    (seeded at **0** — what rush is worth, and what turnaround is promised for it, is shop policy
+    the platform must not invent), read on every re-price (Rule 2/4).
+  - **The flag is on the cart because that is what `price_cart` re-prices.** Carried on the checkout
+    request instead, the server would price an order against an input the cart never showed a total
+    for — and §4's "if the recomputed total differs from what the client displayed, return 409" would
+    then fire on **every** rush purchase. `test_a_rush_cart_becomes_a_rush_order_at_the_price_it_was_shown`
+    is that proof: the customer confirms the total they were shown and the order is created, not
+    conflicted.
+  - **Nothing validates it, deliberately.** A coupon can fail to apply; a request for rush cannot.
+    A shop with no `pricing.rush_fee` row charges nothing for the tick rather than refusing it —
+    "requested but not offered" is a policy answer and §4 gives this module no vocabulary for one.
+  - `order.is_rush` is frozen at checkout for the reason every other pricing input is frozen (§3):
+    the Setting behind the fee moves, and the shop still has to know which jobs were sold as rush.
+    The **money** stays in the line's `price_breakdown`, never on the order (Rule 2).
+
+  **3. The breakdown now says which kind of charge a component is (D49)**
+  - `QuoteLineOut.line_components` joins `components`, and this is the structural half of the task.
+    `components` are **per-unit** and sum to `unit_price`; `line_components` are §4's **one-off**
+    charges — `setup_fee`, and `rush_fee` when asked for — which §4 writes inside `line_total`
+    instead. So `line_total == unit_price × quantity + sum(line_components)`, and a renderer must
+    not add the second list into the first.
+  - **The failure this prevents is not hypothetical.** `setup_fee` was already being added to
+    `line_total` while being itemised nowhere, so the cart showed components that did not sum to
+    what was charged. Folding the two lists together to fix that would have multiplied a per-order
+    fee by the quantity — on a §7 sixty-name class roster, sixty rush fees. Both readings are
+    asserted at quantity ≥ 2 precisely because that is where they diverge.
+  - The cart and the Zod mirror (`frontend/lib/api/cart.ts`) carry the field; `CartLineItem` renders
+    it **below** the unit price and labelled "once per line", which is the whole point of the split.
+  - **T20's contract test earned its keep here.** Adding the field to `schemas/pricing.py` left two
+    *other* mirrors silently behind — `lib/api/pricing.ts`'s `quoteLineSchema` and, through it,
+    the §4 409 re-confirm body in `checkout.ts` — and `z.object` strips what it does not declare, so
+    both would have dropped the charge from the UI without an error anywhere. The contract test
+    named both call sites and the exact field. Fixed in `quoteLineSchema`, which `checkout.ts`
+    imports rather than copying (the copy was T20's own finding).
+  - The configurator's live quote (`quoteConfiguredDesign`) deliberately sends **no** `rush`: it
+    prices one unsaved design before there is a cart, and rush is a property of the order being
+    assembled. The flag defaults to `false` server-side, so that path is unchanged.
+
+  **4. Both admin/UI surfaces, because a backend-only delivery is a partial one**
+  - **Fonts screen (§11):** `FontForm` collects the licence in **LYD** and sends dirham — the same
+    boundary conversion `VinylColorForm` makes and the only arithmetic either file does on a price.
+    Blank means 0, not `NaN`: the field is optional because the term is. `FontTable` gains a licence
+    column that reads a dash, not "0 LYD", for a family the shop owns outright. It is editable while
+    the binary is not — a licence is renegotiated without the face changing.
+  - **Cart:** `RushToggle` (a checkbox and a hint, no amount — Rule 2) beside the coupon form; the
+    checkout `OrderSummary` states the request without repeating the money, which is already inside
+    the subtotal and itemised on the line that carries it.
+  - Strings in `ar.json`/`en.json` (§12), logical Tailwind only (Rule 5).
+  - **Not built:** no e2e spec for either surface — both are covered by API + component-level
+    assertions, and the existing `admin-fonts.spec.ts` finds cells by name, so the new column does
+    not disturb it.
+  - **Verified:** `make lint` green; `make openapi` regenerates `openapi.json` + the Bruno
+    collection with **no drift** beyond the new `PUT /cart/rush` and the two changed font requests;
+    `make test` **1637** backend (**+20**) + **652** frontend (**+2**, the contract test being
+    parametrized per call site) green; `make build` green with the §14 budget at 103.0/115.0 kB
+    shared and 170.0/180.0 kB on `/configure` — **+1.0 kB**, the one measurable cost of this task,
+    because `line_components` reaches that route through `lib/api/pricing.ts`; migration
+    `b3d5f7a9c1e2` applied forward on the dev DB and reversible (`downgrade` drops all three
+    columns). **Not re-run at T25:** `make test-e2e` and `make backup`, both unchanged by this task
+    and last measured at T24.
+
 - **T24 (Phase 7) — Phase-7 verification, docs and the gap-ledger disposal** (2026-09-11).
   §15 (both acceptances + the load check), §16, §14, §9. deps: all of T1–T23.
   Questions answered: **Q15, Q19, Q23**. New decisions: **D44–D46**.
@@ -8782,6 +8908,35 @@ gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself a
 
 ## Decisions made
 
+### Post-Phase-7 decisions (2026-09-11, during T25)
+Three decisions, all forced by building §4's last two terms. None was an open question in a phase
+plan — the terms had never been scheduled, so nothing had ever been asked about them.
+
+- **D47 — a font's licence fee is a column on `design_font`, not a `Setting`.** The alternative was
+  `pricing.font_licensing.<family>` rows, and it fails on its own terms: it keys a price to a
+  string that is *also* the row's identity, so renaming a family silently drops its licence. The
+  precedent is `vinyl_color.price_per_press` — a rate belongs to the row it describes. Charged
+  **once per distinct family per design**, not per text object: a licence is bought for the design,
+  where a press pass is bought per pressing. Resolved by `_resolve_fonts` alongside the shaped
+  faces, so the rows Rule 3 validated against are the rows that get priced — never a second query
+  that could disagree.
+- **D48 — rush is a flag on the cart, not a field on the checkout request.** §4 says only
+  "if requested" and does not say where the request lives. Putting it on the checkout body would
+  mean the server prices an order from an input the cart never showed a total for, which §4's own
+  409 re-confirm rule then catches on **every** rush purchase — a correctness rule firing on the
+  happy path. On the cart it sits beside `coupon_id`, the codebase's existing order-level modifier,
+  and `price_cart` re-prices it like everything else. It is **never validated**: a shop with no
+  `pricing.rush_fee` row charges nothing rather than refusing, because "requested but not offered"
+  is policy and the pricing service holds none. Frozen to `order.is_rush` at checkout (§3); the
+  money stays on the line's `price_breakdown` (Rule 2).
+- **D49 — a priced line carries two component lists, because §4 charges two ways.** `components`
+  are per-unit and sum to `unit_price`; `line_components` are the one-off charges §4 puts inside
+  `line_total` — `setup_fee` and `rush_fee`. A single list forces a choice between a breakdown that
+  does not sum (what the cart had, with `setup_fee` charged and itemised nowhere) and a per-order
+  fee multiplied by the quantity — sixty rush fees on a §7 class roster. The split is asserted at
+  quantity ≥ 2, the only place the two readings differ, and stated in the schema docstring the Zod
+  mirror repeats.
+
 ### Phase 7 decisions (2026-09-09, during T17)
 Four decisions. One answers the plan's open **Q8**; three were raised by writing the aggregation.
 Full text in `docs/decisions/phase-7-decisions.md` D27–D30.
@@ -9699,6 +9854,27 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > Each correction is written **into the entry** rather than appended as a note, so a later reader
 > meets the true state first and the history second.
 
+- **`setup_fee` and `rush_fee` are charged once per configured *line*, where §4 says "per order"** —
+  T25, 2026-09-11, **carried, and it is a money question, not a code one**. §4 annotates
+  `setup_fee(design)` as *"one-off per order, not per unit"* and writes both it and
+  `rush_fee(if requested)` inside `line_total`, which is a per-**line** container. The two readings
+  are the same number for the cart the shop actually sees today — one configured design, bought
+  once — and diverge the moment a customer buys **two different designs in one order**: per line
+  they pay setup twice and rush twice, per order once each.
+  - **Per line is what is built**, for both, and not by accident: `setup_fee` has worked this way
+    since Phase-3 T5 (recorded there as *"a one-off per configured line — true per-order handling
+    deferred"*, a parenthetical that never reached this register either), and making rush behave
+    differently from the fee sitting beside it in the same formula would be the harder thing to
+    explain. There is also a real argument for it — setup is per-design plate work, and each extra
+    design is a second setup — which is exactly why it needs deciding rather than defaulting.
+  - **Owner: the product owner.** **Trigger:** the first order containing two different configured
+    designs, or the shop being asked what a second design costs to set up — whichever comes first.
+    **If the answer is per order**, the change is small and localised: move both charges out of
+    `_price_design_line` into `quote()`, add them once to the breakdown after the line loop, and
+    keep them in `line_components` on the **first** configured line or promote them to order-level
+    fields. The `line_components` split D49 introduced is what makes either shape expressible.
+  - **Not launch-blocking:** with `pricing.rush_fee` seeded at 0 and `pricing.setup_fee` at 0, the
+    divergence is currently 0 LYD in every cart.
 - **The §15 load check misses its p95 target at 50 concurrent quotes, and the cost is Rule 3's** —
   phase-7 T24, 2026-09-11, **measured, and a throughput ceiling rather than a fault**. D44's target
   is p95 < 500 ms at c=50 with zero errors. Measured on the T24 machine (12 cores, WSL2, load

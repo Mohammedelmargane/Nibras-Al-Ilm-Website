@@ -906,6 +906,17 @@ async def test_setup_fee_added_once_per_line(db_session, redis, design_seed):
     )
     # unit 130000 × 2 + one-off setup 20000 (not per unit).
     assert breakdown.lines[0].line_total == 130_000 * 2 + 20_000
+    # …and it is itemised in `line_components`, the list §4's one-off charges live in — never in
+    # `components`, whose sum is the unit price.
+    setup_component = next(
+        c
+        for c in breakdown.lines[0].line_components
+        if c.code == pricing_service.COMPONENT_SETUP_FEE
+    )
+    assert setup_component.amount == 20_000
+    assert pricing_service.COMPONENT_SETUP_FEE not in {
+        c.code for c in breakdown.lines[0].components
+    }
 
 
 @pytest.mark.db
@@ -1213,3 +1224,214 @@ async def test_quote_endpoint_404s_an_unknown_set(pricing_client, design_seed):
     )
     assert resp.status_code == 404
     assert resp.json()["detail"]["code"] == "personalization.set_not_found"
+
+
+# --- The last two §4 terms: font_licensing_surcharge + rush_fee ---------------------------------
+# §4's formula has always named both; neither was built until now. They are the two halves of the
+# same distinction the breakdown has to keep straight: licensing is **per unit** (it is part of what
+# one stole costs), rush is **per line** (it buys turnaround on the job, not material on the
+# garment). Which list a component lands in is therefore the assertion that matters here, not only
+# its amount — a renderer that folded `line_components` into `components` would multiply a one-off
+# by the quantity, and the customer would be charged rush sixty times on a class roster.
+
+
+async def _license_cairo(db: AsyncSession, fee: int) -> None:
+    """Put a licence fee on the seeded family. Rule 4: a rate is a row, never a constant."""
+    font = await db.scalar(select(DesignFont).where(DesignFont.family_name == "Cairo"))
+    assert font is not None
+    font.licensing_fee = fee
+    await db.flush()
+
+
+@pytest.mark.db
+async def test_an_unlicensed_font_contributes_no_component(db_session, redis, design_seed):
+    """§4 calls the term *"optional, usually zero"* — so zero must be silent, not an itemised 0."""
+    breakdown = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+    codes = {c.code for c in breakdown.lines[0].components}
+    assert pricing_service.COMPONENT_FONT_LICENSING not in codes
+
+
+@pytest.mark.db
+async def test_a_licensed_font_adds_its_fee_to_the_unit_price(db_session, redis, design_seed):
+    before = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+    await _license_cairo(db_session, 8_000)
+    after = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+
+    line = after.lines[0]
+    assert line.unit_price == before.lines[0].unit_price + 8_000
+    fee = next(
+        c.amount for c in line.components if c.code == pricing_service.COMPONENT_FONT_LICENSING
+    )
+    assert fee == 8_000
+    # Per unit, so it multiplies with the quantity like every other `components` entry.
+    at_three = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE], quantity=3)
+    )
+    assert at_three.lines[0].line_total == at_three.lines[0].unit_price * 3
+
+
+@pytest.mark.db
+async def test_a_licence_is_charged_once_however_often_the_family_is_used(
+    db_session, redis, design_seed
+):
+    """A licence is bought for the design, not for each line of text set in it.
+
+    This is the one place licensing and press passes diverge, and the divergence is physical: a
+    second colour is a second **pressing**, so it costs again; a second textbox in a family the shop
+    has already licensed for this design costs nothing more. Two objects in one family, one fee.
+    """
+    await _license_cairo(db_session, 8_000)
+    # Two text objects — distinct fills, so each also adds a press pass — but one family.
+    two_objects = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE, _GOLD])
+    )
+    fee = next(
+        c.amount
+        for c in two_objects.lines[0].components
+        if c.code == pricing_service.COMPONENT_FONT_LICENSING
+    )
+    assert fee == 8_000
+    press = next(
+        c.amount
+        for c in two_objects.lines[0].components
+        if c.code == pricing_service.COMPONENT_PRESS_PASS
+    )
+    assert press == _WHITE_PRESS + _GOLD_PRESS  # the colour term did count twice
+
+
+@pytest.mark.db
+async def test_raising_the_licence_on_the_row_moves_the_quote(db_session, redis, design_seed):
+    """Rule 4: a renegotiated licence is a row edit on the font, never a deploy."""
+    await _license_cairo(db_session, 8_000)
+    before = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+    await _license_cairo(db_session, 12_000)
+    after = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+    assert after.lines[0].unit_price == before.lines[0].unit_price + 4_000
+
+
+@pytest.mark.db
+async def test_rush_is_not_charged_unless_it_is_asked_for(db_session, redis, design_seed):
+    db_session.add(Setting(key=pricing_service.RUSH_FEE_SETTING, value="25000"))
+    await db_session.flush()
+    breakdown = await pricing_service.quote(
+        db_session, redis, _design_request(design_seed.stole_id, [_WHITE])
+    )
+    assert breakdown.lines[0].line_components == []
+    assert breakdown.lines[0].line_total == 130_000
+
+
+@pytest.mark.db
+async def test_rush_is_a_line_charge_never_a_unit_one(db_session, redis, design_seed):
+    """§4 puts `rush_fee` inside `line_total`, beside `setup_fee` — not inside `unit_price`.
+
+    Asserted at quantity two precisely because that is where the two readings diverge: per unit it
+    would be 50 000, per line it is 25 000. The §4 line is the second.
+    """
+    db_session.add(Setting(key=pricing_service.RUSH_FEE_SETTING, value="25000"))
+    await db_session.flush()
+    request = _design_request(design_seed.stole_id, [_WHITE], quantity=2)
+    request.rush = True
+
+    line = (await pricing_service.quote(db_session, redis, request)).lines[0]
+    assert line.unit_price == 130_000  # untouched
+    assert line.line_total == 130_000 * 2 + 25_000
+    rush = next(c for c in line.line_components if c.code == pricing_service.COMPONENT_RUSH)
+    assert rush.amount == 25_000
+    # And it is itemised **outside** `components`, whose sum is the unit price (§4).
+    assert pricing_service.COMPONENT_RUSH not in {c.code for c in line.components}
+    assert sum(c.amount for c in line.components) == line.unit_price
+
+
+@pytest.mark.db
+async def test_the_one_off_charges_are_itemised_together_and_sum_to_the_line(
+    db_session, redis, design_seed
+):
+    """`line_total == unit_price × quantity + sum(line_components)` — the contract a renderer reads.
+
+    Both one-offs on at once, because the invariant is what the cart and the checkout summary are
+    built on: whatever §4 adds outside the unit price is in this list and nowhere else.
+    """
+    setup = await db_session.get(Setting, "pricing.setup_fee")
+    setup.value = "20000"
+    db_session.add(Setting(key=pricing_service.RUSH_FEE_SETTING, value="25000"))
+    await db_session.flush()
+    request = _design_request(design_seed.stole_id, [_WHITE], quantity=4)
+    request.rush = True
+
+    line = (await pricing_service.quote(db_session, redis, request)).lines[0]
+    assert {c.code for c in line.line_components} == {
+        pricing_service.COMPONENT_SETUP_FEE,
+        pricing_service.COMPONENT_RUSH,
+    }
+    assert line.line_total == line.unit_price * 4 + sum(c.amount for c in line.line_components)
+
+
+@pytest.mark.db
+async def test_a_shop_that_does_not_sell_rush_charges_nothing_for_asking(
+    db_session, redis, design_seed
+):
+    """No `pricing.rush_fee` row = the shop does not offer rush (Rule 4).
+
+    The request is not refused: "requested but not offered" is a policy answer, and §4 gives the
+    pricing service no vocabulary for one. It simply costs nothing and itemises nothing.
+    """
+    assert await db_session.get(Setting, pricing_service.RUSH_FEE_SETTING) is None
+    request = _design_request(design_seed.stole_id, [_WHITE], quantity=2)
+    request.rush = True
+
+    line = (await pricing_service.quote(db_session, redis, request)).lines[0]
+    assert line.line_total == 130_000 * 2
+    assert line.line_components == []
+
+
+@pytest.mark.db
+async def test_rush_leaves_a_variant_line_alone(db_session, redis, seed):
+    """A catalogue variant has neither one-off: §4 names both only in the configured-stole formula.
+
+    A rush request on a cart of plain stock is therefore priced, not refused — and adds nothing.
+    """
+    db_session.add(Setting(key=pricing_service.RUSH_FEE_SETTING, value="25000"))
+    await db_session.flush()
+    breakdown = await pricing_service.quote(
+        db_session,
+        redis,
+        QuoteRequest(
+            lines=[QuoteLineRequest(variant_id=seed.navy_variant_id, quantity=2)], rush=True
+        ),
+    )
+    assert breakdown.lines[0].line_components == []
+    assert breakdown.lines[0].line_total == breakdown.lines[0].unit_price * 2
+
+
+@pytest.mark.db
+async def test_rush_quote_over_the_endpoint(pricing_client, db_session, design_seed):
+    """The wire shape: `rush` is a request flag on the quote body, never an amount (Rule 2)."""
+    db_session.add(Setting(key=pricing_service.RUSH_FEE_SETTING, value="25000"))
+    await db_session.flush()
+    body = {
+        "rush": True,
+        "lines": [
+            {
+                "item_type": "design",
+                "quantity": 1,
+                "stole_base_id": design_seed.stole_id,
+                "method": "vinyl",
+                "canvas_json": {"version": "6.9.1", "objects": [_text_obj(_WHITE)]},
+            }
+        ],
+    }
+    resp = await pricing_client.post("/pricing/quote", json=body)
+    assert resp.status_code == 200, resp.text
+    line = resp.json()["lines"][0]
+    assert line["line_components"] == [{"code": pricing_service.COMPONENT_RUSH, "amount": 25_000}]
+    assert line["line_total"] == 130_000 + 25_000

@@ -1019,3 +1019,77 @@ async def test_a_class_order_decrements_stock_by_the_row_count(checkout_client, 
     order = await _placed_order(db_session, resp.json()["order_number"])
     # The line the §10 inventory service reads at `in_production` carries the derived quantity.
     assert order.items[0].quantity == 60
+
+
+# --- Rush turnaround, frozen onto the order (§4) -------------------------------------------------
+
+
+async def test_a_rush_cart_becomes_a_rush_order_at_the_price_it_was_shown(
+    checkout_client, seed, db_session
+):
+    """§4's `rush_fee(if requested)`, end to end — and the reason the flag lives on the cart.
+
+    The client sends only `expected_grand_total`. Because the flag is on the cart, the total the
+    customer confirmed and the total checkout recomputes are produced by the same input, so a rush
+    purchase goes through at the shown price instead of tripping the §4 409 re-confirm. The order
+    then records **that** it was sold as rush; what it cost is in the line's `price_breakdown`.
+    """
+    db_session.add(Setting(key="pricing.rush_fee", value="25000"))
+    await db_session.flush()
+    headers = await _guest(checkout_client)
+    design_id = await _create_design(checkout_client, headers, seed.stole_base_id)
+    await _add_design(checkout_client, headers, design_id, qty=1)
+
+    rushed = await checkout_client.put("/cart/rush", json={"rush": True}, headers=headers)
+    assert rushed.status_code == 200, rushed.text
+    # The cart carries no shipping — that is chosen at checkout — so this is design + rush.
+    shown = rushed.json()["grand_total"]
+    assert shown == 120_000 + 25_000
+
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id,
+            city="Tripoli",
+            region="Tripoli",
+            grand_total=shown + 15_000,  # + the flat Tripoli rate
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+    order = await db_session.scalar(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.order_number == resp.json()["order_number"])
+    )
+    assert order.is_rush is True
+    assert order.subtotal == 120_000 + 25_000
+    # The money is on the line, itemised — the order carries the fact, not the amount (Rule 2).
+    assert order.items[0].price_breakdown["line_components"] == [
+        {"code": "pricing.component.rush", "amount": 25_000}
+    ]
+
+
+async def test_an_ordinary_order_is_not_a_rush_order(checkout_client, seed, db_session):
+    db_session.add(Setting(key="pricing.rush_fee", value="25000"))
+    await db_session.flush()
+    headers = await _guest(checkout_client)
+    design_id = await _create_design(checkout_client, headers, seed.stole_base_id)
+    await _add_design(checkout_client, headers, design_id, qty=1)
+
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id,
+            city="Tripoli",
+            region="Tripoli",
+            grand_total=135_000,
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    order = await db_session.scalar(
+        select(Order).where(Order.order_number == resp.json()["order_number"])
+    )
+    assert order.is_rush is False

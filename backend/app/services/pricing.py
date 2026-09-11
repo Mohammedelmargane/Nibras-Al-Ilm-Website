@@ -64,6 +64,11 @@ PRINTED_AREA_RATE_SETTING = "pricing.printed_area_rate"
 # is sixty designs to derive, validate, render and file whether or not two graduates share a name.
 # Absent row = 0 = the shop does not charge for it (Rule 4).
 PERSONALIZATION_FEE_SETTING = "pricing.personalization_fee"
+# §4's `rush_fee(if requested)`: a flat charge added to a configured line's **total**, beside
+# `setup_fee`, when the cart asks for rush turnaround. Absent row = 0 = the shop does not sell rush.
+# What "rush" *means* in days is shop policy the spec does not state and this module does not model
+# — it prices the request, it does not promise a date.
+RUSH_FEE_SETTING = "pricing.rush_fee"
 
 # Redis key prefix for the per-variant pricing cache.
 _VARIANT_CACHE_PREFIX = "pricing:variant:"
@@ -81,6 +86,11 @@ COMPONENT_PRINTED_AREA = "pricing.component.printed_area"
 # the price fell (§4).
 COMPONENT_QUANTITY_TIER = "pricing.component.quantity_tier"
 COMPONENT_PERSONALIZATION = "pricing.component.personalization"
+COMPONENT_FONT_LICENSING = "pricing.component.font_licensing"
+# The two **line-level** components (`QuoteLineOut.line_components`): §4's one-off charges, which
+# sit outside `unit_price` because they are not multiplied by the quantity.
+COMPONENT_SETUP_FEE = "pricing.component.setup_fee"
+COMPONENT_RUSH = "pricing.component.rush"
 
 
 class PricingError(Exception):
@@ -214,6 +224,23 @@ async def _setup_fee(db: AsyncSession) -> int:
         return 0
 
 
+async def _rush_fee(db: AsyncSession) -> int:
+    """§4's ``rush_fee`` from ``pricing.rush_fee`` (dirham); 0 when absent.
+
+    The same reader shape as :func:`_setup_fee`, and charged the same way — once per configured
+    line, on the line total. A shop that does not sell rush turnaround simply has no row, and the
+    flag then costs nothing rather than being refused: "requested but not offered" is a policy
+    answer, and §4 gives this module no vocabulary for one.
+    """
+    raw = await _setting(db, RUSH_FEE_SETTING)
+    if raw is None:
+        return 0
+    try:
+        return int(raw)
+    except ValueError:
+        return 0
+
+
 async def _printed_area_rate(db: AsyncSession) -> Decimal:
     """Dirham per mm² from ``pricing.printed_area_rate``; 0 when absent (Rule 4, §4)."""
     raw = await _setting(db, PRINTED_AREA_RATE_SETTING)
@@ -306,17 +333,28 @@ async def _price_design_line(
     db: AsyncSession,
     line: QuoteDesignLineRequest,
     asset_owner: assets.AssetOwner | None = None,
+    *,
+    rush: bool = False,
 ) -> QuoteLineOut:
     """Validate + price a configured-stole line (SPEC §4, Phase-3 Q4, Phase-6 T6).
 
     The design is re-validated against the DB first (Rule 3, §13.1) — the returned snapshot is the
     pricing input — then priced ``base_price + quantity_tier + method_surcharge + printed_area_cost
-    + press_pass_cost + personalization_fee``. The press-pass cost is the sum of each distinct
-    vinyl colour's ``price_per_press`` (vinyl only), so adding a colour raises the quote (the §15
-    acceptance behaviour). ``printed_area_cost`` is §4's coverage term: the design's **measured**
-    inked area (harfbuzz outlines, from the validator's snapshot — never re-measured here, so a
-    quote shapes the design once) times the shop's per-mm² rate. The one-off ``setup_fee`` is added
-    to the line total once (not per unit).
+    + press_pass_cost + font_licensing_surcharge + personalization_fee``. The press-pass cost is the
+    sum of each distinct vinyl colour's ``price_per_press`` (vinyl only), so adding a colour raises
+    the quote (the §15 acceptance behaviour). ``printed_area_cost`` is §4's coverage term: the
+    design's **measured** inked area (harfbuzz outlines, from the validator's snapshot — never
+    re-measured here, so a quote shapes the design once) times the shop's per-mm² rate.
+    ``font_licensing_surcharge`` is the sum of the ``DesignFont.licensing_fee`` of each distinct
+    licensed family the design sets text in — also from the validator's snapshot, for the same
+    reason, and 0 for the overwhelmingly common case of a design that uses only fonts the shop owns.
+
+    **The one-off charges are added to the line total, not to the unit price** (§4): ``setup_fee``,
+    and ``rush_fee`` when ``rush`` is set. They are reported in ``line_components`` rather than in
+    ``components``, because ``components`` sum to ``unit_price`` and these two do not — a renderer
+    that folded them in would multiply a per-order fee by the quantity. §4 writes both inside
+    ``line_total`` for a configured stole, so a cart of three different designs is set up — and
+    rushed — three times; that is the shop's own per-design work, not one charge for the visit.
 
     **The quantity tier moves the ``base`` term and nothing else** (Phase-6 Q3, a stated refinement
     of §4, whose ``apply_quantity_tier(unit_price, quantity)`` reads as if it applied to the whole
@@ -345,6 +383,9 @@ async def _price_design_line(
 
     method_surcharge = await _method_surcharge(db, validated.method)
     press_pass_cost = sum(validated.press_pass_prices)
+    # §4's `font_licensing_surcharge(fonts)`: one `DesignFont.licensing_fee` per distinct licensed
+    # family, resolved by the validator off the same rows it verified the design against (Rule 3/4).
+    font_licensing = sum(validated.font_licensing_fees)
     area_rate = await _printed_area_rate(db)
     printed_area_cost = _round_half_even(Decimal(str(validated.printed_area_mm2)) * area_rate)
 
@@ -375,6 +416,7 @@ async def _price_design_line(
         + method_surcharge
         + printed_area_cost
         + press_pass_cost
+        + font_licensing
         + personalization_fee
     )
 
@@ -387,13 +429,24 @@ async def _price_design_line(
         components.append(PriceComponent(code=COMPONENT_PRINTED_AREA, amount=printed_area_cost))
     if press_pass_cost != 0:
         components.append(PriceComponent(code=COMPONENT_PRESS_PASS, amount=press_pass_cost))
+    if font_licensing != 0:
+        components.append(PriceComponent(code=COMPONENT_FONT_LICENSING, amount=font_licensing))
     if personalization_fee != 0:
         components.append(
             PriceComponent(code=COMPONENT_PERSONALIZATION, amount=personalization_fee)
         )
 
+    # The one-off charges: added once to the line total, never multiplied by the quantity, and
+    # itemised separately from `components` for exactly that reason (see the docstring).
     setup_fee = await _setup_fee(db)
-    line_total = unit_price * line.quantity + setup_fee
+    rush_fee = await _rush_fee(db) if rush else 0
+    line_components: list[PriceComponent] = []
+    if setup_fee != 0:
+        line_components.append(PriceComponent(code=COMPONENT_SETUP_FEE, amount=setup_fee))
+    if rush_fee != 0:
+        line_components.append(PriceComponent(code=COMPONENT_RUSH, amount=rush_fee))
+
+    line_total = unit_price * line.quantity + setup_fee + rush_fee
 
     return QuoteLineOut(
         item_type="design",
@@ -401,6 +454,7 @@ async def _price_design_line(
         unit_price=unit_price,
         line_total=line_total,
         components=components,
+        line_components=line_components,
         stole_base_id=validated.stole_base_id,
         method=validated.method,
     )
@@ -537,7 +591,7 @@ async def quote(
 
     for line in request.lines:
         if isinstance(line, QuoteDesignLineRequest):
-            priced = await _price_design_line(db, line, asset_owner)
+            priced = await _price_design_line(db, line, asset_owner, rush=request.rush)
             lines.append(priced)
             subtotal += priced.line_total
             continue

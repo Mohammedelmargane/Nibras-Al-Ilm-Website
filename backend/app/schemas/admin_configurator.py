@@ -259,6 +259,10 @@ class FontUpdate(BaseModel):
     family_name: str | None = Field(default=None, min_length=1, max_length=128)
     supports_arabic: bool | None = None
     google_font_name: str | None = Field(default=None, max_length=128)
+    # §4's `font_licensing_surcharge` rate for this family, integer dirham. Editable (unlike the
+    # binary): a licence is renegotiated without re-uploading the font. `ge=0` — a font that pays
+    # the customer is not a thing.
+    licensing_fee: int | None = Field(default=None, ge=0)
     is_active: bool | None = None
 
 
@@ -269,6 +273,9 @@ class FontOut(BaseModel):
     family_name: str
     supports_arabic: bool
     google_font_name: str | None = None
+    # What using this family costs one design (dirham, §4). 0 for a font the shop owns outright,
+    # which is every seeded one.
+    licensing_fee: int = 0
     # A stored URL/key, never base64 (§13.3).
     file_path: str
     # SHA-256 of the uploaded binary (§5.8 item 6 / ADR-001 two-tier identity guard).

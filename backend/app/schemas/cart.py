@@ -87,6 +87,18 @@ class ApplyCouponRequest(BaseModel):
     code: str = Field(..., min_length=1)
 
 
+class SetRushRequest(BaseModel):
+    """Ask for, or cancel, §4 rush turnaround on the cart.
+
+    A flag and nothing else: what rush *costs* is the ``pricing.rush_fee`` Setting the next
+    re-price reads (Rule 2/4), so there is no amount here for a client to supply. One ``PUT`` with
+    a boolean rather than the coupon's ``POST``/``DELETE`` pair, because a toggle has one state to
+    set, not a resource to create and destroy.
+    """
+
+    rush: bool
+
+
 class CartItemOut(BaseModel):
     """One priced cart line: identity, locale-resolved display, and its itemised components.
 
@@ -107,7 +119,9 @@ class CartItemOut(BaseModel):
 
     ``unit_price``/``line_total`` are the server-computed values persisted onto the ``CartItem``
     as a display cache (never trusted — checkout re-prices, Rule 2). ``components`` sum to
-    ``unit_price`` (§4).
+    ``unit_price`` (§4); ``line_components`` are the one-off charges §4 adds to ``line_total``
+    instead — ``setup_fee`` and ``rush_fee`` — so they are shown once on the line and never
+    multiplied by the quantity. Both are passed straight through from ``QuoteLineOut``.
     """
 
     id: uuid.UUID
@@ -117,6 +131,7 @@ class CartItemOut(BaseModel):
     unit_price: int
     line_total: int
     components: list[PriceComponent]
+    line_components: list[PriceComponent] = Field(default_factory=list)
     # Variant lines (standard products).
     variant_id: int | None = None
     product_id: int | None = None
@@ -151,6 +166,9 @@ class CartOut(BaseModel):
     subtotal: int
     discount: int
     coupon_code: str | None = None
+    # §4's rush-turnaround request, the cart's other order-level modifier beside the coupon. The
+    # flag, never the fee — the money it added is on each design line's ``line_components``.
+    is_rush: bool = False
     tax: int
     shipping: int
     grand_total: int

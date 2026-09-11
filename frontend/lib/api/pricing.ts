@@ -20,8 +20,14 @@ export const quoteLineSchema = z.object({
   quantity: z.number().int(),
   unit_price: z.number().int(),
   line_total: z.number().int(),
-  // The itemised "why" (§4): base + method_surcharge + press_pass for a design line.
+  // The itemised "why" (§4): base + method_surcharge + press_pass for a design line. These are
+  // **per unit** and sum to `unit_price`.
   components: z.array(priceComponentSchema),
+  // §4's one-off charges — `setup_fee`, and `rush_fee` when the cart asked for rush — which sit
+  // outside the unit price: `line_total === unit_price * quantity + sum(line_components)`. Kept a
+  // separate list rather than merged into `components` because merging would charge a per-order fee
+  // once per stole. Empty on a variant line, which has neither.
+  line_components: z.array(priceComponentSchema),
   variant_id: z.number().int().nullable().optional(),
   product_id: z.number().int().nullable().optional(),
   stole_base_id: z.number().int().nullable().optional(),

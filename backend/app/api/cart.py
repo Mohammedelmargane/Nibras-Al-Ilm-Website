@@ -30,7 +30,13 @@ from app.core.config import settings
 from app.core.session import SessionData
 from app.db.session import get_session
 from app.models.cart import Cart
-from app.schemas.cart import AddItemRequest, ApplyCouponRequest, CartOut, UpdateItemRequest
+from app.schemas.cart import (
+    AddItemRequest,
+    ApplyCouponRequest,
+    CartOut,
+    SetRushRequest,
+    UpdateItemRequest,
+)
 from app.schemas.catalogue import Locale
 from app.services import cart as cart_service
 from app.services import design_validation, personalization, pricing, virusscan
@@ -247,3 +253,19 @@ async def remove_coupon(
     redis: Redis = Depends(get_redis_client),
 ) -> CartOut:
     return await _respond(db, redis, locale, cart_service.remove_coupon(db, owner))
+
+
+@router.put("/rush")
+async def set_rush(
+    payload: SetRushRequest,
+    locale: Locale = Query("ar"),
+    owner: CartOwner = Depends(get_cart_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> CartOut:
+    """§4's ``rush_fee(if requested)`` — set or clear the request, then re-price (Rule 2).
+
+    Returns the whole re-priced cart like every other mutation here, so the customer sees the new
+    total in the same round trip that set the flag; nothing about the fee travels in the request.
+    """
+    return await _respond(db, redis, locale, cart_service.set_rush(db, owner, payload.rush))

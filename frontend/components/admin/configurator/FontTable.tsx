@@ -1,15 +1,17 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
 import { deactivateFont, type AdminFont } from "../../../lib/api/admin-configurator";
 import { adminFontsQuery } from "../../../lib/api/queries";
 import { useApiErrorMessage } from "../../../lib/hooks/useApiErrorMessage";
 import { useAuth } from "../../../lib/hooks/useAuth";
+import { formatMoney, numeralSystemForLocale } from "../../../lib/format/numerals";
 import { designFontAssets, loadDesignFonts } from "../../../lib/fonts/design-fonts";
 import { FontForm } from "./FontForm";
+import type { Locale } from "../../../i18n/routing";
 
 // The §11 font inventory: every `DesignFont`, retired rows included.
 //
@@ -32,6 +34,9 @@ export function FontTable() {
   const { csrfToken } = useAuth();
   const queryClient = useQueryClient();
   const { data, isPending, isError } = useQuery(adminFontsQuery());
+  const locale = useLocale() as Locale;
+  const money = (minorUnits: number) =>
+    formatMoney(minorUnits, { locale, numeralSystem: numeralSystemForLocale(locale) });
 
   // `null` = nothing open; `"new"` = the upload form; a row = editing that row.
   const [editing, setEditing] = useState<AdminFont | "new" | null>(null);
@@ -101,6 +106,7 @@ export function FontTable() {
               <tr className="border-b">
                 <th className="py-2 text-start">{t("fonts.familyLabel")}</th>
                 <th className="py-2 text-start">{t("fonts.arabicLabel")}</th>
+                <th className="py-2 text-start">{t("fonts.licensingLabel")}</th>
                 <th className="py-2 text-start">{t("fonts.hashLabel")}</th>
                 <th className="py-2 text-start">{t("statusLabel")}</th>
                 <th className="py-2 text-start">{t("actionsLabel")}</th>
@@ -116,6 +122,12 @@ export function FontTable() {
                     <span style={{ fontFamily: `"${font.family_name}"` }}>{font.family_name}</span>
                   </td>
                   <td className="py-2">{font.supports_arabic ? t("yes") : t("no")}</td>
+                  <td className="py-2">
+                    {/* A licence-free family reads as a dash, not as a price of zero: §4 calls the
+                        term optional, and "we pay nothing for this face" is what the shop needs to
+                        see at a glance. */}
+                    {font.licensing_fee > 0 ? money(font.licensing_fee) : t("none")}
+                  </td>
                   <td className="py-2 font-mono text-xs" dir="ltr">
                     {font.file_sha256 ? font.file_sha256.slice(0, HASH_PREFIX_LENGTH) : t("none")}
                   </td>

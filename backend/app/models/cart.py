@@ -30,6 +30,7 @@ import uuid
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     ForeignKey,
     Integer,
@@ -72,6 +73,12 @@ class Cart(UUIDPKMixin, TimestampMixin, Base):
         ForeignKey("coupon.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # §4's `rush_fee(if requested)` — whether this cart is asking for rush turnaround. It lives
+    # here, beside `coupon_id`, because both are *order-level pricing modifiers* and `price_cart`
+    # is what re-prices them: a flag carried only on the checkout request would price an order the
+    # customer never saw a total for, and trip the §4 409 re-confirm on every rush purchase. The
+    # amount is never here — that is the `pricing.rush_fee` Setting (Rule 2/4).
+    is_rush: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     items: Mapped[list[CartItem]] = relationship(
         "CartItem",

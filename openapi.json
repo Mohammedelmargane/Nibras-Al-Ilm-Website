@@ -1082,6 +1082,64 @@
         }
       }
     },
+    "/cart/rush": {
+      "put": {
+        "tags": [
+          "cart"
+        ],
+        "summary": "Set Rush",
+        "description": "§4's ``rush_fee(if requested)`` — set or clear the request, then re-price (Rule 2).\n\nReturns the whole re-priced cart like every other mutation here, so the customer sees the new\ntotal in the same round trip that set the flag; nothing about the fee travels in the request.",
+        "operationId": "set_rush_cart_rush_put",
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "ar",
+                "en"
+              ],
+              "type": "string",
+              "default": "ar",
+              "title": "Locale"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRushRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CartOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/designs": {
       "post": {
         "tags": [
@@ -6315,6 +6373,12 @@
               }
             ],
             "title": "Google Font Name"
+          },
+          "licensing_fee": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Licensing Fee",
+            "default": 0
           }
         },
         "type": "object",
@@ -6468,6 +6532,13 @@
             },
             "type": "array",
             "title": "Components"
+          },
+          "line_components": {
+            "items": {
+              "$ref": "#/components/schemas/PriceComponent"
+            },
+            "type": "array",
+            "title": "Line Components"
           },
           "variant_id": {
             "anyOf": [
@@ -6630,7 +6701,7 @@
           "components"
         ],
         "title": "CartItemOut",
-        "description": "One priced cart line: identity, locale-resolved display, and its itemised components.\n\nA **variant** line carries ``variant_id``/``product_id``/``product_slug``/``variant_sku``/\n``variant_attributes``; a **design** line (Phase 3) carries ``design_id``/``stole_base_id``/\n``method``/``thumbnail_url`` instead (the other side is ``None``). ``item_type`` says which;\n``product_name`` is the locale-resolved product/stole name in both cases.\n\nAn **upload** line (``item_type == \"upload\"``, Phase-7 T5) is a variant line plus the artwork\nit prints: the size variant carries the price and the ordered dimensions as any variant does,\nand ``uploaded_asset_id``/``artwork_filename``/``artwork_acknowledged`` say which file, what the\ncustomer called it, and which §9 warnings they accepted when they added it.\n\nA **personalised** line (``item_type == \"personalized\"``, Phase 6) is a design line plus a\n``personalization_set_id``: it keeps every master-design field, because that is the stole being\nprinted, and adds the roster it is sold N times against. Its ``quantity`` is the roster's row\ncount (phase-6 Q5), which is why the cart renders it as *\"60 names\"* rather than as a stepper.\n\n``unit_price``/``line_total`` are the server-computed values persisted onto the ``CartItem``\nas a display cache (never trusted — checkout re-prices, Rule 2). ``components`` sum to\n``unit_price`` (§4)."
+        "description": "One priced cart line: identity, locale-resolved display, and its itemised components.\n\nA **variant** line carries ``variant_id``/``product_id``/``product_slug``/``variant_sku``/\n``variant_attributes``; a **design** line (Phase 3) carries ``design_id``/``stole_base_id``/\n``method``/``thumbnail_url`` instead (the other side is ``None``). ``item_type`` says which;\n``product_name`` is the locale-resolved product/stole name in both cases.\n\nAn **upload** line (``item_type == \"upload\"``, Phase-7 T5) is a variant line plus the artwork\nit prints: the size variant carries the price and the ordered dimensions as any variant does,\nand ``uploaded_asset_id``/``artwork_filename``/``artwork_acknowledged`` say which file, what the\ncustomer called it, and which §9 warnings they accepted when they added it.\n\nA **personalised** line (``item_type == \"personalized\"``, Phase 6) is a design line plus a\n``personalization_set_id``: it keeps every master-design field, because that is the stole being\nprinted, and adds the roster it is sold N times against. Its ``quantity`` is the roster's row\ncount (phase-6 Q5), which is why the cart renders it as *\"60 names\"* rather than as a stepper.\n\n``unit_price``/``line_total`` are the server-computed values persisted onto the ``CartItem``\nas a display cache (never trusted — checkout re-prices, Rule 2). ``components`` sum to\n``unit_price`` (§4); ``line_components`` are the one-off charges §4 adds to ``line_total``\ninstead — ``setup_fee`` and ``rush_fee`` — so they are shown once on the line and never\nmultiplied by the quantity. Both are passed straight through from ``QuoteLineOut``."
       },
       "CartOut": {
         "properties": {
@@ -6664,6 +6735,11 @@
               }
             ],
             "title": "Coupon Code"
+          },
+          "is_rush": {
+            "type": "boolean",
+            "title": "Is Rush",
+            "default": false
           },
           "tax": {
             "type": "integer",
@@ -7569,6 +7645,18 @@
               }
             ],
             "title": "Google Font Name"
+          },
+          "licensing_fee": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licensing Fee"
           },
           "is_active": {
             "anyOf": [
@@ -9702,6 +9790,13 @@
             "type": "array",
             "title": "Components"
           },
+          "line_components": {
+            "items": {
+              "$ref": "#/components/schemas/PriceComponent"
+            },
+            "type": "array",
+            "title": "Line Components"
+          },
           "variant_id": {
             "anyOf": [
               {
@@ -9755,7 +9850,7 @@
           "components"
         ],
         "title": "QuoteLineOut",
-        "description": "A priced line: the resolved unit price, line total, and its itemised components.\n\nA **variant** line carries ``variant_id``/``product_id``; a **design** line carries\n``stole_base_id``/``method`` instead (the other pair is ``None``). ``item_type`` says which,\nand on a variant line it is the product's own ``type`` — ``\"standard\"`` or, for an §9 upload\norder, ``\"upload\"`` (Phase-7 T5)."
+        "description": "A priced line: the resolved unit price, line total, and its itemised components.\n\nA **variant** line carries ``variant_id``/``product_id``; a **design** line carries\n``stole_base_id``/``method`` instead (the other pair is ``None``). ``item_type`` says which,\nand on a variant line it is the product's own ``type`` — ``\"standard\"`` or, for an §9 upload\norder, ``\"upload\"`` (Phase-7 T5).\n\n**Two component lists, because §4 has two kinds of charge.** ``components`` sum to\n``unit_price`` — the per-unit terms, multiplied by the quantity. ``line_components`` are the\none-off charges §4 puts inside ``line_total`` instead: ``setup_fee``, and ``rush_fee`` when the\ncart asked for rush. So ``line_total == unit_price * quantity + sum(line_components)``, and a\nrenderer must not add the second list into the first — that would charge a per-order fee once\nper stole. Empty on a variant line, which has neither."
       },
       "QuoteLineRequest": {
         "properties": {
@@ -9814,6 +9909,11 @@
               }
             ],
             "title": "Coupon Code"
+          },
+          "rush": {
+            "type": "boolean",
+            "title": "Rush",
+            "default": false
           }
         },
         "type": "object",
@@ -9821,7 +9921,7 @@
           "lines"
         ],
         "title": "QuoteRequest",
-        "description": "A cart's worth of lines (variant and/or design) plus an optional coupon code."
+        "description": "A cart's worth of lines (variant and/or design) plus the order-level modifiers.\n\n``rush`` is §4's ``rush_fee(if requested)`` — a request for rush turnaround, never an amount\n(Rule 2): the fee comes from the ``pricing.rush_fee`` Setting, and a shop with no such row\ncharges nothing. Like ``coupon_code`` it is order-level and is stored on the **cart**, so the\ntotal the customer is looking at and the total checkout re-computes are the same number."
       },
       "ReceiptUploadResponse": {
         "properties": {
@@ -10136,6 +10236,20 @@
         "type": "object",
         "title": "RowsReplaceRequest",
         "description": "Replace the whole table (§7 item 2) — the set's one write path.\n\nInline entry and a reviewed import both land here, which is why ``source`` is on the request\nand not on the row: replacing the table is a single act by a single person, and it is the act,\nnot each cell, that came from a file or from the table UI. ``self_service`` is deliberately not\naccepted — a classmate's own submission arrives through the class link (T9), never through the\nrepresentative's table."
+      },
+      "SetRushRequest": {
+        "properties": {
+          "rush": {
+            "type": "boolean",
+            "title": "Rush"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rush"
+        ],
+        "title": "SetRushRequest",
+        "description": "Ask for, or cancel, §4 rush turnaround on the cart.\n\nA flag and nothing else: what rush *costs* is the ``pricing.rush_fee`` Setting the next\nre-price reads (Rule 2/4), so there is no amount here for a client to supply. One ``PUT`` with\na boolean rather than the coupon's ``POST``/``DELETE`` pair, because a toggle has one state to\nset, not a resource to create and destroy."
       },
       "ShippingOptionOut": {
         "properties": {
@@ -11641,6 +11755,11 @@
               }
             ],
             "title": "Google Font Name"
+          },
+          "licensing_fee": {
+            "type": "integer",
+            "title": "Licensing Fee",
+            "default": 0
           },
           "file_path": {
             "type": "string",

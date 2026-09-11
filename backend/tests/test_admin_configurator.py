@@ -751,6 +751,84 @@ async def test_font_upload_duplicate_family_conflicts(
     assert len(_files_under(tmp_path, "*.woff2")) == 1
 
 
+async def test_font_licensing_fee_is_uploaded_edited_and_read_back(
+    db_session: AsyncSession,
+    auth_client: AsyncClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§4's `font_licensing_surcharge` is a rate on the row, not a constant (Rule 4).
+
+    The rate hangs on the family it describes, exactly as `VinylColor.price_per_press` hangs on the
+    colour, so licensing a new face — or renegotiating what an existing one costs — is a row edit
+    and never a deploy. Editable after upload for the same reason the binary is not: a licence
+    changes without the face changing.
+    """
+    monkeypatch.setattr(settings, "storage_local_root", str(tmp_path))
+    headers = await _login_admin(db_session, auth_client)
+
+    resp = await auth_client.post(
+        "/admin/configurator/fonts",
+        files={"file": ("licensed.woff2", _WOFF2_BYTES, "font/woff2")},
+        data={"family_name": "Licensed Naskh", "licensing_fee": "8000"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    font_id = resp.json()["id"]
+    assert resp.json()["licensing_fee"] == 8_000
+
+    patched = await auth_client.patch(
+        f"/admin/configurator/fonts/{font_id}",
+        json={"licensing_fee": 12_000},
+        headers=headers,
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["licensing_fee"] == 12_000
+
+    row = await db_session.get(DesignFont, font_id)
+    assert row is not None and row.licensing_fee == 12_000
+
+
+async def test_a_font_uploaded_without_a_licence_costs_nothing(
+    db_session: AsyncSession,
+    auth_client: AsyncClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """§4 calls the term *"optional, usually zero"*, so omitting it is the ordinary upload."""
+    monkeypatch.setattr(settings, "storage_local_root", str(tmp_path))
+    headers = await _login_admin(db_session, auth_client)
+
+    resp = await auth_client.post(
+        "/admin/configurator/fonts",
+        files={"file": ("free.woff2", _WOFF2_BYTES, "font/woff2")},
+        data={"family_name": "Unlicensed Kufi"},
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["licensing_fee"] == 0
+
+
+async def test_a_negative_licence_fee_is_refused(
+    db_session: AsyncSession,
+    auth_client: AsyncClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A font that pays the customer is not a thing (§2 — money is unsigned minor units here)."""
+    monkeypatch.setattr(settings, "storage_local_root", str(tmp_path))
+    headers = await _login_admin(db_session, auth_client)
+
+    resp = await auth_client.post(
+        "/admin/configurator/fonts",
+        files={"file": ("neg.woff2", _WOFF2_BYTES, "font/woff2")},
+        data={"family_name": "Negative", "licensing_fee": "-1"},
+        headers=headers,
+    )
+    assert resp.status_code == 422
+    assert not _files_under(tmp_path), "a rejected create must not touch storage"
+
+
 # --- Clip art ---------------------------------------------------------------
 
 

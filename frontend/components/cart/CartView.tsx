@@ -6,10 +6,12 @@ import { useLocale, useTranslations } from "next-intl";
 import { CartLineItem } from "./CartLineItem";
 import { CartSummary } from "./CartSummary";
 import { CouponForm } from "./CouponForm";
+import { RushToggle } from "./RushToggle";
 import {
   applyCoupon,
   removeCartItem,
   removeCoupon,
+  setRush,
   updateCartItem,
   type Cart,
 } from "../../lib/api/cart";
@@ -65,11 +67,20 @@ export function CartView() {
     onSuccess: onCartMutated,
   });
 
+  // §4's rush request. Like the coupon it is an order-level modifier stored on the cart, and the
+  // response is the whole re-priced cart — so the fee appears on the lines in the same round trip
+  // that ticked the box, with no amount ever sent from here (Rule 2).
+  const rushMutation = useMutation({
+    mutationFn: (rush: boolean) => setRush(rush, csrfToken ?? "", locale),
+    onSuccess: onCartMutated,
+  });
+
   const mutating =
     updateMutation.isPending ||
     removeMutation.isPending ||
     applyCouponMutation.isPending ||
-    removeCouponMutation.isPending;
+    removeCouponMutation.isPending ||
+    rushMutation.isPending;
   const disabled = csrfToken === null || mutating;
 
   const mutationError =
@@ -77,6 +88,7 @@ export function CartView() {
     removeMutation.error ??
     applyCouponMutation.error ??
     removeCouponMutation.error ??
+    rushMutation.error ??
     null;
 
   if (session.isError || cart.isError) {
@@ -130,6 +142,12 @@ export function CartView() {
             disabled={disabled}
             onApply={(code) => applyCouponMutation.mutate(code)}
             onRemove={() => removeCouponMutation.mutate()}
+          />
+
+          <RushToggle
+            isRush={data.is_rush}
+            disabled={disabled}
+            onChange={(rush) => rushMutation.mutate(rush)}
           />
 
           <CartSummary cart={data} money={money} />

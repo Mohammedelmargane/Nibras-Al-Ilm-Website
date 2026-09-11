@@ -35,6 +35,10 @@ export const cartItemSchema = z.object({
   unit_price: z.number().int(),
   line_total: z.number().int(),
   components: z.array(priceComponentSchema),
+  // §4's one-off charges on this line — `setup_fee`, and `rush_fee` when the cart asked for rush.
+  // They are NOT per-unit: `line_total === unit_price * quantity + sum(line_components)`, so a
+  // renderer must show them once on the line and never fold them into the components above.
+  line_components: z.array(priceComponentSchema),
   // Variant lines.
   variant_id: z.number().int().nullable(),
   product_id: z.number().int().nullable(),
@@ -67,6 +71,9 @@ export const cartSchema = z.object({
   subtotal: z.number().int(),
   discount: z.number().int(),
   coupon_code: z.string().nullable(),
+  // §4's rush-turnaround request — the cart's other order-level modifier beside the coupon. The
+  // flag only; what it cost is on each design line's `line_components`.
+  is_rush: z.boolean(),
   tax: z.number().int(),
   shipping: z.number().int(),
   grand_total: z.number().int(),
@@ -215,4 +222,15 @@ export function removeCoupon(csrfToken: string, locale: Locale): Promise<Cart> {
     method: "DELETE",
     headers: { [CSRF_HEADER]: csrfToken },
   });
+}
+
+// §4's `rush_fee(if requested)`. The flag lives on the cart beside the coupon, so the total shown
+// here and the one checkout re-computes are the same number — and the response is the whole
+// re-priced cart, so the fee appears without a second fetch. No amount is ever sent (Rule 2).
+export function setRush(rush: boolean, csrfToken: string, locale: Locale): Promise<Cart> {
+  return apiFetch(
+    `/cart/rush${queryString({ locale })}`,
+    cartSchema,
+    jsonInit("PUT", csrfToken, { rush }),
+  );
 }

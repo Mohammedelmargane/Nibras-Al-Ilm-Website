@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     Enum,
@@ -148,6 +149,12 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
     tax: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     discount: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     grand_total: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+
+    # §4's "if requested": whether this order was sold as rush turnaround. Frozen from `Cart
+    # .is_rush` at checkout for the same reason the totals above are frozen — the `pricing.rush_fee`
+    # Setting moves, and the shop still has to be able to ask which jobs were bought as rush. The
+    # money it cost is in the line's `price_breakdown`, not here (Rule 2).
+    is_rush: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     # Proof-approval gate (§8, Q3): one active proof per order. `proof_token` is the tokenised
     # no-login approval credential (minted at `proof_sent`, like Design.share_token but nullable —

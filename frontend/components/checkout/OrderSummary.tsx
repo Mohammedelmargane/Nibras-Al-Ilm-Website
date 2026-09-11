@@ -40,6 +40,16 @@ export function OrderSummary({
         </div>
       )}
 
+      {/* §4's rush request. Stated, not priced: the fee is already inside the subtotal above and
+          itemised on the cart line that carries it, so repeating the amount here would read as a
+          second charge. What the customer needs at this screen is that they are buying rush. */}
+      {cart.is_rush && (
+        <div className="flex justify-between gap-4">
+          <dt>{tCart("rushLabel")}</dt>
+          <dd>{t("summary.rushIncluded")}</dd>
+        </div>
+      )}
+
       <div className="flex justify-between gap-4">
         <dt>{tCart("tax")}</dt>
         <dd>{money(cart.tax)}</dd>

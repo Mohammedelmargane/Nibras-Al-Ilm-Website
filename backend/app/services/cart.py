@@ -340,10 +340,17 @@ def asset_owner_of(cart: Cart) -> asset_service.AssetOwner:
 
 
 def _quote_request(cart: Cart, *, coupon_code: str | None) -> QuoteRequest:
-    """Build a pricing request from the cart's lines (variant and/or configured-design)."""
+    """Build a pricing request from the cart's lines (variant and/or configured-design).
+
+    Both order-level modifiers come off the cart row: the coupon the caller resolved, and §4's rush
+    flag. ``rush`` is read here rather than passed in because there is only one answer to it — the
+    one persisted on the cart — and a caller that could supply a different one is a caller that
+    could price an order the customer never saw (Rule 2).
+    """
     return QuoteRequest(
         lines=[_quote_line(item) for item in _sorted_items(cart)],
         coupon_code=coupon_code,
+        rush=cart.is_rush,
     )
 
 
@@ -584,6 +591,20 @@ async def remove_coupon(db: AsyncSession, owner: CartOwner) -> Cart:
     return await get_or_create_cart(db, owner)
 
 
+async def set_rush(db: AsyncSession, owner: CartOwner, rush: bool) -> Cart:
+    """Set or clear §4's rush-turnaround request on the owner's cart.
+
+    Unlike :func:`apply_coupon` there is nothing to validate: a coupon can fail to apply, a request
+    for rush cannot. What it *costs* is the ``pricing.rush_fee`` Setting, read on the next re-price
+    like every other rate (Rule 2/4) — so a shop that does not sell rush has no row, and the flag
+    simply adds nothing rather than being refused here on a policy this module does not hold.
+    """
+    cart = await get_or_create_cart(db, owner)
+    cart.is_rush = rush
+    await db.flush()
+    return await get_or_create_cart(db, owner)
+
+
 async def _empty_currency(db: AsyncSession) -> CurrencyOut:
     return CurrencyOut(
         code=await pricing._currency_code(db),
@@ -610,6 +631,7 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
             subtotal=0,
             discount=0,
             coupon_code=None,
+            is_rush=cart.is_rush,
             tax=0,
             shipping=0,
             grand_total=0,
@@ -645,6 +667,7 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
                     unit_price=line.unit_price,
                     line_total=line.line_total,
                     components=line.components,
+                    line_components=line.line_components,
                     design_id=design.id,
                     stole_base_id=design.stole_base_id,
                     method=design.method.value,
@@ -667,6 +690,7 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
                 unit_price=line.unit_price,
                 line_total=line.line_total,
                 components=line.components,
+                line_components=line.line_components,
                 variant_id=variant.id,
                 product_id=product.id,
                 product_slug=product.slug,
@@ -693,6 +717,7 @@ async def price_cart(db: AsyncSession, redis: Redis, cart: Cart, *, locale: Loca
         subtotal=breakdown.subtotal,
         discount=breakdown.discount,
         coupon_code=breakdown.coupon_code,
+        is_rush=cart.is_rush,
         tax=breakdown.tax,
         shipping=breakdown.shipping,
         grand_total=breakdown.grand_total,

@@ -395,6 +395,8 @@ async def create_font(
     family_name: str = Form(min_length=1, max_length=128),
     supports_arabic: bool = Form(default=False),
     google_font_name: str | None = Form(default=None),
+    # §4's per-family licensing rate (dirham). Defaults to 0, so an unlicensed upload is unchanged.
+    licensing_fee: int = Form(default=0, ge=0),
     db: AsyncSession = Depends(get_session),
 ) -> FontOut:
     data = await file.read(_MAX_FONT_BYTES + 1)
@@ -423,6 +425,7 @@ async def create_font(
             family_name=family_name,
             supports_arabic=supports_arabic,
             google_font_name=google_font_name,
+            licensing_fee=licensing_fee,
             file_path=url,
             # The key, beside the URL: the render/measure tier reads these bytes back through the
             # StorageBackend to shape with them, and a URL cannot be reversed into an object

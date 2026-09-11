@@ -48,6 +48,7 @@
     "continueShopping": "Continue shopping",
     "quantity": "Quantity",
     "unitPrice": "Unit price",
+    "onceOff": "{charge} (once per line)",
     "update": "Update",
     "remove": "Remove",
     "subtotal": "Subtotal",
@@ -60,13 +61,18 @@
     "couponLabel": "Coupon code",
     "applyCoupon": "Apply",
     "removeCoupon": "Remove coupon",
+    "rushLabel": "Rush turnaround",
+    "rushHint": "Ask us to move your order to the front of the queue. Any rush charge is added to each configured line and shown on it.",
     "couponApplied": "Coupon {code} applied",
     "components": {
       "base": "Base price",
       "variant": "Option",
       "method_surcharge": "Print method",
       "press_pass": "Colour press passes",
+      "font_licensing": "Font licence",
       "printed_area": "Printed area",
+      "setup_fee": "Setup",
+      "rush": "Rush turnaround",
       "quantity_tier": "Quantity discount",
       "personalization": "Personalisation"
     },
@@ -146,7 +152,8 @@
       "codCap": "Cap {amount}"
     },
     "summary": {
-      "shippingPending": "Select a shipping method"
+      "shippingPending": "Select a shipping method",
+      "rushIncluded": "Requested — included in the subtotal"
     },
     "priceChanged": {
       "title": "The price has changed",
@@ -731,10 +738,13 @@
       "familyNameHint": "Exactly as the font names itself, e.g. Noto Naskh Arabic. Customers see this, and the press looks the file up by it.",
       "googleFontName": "Google Fonts name (optional)",
       "googleFontNameHint": "If this is a Google font, its name there. Recorded for reference; the file uploaded here is the one that prints.",
+      "licensingFee": "Licence fee (LYD)",
+      "licensingFeeHint": "What using this family costs one design. Leave blank for a font you own outright — most fonts. It is added to every quote that sets text in this family.",
       "supportsArabic": "This font can set Arabic",
       "supportsArabicHint": "Only fonts marked here are offered when a customer types Arabic. A font without Arabic letters shows them as empty boxes, so leave this unticked unless you have seen it render Arabic.",
       "familyLabel": "Family",
       "arabicLabel": "Arabic",
+      "licensingLabel": "Licence",
       "hashLabel": "File fingerprint"
     },
     "errors": {

@@ -292,6 +292,9 @@ async def place_order(
         tax=breakdown.tax,
         discount=breakdown.discount,
         grand_total=grand_total,
+        # §4's "if requested", frozen from the cart the breakdown above was priced from — so the
+        # order records what it was sold as, not what `pricing.rush_fee` says months later (§3).
+        is_rush=cart.is_rush,
     )
     db.add(order)
 

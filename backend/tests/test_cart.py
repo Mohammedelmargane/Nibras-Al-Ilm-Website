@@ -547,3 +547,88 @@ def _make_second_client(db_session: AsyncSession) -> AsyncClient:
     app.dependency_overrides[get_session_store] = _override_store
     app.dependency_overrides[get_redis_client] = _override_redis
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+
+
+# --- Rush turnaround, the cart's other order-level modifier (§4) ---------------------------------
+# `rush_fee(if requested)` is the last term of §4's formula. It lives on the **cart** beside the
+# coupon rather than travelling on the checkout request, and these tests are about why: the total
+# the customer is looking at and the total checkout re-computes have to be the same number, or
+# every rush order trips the §4 409 re-confirm.
+
+
+async def _design_line(client: AsyncClient, headers: dict[str, str], stole_base_id: int) -> dict:
+    """A configured-stole line in the cart — the only line shape §4 puts a rush fee on."""
+    built = await roster(client, headers, stole_base_id, sixty_names()[:1])
+    resp = await client.post(
+        "/cart/items", json={"design_id": built["master"]["id"], "quantity": 2}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    return resp.json()
+
+
+async def test_rush_defaults_off_and_toggles_both_ways(cart_client, seed):
+    headers = await _guest(cart_client)
+    await cart_client.post(
+        "/cart/items", json={"variant_id": seed.navy_variant_id, "quantity": 1}, headers=headers
+    )
+    assert (await cart_client.get("/cart")).json()["is_rush"] is False
+
+    on = await cart_client.put("/cart/rush", json={"rush": True}, headers=headers)
+    assert on.status_code == 200, on.text
+    assert on.json()["is_rush"] is True
+    # It persists on the cart row, not just in the response that set it.
+    assert (await cart_client.get("/cart")).json()["is_rush"] is True
+
+    off = await cart_client.put("/cart/rush", json={"rush": False}, headers=headers)
+    assert off.status_code == 200 and off.json()["is_rush"] is False
+
+
+async def test_setting_rush_reprices_the_cart_in_the_same_round_trip(cart_client, seed, db_session):
+    """The fee is never sent (Rule 2) — it is read off `pricing.rush_fee` on the re-price."""
+    db_session.add(Setting(key=pricing.RUSH_FEE_SETTING, value="25000"))
+    await db_session.flush()
+    headers = await _guest(cart_client)
+    before = await _design_line(cart_client, headers, seed.stole_base_id)
+    unit = before["items"][0]["unit_price"]
+    assert before["items"][0]["line_total"] == unit * 2
+
+    resp = await cart_client.put("/cart/rush", json={"rush": True}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    line = resp.json()["items"][0]
+    # One-off: the unit price is untouched and the fee is added to the line once, not twice.
+    assert line["unit_price"] == unit
+    assert line["line_total"] == unit * 2 + 25_000
+    assert line["line_components"] == [{"code": pricing.COMPONENT_RUSH, "amount": 25_000}]
+    assert resp.json()["grand_total"] == unit * 2 + 25_000
+
+
+async def test_clearing_rush_takes_the_fee_back_off(cart_client, seed, db_session):
+    db_session.add(Setting(key=pricing.RUSH_FEE_SETTING, value="25000"))
+    await db_session.flush()
+    headers = await _guest(cart_client)
+    added = await _design_line(cart_client, headers, seed.stole_base_id)
+    plain_total = added["grand_total"]
+
+    await cart_client.put("/cart/rush", json={"rush": True}, headers=headers)
+    cleared = await cart_client.put("/cart/rush", json={"rush": False}, headers=headers)
+    assert cleared.json()["grand_total"] == plain_total
+    assert cleared.json()["items"][0]["line_components"] == []
+
+
+async def test_rush_on_an_empty_cart_is_a_flag_and_not_an_error(cart_client, seed):
+    """The empty cart has its own response shape; the flag has to survive it.
+
+    A customer who ticks rush before adding anything must not lose the tick — the flag is on the
+    cart row, and the empty-cart branch reports it like any other.
+    """
+    headers = await _guest(cart_client)
+    resp = await cart_client.put("/cart/rush", json={"rush": True}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["items"] == [] and resp.json()["is_rush"] is True
+    assert resp.json()["grand_total"] == 0
+
+
+async def test_rush_requires_csrf(cart_client, seed):
+    await _guest(cart_client)
+    resp = await cart_client.put("/cart/rush", json={"rush": True})
+    assert resp.status_code == 403
