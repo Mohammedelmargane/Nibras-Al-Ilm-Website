@@ -2,7 +2,8 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25** and **T26**, post-phase tasks closing gaps the phase's own completeness claim had missed.
+**T25**, **T26** and **T27**, post-phase tasks closing gaps the phase's own completeness claim had
+missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
 
@@ -16,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T26 and not inherited:** `make lint` clean · `make test`
-**1717** backend + **669** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T27 and not inherited:** `make lint` clean · `make test`
+**1725** backend + **669** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -28,11 +29,24 @@ with zero errors** — a throughput ceiling that is carried, named and owned, no
 
 **What launch is waiting on is no longer engineering.** Three things stand between this repo and a
 shop that sells: hardware (the VPS, and its `WEB_CONCURRENCY`), a handful of `Setting` rows only the
-shop can fill (the low-stock WhatsApp recipient, the platen ceiling, a social card image), and the
-two measurements that need devices nobody here has — Safari/iOS Arabic shaping (an accepted launch
+shop can fill (the low-stock WhatsApp recipient, the platen ceiling, a social card image), **the
+sublimation colour-correction table, which ships as identity and has never been measured against a
+test print** (found undispositioned at T27), and the two measurements that need devices nobody here
+has — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T26 (post-Phase-7) — the first spec audit since 2026-09-01, and the eight
+Last completed task: **T27 (post-Phase-7) — the deferral ledger, and the five undispositioned
+deferrals writing it found** (2026-09-12). T25 and T26 fixed different things and had one cause: a
+requirement deferred in a phase plan's *"Deferred out of Phase N"* list, never promoted to the gap
+register, and therefore invisible to every audit that followed. `docs/DEFERRALS.md` now answers for
+all **24** such bullets across the four plans that have them, and `tests/test_deferrals.py` asserts
+every bullet has a row and every `carried` row is findable in "Known gaps / deferred". Writing the
+table surfaced **five deferrals that had never reached the register** — four minor and deliberately
+so, and one that is not: **§6's sublimation colour-correction table ships as identity and nobody
+owned calibrating it**, so every sublimation transfer is currently pressed with no colour correction
+at all. It is now carried, with the first production run as its trigger and an owner against it.
+
+Previous task: **T26 (post-Phase-7) — the first spec audit since 2026-09-01, and the eight
 findings it closed** (2026-09-12). The previous audit predated all 24 Phase-7 tasks and T25, so
 everything built in between had never been read against the spec as a whole. **Three of the eight
 are the class T25 was built to fix — a stated requirement that was simply never implemented** — and
@@ -48,7 +62,7 @@ missing eyedropper, §4's total reconstituted client-side in two copies, and one
 correct in code and unrecorded in the ledger. **The ledger itself had two stale entries**, both
 corrected here.
 
-Previous task: **T25 (post-Phase-7) — §4's last two terms, and the completeness claim that
+Before that: **T25 (post-Phase-7) — §4's last two terms, and the completeness claim that
 could not see them** (2026-09-11). `font_licensing_surcharge` and `rush_fee` are built, which makes
 `services/pricing.py` implement §4's formula in full for the first time. A font's licence is a rate
 on the **row it describes** (`design_font.licensing_fee`), exactly as a vinyl colour's
@@ -63,7 +77,7 @@ the quantity, which on a sixty-name class roster is sixty rush fees. **What is c
 closed:** whether setup and rush are charged once per *configured line* or once per *order* is a
 question §4 does not settle and the shop must — see "Known gaps / deferred".
 
-Before that: **T24 (Phase 7) — the phase's own verification, and the six ledger entries that
+And before that: **T24 (Phase 7) — the phase's own verification, and the six ledger entries that
 were describing a system that no longer existed** (2026-09-11). The §15 load check §15 asked for and
 never defined is built as a **gate** (`scripts/loadcheck.py`, `make loadcheck`, D44) whose payload is
 *discovered* from the shop's rows — it names no colour, method, font or price, so it doubles as a
@@ -763,6 +777,54 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T27 (post-Phase-7) — the deferral ledger: a forcing function for the class of gap T25 and T26
+  both were** (2026-09-12). `docs/DEFERRALS.md` (new), `backend/tests/test_deferrals.py` (new).
+  deps: T26. **Five more undispositioned deferrals found, one of them launch-relevant.**
+  - **The pattern, stated once.** T25 and T26 fixed different things and had the same cause: a
+    requirement was deferred in a phase plan's *"Deferred out of Phase N"* list, the phase that was
+    supposed to build it shipped without it, and the gap register — **the thing an audit actually
+    reads** — never mentioned it. `font_licensing_surcharge`/`rush_fee` hid under *"both usually
+    zero and neither requested"* for two phases while T24 declared the project feature-complete on
+    top of them. §11's production-day view hid in a bullet that **paired it with a sibling that did
+    get built** (low-stock alerting, T15), which is how a half-finished bullet reads as a finished
+    one.
+  - **What was built.** `docs/DEFERRALS.md` answers for every one of the **24** bullets across the
+    four plans that have such a list: `built` (with the task), `carried` (with the phrase to find
+    its register entry by), or `closed` (with the decision). `test_deferrals.py` asserts the link —
+    every bullet has a row, no row invents a bullet, every row has a known status and evidence, and
+    **every `carried` row's phrase is findable in BUILD_STATE's "Known gaps / deferred"**. Both
+    failure modes were proved able to fail before the entry was written: deleting the two rows for
+    phase-6 bullet 4 fails naming that bullet, and pointing a `carried` row at a phrase nobody wrote
+    fails naming the row.
+  - **The phase plans are not edited.** A plan is a historical record of a decision; what was
+    missing was not a correction to it but the other half — a single place saying what became of
+    each choice. Rows are matched to bullets **by number, not by text**, so one bullet deferring
+    three things splits into `5a`/`5b`/`5c` — and that split is the useful part, because pairing is
+    how the production-day view hid.
+  - **THE FINDING — five deferrals had never reached the register, and writing the table is what
+    surfaced them.** Four are minor and were *meant* to be minor; the point is that none was
+    visible: **proof revision history** (Phase-4 Q3 — a re-proof invalidates the previous link and
+    keeps no artefact of it), **per-entry edit credentials for the class link** and **letting
+    classmates see the roster** (Phase-6 Q13/Q12, both deliberate privacy/complexity calls), and
+    **a visual stole-panel editor** (Phase 7). All four are now carried with a shared trigger (the
+    shop asking) and an owner.
+  - **The fifth is not minor.** **§6's sublimation colour-correction table ships as identity and
+    nobody owned calibrating it.** §6 requires it be calibrated against a physical test print; the
+    seeded rows are the no-op, which is the honest default — but it means **every sublimation
+    transfer is currently pressed with no colour correction at all**. It was recorded in the T7 task
+    entry *and* in the deferred lists of **two** phase plans, and in none of them as something an
+    audit reads: "Current position" lists what launch is waiting on and did not mention it. Now
+    carried, **trigger: the first production sublimation run**, owner named. `Setting` rows only —
+    the readers are live and tested.
+  - **What this deliberately does not claim.** It tracks the plans' own deferred lists and nothing
+    else. It does not verify that a `built` row is true — nothing short of reading the code can —
+    and it would **not** have caught T26's bidi finding, which lived in a task entry and a module
+    docstring rather than a deferred list. The test says so in its own docstring rather than letting
+    a reader assume a wider guarantee. Deferrals recorded anywhere but a plan's §5 still depend on
+    someone writing them into the register at the time.
+  - Verified: `make lint` green; `make test` **1725** backend (**+8**) + 669 frontend green. No
+    application code touched — the new test imports none and uses no database.
+
 - **T26 (post-Phase-7) — the post-launch spec audit, and the eight findings it closed**
   (2026-09-12). SPEC §4, §5.1, §5.8, §6, §10, §11, §13.1; Hard Rules 2 and 4. deps: T25.
   **The first full spec audit since 2026-09-01**, which predated all 24 Phase-7 tasks and T25.
@@ -10015,6 +10077,44 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > Each correction is written **into the entry** rather than appended as a note, so a later reader
 > meets the true state first and the history second.
 
+- **§6's sublimation colour-correction table ships as identity and nobody owns calibrating it** —
+  found 2026-09-12 by T27's sweep, and **the most launch-relevant of the five it found**. §6
+  requires the correction table be calibrated against a physical test print. It ships as
+  **identity** — `production.sublimation.correction.{r,g,b}_{gain,offset}` at the no-op values and
+  an empty `swatches` map, which is the honest default ("no calibration measured yet", not "this
+  press needs none") — so every sublimation transfer is currently pressed with **no colour
+  correction at all**. The customer's proof shows design colours, and §5.1's own note already warns
+  that screen colours are approximate, so nothing is *wrong*; what is missing is the measurement
+  that would make printed output match the proof.
+  - **Why it was invisible:** it is recorded in the T7 task entry and in the deferred lists of
+    **two** phase plans (`phase-5.md` §5 item 6, `phase-7.md` §5 item 7), both saying it is with the
+    shop — and in none of them is it an entry an audit reads. "Current position" lists what launch
+    is waiting on and does not mention it.
+  - **Carried. Trigger:** the first production sublimation run — press the swatch sheet, measure it,
+    fill the rows. **Owner:** the shop, with the product owner accountable for it happening before
+    the first customer order is pressed. **No code:** `Setting` rows only, and the readers are live
+    and tested (T7); a malformed row falls back to the no-op rather than raising.
+- **Four deferrals that never reached this register at all** — found 2026-09-12 by T27's sweep of
+  every *"Deferred out of Phase N"* list, which is the source the T25 omission came from. All four
+  are genuinely minor and all four were invisible, which is the point: the register is what an audit
+  reads, and an item parked only in a phase plan is not in it. Each is **carried**, and they share a
+  trigger and an owner — **Trigger:** the shop asking for it. **Owner:** the product owner.
+  - **Proof revision history** (Phase-4 Q3, deferred again at Phase 5). §8's proof flow keeps no
+    history: a re-proof mints a new `proof_token` and **invalidates** the previous link, and a
+    rejection clears it. So "what did revision 1 look like" is unanswerable. Not a defect — the
+    order's frozen `design_json` is what was bought, and the `OrderEvent` log records every
+    proof/reject transition with its note, which is the audit trail §8 actually asks for. What is
+    missing is the *artefact* of each earlier revision.
+  - **Per-entry edit credentials for the class link** (Phase-6 Q13). A graduate who mistypes their
+    name cannot correct it; the representative edits the roster for them. Deliberate — the
+    alternative is a credential per row on a public form, which is a login system for sixty people
+    who will each use it once.
+  - **Letting classmates see the roster** (Phase-6 Q12). The class link takes a name and shows the
+    submitter only their own. Deliberate: the roster is sixty real names and the link is shared in a
+    group chat, so showing it to everyone who opens the link is a privacy decision, not a feature
+    toggle.
+  - **A visual stole-panel editor** (Phase 7). T13/T14 give panel geometry as numeric forms, which
+    the plan itself said to observe rather than predict. Nothing is blocked; the forms work.
 - **A waybill cannot be corrected after the order ships** — audit fix, 2026-09-12, **a bounded
   narrowness in a gap that was itself just closed**. §10's waybill now has a write path: it rides
   the `shipped` transition, because that is the call the `order_shipped` notification is sent from
