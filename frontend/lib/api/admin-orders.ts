@@ -191,6 +191,10 @@ export type AdminOrderFilters = {
   status?: string;
   paymentMethod?: string;
   printMethod?: string;
+  // §11's production-day view: an ISO `YYYY-MM-DD` calendar day, resolved server-side in the shop's
+  // own timezone (`reports.timezone`). The day an order went **onto the bench** — its
+  // `in_production` transition — not the day it was ordered.
+  productionDay?: string;
 };
 
 // JSON mutation with the CSRF token replayed in the configured header (§13.7), mirroring admin.ts.
@@ -207,6 +211,7 @@ export function listAdminOrders(filters: AdminOrderFilters = {}): Promise<AdminO
     status: filters.status,
     payment_method: filters.paymentMethod,
     print_method: filters.printMethod,
+    production_day: filters.productionDay,
   });
   return apiFetch(`/admin/orders${query}`, adminOrderQueueSchema);
 }
@@ -235,17 +240,26 @@ export function verifyPayment(
 
 // Drive a §8 status transition. The note is mandatory on cancellation (§11) — the server is the
 // authority (422), the UI gates it for UX. An illegal edge → 409 admin_orders.illegal_transition.
+// `waybillNumber` is §10's courier number and rides the transition because the shipped
+// notification is sent from that same call — recording it afterwards would send the message
+// without it. The server accepts it only on the `shipped` edge and answers
+// `admin_orders.waybill_not_shippable` anywhere else rather than dropping it.
 export function transitionOrder(
   orderNumber: string,
   toStatus: string,
   note: string | null,
+  waybillNumber: string | null,
   locale: Locale,
   csrfToken: string,
 ): Promise<AdminOrderDetail> {
   return apiFetch(
     `/admin/orders/${encodeURIComponent(orderNumber)}/transition${queryString({ locale })}`,
     adminOrderDetailSchema,
-    jsonInit("POST", csrfToken, { to_status: toStatus, note }),
+    jsonInit("POST", csrfToken, {
+      to_status: toStatus,
+      note,
+      waybill_number: waybillNumber,
+    }),
   );
 }
 

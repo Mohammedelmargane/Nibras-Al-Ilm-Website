@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -34,8 +35,9 @@ from app.main import app
 from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.configurator import PrintMethod
 from app.models.design import Design
-from app.models.order import Order
+from app.models.order import Order, OrderEvent, OrderStatus
 from app.models.personalization import EntrySource, PersonalizationEntry, PersonalizationSet
+from app.models.setting import Setting
 from app.models.user import User, UserRole
 from app.services import admin_orders as admin_orders_service
 from app.services import preflight, virusscan
@@ -263,6 +265,134 @@ async def test_queue_filters_by_print_method_so_the_vinyl_operator_sees_only_vin
 
     # An unknown method is rejected by the enum, not served as an empty queue.
     resp = await admin_client.get("/admin/orders", params={"print_method": "screen"}, headers=admin)
+    assert resp.status_code == 422, resp.text
+
+
+# --- §11's production-day view ------------------------------------------------------------------
+# "Order queue grouped by status, filterable by method …, **with a production-day view**." The day
+# is the one the job went onto the bench — the `in_production` transition — not the day the order
+# was taken, because the two diverge as soon as anything takes longer than an afternoon, and it is
+# the press schedule this screen serves. Bucketed in the shop's own timezone (D30).
+
+
+async def _send_to_production(db_session: AsyncSession, order: Order, when: datetime) -> None:
+    """Record the §8 ``in_production`` transition at a chosen instant.
+
+    Written directly rather than driven through `transition_order` because the point under test is
+    the *day* the event carries, and a real transition can only ever stamp "now".
+    """
+    db_session.add(
+        OrderEvent(
+            order_id=order.id,
+            from_status=OrderStatus.proof_approved,
+            to_status=OrderStatus.in_production,
+            actor="admin",
+            created_at=when,
+        )
+    )
+    await db_session.flush()
+
+
+async def test_the_queue_shows_the_jobs_that_went_to_the_bench_on_a_day(
+    admin_client, seed, db_session
+):
+    monday = (await _seed_configured_order(db_session, method="vinyl")).order_number
+    thursday = (await _seed_configured_order(db_session, method="sublimation")).order_number
+    orders = {
+        o.order_number: o
+        for o in (
+            await db_session.scalars(
+                select(Order).where(Order.order_number.in_([monday, thursday]))
+            )
+        ).all()
+    }
+    await _send_to_production(db_session, orders[monday], datetime(2026, 9, 7, 9, 0, tzinfo=UTC))
+    await _send_to_production(db_session, orders[thursday], datetime(2026, 9, 10, 9, 0, tzinfo=UTC))
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(
+        "/admin/orders", params={"production_day": "2026-09-07"}, headers=admin
+    )
+    assert resp.status_code == 200, resp.text
+    assert [o["order_number"] for o in resp.json()["orders"]] == [monday]
+
+    resp = await admin_client.get(
+        "/admin/orders", params={"production_day": "2026-09-10"}, headers=admin
+    )
+    assert [o["order_number"] for o in resp.json()["orders"]] == [thursday]
+
+
+async def test_an_order_never_sent_to_production_is_on_no_day(admin_client, seed, db_session):
+    """No such event, so it belongs to no production day — correct for a shop-floor screen."""
+    headers = await _guest(admin_client)
+    standard = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(
+        "/admin/orders", params={"production_day": "2026-09-07"}, headers=admin
+    )
+    assert standard not in [o["order_number"] for o in resp.json()["orders"]]
+    # …and it is still in the unfiltered queue, so the filter narrows rather than hides.
+    resp = await admin_client.get("/admin/orders", headers=admin)
+    assert standard in [o["order_number"] for o in resp.json()["orders"]]
+
+
+async def test_the_day_is_the_shops_calendar_day_not_utcs(admin_client, seed, db_session):
+    """D30's rule, applied to the bench: a Libyan evening files under the day the shop worked it.
+
+    Libya is UTC+2, so 22:30 UTC on the 7th is 00:30 on the **8th** in Tripoli. Bucketing in UTC
+    would put that job on the wrong sheet — the one the operator already finished.
+    """
+    db_session.add(Setting(key="reports.timezone", value="Africa/Tripoli"))
+    await db_session.flush()
+    late = (await _seed_configured_order(db_session, method="vinyl")).order_number
+    order = await db_session.scalar(select(Order).where(Order.order_number == late))
+    await _send_to_production(db_session, order, datetime(2026, 9, 7, 22, 30, tzinfo=UTC))
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(
+        "/admin/orders", params={"production_day": "2026-09-08"}, headers=admin
+    )
+    assert [o["order_number"] for o in resp.json()["orders"]] == [late]
+    resp = await admin_client.get(
+        "/admin/orders", params={"production_day": "2026-09-07"}, headers=admin
+    )
+    assert resp.json()["orders"] == []
+
+
+async def test_the_day_composes_with_the_method_filter(admin_client, seed, db_session):
+    """§11 names both in one sentence, so the vinyl operator can ask for *today's* vinyl jobs."""
+    vinyl = (await _seed_configured_order(db_session, method="vinyl")).order_number
+    sublimation = (await _seed_configured_order(db_session, method="sublimation")).order_number
+    rows = {
+        o.order_number: o
+        for o in (
+            await db_session.scalars(
+                select(Order).where(Order.order_number.in_([vinyl, sublimation]))
+            )
+        ).all()
+    }
+    day = datetime(2026, 9, 7, 9, 0, tzinfo=UTC)
+    await _send_to_production(db_session, rows[vinyl], day)
+    await _send_to_production(db_session, rows[sublimation], day)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(
+        "/admin/orders",
+        params={"production_day": "2026-09-07", "print_method": "vinyl"},
+        headers=admin,
+    )
+    assert [o["order_number"] for o in resp.json()["orders"]] == [vinyl]
+    # The counts narrow with the list, as they do for every other filter on this route.
+    assert resp.json()["counts_by_status"] == {"proof_approved": 1}
+
+
+async def test_a_malformed_day_is_refused_not_ignored(admin_client, seed, db_session):
+    """A silently unfiltered queue is the dangerous answer: it looks like a quiet day."""
+    admin = await _login_admin(db_session, admin_client)
+    resp = await admin_client.get(
+        "/admin/orders", params={"production_day": "last-tuesday"}, headers=admin
+    )
     assert resp.status_code == 422, resp.text
 
 
@@ -560,6 +690,107 @@ async def test_transitions_fire_notifications(admin_client, seed, db_session, mo
         assert call["recipient"] == _PHONE
         assert call["context"]["order_number"] == order_number
         assert call["locale"] == "ar"
+
+
+# --- §10's courier waybill ----------------------------------------------------------------------
+# The column existed from Phase 2 and was read by two services, two UIs and the shipped
+# notification — with **no write path anywhere**, so it was always NULL and every shipped customer
+# was sent "Waybill number: ." (audit 2026-09-12).
+
+
+async def test_shipping_records_the_waybill_and_names_it_in_the_message(
+    admin_client, seed, db_session, monkeypatch
+):
+    enqueued: list[dict] = []
+    monkeypatch.setattr(
+        admin_orders_service, "enqueue_notification", lambda **kwargs: enqueued.append(kwargs)
+    )
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    await admin_client.post(f"/admin/orders/{order_number}/verify-payment", json={}, headers=admin)
+    resp = await admin_client.post(
+        f"/admin/orders/{order_number}/transition",
+        json={"to_status": "shipped", "waybill_number": "LY-99812"},
+        headers=admin,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["waybill_number"] == "LY-99812"
+
+    order = await db_session.scalar(select(Order).where(Order.order_number == order_number))
+    assert order.waybill_number == "LY-99812"
+
+    # The number reaches the customer: the template that names one, carrying the value.
+    shipped = [c for c in enqueued if c["template"].startswith("order_shipped")]
+    assert [c["template"] for c in shipped] == ["order_shipped_with_waybill"]
+    assert shipped[0]["context"]["waybill_number"] == "LY-99812"
+
+
+async def test_shipping_without_a_waybill_sends_the_message_that_promises_none(
+    admin_client, seed, db_session, monkeypatch
+):
+    """In-store pickup ships nothing and a courier does not always issue a number.
+
+    The order still ships; what must not happen is the sentence with the empty clause in it.
+    """
+    enqueued: list[dict] = []
+    monkeypatch.setattr(
+        admin_orders_service, "enqueue_notification", lambda **kwargs: enqueued.append(kwargs)
+    )
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    await admin_client.post(f"/admin/orders/{order_number}/verify-payment", json={}, headers=admin)
+    resp = await admin_client.post(
+        f"/admin/orders/{order_number}/transition",
+        json={"to_status": "shipped"},
+        headers=admin,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["waybill_number"] is None
+    assert [c["template"] for c in enqueued if c["template"].startswith("order_shipped")] == [
+        "order_shipped"
+    ]
+
+
+async def test_a_blank_waybill_is_not_a_waybill(admin_client, seed, db_session):
+    """Whitespace is the empty case, not a number — an operator tabbing through the field."""
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    await admin_client.post(f"/admin/orders/{order_number}/verify-payment", json={}, headers=admin)
+    resp = await admin_client.post(
+        f"/admin/orders/{order_number}/transition",
+        json={"to_status": "shipped", "waybill_number": "   "},
+        headers=admin,
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["waybill_number"] is None
+
+
+async def test_a_waybill_on_a_non_shipping_transition_is_refused(admin_client, seed, db_session):
+    """Refused, never silently dropped (§13.1) — a number that vanished is worse than an error."""
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.post(
+        f"/admin/orders/{order_number}/transition",
+        json={
+            "to_status": "cancelled",
+            "note": "customer changed their mind",
+            "waybill_number": "LY-99812",
+        },
+        headers=admin,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "admin_orders.waybill_not_shippable"
+    # …and the order did not move.
+    order = await db_session.scalar(select(Order).where(Order.order_number == order_number))
+    assert order.status is not OrderStatus.cancelled and order.waybill_number is None
 
 
 # --- §11's personalisation table (phase-6 T15) --------------------------------------------------

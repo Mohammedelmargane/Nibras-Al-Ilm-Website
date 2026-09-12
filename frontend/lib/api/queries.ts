@@ -354,6 +354,7 @@ export function adminOrdersQuery(filters: AdminOrderFilters) {
       filters.status ?? null,
       filters.paymentMethod ?? null,
       filters.printMethod ?? null,
+      filters.productionDay ?? null,
     ] as const,
     queryFn: () => listAdminOrders(filters),
   });

@@ -3073,6 +3073,23 @@
               ],
               "title": "Print Method"
             }
+          },
+          {
+            "name": "production_day",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Production Day"
+            }
           }
         ],
         "responses": {
@@ -10391,6 +10408,18 @@
               }
             ],
             "title": "Note"
+          },
+          "waybill_number": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waybill Number"
           }
         },
         "type": "object",
@@ -10398,7 +10427,7 @@
           "to_status"
         ],
         "title": "StatusTransitionRequest",
-        "description": "Drive a §8 status transition. ``to_status`` typed as the enum rejects an unknown value (422).\n\n``note`` is mandatory when cancelling (§11) — enforced by the service, not the schema, so the\nerror is a machine ``{\"code\": …}`` and not a generic Pydantic validation error."
+        "description": "Drive a §8 status transition. ``to_status`` typed as the enum rejects an unknown value (422).\n\n``note`` is mandatory when cancelling (§11) — enforced by the service, not the schema, so the\nerror is a machine ``{\"code\": …}`` and not a generic Pydantic validation error.\n\n``waybill_number`` is §10's *\"local courier's manual waybill number field on the order\"*, and it\nrides the transition rather than a route of its own because the moment the shop has a waybill is\nthe moment it ships the order — and the ``order_shipped`` notification, fired inside that same\ncall, is what carries the number to the customer. A separate endpoint would let an operator ship\nfirst and record the number second, which sends the message without it. Optional: in-store\npickup never ships, and a courier does not always issue one. Accepted **only** on the\n``shipped`` edge — the service refuses it anywhere else rather than dropping it (§13.1)."
       },
       "StoleColourCreate": {
         "properties": {

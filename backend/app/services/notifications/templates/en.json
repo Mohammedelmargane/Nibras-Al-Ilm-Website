@@ -13,6 +13,10 @@
   },
   "order_shipped": {
     "subject": "Your order {order_number} has shipped",
+    "body": "Your order {order_number} has shipped."
+  },
+  "order_shipped_with_waybill": {
+    "subject": "Your order {order_number} has shipped",
     "body": "Your order {order_number} has shipped. Waybill number: {waybill_number}."
   },
   "order_completed": {

@@ -215,7 +215,17 @@ class StatusTransitionRequest(BaseModel):
 
     ``note`` is mandatory when cancelling (§11) — enforced by the service, not the schema, so the
     error is a machine ``{"code": …}`` and not a generic Pydantic validation error.
+
+    ``waybill_number`` is §10's *"local courier's manual waybill number field on the order"*, and it
+    rides the transition rather than a route of its own because the moment the shop has a waybill is
+    the moment it ships the order — and the ``order_shipped`` notification, fired inside that same
+    call, is what carries the number to the customer. A separate endpoint would let an operator ship
+    first and record the number second, which sends the message without it. Optional: in-store
+    pickup never ships, and a courier does not always issue one. Accepted **only** on the
+    ``shipped`` edge — the service refuses it anywhere else rather than dropping it (§13.1).
     """
 
     to_status: OrderStatus
     note: str | None = Field(default=None, max_length=2000)
+    # Matches `Order.waybill_number`'s String(64).
+    waybill_number: str | None = Field(default=None, max_length=64)

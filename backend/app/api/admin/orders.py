@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import mimetypes
 import uuid
+from datetime import date
 from pathlib import PurePosixPath
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -72,6 +73,10 @@ _ERROR_STATUS: dict[type[service.AdminOrderError], tuple[int, str]] = {
         status.HTTP_409_CONFLICT,
         "admin_orders.payment_not_verifiable",
     ),
+    service.WaybillNotShippable: (
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "admin_orders.waybill_not_shippable",
+    ),
     # §9's staff-access gate (T4). The codes come from `services/virusscan`, not from this module's
     # `admin_orders.*` namespace: the same condition refuses the production render, and staff should
     # not have to learn that one wall has two names.
@@ -104,10 +109,18 @@ async def list_orders(
     # method frozen on the order's configured lines, not how the customer paid (Q16). Typed as the
     # enum, so an unknown value is a 422 rather than a silently empty queue.
     print_method: PrintMethod | None = Query(default=None),
+    # §11's "production-day view": the calendar day, in the shop's own timezone (`reports.timezone`,
+    # D30), on which an order went into production. Typed as a date, so a malformed value is a 422
+    # rather than a silently unfiltered queue.
+    production_day: date | None = Query(default=None),
     db: AsyncSession = Depends(get_session),
 ) -> AdminOrderQueue:
     orders, counts = await service.list_orders(
-        db, status=status_filter, payment_method=payment_method, print_method=print_method
+        db,
+        status=status_filter,
+        payment_method=payment_method,
+        print_method=print_method,
+        production_day=production_day,
     )
     currency = await pricing.resolve_currency(db)
     return AdminOrderQueue(
@@ -292,6 +305,7 @@ async def transition_order(
             to_status=payload.to_status,
             actor=session.user_id or "system",
             note=payload.note,
+            waybill_number=payload.waybill_number,
         )
     except service.AdminOrderError as exc:
         raise _http_error(exc) from exc

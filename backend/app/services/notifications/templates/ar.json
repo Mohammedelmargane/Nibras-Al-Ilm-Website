@@ -13,6 +13,10 @@
   },
   "order_shipped": {
     "subject": "تم شحن طلبك {order_number}",
+    "body": "تم شحن طلبك {order_number}."
+  },
+  "order_shipped_with_waybill": {
+    "subject": "تم شحن طلبك {order_number}",
     "body": "تم شحن طلبك {order_number}. رقم بوليصة الشحن: {waybill_number}."
   },
   "order_completed": {

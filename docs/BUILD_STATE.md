@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**, a post-phase task closing a §4 gap T24's own completeness claim had missed.
+**T25** and **T26**, post-phase tasks closing gaps the phase's own completeness claim had missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
 
@@ -16,8 +16,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T25 and not inherited:** `make lint` clean · `make test`
-**1637** backend + **652** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T26 and not inherited:** `make lint` clean · `make test`
+**1717** backend + **669** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -32,7 +32,23 @@ shop can fill (the low-stock WhatsApp recipient, the platen ceiling, a social ca
 two measurements that need devices nobody here has — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T25 (post-Phase-7) — §4's last two terms, and the completeness claim that
+Last completed task: **T26 (post-Phase-7) — the first spec audit since 2026-09-01, and the eight
+findings it closed** (2026-09-12). The previous audit predated all 24 Phase-7 tasks and T25, so
+everything built in between had never been read against the spec as a whole. **Three of the eight
+are the class T25 was built to fix — a stated requirement that was simply never implemented** — and
+the worst of those was live and customer-facing: §10's `waybill_number` column was read by two
+services, two UIs and the shipped notification, and **written by nothing**, so every shipped
+customer was sent *"Waybill number: ."* The largest was §6's: harfbuzz shapes one run in one
+direction and does not do bidi, so a mixed Arabic/Latin line printed its Latin segment reversed —
+`خريج 2026` measured as **`6202 جيرخ`**, on all three seeded templates, while the editor showed it
+correctly. `services/render/bidi.py` now itemises UAX #9 on the stdlib with no dependency. §11's
+production-day view did not exist and now does, keyed to the day a job went onto the bench.
+The rest: three hardcoded stand-ins for database rows reachable on a customer's first action, §5.1's
+missing eyedropper, §4's total reconstituted client-side in two copies, and one deviation that was
+correct in code and unrecorded in the ledger. **The ledger itself had two stale entries**, both
+corrected here.
+
+Previous task: **T25 (post-Phase-7) — §4's last two terms, and the completeness claim that
 could not see them** (2026-09-11). `font_licensing_surcharge` and `rush_fee` are built, which makes
 `services/pricing.py` implement §4's formula in full for the first time. A font's licence is a rate
 on the **row it describes** (`design_font.licensing_fee`), exactly as a vinyl colour's
@@ -47,7 +63,7 @@ the quantity, which on a sixty-name class roster is sixty rush fees. **What is c
 closed:** whether setup and rush are charged once per *configured line* or once per *order* is a
 question §4 does not settle and the shop must — see "Known gaps / deferred".
 
-Previous task: **T24 (Phase 7) — the phase's own verification, and the six ledger entries that
+Before that: **T24 (Phase 7) — the phase's own verification, and the six ledger entries that
 were describing a system that no longer existed** (2026-09-11). The §15 load check §15 asked for and
 never defined is built as a **gate** (`scripts/loadcheck.py`, `make loadcheck`, D44) whose payload is
 *discovered* from the shop's rows — it names no colour, method, font or price, so it doubles as a
@@ -65,7 +81,7 @@ Q23's parked advisories were taken where the pins allow (9→7; the two Next.js 
 the Fabric pin now holds on evidence — nothing in the frontend calls `toSVG()` — rather than on the
 word "dormant", which stopped being true when the configurator shipped in Phase 3.
 
-Before that: **T23 (Phase 7) — the class-roster resume lookup, and the twenty-first request
+Earlier: **T23 (Phase 7) — the class-roster resume lookup, and the twenty-first request
 that broke an unrelated spec** (2026-09-11). §1 item 11 is closed: the gap recorded on 2026-09-03,
 re-assigned twice and named a closer that never closed it, is gone — `GET /personalization-sets?
 master_design_id=…` exists, and the editor **resolves before it creates**. The defect was never
@@ -747,6 +763,151 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T26 (post-Phase-7) — the post-launch spec audit, and the eight findings it closed**
+  (2026-09-12). SPEC §4, §5.1, §5.8, §6, §10, §11, §13.1; Hard Rules 2 and 4. deps: T25.
+  **The first full spec audit since 2026-09-01**, which predated all 24 Phase-7 tasks and T25.
+  - **Why it was run, and what it was looking for.** The 2026-09-01 audit closed six findings and
+    was fully dispositioned; everything built since — the whole of Phase 7 plus T25 — had never been
+    read against the spec as a whole. The brief weighted one check above the others: **requirements
+    in completed phases that are not actually implemented**, because that is the class the previous
+    audit missed and the class T25 had just been built to fix. It found three more.
+  - **Eight findings, all fixed.** Three High, three Medium, two Low. Each verified against the
+    source before it was acted on; the two the auditor flagged as uncertain were checked first.
+
+  **1. §10's waybill had no write path at all (High)**
+  - `Order.waybill_number` existed from Phase 2, was read by two services, rendered in both order
+    UIs, mirrored in two Zod schemas and had message keys in both locales — and **nothing ever
+    assigned it**. A repo-wide grep found reads only.
+  - **The consequence was customer-facing and live**: `_notify` interpolated `order.waybill_number
+    or ""` into the `order_shipped` WhatsApp template, so **every shipped customer was sent
+    "Waybill number: ."** — in Arabic, "رقم بوليصة الشحن: ."
+  - **Fixed at both ends.** `StatusTransitionRequest.waybill_number` rides the transition rather
+    than taking a route of its own, because the shipped notification is sent from that same call and
+    a number recorded afterwards would arrive after the message. Supplied on any other edge it is
+    **refused** (`admin_orders.waybill_not_shippable`, 422) rather than dropped — a number the
+    operator typed and the order did not keep is worse than an error. Whitespace is absent, not a
+    number.
+  - **The template was the other half of the bug.** `_SafeFormatDict` renders a missing key as
+    empty, which is graceful for a value *inside* a clause and wrong for the clause itself. So
+    `order_shipped` no longer mentions a waybill and `order_shipped_with_waybill` carries it;
+    `_notify` picks by whether the order has one. In-store pickup ships nothing and a courier does
+    not always issue a number, so the no-waybill sentence is the common case, not the fallback.
+  - Admin UI: the field appears only when the selected target is `shipped`, `dir="ltr"`, optional,
+    with a hint saying what blank means. **Carried:** no correction after shipping — see the gap.
+
+  **2. Mixed Arabic/Latin text printed backwards (High)**
+  - `render/shaping` handed a text object to harfbuzz **whole, in one direction**. Harfbuzz does not
+    do bidi and says so. So a Latin segment inside an Arabic line came back reversed: measured,
+    before and after, on the seeded Cairo — `خريج 2026` shaped as **`6202 جيرخ`**.
+  - **All three seeded templates carry a year**, and the editor showed them correctly (the browser
+    does full UAX #9), so the divergence appeared only on the artefact. It had been *measured and
+    written down* in a Phase-5 task entry — *"bidi itemisation should be picked up before the
+    templates are printed rather than merely previewed"* — and never promoted to the gap register.
+    **That is the T25 failure mode exactly**, which is why the audit weighted this class.
+  - **`services/render/bidi.py`** (new): the UAX #9 subset real stole text exercises, on stdlib
+    `unicodedata`, **no dependency** (the product owner chose this over `python-bidi`, whose natural
+    API returns a pre-reordered string and fights a harfbuzz pipeline). P2/P3 base level with the
+    object's own `direction` overriding it (HL1); **W1–W7**, of which W2 is the fix — a European
+    number after an Arabic letter becomes an Arabic number, lands at level 2 and so runs left to
+    right *inside* a right-to-left line; N1/N2 neutrals; I1/I2 levels; L1 trailing-whitespace reset;
+    L2 reordering.
+  - **`_run_buffers` is now the single place a string becomes harfbuzz buffers**, and `_shape_runs`
+    walks one continuous pen across them in visual order — which put every consumer right at once
+    (`shape_text`, `advance_mm`, `bounding_extent`, `shape_clusters`, `unsupported_characters`). The
+    pen staying continuous is what keeps `advance_mm == shape_text(...).advance_mm` true across a
+    direction change, the identity the wrapping hot path stands on. Cluster indices are offset back
+    onto the original string, so the §5.7 arc path and the §7 unsupported-character report still
+    name the characters the customer typed.
+  - **Explicit formatting codes are refused, not guessed at** — `design.bidi_unsupported`, checked
+    in the validator before anything is measured, because an override changes what a line *says* and
+    the output of this tier is pressed vinyl. `design_metrics` nets it into `DesignUnmeasurable` so
+    the measurement-only §7 row path cannot 500. **N0 (bracket pairs) is not implemented** — see
+    "Deviations from spec".
+
+  **3. §11's production-day view did not exist (High)**
+  - *"Order queue grouped by status, filterable by method …, **with a production-day view**."* The
+    queue filtered on status, payment method and print method; there was no date parameter, no day
+    grouping and no route. Its two siblings in the same SPEC sentence were both built (reporting at
+    T18, low-stock at T15); this one was not, and its only ledger mention sat inside a **struck-
+    through, closed** entry — so it read as done.
+  - **The day is the one the job went onto the bench** (product owner, 2026-09-12): the `OrderEvent`
+    where `to_status` became `in_production`, not `Order.created_at`. The two diverge the moment
+    anything takes longer than an afternoon, and it is the press schedule the screen serves.
+    Derived from the audit log rather than a denormalised column, because the log already records
+    exactly this and a second copy would have nothing keeping it in step.
+  - **Reuse rather than a second implementation:** `shop_timezone(db)` and `day_bounds(day, zone)`
+    were promoted out of `reports.py` and `_instants` now calls `day_bounds` too, so "where does this
+    shop's midnight fall" has one definition — which is D30's whole point. `day_bounds` returns a
+    half-open UTC range rather than a `date(timezone(...))` expression, so the timestamp index stays
+    usable. Reports' 35 tests pass unchanged.
+  - The Tripoli boundary is asserted: 22:30 UTC on the 7th is 00:30 on the **8th** in Libya and files
+    under the 8th. A malformed date is a **422**, never a silently unfiltered queue — which is the
+    dangerous answer, because it looks like a quiet day.
+
+  **4 & 6. Three hardcoded stand-ins for database rows (Medium, Rule 4)**
+  - `DEFAULT_FILL = "#000000"` in `TextTool` and `ClipArtPicker`, and a third copy the audit did not
+    find — `SublimationColor`'s own `DEFAULT_COLOR`. Plus `fonts.data?.[0]?.family_name ?? "Cairo"`,
+    a `DesignFont.family_name` written into a component.
+  - **Reachable on a customer's first action.** Nothing auto-selects a swatch, and neither creation
+    control was gated on one, so adding text before picking a colour on a vinyl design produced
+    `#000000` — not one of the seeded vinyl hexes — and the next quote answered
+    `design.vinyl_color_not_found`.
+  - **`lib/configurator/fill.ts`** holds the distinction that makes this right: **vinyl has no
+    default colour because it has no free colours** (every fill must match a `VinylColor` row), while
+    §5.1 gives sublimation a full hex picker so a starting value there is a UI default rather than a
+    rule. `newObjectFill` answers `null` for the vinyl case, and `null` is a real answer callers must
+    handle — "Add text" and the clip-art tiles are **disabled** until a swatch is chosen, each saying
+    why. The `"Cairo"` fallback is gone the same way: an empty Arabic-filtered font query is a shop
+    configuration problem and gets its own message, not a default that papers over it.
+  - One extra literal removed: the colour-preview swatch painted black for an object with no fill.
+    It now shows an **empty** swatch — the swatch reports what is there.
+
+  **5. §5.1's eyedropper did not exist (Medium)**
+  - *"Sublimation selected: render a full hex/RGB picker **plus an eyedropper**."* The picker and hex
+    field shipped; `EyeDropper` appeared nowhere in the tree.
+  - **`lib/configurator/eyedropper.ts`** wraps the browser API for two reasons. It is Chromium-only,
+    so the control must be **absent** in Firefox and Safari rather than present and inert — one
+    question, one answer, one place. And **cancelling is a rejection**: `open()` rejects with
+    `AbortError` on Escape or a click away, the ordinary path, which unwrapped would be an unhandled
+    rejection on every cancelled pick. `pickColour` returns `null` for cancel *and* unavailable, and
+    the caller keeps the colour it had.
+  - The host is a parameter defaulting to `globalThis` — in a browser that *is* `window`, so
+    production is unchanged and the rule is testable under the runner's `environment: "node"`.
+    Support is read in a `useEffect`, never during render: the server has no `EyeDropper` and the
+    client may, and branching while rendering would be a hydration mismatch.
+
+  **7. §4's order total was reconstituted client-side, twice (Low)**
+  - `CheckoutView` and `OrderSummary` each wrote out `subtotal - discount + tax + shipping`
+    independently, and the `CheckoutView` copy is what became `expected_grand_total`. Both agreed
+    with `place_order` term for term — verified before it was touched — and would have gone on
+    agreeing right until a term moved.
+  - **The fix removes the formula rather than centralising it.** What the server computes is one
+    addition, `breakdown.grand_total + shipping_cost`, and `cart.grand_total` **is** that
+    `breakdown.grand_total` — the cart is quoted with `shipping_total=0`. So `lib/checkout/total`
+    adds one server-computed number to another, which is not a pricing formula at all. A test with a
+    deliberately inconsistent cart proves the client is *reading* the total, not calculating it.
+
+  **8. `personalization_fee`'s deviation was never recorded (Low)**
+  - §4 says *"when names differ"*; the code charges it on every roster line. **The code is right** —
+    the fee pays for deriving, validating, rendering and filing sixty designs, which is sixty of each
+    however the names fall, and a conditional version would make adding a duplicate name *cheaper*.
+    What was missing was the record: two other §4 refinements were in "Deviations from spec" and this
+    was not, so §4 read against the code showed a discrepancy with nothing explaining it. Docs only.
+
+  **Also corrected: two stale dispositions the audit found in the ledger itself**
+  - **The `assets` signing entry's trigger had fired and the entry had not noticed.** It read
+    *"`assets` is not yet a signed prefix, so this still stands — T10 is the owner"*; T10 shipped on
+    2026-09-06 and `core/storage.py` carries `signed=True` today. The behaviour is unchanged and
+    still correct; what changed is that its *reason* is now weaker, so the question it parked is
+    finally answerable. Re-dispositioned with a real trigger and owner.
+  - **§5.4's two minimum-size thresholds had no entry of their own**, only a by-reference mention
+    inside the platen-ceiling entry — so no bolded trigger and no owner, which is the shape this
+    register's own re-audit rule exists to catch. Given its own entry.
+  - **Verified:** `make lint` green; `make openapi` regenerates with no drift; `make test` **1717**
+    backend (**+75**) + **669** frontend (**+17**) green at each fix, run between every one rather
+    than once at the end; `make build` green. **Not re-run:** `make test-e2e`, `make backup`,
+    `make loadcheck` — untouched by these changes, last measured at T24.
+
 - **T25 (post-Phase-7) — §4's last two terms: `font_licensing_surcharge` and `rush_fee`**
   (2026-09-11). SPEC §4 (the configured-stole formula), §11 (the font inventory screen), §13.1.
   deps: Phase-3 T5 (the design quote path), Phase-7 T14c (the design-fonts admin screen).
@@ -9854,6 +10015,17 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > Each correction is written **into the entry** rather than appended as a note, so a later reader
 > meets the true state first and the history second.
 
+- **A waybill cannot be corrected after the order ships** — audit fix, 2026-09-12, **a bounded
+  narrowness in a gap that was itself just closed**. §10's waybill now has a write path: it rides
+  the `shipped` transition, because that is the call the `order_shipped` notification is sent from
+  and a number recorded afterwards would arrive too late for the message. The consequence is that
+  there is no second path: `shipped → shipped` is not a legal §8 edge, so a number typed wrongly, or
+  phoned through by the courier an hour later, cannot be fixed. **Trigger:** the first time the shop
+  asks to correct one, or reports that their courier issues numbers after collection rather than at
+  it. **Owner:** the product owner. **The fix if it fires is small and already scoped:** a
+  `PATCH /admin/orders/{order_number}/waybill` writing the column and leaving the status alone —
+  about the size of the `verify-payment` route beside it. Not built now because it is a second
+  surface for a case nobody has reported, and §10 asks only that the field exist and be recorded.
 - **`setup_fee` and `rush_fee` are charged once per configured *line*, where §4 says "per order"** —
   T25, 2026-09-11, **carried, and it is a money question, not a code one**. §4 annotates
   `setup_fee(design)` as *"one-off per order, not per unit"* and writes both it and
@@ -10021,6 +10193,23 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   key added now would sit unread in both locales. ~~**T14a adds the screens and the keys
   together.**~~ **Corrected: T14a took foundation + vinyl and T14b took this surface**, with the
   screens and their keys landing together as the entry intended.
+- **§5.4's minimum text height and minimum vinyl stroke width are seeded at 0, so nothing is ever
+  refused for being too small to make** — Phase-5 T2/T6, **given its own entry 2026-09-12 by the
+  audit**, which found it disposed only *by reference* from the platen-ceiling entry below. The two
+  thresholds have shipped at 0 since Phase-5 T2 and were described there as "the same disposition"
+  as the platen ceiling — but they had no entry here, and therefore no bolded **Trigger:** and no
+  owner, which is exactly the shape of thing this register's own re-audit rule exists to catch.
+  **The state:** `configurator.min_text_height_mm` and `configurator.min_vinyl_stroke_mm` exist as
+  `Setting` rows, are read on every validation, and reject with `design.text_too_small` /
+  `design.vinyl_stroke_too_thin` — but only once someone sets them, and at 0 no design can fail
+  either. §5.4 requires that a below-threshold design be *"impossible to submit"*, so the rule is
+  built and the number is absent. **Why it is right that the number is absent:** the minimum weedable
+  stroke is a property of the shop's cutter, its blade and its vinyl, and the minimum legible text a
+  property of the press — picking either here would be the hardcoded manufacturing rule Rule 4
+  exists to prevent. **Trigger:** the shop's first weeding test on its own cutter, which is the same
+  bench session that measures the platen. **Owner:** the product owner. Two rows, no code. T6's
+  stroke-scale correction (`min` rather than `max` of the scale factors — weeding fails at the
+  band's narrowest point) means the rule will measure the right thing the moment a number arrives.
 - **The platen ceiling is seeded at 0, so no panel size is refused until the shop measures its
   press** — phase-7 T13, 2026-09-07, **deliberate (D24)**, and the same disposition as
   `configurator.min_text_height_mm` / `min_vinyl_stroke_mm`, which have shipped at 0 since Phase-5
@@ -10801,6 +10990,36 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > failed.
 
 ## Deviations from spec
+- **`personalization_fee` is charged on every roster line, where §4 says "when names differ"**
+  (Phase-6 T6 — `services/pricing.py`; recorded 2026-09-12 by the audit, which found the code
+  correct and the record missing). §4 annotates the term *"per-unit fee **when names differ** (see
+  §7)"*. The implementation charges it on every line carrying a `personalization_set_id`, without
+  comparing the names. **Reason** — already argued in the function's own docstring, and the argument
+  holds: the fee pays for *deriving, validating, rendering and filing sixty designs*, which is sixty
+  of each whether or not two graduates happen to share a name. Making it conditional would also make
+  it **unstable in a way a customer would notice**: a roster of sixty names where two coincide would
+  price differently from the same sixty where they do not, and adding a duplicate name would make
+  the order cheaper. The §7 flow materialises one `Design` row per row of the table regardless
+  (`materialise_units`), so the work the fee is priced against is genuinely per-unit.
+  **What is deviating is therefore the spec's condition, not the behaviour** — and this entry is the
+  thing that was missing: two other §4 refinements (the tier-as-delta reading, per-step rounding)
+  were recorded here and this one was not, so an auditor reading §4 against the code found a
+  discrepancy with nothing to explain it. No code change.
+- **§5.8/ADR-001 bidi: explicit formatting codes are refused, and bracket pairs are not mirrored**
+  (audit fix, 2026-09-12 — `services/render/bidi.py`). The render tier now itemises a mixed
+  Arabic/Latin line into directional runs (UAX #9 W/N/I/L rules) and shapes each in its own
+  direction, which is what makes a year inside an Arabic line print `2026` rather than `6202`. Two
+  parts of UAX #9 are deliberately not implemented. **The X rules** — the explicit embedding and
+  override codes `RLE LRE RLO LRO PDF` and the isolates `RLI LRI FSI PDI` — are **refused** with
+  `design.bidi_unsupported` rather than approximated: an override changes what a line *says*, a
+  subset cannot resolve one faithfully, and the output of this tier is pressed vinyl. They cannot be
+  typed on a stole and carry no legitimate use here. **N0, the bracket-pair rule**, is not
+  implemented: a bracket resolves as an ordinary neutral (N1/N2), so `(2026)` inside an Arabic line
+  keeps its parentheses in logical rather than mirrored order. Mirroring itself (L4) is harfbuzz's
+  and still happens, because those runs are now shaped RTL. **Reason:** N0 needs the
+  BidiBrackets table and a stack, it affects punctuation placement rather than content, and the
+  editor — which does full UAX #9 in the browser — would show the customer the difference on the
+  proof before anything is pressed. Carried as a known narrowness, not a defect.
 - **`DesignFont` gains a `storage_key`, beyond §3's column list** (Phase 7, T12 —
   `models/configurator.py`, migration `a2c4e6b8d0f1`; decided with the product owner 2026-09-07 as
   D23/Q18). §3 lists `DesignFont` as *id, family_name, supports_arabic, file_path, google_font_name,
@@ -11004,6 +11223,18 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   session use this asset" gets a real answer that is not "did they upload it". **The signing
   primitive landed at T9 (2026-09-06); `assets` is not yet a signed prefix, so this still stands —
   T10 is the owner.**
+  **CORRECTED 2026-09-12 (audit): the trigger has fired and this entry did not notice.** T10
+  shipped, and `core/storage.py` now carries `"assets": PrefixPolicy(signed=True, attachment=True,
+  …)` — so the condition this deviation was parked behind ("revisit with Phase 7's signed URLs") is
+  met and has been since 2026-09-06. The **behaviour is unchanged**: `_resolve_images` still scopes
+  an image to the session that uploaded it, so a shared design carrying one still answers
+  `design.image_asset_not_found` to a different session. What changed is that the *reason* for it is
+  now weaker than when it was written — an asset URL is no longer a bearer token, because the
+  signature expires — so "may this session use this asset" can finally be asked properly rather than
+  answered with "did they upload it". **Carried, not closed, and now with a real trigger:** the
+  question is a product one (may a shared class design carry the representative's uploaded logo?)
+  and the owner is the product owner. Nothing is blocked on it; the strict behaviour is the safe
+  one, and it is the *looser* answer that would need deciding.
 - **The API serves the local storage root at `/media`** (Phase 5, T10 — `app/main.py`). SPEC §13.6
   says user content should be served from a separate domain or as an attachment, and §13.5 requires
   signed, expiring URLs; both are Phase-7 hardening, and an S3-backed deployment serves these objects

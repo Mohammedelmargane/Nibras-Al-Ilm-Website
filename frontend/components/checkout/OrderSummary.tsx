@@ -3,6 +3,7 @@
 import { useTranslations } from "next-intl";
 
 import type { Cart } from "../../lib/api/cart";
+import { orderTotal } from "../../lib/checkout/total";
 
 // The order total the customer sees before placing the order. Every number is server-computed: the
 // cart's own subtotal/discount/tax plus the selected shipping option's cost. The displayed total is
@@ -21,7 +22,9 @@ export function OrderSummary({
   const tCart = useTranslations("Cart");
 
   const hasShipping = shippingCost !== null;
-  const total = cart.subtotal - cart.discount + cart.tax + (shippingCost ?? 0);
+  // The same one addition `CheckoutView` sends as `expected_grand_total`, so the number on this
+  // screen and the number the server is asked to confirm cannot drift apart.
+  const total = orderTotal(cart, shippingCost);
 
   return (
     <dl className="space-y-2">

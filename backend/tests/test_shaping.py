@@ -475,3 +475,76 @@ def test_coverage_is_the_shaper_s_answer_not_a_cmap_lookup() -> None:
     notdef = sum(1 for info in buf.glyph_infos if info.codepoint == 0)
     assert notdef == 2
     assert len(unsupported_characters("Nibras 商品", font, direction="ltr")) == notdef
+
+
+# --- Bidi itemisation: the digits in a seeded template line -------------------------------------
+# Harfbuzz shapes one run in one direction and does not do bidi. Before `render/bidi`, a text object
+# was handed over whole, so `خريج 2026` came back `خريج 6202` — measured, not theorised, and every
+# seeded template carries a year. These assert the shaper's own output, not the itemiser's (which
+# `test_bidi.py` owns): what reaches the pen, in the order the pen walks it.
+
+
+def _visual_text(text: str, font, *, direction: str, size: float = 40.0) -> str:
+    """The run's characters in the order the pen laid them down."""
+    return "".join(
+        cluster.text
+        for cluster in shape_clusters(text, font, font_size_mm=size, direction=direction)
+    )
+
+
+@pytest.mark.parametrize("text", ["خريج 2026", "دفعة 2026"])
+def test_a_year_in_an_arabic_line_shapes_in_reading_order(text: str) -> None:
+    """The regression, in the form the shop would have seen it on the pressed stole."""
+    font = _font("Cairo")
+    visual = _visual_text(text, font, direction="rtl")
+    assert "2026" in visual
+    assert "6202" not in visual
+
+
+def test_the_year_is_placed_left_of_the_arabic_word() -> None:
+    """Visual order, not just character order: in an RTL line the number sits on the left."""
+    font = _font("Cairo")
+    clusters = shape_clusters("خريج 2026", font, font_size_mm=40.0, direction="rtl")
+    joined = "".join(cluster.text for cluster in clusters)
+    assert joined.startswith("2026")
+
+
+def test_a_mixed_line_is_still_one_path_with_one_advance() -> None:
+    """Several harfbuzz runs, one line: the pen is continuous and the two paths still agree.
+
+    `advance_mm` and `shape_text` walk different code but the same pen, and that identity is what
+    the wrapping hot path relies on — it has to survive a line that changed direction partway.
+    """
+    font = _font("Cairo")
+    text = "خريج 2026"
+    shaped = shape_text(text, font, font_size_mm=40.0, direction="rtl")
+    assert shaped.extent.advance_mm == pytest.approx(
+        advance_mm(text, font, font_size_mm=40.0, direction="rtl")
+    )
+    assert _has_outline_commands(shaped.path_d)
+    # The clusters sum back to the run's own advance, across the direction change.
+    clusters = shape_clusters(text, font, font_size_mm=40.0, direction="rtl")
+    assert sum(c.advance_mm for c in clusters) == pytest.approx(shaped.extent.advance_mm)
+
+
+def test_a_single_direction_line_is_unchanged_by_itemisation() -> None:
+    """The common case must cost nothing and move nothing — one run in, one run out."""
+    font = _font("Cairo")
+    for text, direction in (("كلية الهندسة", "rtl"), ("Class of 2026", "ltr")):
+        shaped = shape_text(text, font, font_size_mm=40.0, direction=direction)
+        assert shaped.extent.advance_mm == pytest.approx(
+            advance_mm(text, font, font_size_mm=40.0, direction=direction)
+        )
+        assert _has_outline_commands(shaped.path_d)
+
+
+def test_clusters_of_a_mixed_line_map_back_to_the_characters_typed() -> None:
+    """A cluster index must point into the *original* string, not into its own run's slice.
+
+    This is what the §5.7 arc path and the §7 unsupported-character report both stand on: get the
+    offset wrong and a customer is told the wrong glyph is the one their font cannot draw.
+    """
+    font = _font("Cairo")
+    text = "مبروك Ahmed"
+    clusters = shape_clusters(text, font, font_size_mm=40.0, direction="rtl")
+    assert "".join(sorted("".join(c.text for c in clusters))) == "".join(sorted(text))

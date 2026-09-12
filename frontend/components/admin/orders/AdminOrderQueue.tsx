@@ -111,6 +111,40 @@ export function AdminOrderQueue() {
             ))}
           </select>
         </label>
+
+        {/* §11's "production-day view". The day a job went **onto the bench** — its `in_production`
+            transition — in the shop's own timezone, not the day the order was taken: the two
+            diverge the moment anything takes more than an afternoon, and it is the press schedule
+            this screen serves. Composes with the print method beside it, which is the pairing §11
+            names in one sentence: today's vinyl jobs. */}
+        <label className="space-y-1">
+          <span className="block text-sm font-medium">{t("filters.productionDay")}</span>
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              value={filters.productionDay ?? ""}
+              onChange={(event) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  productionDay: event.target.value || undefined,
+                }))
+              }
+              className="rounded border px-3 py-2"
+            />
+            {filters.productionDay && (
+              <button
+                type="button"
+                onClick={() =>
+                  setFilters((prev) => ({ ...prev, productionDay: undefined }))
+                }
+                className="rounded border px-3 py-2 text-sm"
+              >
+                {t("filters.clearDay")}
+              </button>
+            )}
+          </div>
+          <span className="block text-xs text-gray-600">{t("filters.productionDayHint")}</span>
+        </label>
       </div>
 
       {isPending ? (

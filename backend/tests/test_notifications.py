@@ -86,10 +86,30 @@ def test_render_unknown_template_raises() -> None:
 
 
 def test_render_missing_context_key_renders_empty() -> None:
-    # order_shipped references {waybill_number}; omitting it degrades gracefully, no KeyError.
-    _, body = render("order_shipped", "en", {"order_number": "NB-2026-0002"})
+    # order_shipped_with_waybill references {waybill_number}; omitting it degrades gracefully with
+    # no KeyError. The *selection* of that template is the caller's job — `admin_orders._notify`
+    # only picks it for an order that has the number — so this asserts the formatter, not the copy.
+    _, body = render("order_shipped_with_waybill", "en", {"order_number": "NB-2026-0002"})
     assert "NB-2026-0002" in body
     assert "{waybill_number}" not in body
+
+
+def test_the_plain_shipped_template_promises_no_waybill() -> None:
+    """The defect this split fixes: an empty value left the clause behind, not the value.
+
+    ``_SafeFormatDict`` renders a missing key as empty, which is graceful for a value *inside* a
+    sentence and wrong for the sentence itself — every shipped customer was sent
+    "Waybill number: ." for as long as the column had no write path. A shipped order without a
+    number now gets a sentence that does not mention one, in both locales.
+    """
+    for locale in ("ar", "en"):
+        _, body = render("order_shipped", locale, {"order_number": "NB-2026-0003"})
+        assert "NB-2026-0003" in body
+        assert "{waybill_number}" not in body
+        # No dangling label, and no orphaned punctuation where the number would have been.
+        assert "waybill" not in body.lower()
+        assert "بوليصة" not in body
+        assert ": ." not in body and ": " not in body.rstrip(".")
 
 
 async def test_email_channel_carries_subject() -> None:

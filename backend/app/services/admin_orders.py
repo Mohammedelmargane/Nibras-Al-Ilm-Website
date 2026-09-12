@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from datetime import date, datetime
 
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,7 +54,7 @@ from app.schemas.admin_order import (
 )
 from app.schemas.order import OrderArtworkOut, OrderEventOut
 from app.schemas.pricing import CurrencyOut
-from app.services import preflight, production, virusscan
+from app.services import preflight, production, reports, virusscan
 from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.orders import _item_detail
 from app.services.payments import PaymentContext, get_payment_provider
@@ -133,6 +134,14 @@ class CancellationNoteRequired(AdminOrderError):
     """A cancellation was requested without the mandatory note (§11)."""
 
 
+class WaybillNotShippable(AdminOrderError):
+    """A waybill number was supplied on a transition that is not ``shipped`` (§10).
+
+    Refused rather than ignored: a number the operator typed and the order did not keep is worse
+    than an error, because nothing on the screen afterwards says it was dropped.
+    """
+
+
 class PaymentNotVerifiable(AdminOrderError):
     """The order has no payment awaiting verification (not a bank-transfer pending-admin state)."""
 
@@ -191,25 +200,56 @@ def _has_print_method(method: PrintMethod) -> ColumnElement[bool]:
     return Order.items.any(OrderItem.design_json["method"].astext == method.value)
 
 
+def _entered_production_on(start: datetime, end: datetime) -> ColumnElement[bool]:
+    """Orders whose §8 ``in_production`` transition happened inside ``[start, end)``.
+
+    §11's *"production-day view"*, read as the shop floor reads it: **the jobs that went onto the
+    bench that day**, not the orders that happened to be placed that day. The two diverge as soon
+    as anything takes more than an afternoon — an order taken Monday and pressed Thursday belongs
+    to Thursday's sheet — and it is the press schedule this screen exists to serve.
+
+    Derived from the ``OrderEvent`` audit log rather than a column, because the log already records
+    exactly this and a denormalised ``production_started_at`` would be a second copy of a fact with
+    nothing keeping the two in step. An order that never reached production has no such row and so
+    appears on no day, which is correct.
+    """
+    return Order.id.in_(
+        select(OrderEvent.order_id).where(
+            OrderEvent.to_status == OrderStatus.in_production,
+            OrderEvent.created_at >= start,
+            OrderEvent.created_at < end,
+        )
+    )
+
+
 async def list_orders(
     db: AsyncSession,
     *,
     status: OrderStatus | None = None,
     payment_method: PaymentMethod | None = None,
     print_method: PrintMethod | None = None,
+    production_day: date | None = None,
 ) -> tuple[Sequence[Order], dict[str, int]]:
     """Return the filtered queue plus per-status counts for the grouped view (§11).
 
-    ``payment_method`` and ``print_method`` (if given) narrow both the list and the counts;
-    ``status`` narrows only the list, so the counts show the full status breakdown within the chosen
-    payment/print methods. ``print_method`` is §11's "filterable by method (so the vinyl operator
-    sees only vinyl jobs)".
+    ``payment_method``, ``print_method`` and ``production_day`` (if given) narrow both the list and
+    the counts; ``status`` narrows only the list, so the counts show the full status breakdown
+    within the chosen filters. ``print_method`` is §11's "filterable by method (so the vinyl
+    operator sees only vinyl jobs)" and ``production_day`` its "production-day view" — the two
+    compose, which is the pairing §11 names in one sentence: today's vinyl jobs.
+
+    The day is a **calendar day in the shop's own timezone** (``reports.timezone``, D30), resolved
+    to a half-open UTC range — a Libyan evening's work files under the day the shop worked it, not
+    the UTC day that had already started.
     """
     filters = []
     if payment_method is not None:
         filters.append(Order.payment_method == payment_method)
     if print_method is not None:
         filters.append(_has_print_method(print_method))
+    if production_day is not None:
+        zone, _ = await reports.shop_timezone(db)
+        filters.append(_entered_production_on(*reports.day_bounds(production_day, zone)))
 
     counts_stmt = select(Order.status, func.count()).where(*filters).group_by(Order.status)
     counts_by_status = {s.value: n for s, n in (await db.execute(counts_stmt)).all()}
@@ -557,6 +597,12 @@ async def _notify(order: Order, status: OrderStatus) -> None:
     template = _STATUS_TEMPLATES.get(status)
     if template is None:
         return
+    # A shipped order with no waybill gets the sentence that does not promise one. The registry
+    # renders a missing key as empty (`templates._SafeFormatDict`), which is graceful for a value
+    # inside a clause but not for the clause itself — "Waybill number: ." is what that produced for
+    # every shipped customer while the column had no write path at all.
+    if status == OrderStatus.shipped and order.waybill_number:
+        template = "order_shipped_with_waybill"
     enqueue_notification(
         channel=NotificationChannelKind.whatsapp,
         template=template,
@@ -602,17 +648,25 @@ async def transition_order(
     to_status: OrderStatus,
     actor: str,
     note: str | None = None,
+    waybill_number: str | None = None,
 ) -> Order:
     """Apply a §8 status transition, validating legality and the mandatory cancellation note (§11).
 
-    Raises :class:`IllegalTransition` for an edge not in the order's graph, and
-    :class:`CancellationNoteRequired` when cancelling without a note. Writes the ``OrderEvent`` and
-    fires the customer-visible notification.
+    Raises :class:`IllegalTransition` for an edge not in the order's graph,
+    :class:`CancellationNoteRequired` when cancelling without a note, and
+    :class:`WaybillNotShippable` for a waybill on any edge but ``shipped``. Writes the
+    ``OrderEvent`` and fires the customer-visible notification.
+
+    §10's waybill is recorded **here**, before ``_notify``, because the ``order_shipped`` message is
+    sent from this call and is the thing that carries the number to the customer.
     """
     if to_status not in _allowed_targets(order):
         raise IllegalTransition(f"{order.status.value} -> {to_status.value}")
     if to_status == OrderStatus.cancelled and not (note and note.strip()):
         raise CancellationNoteRequired(order.order_number)
+    waybill = (waybill_number or "").strip()
+    if waybill and to_status != OrderStatus.shipped:
+        raise WaybillNotShippable(f"{to_status.value} carries no waybill")
     # §9's staff-access gate (T4): production is where the shop floor picks the job up, so an order
     # whose artwork has not cleared the scan does not start. Checked **before** the event is written
     # and before `consume_for_order`, so a refused transition consumes no material and leaves no
@@ -632,6 +686,11 @@ async def transition_order(
 
         await proof_service.send_proof(db, order, actor=actor)
         return order
+
+    # §10: the courier's number, recorded on the order before the event and the notification, so
+    # the shipped message can name it and the customer's own order page shows it.
+    if waybill:
+        order.waybill_number = waybill
 
     _apply_transition(order, to_status, actor=actor, note=note)
 

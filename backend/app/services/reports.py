@@ -307,15 +307,42 @@ def _resolve_range(
     )
 
 
+async def shop_timezone(db: AsyncSession) -> tuple[ZoneInfo, str]:
+    """The shop's calendar zone (``reports.timezone``) and the name actually resolved (D30).
+
+    Public because the reporting dashboard is no longer the only screen that buckets by calendar
+    day: §11's production-day queue asks the same question, and "which day is it in this shop"
+    must have exactly one answer. Forgiving in the same way :func:`_config` is — an unresolvable
+    row falls back to UTC rather than 500-ing the screen that reads it.
+    """
+    values = await load_setting_values(db, (TIMEZONE_SETTING,))
+    return _resolve_zone(values.get(TIMEZONE_SETTING))
+
+
+def day_bounds(day: date, zone: ZoneInfo) -> tuple[datetime, datetime]:
+    """One local calendar day as a half-open ``[start, end)`` pair of UTC instants.
+
+    The primitive under both day-bucketing callers. A range comparison rather than a
+    ``date(timezone(...))`` expression on purpose: it reads the timestamp column directly, so an
+    index on it is usable, and it keeps the zone arithmetic in Python where the fallback above
+    already guarantees a real zone.
+    """
+    start = datetime.combine(day, time.min, tzinfo=zone)
+    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=zone)
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
 def _instants(window: ReportRange, zone: ZoneInfo) -> tuple[datetime, datetime]:
     """The window's inclusive local dates as a half-open ``[start, end)`` pair of UTC instants.
 
     Half-open at the top so the last day is included whole without naming 23:59:59.999999 — the
     boundary that eventually drops a sale placed in the final second.
     """
-    start = datetime.combine(window.from_date, time.min, tzinfo=zone)
-    end = datetime.combine(window.to_date + timedelta(days=1), time.min, tzinfo=zone)
-    return start.astimezone(UTC), end.astimezone(UTC)
+    # Both ends through the same primitive the queue uses, so a window and a day cannot disagree
+    # about where a shop's midnight falls.
+    start, _ = day_bounds(window.from_date, zone)
+    _, end = day_bounds(window.to_date, zone)
+    return start, end
 
 
 def _round_half_even(value: Decimal) -> int:

@@ -20,6 +20,7 @@ import {
 import { getShippingOptions, type ShippingOptions as ShippingOptionsData } from "../../lib/api/shipping";
 import { type PaymentMethod } from "../../lib/api/payments";
 import { cartQuery, sessionQuery } from "../../lib/api/queries";
+import { orderTotal } from "../../lib/checkout/total";
 import { formatMoney, numeralSystemForLocale } from "../../lib/format/numerals";
 import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
 import { Link } from "../../i18n/navigation";
@@ -120,8 +121,9 @@ export function CheckoutView() {
 
   const selectedOption = shipping?.options.find((o) => o.rate_id === selectedRateId) ?? null;
   const shippingCost = selectedOption?.cost ?? null;
-  const hintTotal =
-    cart.data.subtotal - cart.data.discount + cart.data.tax + (shippingCost ?? 0);
+  // The §4 "what the client displayed" figure, sent as `expected_grand_total`. One addition
+  // mirroring the server's own (`lib/checkout/total`), never a second copy of §4's formula.
+  const hintTotal = orderTotal(cart.data, shippingCost);
 
   // A §4 price change is carried on the place mutation's error; other errors localize normally.
   const priceChanged = placeMutation.error instanceof PriceChangedError ? placeMutation.error : null;

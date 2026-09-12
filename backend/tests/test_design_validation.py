@@ -925,6 +925,48 @@ async def test_arabic_structural_constraints(
     assert exc.value.code == code
 
 
+@pytest.mark.parametrize(
+    "control",
+    ["\u202a", "\u202b", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"],
+)
+async def test_explicit_bidi_codes_are_refused_by_name(
+    db_session: AsyncSession, control: str
+) -> None:
+    """A mixed line is itemised and shaped correctly; an *overridden* one is refused (UAX #9 X).
+
+    The render tier resolves ``خريج 2026`` into its two directional runs, which is what keeps the
+    year reading forwards. What it will not do is honour an explicit embedding or override code —
+    those change what the line says and a subset cannot resolve them faithfully. Refused here with
+    its own code rather than through ``design.unrenderable``'s backstop, which that backstop's own
+    docstring asks for.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(text=f"خريج{control}2026")),
+        )
+    assert exc.value.code == dv.BIDI_UNSUPPORTED
+
+
+async def test_a_year_inside_an_arabic_line_is_accepted(db_session: AsyncSession) -> None:
+    """The seeded template line validates — mixed direction is ordinary text, not a violation.
+
+    The point of the itemiser is that this design is *buildable*: before it, the line validated
+    here too and then printed its year backwards.
+    """
+    seed = await _seed(db_session)
+    result = await dv.validate_design(
+        db_session,
+        stole_base_id=seed.normal_stole_id,
+        method=PrintMethod.vinyl,
+        canvas_json=_canvas(_obj(text="خريج 2026", fill=_WHITE)),
+    )
+    assert result.stole_base_id == seed.normal_stole_id
+
+
 async def test_latin_text_allows_char_spacing(db_session: AsyncSession) -> None:
     """The §5.8 rejections gate on Arabic content — Latin text may carry charSpacing (§13.1)."""
     seed = await _seed(db_session)

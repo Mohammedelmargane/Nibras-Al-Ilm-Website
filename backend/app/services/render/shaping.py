@@ -47,6 +47,7 @@ from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 
+from app.services.render import bidi
 from app.services.render.fonts import ResolvedFont
 
 Direction = Literal["rtl", "ltr", "auto"]
@@ -184,19 +185,30 @@ class _PlacedGlyph:
     x: float  # where the glyph is drawn: pen_x + the shaper's x_offset
     y: float
     advance: float  # x_advance plus the tracking inserted after this glyph
-    cluster: int  # harfbuzz's cluster: the first character index this glyph covers
+    cluster: int  # the first character index this glyph covers, in the **original** string
+    codepoint: int  # the shaped glyph id — 0 is `.notdef` (carried so a caller needs no buffer)
 
 
-def _place_glyphs(buf: hb.Buffer, ctx: _ShapingFont, spacing_units: float) -> list[_PlacedGlyph]:
+def _place_glyphs(
+    buf: hb.Buffer,
+    ctx: _ShapingFont,
+    spacing_units: float,
+    *,
+    pen_x: float = 0.0,
+    pen_y: float = 0.0,
+    cluster_offset: int = 0,
+) -> list[_PlacedGlyph]:
     """Walk the pen over a shaped buffer — the one glyph-positioning loop in this module.
 
     Shared by :func:`shape_text` (one pen for the whole run) and :func:`shape_clusters` (a pen per
     cluster) so the two can never place the same run differently: they draw the same glyphs, in the
     same order, at the same positions, and differ only in how many pens receive them.
+
+    ``pen_x``/``pen_y`` continue an existing pen, and ``cluster_offset`` shifts harfbuzz's
+    buffer-local cluster indices back onto the original string — both are how :func:`_shape_runs`
+    lays several bidi runs down as one line.
     """
     placed: list[_PlacedGlyph] = []
-    pen_x = 0.0
-    pen_y = 0.0
     for info, pos in zip(buf.glyph_infos, buf.glyph_positions, strict=True):
         placed.append(
             _PlacedGlyph(
@@ -205,11 +217,51 @@ def _place_glyphs(buf: hb.Buffer, ctx: _ShapingFont, spacing_units: float) -> li
                 x=pen_x + pos.x_offset,
                 y=pen_y + pos.y_offset,
                 advance=pos.x_advance + spacing_units,
-                cluster=info.cluster,
+                cluster=info.cluster + cluster_offset,
+                codepoint=info.codepoint,
             )
         )
         pen_x += placed[-1].advance
         pen_y += pos.y_advance
+    return placed
+
+
+def _run_buffers(
+    text: str, ctx: _ShapingFont, direction: Direction
+) -> list[tuple[bidi.BidiRun, hb.Buffer]]:
+    """Itemise ``text`` into bidi runs and shape each one in **its own** direction (UAX #9).
+
+    The single place the pipeline turns a string into buffers. Harfbuzz does not do bidi — a mixed
+    Arabic/Latin line handed to it whole in one direction comes back with the opposite-direction
+    segment reversed, which is how ``خريج 2026`` printed as ``خريج 6202`` before this existed.
+    Runs come back in visual order, so a caller walks one pen across the list and is laying the
+    line down left to right.
+
+    A single-direction string resolves to exactly one run, so the common case costs one extra
+    character-class pass and nothing else.
+    """
+    return [
+        (run, _shape_buffer(run.text, ctx, run.direction))
+        for run in bidi.visual_runs(text, direction)
+    ]
+
+
+def _shape_runs(
+    text: str, ctx: _ShapingFont, direction: Direction, spacing_units: float
+) -> list[_PlacedGlyph]:
+    """Every glyph of ``text``, placed on one pen across its bidi runs in visual order."""
+    placed: list[_PlacedGlyph] = []
+    pen_x = 0.0
+    pen_y = 0.0
+    for run, buf in _run_buffers(text, ctx, direction):
+        glyphs = _place_glyphs(
+            buf, ctx, spacing_units, pen_x=pen_x, pen_y=pen_y, cluster_offset=run.start
+        )
+        if not glyphs:
+            continue
+        placed.extend(glyphs)
+        pen_x = glyphs[-1].pen_x + glyphs[-1].advance
+        pen_y = glyphs[-1].y
     return placed
 
 
@@ -242,15 +294,18 @@ def advance_mm(
     if not text:
         return 0.0
     ctx = _load_shaping_font(font)
-    buf = _shape_buffer(text, ctx, direction)
-    if not buf.glyph_infos:
-        return 0.0
     spacing_units = _spacing_units(letter_spacing_mm, ctx.upem, font_size_mm)
     pen_x = 0.0
-    # Accumulated glyph by glyph, in the same order as `shape_text`'s pen loop, so the two paths
-    # agree to the last bit rather than merely to a tolerance.
-    for pos in buf.glyph_positions:
-        pen_x += pos.x_advance + spacing_units
+    glyphs = 0
+    # Accumulated glyph by glyph across every bidi run, in the same order as `shape_text`'s pen
+    # loop, so the two paths agree to the last bit rather than merely to a tolerance. The pen is
+    # continuous across runs: a line's width does not depend on how many directions it changed.
+    for _run, buf in _run_buffers(text, ctx, direction):
+        for pos in buf.glyph_positions:
+            pen_x += pos.x_advance + spacing_units
+            glyphs += 1
+    if not glyphs:
+        return 0.0
     return pen_x * (font_size_mm / ctx.upem) - letter_spacing_mm
 
 
@@ -281,8 +336,6 @@ def shape_text(
     if not text:
         return ShapedText("", _EMPTY_EXTENT, ascent_mm, descent_mm)
 
-    buf = _shape_buffer(text, ctx, direction)
-
     # Tracking is accumulated in font units alongside the harfbuzz advances (converted back to mm
     # by `scale` at the end), so it rides the same pen as the shaped positions.
     spacing_units = _spacing_units(letter_spacing_mm, ctx.upem, font_size_mm)
@@ -291,9 +344,10 @@ def shape_text(
     bounds_pen = BoundsPen(ctx.glyph_set)
     area_pen = AreaPen(ctx.glyph_set)
 
-    # Every glyph into the *same* three pens: a run is one path, and its `d` string is what the
-    # straight-text branch of the scene emits verbatim.
-    placed = _place_glyphs(buf, ctx, spacing_units)
+    # Every glyph into the *same* three pens: a line is one path, and its `d` string is what the
+    # straight-text branch of the scene emits verbatim — including a line that changed direction
+    # partway, which is several harfbuzz runs and still exactly one path.
+    placed = _shape_runs(text, ctx, direction, spacing_units)
     for glyph in placed:
         transform = _glyph_transform(glyph, scale)
         glyph.glyph.draw(TransformPen(svg_pen, transform))
@@ -385,9 +439,8 @@ def bounding_extent(
     if not text:
         return _EMPTY_EXTENT
     ctx = _load_shaping_font(font)
-    buf = _shape_buffer(text, ctx, direction)
     spacing_units = _spacing_units(letter_spacing_mm, ctx.upem, font_size_mm)
-    placed = _place_glyphs(buf, ctx, spacing_units)
+    placed = _shape_runs(text, ctx, direction, spacing_units)
     if not placed:
         return _EMPTY_EXTENT
 
@@ -396,8 +449,8 @@ def bounding_extent(
     advance = pen_x * scale - letter_spacing_mm
 
     box: tuple[float, float, float, float] | None = None
-    for info, glyph in zip(buf.glyph_infos, placed, strict=True):
-        extents = ctx.hb_font.get_glyph_extents(info.codepoint)
+    for glyph in placed:
+        extents = ctx.hb_font.get_glyph_extents(glyph.codepoint)
         if extents is None or not extents.width or not extents.height:
             continue  # a space, or a glyph with no outline — it inks nothing to bound
         left = glyph.x + extents.x_bearing
@@ -466,9 +519,8 @@ def shape_clusters(
         return []
     ctx = _load_shaping_font(font)
     scale = font_size_mm / ctx.upem
-    buf = _shape_buffer(text, ctx, direction)
     spacing_units = _spacing_units(letter_spacing_mm, ctx.upem, font_size_mm)
-    placed = _place_glyphs(buf, ctx, spacing_units)
+    placed = _shape_runs(text, ctx, direction, spacing_units)
     if not placed:
         return []
 
@@ -554,20 +606,21 @@ def unsupported_characters(
     if not text:
         return ()
     ctx = _load_shaping_font(font)
-    buf = _shape_buffer(text, ctx, direction)
-    infos = buf.glyph_infos
-    if not infos:
+    # Placed rather than raw buffers: a mixed line is several runs, and a glyph's cluster only
+    # indexes the original string once `_shape_runs` has offset it back onto it.
+    placed = _shape_runs(text, ctx, direction, 0.0)
+    if not placed:
         return ()
 
-    spans = _cluster_spans([info.cluster for info in infos], len(text))
+    spans = _cluster_spans([glyph.cluster for glyph in placed], len(text))
     # Collected per *character* rather than per cluster: a two-character cluster that fails is two
     # characters the customer has to change, and reporting the joined pair would read as a single
     # exotic symbol they cannot find on a keyboard.
     missing: list[str] = []
-    for info in infos:
-        if info.codepoint != 0:
+    for glyph in placed:
+        if glyph.codepoint != 0:
             continue
-        start, end = spans[info.cluster]
+        start, end = spans[glyph.cluster]
         for char in text[start:end]:
             if char not in missing:
                 missing.append(char)

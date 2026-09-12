@@ -423,7 +423,10 @@
       "status": "Status",
       "paymentMethod": "Payment method",
       "all": "All",
-      "printMethod": "Print method"
+      "printMethod": "Print method",
+      "productionDay": "Production day",
+      "productionDayHint": "Shows the jobs that went into production on that day, in your local calendar. Orders not yet sent to production do not appear.",
+      "clearDay": "Clear"
     },
     "columns": {
       "orderNumber": "Order number",
@@ -472,6 +475,8 @@
       "chooseStatus": "Choose a status…",
       "transitionNote": "Note (optional)",
       "transitionNoteRequired": "Note (required)",
+      "waybill": "Courier waybill number (optional)",
+      "waybillHint": "The number the courier gave you. It is shown on the customer’s order page and included in the message telling them the order has shipped. Leave it blank if there is no number — the message will simply not mention one.",
       "apply": "Apply",
       "noTransitions": "No status changes are available for this order."
     },
@@ -558,6 +563,7 @@
       "generic": "Something went wrong. Please try again.",
       "admin_orders_not_found": "Order not found.",
       "admin_orders_illegal_transition": "That status change is not allowed for this order.",
+      "admin_orders_waybill_not_shippable": "A waybill number can only be recorded when the order ships.",
       "admin_orders_cancellation_note_required": "A note is required to cancel an order.",
       "admin_orders_payment_not_verifiable": "This payment cannot be verified in its current state.",
       "auth_forbidden": "You do not have permission to do that.",
@@ -949,7 +955,9 @@
     "color": {
       "title": "Colour",
       "pick": "Pick a colour",
-      "hex": "Hex colour value"
+      "hex": "Hex colour value",
+      "eyedropper": "Pick a colour from the screen",
+      "eyedropperLabel": "Pick"
     },
     "sublimation": {
       "note": "Screen colours are approximate and may differ from the printed result."
@@ -975,6 +983,7 @@
       "error": "Couldn't load clip art. Please try again.",
       "empty": "No clip art matches your search.",
       "insertLabel": "Insert {name}",
+      "chooseColourFirst": "Choose a colour from the palette first — every vinyl colour has to be one the shop stocks.",
       "recolour": "Apply selected colour",
       "recolourHint": "Select a mark on the canvas, then apply a colour.",
       "noColour": "Choose a colour first."
@@ -1009,6 +1018,8 @@
     "textTool": {
       "title": "Text",
       "addText": "Add text",
+      "chooseColourFirst": "Choose a colour from the palette first — every vinyl colour has to be one the shop stocks.",
+      "noFontsAvailable": "No fonts are available for this text. Ask the shop to add one before continuing.",
       "placeholder": "Text here",
       "noSelection": "Select a text object to edit it, or add one.",
       "font": "Font",
@@ -1210,6 +1221,7 @@
     "design_arabic_char_spacing": "Arabic text can't use letter spacing. Set it back to zero and try again.",
     "design_arabic_justify": "Arabic text can't be justified. Choose another alignment and try again.",
     "design_arabic_curved": "Arabic text can't be curved. Straighten it and try again.",
+    "design_bidi_unsupported": "This text contains hidden text-direction marks we can’t print reliably. Retype the line without them.",
     "design_field_on_non_text": "Only text can be a personalised field.",
     "design_field_key_invalid": "A personalised field's name can only use lowercase English letters, digits and underscores.",
     "design_field_per_char_styles": "A personalised field must be styled as a whole.",

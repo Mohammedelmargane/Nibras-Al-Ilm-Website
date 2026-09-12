@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.models.configurator import DesignFont
+from app.services.render.bidi import BidiUnsupported
 from app.services.render.fonts import FontResolutionError, ResolvedFont, resolve_design_font
 from app.services.render.scene import ImageSource, Scene, SceneError, build_scene, path_bounds
 
@@ -159,6 +160,13 @@ def measure_design(
         )
     except SceneError as exc:
         raise DesignUnmeasurable(str(exc)) from exc
+    except BidiUnsupported as exc:
+        # The itemiser refuses explicit bidi formatting codes rather than guess at what an override
+        # means (UAX #9 X). `design_validation._check_bidi` catches this first and answers with the
+        # specific `design.bidi_unsupported`; this is the net for the measurement-only paths — the
+        # §7 row verdicts — which resolve geometry without running the full validator. Reported as
+        # unmeasurable, which is exactly what it is, rather than escaping as a 500.
+        raise DesignUnmeasurable(f"unsupported bidi formatting: {exc}") from exc
     return _metrics_of(scene)
 
 

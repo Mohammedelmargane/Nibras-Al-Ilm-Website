@@ -76,6 +76,7 @@ from app.models.configurator import ClipArt, DesignFont, PrintMethod, StoleBase,
 from app.models.setting import Setting
 from app.services import assets as asset_service
 from app.services import design_metrics, stole_layout
+from app.services.render import bidi
 from app.services.render.fonts import ResolvedFont
 from app.services.render.scene import ImageSource
 
@@ -102,6 +103,11 @@ ARABIC_PER_CHAR_STYLES = "design.arabic_per_char_styles"
 ARABIC_CHAR_SPACING = "design.arabic_char_spacing"
 ARABIC_JUSTIFY = "design.arabic_justify"
 ARABIC_CURVED = "design.arabic_curved"
+# The string carries explicit Unicode bidi formatting codes (RLE/LRO/RLI/…). `render/bidi` resolves
+# a mixed Arabic/Latin line without them and refuses rather than guess with them, so a design that
+# contains one is rejected by name here instead of falling into `design.unrenderable`'s backstop —
+# which that backstop's own docstring asks for.
+BIDI_UNSUPPORTED = "design.bidi_unsupported"
 VINYL_COLOR_NOT_FOUND = "design.vinyl_color_not_found"
 VINYL_COLOR_OUT_OF_STOCK = "design.vinyl_color_out_of_stock"
 TOO_MANY_COLORS = "design.too_many_colors"
@@ -448,6 +454,35 @@ def _check_arabic_constraints(objects: list[dict]) -> None:
             raise DesignValidationError(ARABIC_CURVED)
 
 
+def _check_bidi(objects: list[dict]) -> None:
+    """Every text object must resolve into directional runs the render tier can shape (UAX #9).
+
+    The renderer itemises a mixed Arabic/Latin line and shapes each run in its own direction, which
+    is what keeps a year inside an Arabic line reading ``2026`` rather than ``6202``. What it will
+    not do is resolve an **explicit** embedding or override code: those change what the line says,
+    a subset cannot resolve them faithfully, and the result would be pressed into vinyl. Checked
+    here, before anything is measured, so the refusal carries its own code rather than arriving as
+    the generic ``design.unrenderable``.
+    """
+    for obj in objects:
+        if not is_text(obj):
+            continue
+        try:
+            bidi.resolve_levels(str(obj.get("text", "") or ""), _text_direction(obj))
+        except bidi.BidiUnsupported as exc:
+            raise DesignValidationError(BIDI_UNSUPPORTED) from exc
+
+
+def _text_direction(obj: dict) -> bidi.BaseDirection:
+    """A text object's declared direction, defaulting to ``auto`` (the first strong character).
+
+    Fabric writes ``direction`` on an RTL textbox (§5.8/ADR-001); anything else — including a value
+    this tier does not know — is resolved from the content itself rather than assumed.
+    """
+    declared = str(obj.get("direction", "") or "").lower()
+    return declared if declared in ("rtl", "ltr") else "auto"  # type: ignore[return-value]
+
+
 async def _resolve_fonts(db: AsyncSession, objects: list[dict]) -> tuple[dict, list[int]]:
     """Every family used must be an active ``DesignFont`` **whose server binary resolves** (§5.8-6).
 
@@ -771,6 +806,7 @@ async def validate_design(
     clip_art = await _resolve_clip_art(db, objects)
     image_assets = await _resolve_images(db, asset_owner, objects, method_value)
     _check_arabic_constraints(objects)
+    _check_bidi(objects)
     await _check_minimum_sizes(db, objects, method_value)
     _check_unsupported_properties(objects)
 

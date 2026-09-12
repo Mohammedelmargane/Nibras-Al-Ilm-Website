@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 
 import { clipArtQuery } from "../../lib/api/queries";
+import { newObjectFill } from "../../lib/configurator/fill";
 import { useConfiguratorStore } from "../../lib/store/configurator";
 import type { Locale } from "../../i18n/routing";
 import { useCanvasController } from "./CanvasControllerContext";
@@ -15,7 +16,10 @@ import { useCanvasController } from "./CanvasControllerContext";
 // hardcoded category enum). Inserting a mark and recolouring the selected one both go through the
 // imperative canvas controller (Rule 6 — event handlers, never a store→Fabric effect); the picker
 // never prices (Rule 2 — the live quote re-fetches off the canvas→store sync).
-const DEFAULT_FILL = "#000000";
+//
+// **A mark is not inserted until there is a colour to insert it in.** On vinyl every fill must be a
+// `VinylColor` row, so `newObjectFill` answers `null` until a swatch is chosen and the tiles are
+// disabled rather than inserting a mark in an invented hex the quote would refuse (Rule 4).
 const SEARCH_DEBOUNCE_MS = 300;
 
 export function ClipArtPicker() {
@@ -24,6 +28,8 @@ export function ClipArtPicker() {
   const controllerRef = useCanvasController();
   const activeColor = useConfiguratorStore((state) => state.activeColor);
   const activeClipArtId = useConfiguratorStore((state) => state.activeClipArtId);
+  const method = useConfiguratorStore((state) => state.selectedMethod);
+  const fill = newObjectFill(method, activeColor);
 
   const [rawSearch, setRawSearch] = useState("");
   const [search, setSearch] = useState("");
@@ -40,10 +46,11 @@ export function ClipArtPicker() {
   );
 
   const insert = (mark: { id: number; svg_path: string }) => {
+    if (fill === null) return;
     controllerRef.current?.addClipArt({
       clipArtId: mark.id,
       svgPath: mark.svg_path,
-      fill: activeColor ?? DEFAULT_FILL,
+      fill,
     });
   };
 
@@ -103,15 +110,20 @@ export function ClipArtPicker() {
       ) : marks.data.items.length === 0 ? (
         <p className="text-sm text-neutral-500">{t("empty")}</p>
       ) : (
+        <>
+        {fill === null && (
+          <p className="text-xs text-neutral-600">{t("chooseColourFirst")}</p>
+        )}
         <ul className="grid grid-cols-3 gap-2">
           {marks.data.items.map((mark) => (
             <li key={mark.id}>
               <button
                 type="button"
                 onClick={() => insert(mark)}
+                disabled={fill === null}
                 aria-label={t("insertLabel", { name: mark.name })}
-                title={mark.name}
-                className="flex w-full flex-col items-center gap-1 rounded-md border border-neutral-300 p-2 hover:border-neutral-900"
+                title={fill === null ? t("chooseColourFirst") : mark.name}
+                className="flex w-full flex-col items-center gap-1 rounded-md border border-neutral-300 p-2 hover:border-neutral-900 disabled:opacity-50"
               >
                 <svg
                   viewBox={`0 0 ${mark.view_width_mm} ${mark.view_height_mm}`}
@@ -126,6 +138,7 @@ export function ClipArtPicker() {
             </li>
           ))}
         </ul>
+        </>
       )}
 
       {/* §5.7: a placed mark is recolourable — apply the picker's selected colour (which the vinyl

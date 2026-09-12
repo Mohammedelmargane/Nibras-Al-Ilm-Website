@@ -78,6 +78,8 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
   const [reference, setReference] = useState("");
   const [toStatus, setToStatus] = useState("");
   const [note, setNote] = useState("");
+  // §10's courier number, collected on the shipping transition itself — see `transitionOrder`.
+  const [waybill, setWaybill] = useState("");
 
   const verifyMutation = useMutation({
     mutationFn: () => verifyPayment(orderNumber, reference.trim() || null, locale, csrfToken ?? ""),
@@ -86,11 +88,20 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
 
   const transitionMutation = useMutation({
     mutationFn: () =>
-      transitionOrder(orderNumber, toStatus, note.trim() || null, locale, csrfToken ?? ""),
+      transitionOrder(
+        orderNumber,
+        toStatus,
+        note.trim() || null,
+        // Only ever sent with the edge that accepts it; the server refuses it on any other.
+        shipping ? waybill.trim() || null : null,
+        locale,
+        csrfToken ?? "",
+      ),
     onSuccess: (fresh) => {
       onMutated(fresh);
       setToStatus("");
       setNote("");
+      setWaybill("");
     },
   });
 
@@ -106,6 +117,10 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
     order.payment_method === "bank_transfer" && order.payment_status === "awaiting_verification";
   // The mandatory-note rule (§11) surfaces as a UX gate; the server remains the authority (422).
   const noteRequired = toStatus === "cancelled";
+  // The waybill field appears only on the edge that takes one (§10). It stays **optional**: in-store
+  // pickup ships nothing and a courier does not always issue a number, and the shipped message has
+  // a variant that promises none.
+  const shipping = toStatus === "shipped";
   const csrfReady = csrfToken !== null;
   const busy = verifyMutation.isPending || transitionMutation.isPending;
   const canTransition =
@@ -285,6 +300,21 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
                 ))}
               </select>
             </label>
+            {shipping && (
+              <label className="block space-y-1">
+                <span className="text-sm font-medium">{t("actions.waybill")}</span>
+                <input
+                  type="text"
+                  dir="ltr"
+                  maxLength={64}
+                  value={waybill}
+                  onChange={(event) => setWaybill(event.target.value)}
+                  disabled={busy}
+                  className="block w-full max-w-md rounded border px-3 py-2"
+                />
+                <span className="block text-xs text-gray-600">{t("actions.waybillHint")}</span>
+              </label>
+            )}
             <label className="block space-y-1">
               <span className="text-sm font-medium">
                 {noteRequired ? t("actions.transitionNoteRequired") : t("actions.transitionNote")}

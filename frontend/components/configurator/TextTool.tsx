@@ -8,6 +8,7 @@ import { fontsQuery } from "../../lib/api/queries";
 import { isArabic } from "../../lib/arabic";
 import { MAX_CURVATURE } from "../../lib/canvas/curve";
 import { isFieldKey } from "../../lib/canvas/fields";
+import { newObjectFill } from "../../lib/configurator/fill";
 import { useConfiguratorStore } from "../../lib/store/configurator";
 import { useCanvasController } from "./CanvasControllerContext";
 
@@ -17,8 +18,14 @@ import { useCanvasController } from "./CanvasControllerContext";
 // text is Arabic the letter-spacing control is hidden (item 2), justify is disabled (item 3), and
 // the curve/arc control renders disabled with a bilingual explanation (item 4). Uniform styling
 // only — nothing here writes per-character `styles` (item 1).
+//
+// **Nothing is created from a stand-in.** Both inputs a new text object needs — a fill and a family
+// — must come from real data before the button works: on vinyl `newObjectFill` answers `null` until
+// a swatch is chosen (every vinyl fill must be a `VinylColor` row), and the family is whatever the
+// §5.7 font query returned. Neither is defaulted to a literal, because a literal here is a value
+// the server has no row for and refuses at the next quote — `design.vinyl_color_not_found` or
+// `design.font_not_found` — on what is often the customer's first action (Rule 4).
 const ALIGNMENTS = ["left", "center", "right", "justify"] as const;
-const DEFAULT_FILL = "#000000";
 const MIN_FONT_SIZE = 8;
 const MAX_FONT_SIZE = 400;
 // §5.7 outline width, in mm (1 canvas unit = 1 mm). The floor is a nominal value only — the server
@@ -41,6 +48,7 @@ export function TextTool() {
   const controllerRef = useCanvasController();
   const activeText = useConfiguratorStore((state) => state.activeText);
   const activeColor = useConfiguratorStore((state) => state.activeColor);
+  const method = useConfiguratorStore((state) => state.selectedMethod);
   const textAngle = useConfiguratorStore((state) => state.textAngle);
   const setTextAngle = useConfiguratorStore((state) => state.setTextAngle);
   // The §7 field keys already on this design, pushed one-way by the canvas like `usedColors`. They
@@ -86,11 +94,18 @@ export function TextTool() {
     setNewFieldKey("");
   };
 
+  // The two things a new object cannot be invented without. `fontFamily` is the first family the
+  // §5.7 query offered — undefined while it is in flight, and for an Arabic-filtered query that
+  // returned nothing, which is a shop-configuration problem rather than a default to paper over.
+  const fill = newObjectFill(method, activeColor);
+  const fontFamily = fonts.data?.[0]?.family_name;
+  const canAddText = fill !== null && fontFamily !== undefined;
+
   const addText = () => {
-    const fontFamily = fonts.data?.[0]?.family_name ?? "Cairo";
+    if (fill === null || fontFamily === undefined) return;
     controllerRef.current?.addText({
       fontFamily,
-      fill: activeColor ?? DEFAULT_FILL,
+      fill,
       text: t("placeholder"),
     });
   };
@@ -104,10 +119,19 @@ export function TextTool() {
       <button
         type="button"
         onClick={addText}
-        className="rounded-md border border-neutral-900 px-3 py-2 text-sm"
+        disabled={!canAddText}
+        className="rounded-md border border-neutral-900 px-3 py-2 text-sm disabled:opacity-50"
       >
         {t("addText")}
       </button>
+      {/* Two different reasons the button is off, said apart: one the customer fixes in a click,
+          one only the shop can. */}
+      {fill === null && <p className="text-xs text-neutral-600">{t("chooseColourFirst")}</p>}
+      {fill !== null && fontFamily === undefined && !fonts.isPending && (
+        <p role="alert" className="text-xs text-red-600">
+          {t("noFontsAvailable")}
+        </p>
+      )}
 
       {/* Rotation sits outside the selection branch on purpose: setting it with nothing selected is
           how you choose the angle new text will be created at (a side print), and with something
@@ -189,9 +213,12 @@ export function TextTool() {
           </label>
 
           <div className="flex items-center gap-2">
+            {/* A preview of the selected object's *own* fill. An object without one shows an empty
+                swatch rather than a painted default — the swatch reports what is there, and
+                painting a colour nothing is set to would be the same stand-in in miniature. */}
             <span
               className="inline-block h-5 w-5 rounded-full border"
-              style={{ backgroundColor: activeText.fill || DEFAULT_FILL }}
+              style={{ backgroundColor: activeText.fill || undefined }}
               aria-hidden
             />
             <button
