@@ -21,6 +21,7 @@ nothing user-facing is written in this module.
 from __future__ import annotations
 
 import secrets
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -34,6 +35,7 @@ from app.models.order import Order, OrderEvent, OrderStatus
 from app.models.production import ProductionFile, ProductionFileKind
 from app.services.notifications import enqueue_notification
 from app.services.notifications.base import NotificationChannelKind
+from app.services.render.document import merge_pdfs
 from app.services.render.settings import load_setting_values, to_float
 
 if TYPE_CHECKING:
@@ -110,22 +112,40 @@ async def _render_and_store_proof(
         raise ProofRenderFailed()
 
     backend = storage if storage is not None else get_storage()
-    # Stop at the proof. `_item_artefacts` yields the documents first, so the generator is
-    # abandoned before a single manufacturing file is rendered — which on a class order means the
-    # §8 gate does not render sixty graduates' cut files to produce one page for the customer.
-    proof_artefact = None
+    # **Every panel's proof, merged into one document** (T34). `_document_artefacts` renders one
+    # proof per pressed panel, and this used to take the first and `break` — so the customer
+    # approving a three-panel stole was shown one side of it, while T10 went on to manufacture all
+    # three. The gate turned on a document that did not describe the goods.
+    #
+    # The class-order saving is kept and is now explicit rather than incidental: for a class order
+    # `_item_artefacts` is a true generator that yields every document, then the master index, then
+    # sixty graduates' manufacturing files — so stopping at the index means the §8 gate still never
+    # renders a single cut file. (For an ordinary order `_single_unit_artefacts` returns a *list*
+    # and interleaves manufacturing *before* each panel's documents, so nothing was ever saved
+    # there; the old comment claiming "documents first" was true only of the class path.)
+    proof_artefacts: list[production._Artefact] = []
     try:
         async for artefact in production._item_artefacts(
             db, order, item, storage=backend, fonts_dir=fonts_dir
         ):
             if artefact.kind == ProductionFileKind.proof:
-                proof_artefact = artefact
+                proof_artefacts.append(artefact)
+            elif artefact.kind == ProductionFileKind.master_index and proof_artefacts:
                 break
     except production.ProductionError as exc:
         raise ProofRenderFailed() from exc
 
-    if proof_artefact is None:  # pragma: no cover - T9 always renders one
+    if not proof_artefacts:  # pragma: no cover - T9 always renders one
         raise ProofRenderFailed()
+
+    # One row and one file, whatever the panel count: `api/proof._proof_row` serves the single most
+    # recent proof, and the customer should be reading one document rather than choosing between
+    # three links — which is the same failure as showing them one side.
+    proof_artefact = replace(
+        proof_artefacts[0],
+        filename="proof.pdf",
+        data=merge_pdfs([artefact.data for artefact in proof_artefacts]),
+    )
 
     # Replace any previous proof for this item; the manufacturing artefacts are T10's business.
     previous = await db.execute(

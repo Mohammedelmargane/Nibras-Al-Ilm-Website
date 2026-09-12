@@ -8,6 +8,7 @@ superseded or cleared, is indistinguishable from any other miss (a 404 that leak
 
 from __future__ import annotations
 
+import io
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -21,6 +22,7 @@ from app.main import app
 from app.models.order import OrderItem, OrderStatus
 from app.models.production import ProductionFile, ProductionFileKind
 from app.models.setting import Setting
+from app.services import production
 from app.services import proof as service
 from fakeredis import aioredis as fake_aioredis
 from httpx import ASGITransport, AsyncClient
@@ -28,7 +30,13 @@ from pypdf import PdfReader
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.test_production import _graduate, _seed_class_order, _seed_fonts, _seed_order
+from tests.test_production import (
+    _graduate,
+    _seed_class_order,
+    _seed_fonts,
+    _seed_order,
+    _two_panel_canvas,
+)
 
 pytestmark = pytest.mark.db
 
@@ -347,3 +355,103 @@ async def test_a_class_orders_proof_is_rendered_without_rendering_sixty_stoles(
     # …and the one page that was rendered carries every graduate the customer is approving (§6).
     reader = PdfReader(BytesIO(storage.read(rows[0].storage_key)))
     assert len(reader.pages) > 1
+
+
+# --- The proof must show every side of the stole (T34) -------------------------------------------
+
+
+def _page_count(data: bytes) -> int:
+    return len(PdfReader(io.BytesIO(data)).pages)
+
+
+async def test_the_proof_shows_every_pressed_panel_not_just_the_first(
+    db_session: AsyncSession, storage, notifications
+) -> None:
+    """The §8 gate has to turn on a document that describes the goods.
+
+    `_document_artefacts` renders **one proof per pressed panel**, and `_render_and_store_proof`
+    used to take the first and `break`. So a customer approving a three-panel stole was shown one
+    side of it, while T10 went on to manufacture all three — found by the product owner on the
+    fourth manual pass, who saw the proof render one side and the production files render three.
+    """
+    gap = 40
+    order = await _sent_order(
+        db_session,
+        storage,
+        canvas=_two_panel_canvas(gap_mm=gap),
+        panels=(2, gap),
+    )
+
+    row = await db_session.scalar(
+        select(ProductionFile).where(
+            ProductionFile.kind == ProductionFileKind.proof,
+            ProductionFile.order_item_id.in_(
+                [item.id for item in order.items if item.design_id is not None]
+            ),
+        )
+    )
+    assert row is not None
+    # One row and one document, whatever the panel count — the customer reads one PDF, and it has
+    # a page for each side that will actually be pressed.
+    assert _page_count(storage.read(row.storage_key)) == 2
+
+
+async def test_a_design_that_inks_one_panel_still_gets_a_one_page_proof(
+    db_session: AsyncSession, storage, notifications
+) -> None:
+    """The control, and the reason the count is *inked* panels rather than existing ones.
+
+    A proof page per panel the customer left empty would be a document mostly about nothing. A
+    one-element merge also returns its input untouched, so this proof is byte-identical to the
+    unmerged render.
+    """
+    order = await _sent_order(db_session, storage)
+    row = await db_session.scalar(
+        select(ProductionFile).where(
+            ProductionFile.kind == ProductionFileKind.proof,
+            ProductionFile.order_item_id.in_(
+                [item.id for item in order.items if item.design_id is not None]
+            ),
+        )
+    )
+    assert _page_count(storage.read(row.storage_key)) == 1
+
+
+async def test_the_proof_has_a_page_for_every_panel_the_shop_will_press(
+    db_session: AsyncSession, storage, notifications
+) -> None:
+    """The invariant behind the fix: the customer's document and the press's work agree.
+
+    Asserted as a relationship rather than a number, so it holds for any cut and any design — the
+    proof has exactly as many pages as there are panels the pipeline will produce artefacts for.
+    """
+    gap = 40
+    order = await _sent_order(
+        db_session, storage, canvas=_two_panel_canvas(gap_mm=gap), panels=(2, gap)
+    )
+    item = next(item for item in order.items if item.design_id is not None)
+    row = await db_session.scalar(
+        select(ProductionFile).where(
+            ProductionFile.kind == ProductionFileKind.proof,
+            ProductionFile.order_item_id == item.id,
+        )
+    )
+    # Counted *before* generating: T10 replaces the pre-approval proof with its own, so the file
+    # this row points at is gone by the time the job sheets exist.
+    proof_pages = _page_count(storage.read(row.storage_key))
+
+    # The gate is the customer's to open; opened here so the comparison can be made at all.
+    order.proof_approved_at = datetime.now(UTC)
+    order.status = OrderStatus.proof_approved
+    await db_session.flush()
+    await production.generate_for_order(db_session, order.id, storage=storage)
+    job_sheets = (
+        await db_session.scalars(
+            select(ProductionFile).where(
+                ProductionFile.kind == ProductionFileKind.job_sheet,
+                ProductionFile.order_item_id == item.id,
+            )
+        )
+    ).all()
+    # One job sheet per pressed panel, so it is the count of what the shop will actually make.
+    assert proof_pages == len(job_sheets) == 2

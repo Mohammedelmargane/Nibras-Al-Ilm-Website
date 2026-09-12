@@ -376,6 +376,27 @@ def render_pages(pages: Sequence[Scene]) -> bytes:
     return out.getvalue()
 
 
+def merge_pdfs(documents: Sequence[bytes]) -> bytes:
+    """Concatenate already-rendered PDFs into one, preserving order.
+
+    The byte-level twin of :func:`render_pages`, for the caller that has finished PDFs rather than
+    :class:`Scene`s — the §8 proof, which is assembled from **one rendered proof per panel** so the
+    customer approves every side of the stole in a single document. A one-element sequence is
+    returned untouched, so a single-panel stole's proof is byte-identical to the unmerged render.
+    """
+    if not documents:
+        raise ValueError("a document needs at least one page")
+    if len(documents) == 1:
+        return documents[0]
+
+    writer = PdfWriter()
+    for document in documents:
+        writer.append(PdfReader(io.BytesIO(document)))
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
 def design_text_lines(scene: Scene) -> list[str]:
     """The design's own text lines — §6's per-unit personalisation list."""
     return [path.text for path in scene.paths if path.object_index >= 0 and path.text.strip()]

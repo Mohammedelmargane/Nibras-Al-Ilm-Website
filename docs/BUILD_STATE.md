@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**–**T33**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T34**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T33 and not inherited:** `make lint` clean · `make test`
-**1782** backend + **675** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T34 and not inherited:** `make lint` clean · `make test`
+**1785** backend + **675** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,17 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
+Last completed task: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+(2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
+and the production files rendered three. `_document_artefacts` renders one proof **per pressed
+panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
+document that did not describe the goods**, which is the one thing that document exists for. The
+proof is now one PDF with a page per inked panel (`merge_pdfs`, the byte-level twin of
+`render_pages`), and the comment claiming the old `break` saved a class order's cut files was true
+only of the class path — an ordinary order's artefacts are a fully-materialised list that
+interleaves manufacturing *first*.
+
+Previous task: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
 undeliverable** (2026-09-12), found by the product owner on the third manual pass and **a larger
 blocker than T32's**. `payment_confirmed` is reachable only through `verify_payment`, which requires
 bank transfer's `awaiting_verification`; both cash methods sit at `pending`, so from
@@ -48,13 +58,16 @@ or the customer pays at the counter — a payment action, not a status one, beca
 is already shipped. The risk the decision accepted is made visible: the queue flags **unpaid** on
 any order with material committed. Bank transfer still requires verification first.
 
-**Three manual passes, three findings, one shape** (T31, T32, T33): each component was correct and
+**Four manual passes, four findings, one shape** (T31–T34): each component was correct and
 tested in isolation, and **no test walked the journey**. `test_production` seeds orders already at
 `proof_approved`; the template test validated the stored row rather than what the browser sends; the
-transition graph was tested edge by edge and never "can a cash order get anywhere from checkout".
-More unit tests would not have closed any of the three.
+transition graph was tested edge by edge and never "can a cash order get anywhere from checkout";
+and the proof was tested for existing, never for *describing the goods*. More unit tests would not
+have closed any of the four. **The outstanding recommendation is one end-to-end test per payment
+method walking a placed order to a production ZIP** — four tests, which would have caught T32 and
+T33 outright.
 
-Previous task: **T32 (post-Phase-7) — the proof gate had no door the shop could open**
+Before that: **T32 (post-Phase-7) — the proof gate had no door the shop could open**
 (2026-09-12), found by the product owner on the second manual pass and **a launch blocker**.
 `proof_approved` was never a transition target, the proof token was exposed nowhere, and the
 WhatsApp channel is a stub — so the only door into `proof_approved` was a link the customer could
@@ -65,7 +78,7 @@ not click: the staff member's id and a mandatory note saying how the customer ap
 audit log keeps the two paths apart forever. No test caught this because `test_production` seeds
 orders already at `proof_approved` — nothing asked whether a shop could *reach* production.
 
-Before that: **T31 (post-Phase-7) — every ready-made design had been unusable for sixteen
+Earlier: **T31 (post-Phase-7) — every ready-made design had been unusable for sixteen
 days** (2026-09-12), found by the product owner clicking Templates on the first manual pass of the
 launch checklist. A seeded template stores no `strokeWidth`; Fabric's defaults are `strokeWidth: 1`
 with `stroke: null`; and the validator read "has a stroke" as **width alone**, so every template was
@@ -855,6 +868,42 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole** (2026-09-12).
+  SPEC §6, §8. deps: T33. **Found by the product owner on the fourth manual pass**, from the
+  asymmetry: the proof rendered one side, the production files rendered three.
+  - **Why this one matters more than its size.** The proof is the single document §8's whole gate
+    exists to protect — the customer's sign-off before material is cut. It was showing one panel of
+    three while T10 went on to manufacture all three, so **the gate turned on a document that did
+    not describe the goods**. An approval against it was not an approval of what would be pressed.
+  - **The cause, in five lines.** `_document_artefacts` renders one proof **per pressed panel**;
+    `_render_and_store_proof` took the first and `break`ed. Production consumes the whole generator,
+    which is exactly why it produced every side — the asymmetry that made the bug visible.
+  - **The fix: one document, a page per panel.** A new `render/document.merge_pdfs` — the byte-level
+    twin of the existing `render_pages`, for a caller holding finished PDFs rather than `Scene`s —
+    concatenates the per-panel proofs into one file. **One PDF rather than three links**, because
+    three links is the same failure in a different costume: the customer opens one and approves.
+    A one-element merge returns its input untouched, so a single-panel proof is byte-identical.
+    `api/proof._proof_row` serves the most recent single proof, so the storage shape is unchanged
+    and the serving path, the replace-on-re-proof logic and the admin preview all keep working.
+  - **A comment that was wrong, and the optimisation it described.** The old code claimed
+    *"`_item_artefacts` yields the documents first, so the generator is abandoned before a single
+    manufacturing file is rendered"*. True only of the **class** path. For an ordinary order
+    `_single_unit_artefacts` interleaves manufacturing *before* each panel's documents **and returns
+    a list**, fully materialised before the loop starts — so the `break` saved nothing at all there.
+    The class-order saving is real and is now explicit rather than incidental: the loop stops at the
+    master index, so the §8 gate still never renders sixty graduates' cut files to produce one page.
+  - **Pages are per *inked* panel, not per existing panel**, which is right — a side the customer
+    left empty should not get a page. Worth recording because it broke the first attempt at a test:
+    asserting 3 pages on a three-panel style failed at 1, since the default test canvas inks one
+    side. The fix was right and the test was wrong; it was rebuilt on the existing
+    `_two_panel_canvas` helper.
+  - **Tests (+3):** a two-panel design yields a two-page proof; a one-panel design still yields one
+    (the control, and the byte-identical path); and the invariant stated as a **relationship rather
+    than a number** — the proof has exactly as many pages as there are job sheets the shop will work
+    from, so it holds for any cut and any design. Both new panel-count tests were confirmed to fail
+    against the `break`.
+  - Verified: `make lint` green; `make test` **1785** backend (**+3**) + 675 frontend green.
+
 - **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was undeliverable**
   (2026-09-12). SPEC §8, §10. Backend + admin UI. deps: T32. **Found by the product owner on the
   third manual pass.** Decided with them: *"produce first, record cash on handover"*.
