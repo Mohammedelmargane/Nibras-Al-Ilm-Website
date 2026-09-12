@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**–**T35**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T36**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T35 and not inherited:** `make lint` clean · `make test`
-**1810** backend + **676** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T36 and not inherited:** `make lint` clean · `make test`
+**1816** backend + **676** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,16 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
+Last completed task: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
+standing recommendation from the four manual passes, now built. One test per **placeable** payment
+method walks a real checkout all the way to production files — `POST /checkout`,
+`verify_payment` or nothing at all for cash, `transition_order(proof_sent)`, the customer's token,
+`generate_for_order` — and asserts almost nothing in between, because **the walk is the test**.
+Verified by reverting each fix in turn rather than asserted: with T33 backed out three journeys
+fail, with T34 backed out three fail. The suite had 1810 passing tests and not one of them asked
+*can the shop reach the gate at all*.
+
+Previous task: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
 the product owner as the version that needs no provider. §10 makes WhatsApp primary and
 `whatsapp._deliver` is a stub, so every notification the system composed reached nobody; the shop
 now opens a `wa.me` link with the message already written. **It closes the complaint that began this
@@ -49,7 +58,7 @@ full international digits and `customer_phone` is free text, so `core/whatsapp` 
 spelling a customer types (18 tests), yields **no link at all** when there are no usable digits, and
 takes the country code from a `Setting` rather than guessing a country.
 
-Previous task: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+Before that: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
 (2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
 and the production files rendered three. `_document_artefacts` renders one proof **per pressed
 panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
@@ -59,7 +68,7 @@ proof is now one PDF with a page per inked panel (`merge_pdfs`, the byte-level t
 only of the class path — an ordinary order's artefacts are a fully-materialised list that
 interleaves manufacturing *first*.
 
-Before that: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
+And before that: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
 undeliverable** (2026-09-12), found by the product owner on the third manual pass and **a larger
 blocker than T32's**. `payment_confirmed` is reachable only through `verify_payment`, which requires
 bank transfer's `awaiting_verification`; both cash methods sit at `pending`, so from
@@ -75,9 +84,9 @@ tested in isolation, and **no test walked the journey**. `test_production` seeds
 `proof_approved`; the template test validated the stored row rather than what the browser sends; the
 transition graph was tested edge by edge and never "can a cash order get anywhere from checkout";
 and the proof was tested for existing, never for *describing the goods*. More unit tests would not
-have closed any of the four. **The outstanding recommendation is one end-to-end test per payment
-method walking a placed order to a production ZIP** — four tests, which would have caught T32 and
-T33 outright.
+have closed any of the four. **That recommendation — one end-to-end test per payment method
+walking a placed order to production files — is built at T36 and is no longer outstanding**, and it
+does catch T32 and T33 when they are reverted.
 
 Earlier: **T32 (post-Phase-7) — the proof gate had no door the shop could open**
 (2026-09-12), found by the product owner on the second manual pass and **a launch blocker**.
@@ -880,6 +889,41 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12). SPEC §6, §8, §10; §15
+  Phase-4 acceptance. Backend tests only — no production code changed. deps: T31–T35.
+  Built on the standing recommendation the four manual passes produced, endorsed by the product
+  owner as *"the others do what you recommend for them"*.
+  - **The gap it closes is not a missing check, it is a missing *shape* of check.** T31–T34 were
+    four defects found by hand in one afternoon against a suite of 1810 passing tests, and none of
+    those tests was wrong. `test_production` seeds orders **already at `proof_approved`**, so the
+    §6 gate's downstream is exhaustively covered and *"can the shop reach the gate at all"* had
+    never been asked. The transition graph was tested edge by edge, never *"can a cash order get
+    anywhere from checkout"*. More unit tests would have closed none of them.
+  - **What it is.** `tests/test_order_journey.py`, six tests owning exactly one question:
+    *starting from a real checkout, can the shop actually produce the goods?* One parametrized
+    journey per **placeable** payment method — `POST /checkout` with a real two-panel configured
+    design, then `verify_payment` (bank transfer) or **nothing at all** (the two cash methods),
+    then `transition_order(proof_sent)`, the customer's own token, then `generate_for_order` —
+    plus the staff-attestation door (T32), the standard order's shorter journey, and card.
+    Every step goes through the surface the shop or customer really uses: the proof is rendered by
+    the same `transition_order` branch the admin screen calls, resolving `get_storage()` for real
+    against a redirected `storage_local_root`, rather than being handed a test backend past it.
+  - **The assertions in between are deliberately thin, because the walk is the test.** The two
+    that are not thin are the two that were wrong in the field: the approved proof must have **one
+    page per pressed side** (T34 — a two-sided stole, two pages), and a cash order must **reach
+    `proof_sent` while still `pending`** (T33).
+  - **Verified by reverting, not asserted.** Backing T33's widening out of `_allowed_targets`
+    fails three journeys; backing T34's merge out of `_render_and_store_proof` fails three. Both
+    fixes were restored and the working tree re-checked clean.
+  - **Card is why there are three journeys and not four**, and the test says so from both ends:
+    checkout refuses the method (`checkout.card_unavailable`, the stub raises at `initiate`) **and**
+    T33's widening did not catch it — an unpaid card order's only target is still `cancelled`,
+    because its money never arrives. An order that cannot exist cannot be stranded.
+  - **One honest note in the file.** The refused card checkout leaves an `Order` flushed but never
+    committed; it survives only because the test overrides `get_session` with a session the test
+    owns. The comment says so, so the row is read as a convenient hand-built card order rather than
+    as evidence of an orphan-order bug.
+  - Gate: `make lint` clean; **1816** backend (+6) + **676** frontend green.
 - **T35 (post-Phase-7) — click-to-send WhatsApp, which needs no provider** (2026-09-12). SPEC §10,
   §13.8; §11 extension. Backend + admin UI. deps: T34. Decided with the product owner:
   *"click-to-send for now, and then maybe we can add an API from Meta"*.
