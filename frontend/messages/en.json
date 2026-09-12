@@ -517,6 +517,23 @@
       "apply": "Apply",
       "noTransitions": "No status changes are available for this order."
     },
+    "messages": {
+      "title": "Send on WhatsApp",
+      "intro": "Opens WhatsApp with the message already written, in your own account. Read it, then press send there — we can't tell whether you did, so nothing here will say it was sent.",
+      "open": "Open in WhatsApp",
+      "noNumber": "This customer's phone number can't be turned into a WhatsApp link. Copy the message above and send it by hand.",
+      "template": {
+        "order_confirmation": "Order confirmation — has their order number",
+        "payment_confirmed": "Payment confirmed",
+        "order_ready_for_pickup": "Ready for pickup",
+        "order_shipped": "Shipped",
+        "order_shipped_with_waybill": "Shipped, with the waybill number",
+        "order_completed": "Order complete",
+        "order_cancelled": "Order cancelled",
+        "order_refunded": "Refunded",
+        "proof_sent": "Proof ready — has their approval link"
+      }
+    },
     "unpaidFlag": "unpaid",
     "production": {
       "title": "Production files",

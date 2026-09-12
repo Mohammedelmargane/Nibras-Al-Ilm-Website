@@ -37,6 +37,8 @@ from app.models.user import UserRole
 from app.schemas.admin_order import (
     AdminOrderDetailOut,
     AdminOrderQueue,
+    OutgoingMessageOut,
+    OutgoingMessagesOut,
     PaymentVerifyRequest,
     ProofApprovalRequest,
     StatusTransitionRequest,
@@ -289,6 +291,30 @@ async def verify_payment(
 
 
 # --- Status transitions (§8, §11) -------------------------------------------
+
+
+@router.get("/{order_number}/messages")
+async def list_outgoing_messages(
+    order_number: str,
+    db: AsyncSession = Depends(get_session),
+) -> OutgoingMessagesOut:
+    """The messages worth sending this customer now, rendered with click-to-send links (§10, T35).
+
+    §10 makes WhatsApp the shop's primary channel and the platform's own delivery is a stub, so
+    every notification the system composes currently reaches nobody. This is the version that needs
+    no provider: the shop opens a `wa.me` link with the message already written and presses send.
+
+    Read-only, and it reports no delivery — a click-to-send link hands a message to a person and
+    never learns whether they sent it. What it removes is retyping the message and looking up the
+    number.
+    """
+    order = await _load_or_404(db, order_number)
+    return OutgoingMessagesOut(
+        messages=[
+            OutgoingMessageOut(template=m.template, body=m.body, wa_url=m.wa_url)
+            for m in await service.outgoing_messages(db, order)
+        ]
+    )
 
 
 @router.post("/{order_number}/cash-payment")

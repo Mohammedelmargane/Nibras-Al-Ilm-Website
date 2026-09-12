@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { ArtworkPanel } from "./ArtworkPanel";
+import { MessagePanel } from "./MessagePanel";
 import { PersonalizationTable } from "./PersonalizationTable";
 import { ProductionPanel } from "./ProductionPanel";
 import {
@@ -74,6 +75,8 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
     queryClient.setQueryData(adminOrderQuery(orderNumber, locale).queryKey, fresh);
     void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
     void queryClient.invalidateQueries({ queryKey: ["admin-order", orderNumber] });
+    // Which message is worth sending depends on the order's state, so every mutation changes it.
+    void queryClient.invalidateQueries({ queryKey: ["admin-order-messages", orderNumber] });
   };
 
   const [reference, setReference] = useState("");
@@ -314,6 +317,8 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
           </button>
         </section>
       )}
+
+      <MessagePanel orderNumber={orderNumber} />
 
       {order.is_configured && <ProductionPanel order={order} />}
 

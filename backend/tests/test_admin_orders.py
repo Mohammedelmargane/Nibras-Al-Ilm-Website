@@ -1573,3 +1573,141 @@ async def test_a_bank_transfer_order_cannot_be_paid_through_the_cash_route(
 
     resp = await admin_client.post(f"/admin/orders/{order_number}/cash-payment", headers=admin)
     assert resp.status_code == 409, resp.text
+
+
+# --- §10 click-to-send WhatsApp (T35) -----------------------------------------------------------
+# §10 makes WhatsApp the shop's primary channel and `whatsapp._deliver` is a logging stub, so every
+# notification the system composes reaches nobody. Click-to-send needs no provider: the shop opens a
+# link with the message already written. It reports no delivery — we hand a message to a person —
+# so these assert what is composed, never that anything arrived.
+
+
+async def test_the_confirmation_is_always_offered_so_the_order_number_can_be_resent(
+    admin_client, seed, db_session
+):
+    """The fix for the complaint that began the thread: nobody remembers `NB-2026-0001`.
+
+    Order lookup needs the number *plus* the phone (§13.8), so the number cannot be dropped — but
+    re-sending it is one click.
+    """
+    # The seed ships this row; this fixture builds its own minimal settings, so it is added here.
+    db_session.add(Setting(key="notifications.whatsapp_country_code", value="218"))
+    await db_session.flush()
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}/messages", headers=admin)
+    assert resp.status_code == 200, resp.text
+    messages = resp.json()["messages"]
+
+    confirmation = next(m for m in messages if m["template"] == "order_confirmation")
+    assert order_number in confirmation["body"]
+    # A local number becomes full international digits, and the message rides in the link.
+    assert confirmation["wa_url"].startswith("https://wa.me/218910000000?text=")
+
+
+async def test_without_a_country_code_row_the_number_is_passed_through_not_guessed(
+    admin_client, seed, db_session
+):
+    """Being wrong out loud beats inventing a country on the shop's behalf.
+
+    The seed ships `notifications.whatsapp_country_code`; a database without it still produces a
+    link, built from the digits the customer gave, for WhatsApp to accept or reject.
+    """
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}/messages", headers=admin)
+    confirmation = next(m for m in resp.json()["messages"] if m["template"] == "order_confirmation")
+    assert confirmation["wa_url"].startswith("https://wa.me/910000000?text=")
+
+
+async def test_the_message_for_the_current_status_is_offered_with_its_waybill(
+    admin_client, seed, db_session
+):
+    """The same template `_notify` would have sent, including the T26 waybill variant."""
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+    await admin_client.post(f"/admin/orders/{order_number}/verify-payment", json={}, headers=admin)
+    await admin_client.post(
+        f"/admin/orders/{order_number}/transition",
+        json={"to_status": "shipped", "waybill_number": "LY-99812"},
+        headers=admin,
+    )
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}/messages", headers=admin)
+    shipped = next(
+        m for m in resp.json()["messages"] if m["template"] == "order_shipped_with_waybill"
+    )
+    assert "LY-99812" in shipped["body"]
+
+
+async def test_the_proof_link_message_is_offered_only_while_approval_is_pending(
+    admin_client, seed, db_session
+):
+    """The T32 link in the form the customer can act on — and withdrawn once it is moot."""
+    order = await _awaiting_approval(db_session)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order.order_number}/messages", headers=admin)
+    proof = next(m for m in resp.json()["messages"] if m["template"] == "proof_sent")
+    assert order.proof_token in proof["body"]
+
+    await admin_client.post(
+        f"/admin/orders/{order.order_number}/proof-approval",
+        json={"note": "confirmed on WhatsApp"},
+        headers=admin,
+    )
+    after = await admin_client.get(f"/admin/orders/{order.order_number}/messages", headers=admin)
+    assert all(m["template"] != "proof_sent" for m in after.json()["messages"])
+
+
+async def test_messages_are_rendered_in_the_customers_own_language(admin_client, seed, db_session):
+    """Rule 5: the copy never leaves the bilingual registry, so what the shop sends is the real
+    message rather than a label the UI invented."""
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}/messages", headers=admin)
+    body = next(m["body"] for m in resp.json()["messages"] if m["template"] == "order_confirmation")
+    # `_checkout_body` orders in Arabic, so the Arabic template is the one that must come back.
+    assert any("؀" <= ch <= "ۿ" for ch in body), body
+
+
+async def test_an_unusable_phone_number_yields_no_link_rather_than_a_broken_one(
+    admin_client, seed, db_session
+):
+    """A link to nowhere is worse than none: the staff member clicks, an empty chat opens, and
+    they reasonably assume the message went."""
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    order = await db_session.scalar(select(Order).where(Order.order_number == order_number))
+    order.customer_phone = "no digits here"
+    await db_session.flush()
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get(f"/admin/orders/{order_number}/messages", headers=admin)
+    messages = resp.json()["messages"]
+    assert messages, "the bodies are still worth showing so they can be copied by hand"
+    assert all(m["wa_url"] is None for m in messages)
+
+
+async def test_a_customer_cannot_read_the_orders_messages(admin_client, seed, db_session):
+    """They carry the customer's own copy and ride on their phone number, so the whole router is
+    `admin` — the same guard `test_queue_rejects_non_admin` pins for the queue."""
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed)
+    reg = await admin_client.post(
+        "/auth/register",
+        json={"email": "msg-cust@nibras.test", "password": "customer-pw", "full_name": "Cust"},
+    )
+    assert reg.status_code == 201, reg.text
+    resp = await admin_client.get(
+        f"/admin/orders/{order_number}/messages",
+        headers={_CSRF: reg.json()["csrf_token"]},
+    )
+    assert resp.status_code == 403

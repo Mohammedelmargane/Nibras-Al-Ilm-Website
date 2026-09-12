@@ -3340,6 +3340,49 @@
         }
       }
     },
+    "/admin/orders/{order_number}/messages": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Outgoing Messages",
+        "description": "The messages worth sending this customer now, rendered with click-to-send links (§10, T35).\n\n§10 makes WhatsApp the shop's primary channel and the platform's own delivery is a stub, so\nevery notification the system composes currently reaches nobody. This is the version that needs\nno provider: the shop opens a `wa.me` link with the message already written and presses send.\n\nRead-only, and it reports no delivery — a click-to-send link hands a message to a person and\nnever learns whether they sent it. What it removes is retyping the message and looking up the\nnumber.",
+        "operationId": "list_outgoing_messages_admin_orders__order_number__messages_get",
+        "parameters": [
+          {
+            "name": "order_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutgoingMessagesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/orders/{order_number}/cash-payment": {
       "post": {
         "tags": [
@@ -8538,6 +8581,52 @@
         ],
         "title": "OrderedSizeOut",
         "description": "The millimetres a §9 preflight was measured against.\n\nA two-field shape, not a free-form ``dict``: `services/preflight` and `services/checkout` both\nbuild exactly ``{\"width_mm\": …, \"height_mm\": …}``, and the frontend has always mirrored it as\nthose two floats. Typing it here is what makes the two statements one statement — a ``dict``\ntold the client nothing and could be changed without the client hearing about it (phase-7 T20)."
+      },
+      "OutgoingMessageOut": {
+        "properties": {
+          "template": {
+            "type": "string",
+            "title": "Template"
+          },
+          "body": {
+            "type": "string",
+            "title": "Body"
+          },
+          "wa_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wa Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "template",
+          "body"
+        ],
+        "title": "OutgoingMessageOut",
+        "description": "One message the shop can send the customer now (§10 click-to-send, T35).\n\n``wa_url`` is ``None`` when the customer's phone number yields no usable digits — the UI shows\nthe body so it can be copied by hand, and offers no link rather than one that opens an empty\nchat."
+      },
+      "OutgoingMessagesOut": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/OutgoingMessageOut"
+            },
+            "type": "array",
+            "title": "Messages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "OutgoingMessagesOut"
       },
       "PanelOut": {
         "properties": {

@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**–**T34**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T35**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T34 and not inherited:** `make lint` clean · `make test`
-**1785** backend + **675** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T35 and not inherited:** `make lint` clean · `make test`
+**1810** backend + **676** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,19 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+Last completed task: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
+the product owner as the version that needs no provider. §10 makes WhatsApp primary and
+`whatsapp._deliver` is a stub, so every notification the system composed reached nobody; the shop
+now opens a `wa.me` link with the message already written. **It closes the complaint that began this
+sequence** — the order number nobody can remember is now one click to re-send, and §13.8's
+number-plus-phone rule is untouched. Deliberately **no outbox and no "sent" tick**: a click-to-send
+link hands a message to a person and never learns whether they sent it, so claiming otherwise would
+be bookkeeping dressed as delivery. The hard part was the phone number, not the link — `wa.me` wants
+full international digits and `customer_phone` is free text, so `core/whatsapp` normalises every
+spelling a customer types (18 tests), yields **no link at all** when there are no usable digits, and
+takes the country code from a `Setting` rather than guessing a country.
+
+Previous task: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
 (2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
 and the production files rendered three. `_document_artefacts` renders one proof **per pressed
 panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
@@ -47,7 +59,7 @@ proof is now one PDF with a page per inked panel (`merge_pdfs`, the byte-level t
 only of the class path — an ordinary order's artefacts are a fully-materialised list that
 interleaves manufacturing *first*.
 
-Previous task: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
+Before that: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
 undeliverable** (2026-09-12), found by the product owner on the third manual pass and **a larger
 blocker than T32's**. `payment_confirmed` is reachable only through `verify_payment`, which requires
 bank transfer's `awaiting_verification`; both cash methods sit at `pending`, so from
@@ -67,7 +79,7 @@ have closed any of the four. **The outstanding recommendation is one end-to-end 
 method walking a placed order to a production ZIP** — four tests, which would have caught T32 and
 T33 outright.
 
-Before that: **T32 (post-Phase-7) — the proof gate had no door the shop could open**
+Earlier: **T32 (post-Phase-7) — the proof gate had no door the shop could open**
 (2026-09-12), found by the product owner on the second manual pass and **a launch blocker**.
 `proof_approved` was never a transition target, the proof token was exposed nowhere, and the
 WhatsApp channel is a stub — so the only door into `proof_approved` was a link the customer could
@@ -868,6 +880,49 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T35 (post-Phase-7) — click-to-send WhatsApp, which needs no provider** (2026-09-12). SPEC §10,
+  §13.8; §11 extension. Backend + admin UI. deps: T34. Decided with the product owner:
+  *"click-to-send for now, and then maybe we can add an API from Meta"*.
+  - **The gap.** §10 makes WhatsApp the shop's primary channel and
+    `notifications/whatsapp._deliver` is a logging stub, so **every notification the system composes
+    reaches nobody** — the confirmation, the status messages, the proof link. Wiring a provider is a
+    decision with a cost and a contract; click-to-send is the version that needs neither: the shop
+    opens a `wa.me` link with the message already written, in its own WhatsApp account.
+  - **It closes the complaint that began this whole sequence.** *"The order number is a bit long and
+    there's no way he will remember it."* §13.8 requires the number **plus** the phone for guest
+    lookup, so the number cannot be dropped — but the confirmation carrying it is now **always**
+    offered, re-sendable in one click, at any point in the order's life.
+  - **Deliberately honest about what it is, and the UI says so.** A click-to-send link hands a
+    message to a person and never learns whether they pressed send. So there is **no outbox, no
+    "sent" tick, no delivery log** — all of which would be self-reported bookkeeping dressed as
+    delivery tracking. The panel reads *"we can't tell whether you did, so nothing here will say it
+    was sent."* What it removes is the two things that actually stop a small shop: retyping the
+    message, and looking up the number.
+  - **The message body is shown in full**, not summarised — the one thing the shop needs before
+    pressing send is to read what it is about to send — and it is rendered by the **backend's**
+    bilingual registry in the customer's own language, so what the shop sends is what the platform
+    would have sent (Rule 5: no copy leaks into the UI, which holds only the labels).
+  - **THE HARD PART WAS THE PHONE NUMBER, not the link.** `wa.me` needs full international digits
+    with no `+`, and `customer_phone` is free text a customer typed at checkout. `core/whatsapp.py`
+    normalises `0912345678`, `+218 91 234 5678`, `00218…`, spaces, dashes and brackets to one
+    canonical form — **18 tests on that alone**, because a wrong number is the failure that matters:
+    a staff member clicks, the wrong chat opens, and nobody finds out until the customer says they
+    were never told. A number with **no usable digits yields no link at all**, just the copyable
+    body: a link to nowhere is worse, because it opens an empty chat and reads as success.
+  - **The country code is a `Setting`** (`notifications.whatsapp_country_code`, seeded `218`,
+    editable through T29's screen) — the shop's country is a fact about the shop, not a constant for
+    the platform (Rule 4). **With no row configured the digits are passed through** for WhatsApp to
+    reject rather than a country being invented on the shop's behalf; both branches are tested.
+    T29's classification guard forced the new key to be typed before it could ship, which is exactly
+    what that guard was added for.
+  - **Which messages appear depends on the order's state**: the confirmation always, the message for
+    the current status (including T26's waybill variant), and T32's proof link while approval is
+    pending — withdrawn once it is moot. Re-read after every mutation the detail page makes.
+  - **The Meta path is unblocked, not replaced.** When a provider is wired into `_deliver` the
+    enqueued path starts working and this stays as the manual fallback; neither supersedes the other.
+  - Verified: `make lint` green; `make openapi` regenerates (one new path, one Bruno request);
+    `make test` **1810** backend (**+25**) + **676** frontend (**+1**) green.
+
 - **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole** (2026-09-12).
   SPEC §6, §8. deps: T33. **Found by the product owner on the fourth manual pass**, from the
   asymmetry: the proof rendered one side, the production files rendered three.

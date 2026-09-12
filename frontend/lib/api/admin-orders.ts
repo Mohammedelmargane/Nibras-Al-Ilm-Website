@@ -268,6 +268,35 @@ export function transitionOrder(
 }
 
 
+// §10 click-to-send WhatsApp (T35). The platform's own WhatsApp delivery is a stub, so every
+// notification it composes reaches nobody; this is the version that needs no provider — the shop
+// opens a `wa.me` link with the message already written and presses send.
+//
+// It reports no delivery, and the UI must not imply otherwise: we hand a message to a person and
+// never learn whether they sent it. `wa_url` is null when the customer's phone yields no usable
+// digits, and then the body is shown to be copied by hand rather than linked to an empty chat.
+export const outgoingMessageSchema = z.object({
+  // The template registry key — the label comes from message files, so no copy lives here (Rule 5).
+  template: z.string(),
+  // Rendered in the customer's own language by the backend registry: what the shop sends is what
+  // the platform would have sent.
+  body: z.string(),
+  wa_url: z.string().nullable(),
+});
+
+export const outgoingMessagesSchema = z.object({
+  messages: z.array(outgoingMessageSchema),
+});
+
+export type OutgoingMessage = z.infer<typeof outgoingMessageSchema>;
+
+export function listOutgoingMessages(orderNumber: string) {
+  return apiFetch(
+    `/admin/orders/${encodeURIComponent(orderNumber)}/messages`,
+    outgoingMessagesSchema,
+  );
+}
+
 // Record that the cash for a §10 cash order has arrived (T33).
 //
 // A *payment* action, not a status one: by the time the money lands the order is already shipped or

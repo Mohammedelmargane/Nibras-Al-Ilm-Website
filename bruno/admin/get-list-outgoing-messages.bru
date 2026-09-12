@@ -1,0 +1,36 @@
+meta {
+  name: List Outgoing Messages
+  type: http
+  seq: 43
+}
+
+get {
+  url: {{baseUrl}}/admin/orders/:order_number/messages
+  body: none
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+docs {
+  List Outgoing Messages
+  
+  The messages worth sending this customer now, rendered with click-to-send links (§10, T35).
+  
+  §10 makes WhatsApp the shop's primary channel and the platform's own delivery is a stub, so
+  every notification the system composes currently reaches nobody. This is the version that needs
+  no provider: the shop opens a `wa.me` link with the message already written and presses send.
+  
+  Read-only, and it reports no delivery — a click-to-send link hands a message to a person and
+  never learns whether they sent it. What it removes is retyping the message and looking up the
+  number.
+  
+  `GET /admin/orders/{order_number}/messages` — operationId `list_outgoing_messages_admin_orders__order_number__messages_get`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

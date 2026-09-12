@@ -222,6 +222,23 @@ class PaymentVerifyRequest(BaseModel):
     reference: str | None = Field(default=None, max_length=255)
 
 
+class OutgoingMessageOut(BaseModel):
+    """One message the shop can send the customer now (§10 click-to-send, T35).
+
+    ``wa_url`` is ``None`` when the customer's phone number yields no usable digits — the UI shows
+    the body so it can be copied by hand, and offers no link rather than one that opens an empty
+    chat.
+    """
+
+    template: str
+    body: str
+    wa_url: str | None = None
+
+
+class OutgoingMessagesOut(BaseModel):
+    messages: list[OutgoingMessageOut]
+
+
 class ProofApprovalRequest(BaseModel):
     """Record an approval the customer gave out of band (§8, T32).
 

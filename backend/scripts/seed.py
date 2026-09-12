@@ -462,6 +462,16 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "DesignFont family the proof + job sheet labels are set in; must cover Arabic (§6/§12).",
     ),
     # --- Proof gate + inventory movement (Phase 4 T11; §8/§11, Rule 4) --------------------
+    # §10's click-to-send WhatsApp links (T35). The shop's country calling code, digits only —
+    # `customer_phone` is free text and `wa.me` needs full international digits, so this is what
+    # turns "0912345678" into a link that opens the right chat. Libya is 218 (Rule 4: the shop's
+    # country is a fact about the shop, and the settings screen edits it).
+    (
+        "notifications.whatsapp_country_code",
+        "218",
+        "Country calling code used to build click-to-send WhatsApp links from a customer's phone "
+        "number (digits only; Libya is 218).",
+    ),
     (
         "notifications.proof_reminder_hours",
         "24",

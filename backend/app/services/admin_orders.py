@@ -25,12 +25,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime
 
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.core import whatsapp
 from app.core.storage import reissue_url
 from app.models.asset import UploadedAsset
 from app.models.configurator import PrintMethod
@@ -59,6 +61,7 @@ from app.services import proof as proof_service
 from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.orders import _item_detail
 from app.services.payments import PaymentContext, get_payment_provider
+from app.services.render.settings import load_setting_values
 
 # Legal §8 transitions for a standard order (Q3). Keyed by current status → the set of allowed
 # targets. Terminal states map to the empty set. `payment_confirmed` is reached via verify_payment
@@ -673,6 +676,98 @@ async def verify_payment(
     _apply_transition(order, OrderStatus.payment_confirmed, actor=actor)
     await _notify(order, OrderStatus.payment_confirmed)
     return order
+
+
+@dataclass(frozen=True)
+class OutgoingMessage:
+    """One message the shop can send the customer right now, composed and ready to go (T35)."""
+
+    #: The template registry key, so the UI labels it without owning any copy (Rule 5).
+    template: str
+    #: The rendered body, in the customer's own language — shown so the shop can read what it is
+    #: about to send rather than trusting a label.
+    body: str
+    #: A `wa.me` link that opens WhatsApp with ``body`` already written, or ``None`` when the
+    #: customer's phone number yields no usable digits.
+    wa_url: str | None
+
+
+async def outgoing_messages(db: AsyncSession, order: Order) -> list[OutgoingMessage]:
+    """The messages worth sending this customer now, rendered and linked (§10 click-to-send, T35).
+
+    **Why this exists.** §10 makes WhatsApp the shop's primary channel and the platform's own
+    delivery is a stub, so every notification the system composes reaches nobody. Click-to-send is
+    the version that needs no provider: the shop opens a link with the message already written and
+    presses send. It cannot report delivery — we hand a message to a person — so nothing here
+    pretends to; what it removes is retyping the message and looking up the number.
+
+    Three messages, chosen because each answers a question the shop actually gets asked:
+
+    * **The confirmation**, always. This is the fix for the complaint that began the thread — a
+      customer cannot remember `NB-2026-0001`, and order lookup needs it (§13.8 requires the
+      number *plus* the phone). Re-sendable at any time, so "what was my order number" is one click.
+    * **The message for the order's current status**, when there is one — the same template
+      `_notify` would have sent, including the waybill variant when a waybill is recorded.
+    * **The proof link**, while a proof is live and unapproved, which is the T32 link in the form
+      the customer can act on.
+
+    Rendered through the bilingual registry in the order's own language (Rule 5: no copy leaves the
+    registry), so what the shop sends is what the platform would have sent.
+    """
+    from app.services.notifications.templates import render
+
+    country_code = (await load_setting_values(db, (whatsapp.COUNTRY_CODE_SETTING,))).get(
+        whatsapp.COUNTRY_CODE_SETTING
+    ) or ""
+
+    wanted: list[tuple[str, dict[str, object]]] = [
+        (
+            "order_confirmation",
+            {"order_number": order.order_number, "customer_name": order.customer_name},
+        )
+    ]
+
+    status_template = _STATUS_TEMPLATES.get(order.status)
+    if status_template is not None:
+        if order.status is OrderStatus.shipped and order.waybill_number:
+            status_template = "order_shipped_with_waybill"
+        wanted.append(
+            (
+                status_template,
+                {
+                    "order_number": order.order_number,
+                    "customer_name": order.customer_name,
+                    "waybill_number": order.waybill_number or "",
+                    # A cancellation's reason lives on the event, not the order; the shop can add it
+                    # in WhatsApp, and an invented one would be worse than an absent one.
+                    "note": "",
+                },
+            )
+        )
+
+    if order.proof_token and order.proof_approved_at is None:
+        wanted.append(
+            (
+                proof_service.TEMPLATE_PROOF_SENT,
+                {
+                    "order_number": order.order_number,
+                    "customer_name": order.customer_name,
+                    "proof_url": proof_service.proof_url(order.proof_token, locale=order.language),
+                },
+            )
+        )
+
+    messages: list[OutgoingMessage] = []
+    for template, context in wanted:
+        _subject, body = render(template, order.language, context)
+        try:
+            url = whatsapp.wa_me_url(order.customer_phone, body, country_code=country_code)
+        except whatsapp.UnusableNumber:
+            # No link rather than a link to nowhere: a staff member would click it, WhatsApp would
+            # open on an empty chat, and they would reasonably assume the message had gone.
+            url = None
+        messages.append(OutgoingMessage(template=template, body=body, wa_url=url))
+    return messages
 
 
 async def record_cash_payment(db: AsyncSession, order: Order, *, actor: str) -> Order:

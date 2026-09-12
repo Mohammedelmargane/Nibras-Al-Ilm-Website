@@ -142,6 +142,7 @@ KINDS: dict[str, SettingKind] = {
     "inventory.vinyl_low_stock_mm": SettingKind.integer,
     "inventory.vinyl_waste_margin_mm": SettingKind.integer,
     "notifications.low_stock_recipient": SettingKind.text,
+    "notifications.whatsapp_country_code": SettingKind.text,
     "notifications.proof_reminder_hours": SettingKind.integer,
     # --- Configurator behaviour (§5) ---
     "configurator.max_vinyl_colors": SettingKind.integer,

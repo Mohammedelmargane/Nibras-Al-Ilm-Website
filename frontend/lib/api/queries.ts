@@ -15,7 +15,8 @@ import { getAdminInventory } from "./admin-inventory";
 import { getReports } from "./reports";
 import type { ReportParams } from "./reports";
 import { getDpiReport } from "./assets";
-import { getAdminOrder, listAdminOrders } from "./admin-orders";
+import {
+  listOutgoingMessages, getAdminOrder, listAdminOrders } from "./admin-orders";
 import type { AdminOrderFilters } from "./admin-orders";
 import { isJobPending, listProductionFiles } from "./production";
 import { getProof } from "./proof";
@@ -376,6 +377,15 @@ export function adminOrderQuery(orderNumber: string, locale: Locale) {
   return queryOptions({
     queryKey: ["admin-order", orderNumber, locale] as const,
     queryFn: () => getAdminOrder(orderNumber, locale),
+  });
+}
+
+// The messages the shop can send this customer now (§10 click-to-send). Re-read after any
+// mutation, because which message is worth sending depends on the order's current state.
+export function adminOrderMessagesQuery(orderNumber: string) {
+  return queryOptions({
+    queryKey: ["admin-order-messages", orderNumber] as const,
+    queryFn: () => listOutgoingMessages(orderNumber),
   });
 }
 
