@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**, **T26** and **T27**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T28**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -32,10 +32,25 @@ shop that sells: hardware (the VPS, and its `WEB_CONCURRENCY`), a handful of `Se
 shop can fill (the low-stock WhatsApp recipient, the platen ceiling, a social card image), **the
 sublimation colour-correction table, which ships as identity and has never been measured against a
 test print** (found undispositioned at T27), and the two measurements that need devices nobody here
-has — Safari/iOS Arabic shaping (an accepted launch
+has. **All sixteen of those rows are written by a developer, not by the shop** — `Setting` has no admin
+surface and `make seed` overwrites it — so `docs/LAUNCH_SETTINGS.md` is the procedure, and a
+settings editor is the one piece of new work launch might still want — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T27 (post-Phase-7) — the deferral ledger, and the five undispositioned
+Last completed task: **T28 (post-Phase-7) — the sixteen rows only the shop can fill, and the
+surface that does not exist to fill them** (2026-09-12). Nine `Setting` rows ship at zero or blank
+and the seven-row sublimation correction table ships at identity; five gap entries disposed of that
+with *"the shop sets a row"*, four of them saying **"no code"**. `Setting` is **read-only in the
+whole application** — no write API, no admin settings page (§11 does not ask for one), and
+`make seed` overwrites the rows — so the thing five entries asked the shop to do, the shop cannot
+do. Dispositioned by documenting the procedure (`docs/LAUNCH_SETTINGS.md`: what each number is, how
+to **measure** it, the exact upsert, and the re-seed trap), by correcting the four entries, and by
+carrying the missing surface as its own entry. **The doc was verified by executing every statement
+in it against the dev database and rolling back**, which disproved its own first draft: four of the
+ten keys do not exist in a database seeded before they were added, so the `UPDATE` it originally
+prescribed would have reported success and changed nothing.
+
+Previous task: **T27 (post-Phase-7) — the deferral ledger, and the five undispositioned
 deferrals writing it found** (2026-09-12). T25 and T26 fixed different things and had one cause: a
 requirement deferred in a phase plan's *"Deferred out of Phase N"* list, never promoted to the gap
 register, and therefore invisible to every audit that followed. `docs/DEFERRALS.md` now answers for
@@ -46,7 +61,7 @@ so, and one that is not: **§6's sublimation colour-correction table ships as id
 owned calibrating it**, so every sublimation transfer is currently pressed with no colour correction
 at all. It is now carried, with the first production run as its trigger and an owner against it.
 
-Previous task: **T26 (post-Phase-7) — the first spec audit since 2026-09-01, and the eight
+Before that: **T26 (post-Phase-7) — the first spec audit since 2026-09-01, and the eight
 findings it closed** (2026-09-12). The previous audit predated all 24 Phase-7 tasks and T25, so
 everything built in between had never been read against the spec as a whole. **Three of the eight
 are the class T25 was built to fix — a stated requirement that was simply never implemented** — and
@@ -62,7 +77,7 @@ missing eyedropper, §4's total reconstituted client-side in two copies, and one
 correct in code and unrecorded in the ledger. **The ledger itself had two stale entries**, both
 corrected here.
 
-Before that: **T25 (post-Phase-7) — §4's last two terms, and the completeness claim that
+Earlier still: **T25 (post-Phase-7) — §4's last two terms, and the completeness claim that
 could not see them** (2026-09-11). `font_licensing_surcharge` and `rush_fee` are built, which makes
 `services/pricing.py` implement §4's formula in full for the first time. A font's licence is a rate
 on the **row it describes** (`design_font.licensing_fee`), exactly as a vinyl colour's
@@ -777,6 +792,50 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T28 (post-Phase-7) — the sixteen rows only the shop can fill, and the surface that does not
+  exist to fill them** (2026-09-12). `docs/LAUNCH_SETTINGS.md` (new); four gap entries corrected.
+  deps: T27. **No application code.**
+  - **How it was found:** explaining T27's own closing suggestion. The suggestion was partly wrong —
+    it claimed the sublimation calibration and the §5.4 weeding minimum share "the same bench
+    session", and they do not: one is the printer and heat press, the other is the vinyl cutter.
+    Checking that turned up something worth more than the suggestion.
+  - **THE FINDING — five dispositions asked the shop to do something the shop cannot do.**
+    Nine `Setting` rows ship at zero or blank and the seven-row sublimation correction table ships
+    at identity; five gap entries disposed of that with "the shop sets a row", four of them saying
+    **"no code"**. But `Setting` is **read-only in the entire application** — no route writes one,
+    the admin dashboard has no settings page, and the only writer in the repo is `scripts/seed.py`.
+    Every one of those sixteen rows needs a developer with database access.
+  - **And `make seed` overwrites them.** `_upsert_setting` assigns `value` and `description` on
+    every run, so re-seeding silently discards a calibration that cost a test print — the one way to
+    lose §6's colour correction after measuring it.
+  - **Not a spec gap, so not a ninth audit finding.** §11 lists the admin surfaces it wants and a
+    settings screen is not among them. This is a defect in the *dispositions*: "no code" was true
+    about the code and misleading about the effort. All four are corrected in place, and the missing
+    surface is now its own carried entry — owner the product owner, because building it is a
+    **new feature beyond §11** and wants a whitelist of shop-owned keys rather than raw access to a
+    table that also holds pricing rates.
+  - **What was built instead (recommendation 2 of 3, the one taken):** `docs/LAUNCH_SETTINGS.md` —
+    each of the sixteen rows, what it means, **how to measure it**, the exact statement, and the two
+    traps. The measurement halves are the part that could not be looked up: a descending stroke-width
+    strip weeded by hand for `min_vinyl_stroke_mm`, descending cap heights **tested in Arabic**
+    (the diacritics and thin joins fail first) for `min_text_height_mm`, the *usable* platen for the
+    ceiling, and a swatch chart pressed at real time and temperature for §6, recorded either as an
+    exact hex map or a per-channel curve.
+  - **The doc was verified by running it, which is what caught its two real defects.** Every `sql`
+    block was extracted and executed against the dev database inside a transaction and rolled back.
+    That proved the silent-failure warning is real (a mistyped key reports `UPDATE 0` and changes
+    nothing) — and **disproved the doc's own first draft**, which said *"this is always an UPDATE,
+    never an INSERT"*. Four of the ten keys are **absent** from a database seeded before they were
+    introduced (`pricing.rush_fee` arrived at T25 and was never re-seeded here), so a bare `UPDATE`
+    would have reported success and done nothing. Every statement is now an upsert that also stamps
+    `updated_at`, so *"when was this calibrated?"* has an answer. The second defect: §7 listed three
+    optional pricing keys with no statements, which would have led a reader to write exactly the
+    bare `UPDATE` that fails.
+  - Every example number is marked illustrative, because a plausible wrong minimum is worse than a
+    zero: a zero visibly does nothing, while a wrong one silently refuses work the press can handle.
+  - Verified: `make lint` green; `make test` **1725** backend + **669** frontend green (unchanged —
+    no code touched); all ten documented statements executed and rolled back against `nibras_dev`.
+
 - **T27 (post-Phase-7) — the deferral ledger: a forcing function for the class of gap T25 and T26
   both were** (2026-09-12). `docs/DEFERRALS.md` (new), `backend/tests/test_deferrals.py` (new).
   deps: T26. **Five more undispositioned deferrals found, one of them launch-relevant.**
@@ -10077,6 +10136,30 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > Each correction is written **into the entry** rather than appended as a note, so a later reader
 > meets the true state first and the history second.
 
+- **`Setting` rows have no admin surface, so every "the shop sets a row" disposition needs a
+  developer** — found 2026-09-12 while explaining T27's own closing suggestion, which is a fair
+  description of how it stayed hidden. **Nine rows ship at zero or blank and the seven-row
+  sublimation correction table ships at identity** — sixteen in all, every one deliberate (Rule 4:
+  a platen size, a weeding minimum and a tax rate are facts about a shop, not constants for a
+  platform), and five gap entries disposed of that by saying the shop would fill them in. **`Setting`
+  is read-only in the whole application**: no route writes one, the admin dashboard has no settings
+  page, and the only writer in the repo is `scripts/seed.py`. So the thing five entries asked the
+  shop to do, the shop cannot do.
+  - **Worse, `make seed` overwrites them.** `_upsert_setting` assigns `value` and `description` on
+    every run, so re-seeding a database silently discards a calibration that cost a test print.
+    That is the one way to lose §6's colour correction after measuring it.
+  - **Not a spec gap.** §11 lists the admin surfaces it wants — order queue, order detail,
+    inventory, catalogue and configurator CRUD, reports, roles — and a settings screen is not among
+    them. So this is a **defect in the dispositions, not in the code or the spec**: four of them
+    said "no code", which was true about the code and misleading about the effort. All four are
+    corrected in place.
+  - **Dispositioned by documenting the procedure** (`docs/LAUNCH_SETTINGS.md`, 2026-09-12): what
+    each of the nine numbers is, how to measure it, the exact `UPDATE`, the silent-failure mode of a
+    mistyped key, and the re-seed warning. **Carried, not closed. Trigger:** the shop needing to
+    change one of these without a developer — most likely the low-stock number or a price, not the
+    calibration, which is measured once. **Owner:** the product owner, because the fix is a **new
+    feature beyond §11** — a guarded editor over a *whitelist* of shop-owned keys, never raw access
+    to the table, since `Setting` also holds pricing rates where a typo is a wrong price.
 - **§6's sublimation colour-correction table ships as identity and nobody owns calibrating it** —
   found 2026-09-12 by T27's sweep, and **the most launch-relevant of the five it found**. §6
   requires the correction table be calibrated against a physical test print. It ships as
@@ -10092,8 +10175,11 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     is waiting on and does not mention it.
   - **Carried. Trigger:** the first production sublimation run — press the swatch sheet, measure it,
     fill the rows. **Owner:** the shop, with the product owner accountable for it happening before
-    the first customer order is pressed. **No code:** `Setting` rows only, and the readers are live
-    and tested (T7); a malformed row falls back to the no-op rather than raising.
+    the first customer order is pressed. **No code**, but not no work: `Setting` has no admin screen
+    and no write API, so a developer records the measurements and `make seed` would discard them —
+    `docs/LAUNCH_SETTINGS.md` §4 carries both recording formats and the re-seed warning. The readers
+    are live and tested (T7); a malformed row falls back to the no-op rather than raising, which
+    also means **a typo is silent** and the row must be read back.
 - **Four deferrals that never reached this register at all** — found 2026-09-12 by T27's sweep of
   every *"Deferred out of Phase N"* list, which is the source the T25 omission came from. All four
   are genuinely minor and all four were invisible, which is the point: the register is what an audit
@@ -10254,7 +10340,8 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   would dispatch real WhatsApp messages to whoever owns it. Everything else is live: the crossing is
   detected, the template exists in both locales, and the dashboard banner — which needs no
   recipient, being derived from current stock — shows every low material on every load. **Trigger:**
-  the shop giving its own number. One `Setting` row, no code.
+  the shop giving its own number. One `Setting` row, written by a developer — there is no settings screen; see
+  `docs/LAUNCH_SETTINGS.md` §5.
 - **~~One of the five configurator-inventory screens is still unbuilt~~ — CLOSED at phase-7
   T14d, 2026-09-08.** All five exist: **vinyl colours** (T14a), the three stole resources —
   **styles, fabric colours and the pairs** (T14b) — **design fonts** (T14c), and **clip art +
@@ -10307,7 +10394,8 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   stroke is a property of the shop's cutter, its blade and its vinyl, and the minimum legible text a
   property of the press — picking either here would be the hardcoded manufacturing rule Rule 4
   exists to prevent. **Trigger:** the shop's first weeding test on its own cutter, which is the same
-  bench session that measures the platen. **Owner:** the product owner. Two rows, no code. T6's
+  bench session that measures the platen. **Owner:** the product owner. Two rows, written by a developer — `Setting` has no admin surface and re-seeding overwrites it;
+  `docs/LAUNCH_SETTINGS.md` §2–§3 carry the cutter and press tests that produce the two numbers. T6's
   stroke-scale correction (`min` rather than `max` of the scale factors — weeding fails at the
   band's narrowest point) means the rule will measure the right thing the moment a number arrives.
 - **The platen ceiling is seeded at 0, so no panel size is refused until the shop measures its
@@ -10316,7 +10404,9 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   T2. `configurator.max_panel_width_mm` / `max_panel_height_mm` exist, are read on every style
   write, and reject with `admin.panel_exceeds_platen` — but only once someone sets them. Picking a
   number here would be the hardcoded manufacturing rule Rule 4 exists to prevent. **Trigger:** the
-  shop measuring its press bed. Two `Setting` rows, no code. The structural checks (a repeated role,
+  shop measuring its press bed. Two `Setting` rows — but **not** "no code" in the sense of "no work": there is no admin screen
+  and no API for `Setting`, so writing them needs a developer with database access, and `make seed`
+  overwrites them. `docs/LAUNCH_SETTINGS.md` §1 carries the measurement and the statement. The structural checks (a repeated role,
   ≥1 panel, dimensions ≥ 1 mm, valid behaviour enums) are live regardless.
 - **§13.6's *separate domain* half is ready to switch on, and off by default** — phase-7 T10 took
   the header (D21); **T21 wrote the vhost** (2026-09-11), which is what it was waiting for. §13.6
