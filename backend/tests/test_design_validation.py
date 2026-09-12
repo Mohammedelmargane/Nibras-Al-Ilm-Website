@@ -967,6 +967,52 @@ async def test_a_year_inside_an_arabic_line_is_accepted(db_session: AsyncSession
     assert result.stole_base_id == seed.normal_stole_id
 
 
+async def test_a_width_with_no_stroke_colour_paints_nothing_and_is_accepted(
+    db_session: AsyncSession,
+) -> None:
+    """The template regression (found by hand 2026-09-12, broken since Phase-5 T6 on 2026-08-27).
+
+    Fabric's own defaults for a text object are ``strokeWidth: 1`` with ``stroke: null``. A seeded
+    template stores **neither** key, so enlivening one through ``loadFromJSON`` and serialising it
+    back produced a width with no colour — and this check read "has a stroke" as *width alone* and
+    refused it. Every ready-made design therefore failed its first live quote with
+    ``design.unsupported_property``, for sixteen days.
+
+    A width with no colour paints nothing, which is how every other tier already reads it:
+    ``_stroke_scale`` returns 0.0, ``render/scene`` skips on ``stroke_hex is None``,
+    ``used-colors.ts`` counts no colour, and the toolbar's ``hasStroke`` requires both.
+    """
+    seed = await _seed(db_session)
+    for stroke in (None, "", "   "):
+        result = await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(text="مبروك", fill=_WHITE, stroke=stroke, strokeWidth=1)),
+        )
+        assert result.stole_base_id == seed.normal_stole_id
+
+
+@pytest.mark.parametrize("stroke", ["rgb(255,0,0)", "red", "hsl(0,100%,50%)"])
+async def test_a_painted_stroke_the_pipeline_cannot_name_is_still_refused(
+    db_session: AsyncSession, stroke: str
+) -> None:
+    """The rule the fix above had to keep: a painted stroke is a second cut layer.
+
+    `_check_vinyl_colors` skips a non-hex stroke, so without this a stroked design could dodge the
+    stock check and the colour cap entirely by sending `rgb(255,0,0)`.
+    """
+    seed = await _seed(db_session)
+    with pytest.raises(dv.DesignValidationError) as exc:
+        await dv.validate_design(
+            db_session,
+            stole_base_id=seed.normal_stole_id,
+            method=PrintMethod.vinyl,
+            canvas_json=_canvas(_obj(text="Grad", fill=_WHITE, stroke=stroke, strokeWidth=2)),
+        )
+    assert exc.value.code == dv.UNSUPPORTED_PROPERTY
+
+
 async def test_latin_text_allows_char_spacing(db_session: AsyncSession) -> None:
     """The §5.8 rejections gate on Arabic content — Latin text may carry charSpacing (§13.1)."""
     seed = await _seed(db_session)

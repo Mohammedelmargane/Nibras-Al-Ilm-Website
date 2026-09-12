@@ -420,9 +420,20 @@ def _check_unsupported_properties(objects: list[dict]) -> None:
         # design could dodge the stock and colour-cap checks entirely by sending `rgb(255,0,0)`.
         if normalise_hex_fill(obj) is None:
             raise DesignValidationError(UNSUPPORTED_PROPERTY)
-        # The same guard for a painted stroke: a width with a non-hex (or missing) colour is a
-        # stroke the renderer cannot separate into its own cut layer.
-        if fnum(obj, "strokeWidth", 0.0) > 0 and normalise_hex_stroke(obj) is None:
+        # The same guard for a **painted** stroke: a colour the renderer cannot separate into its
+        # own cut layer. "Painted" needs both a colour and a width, and reading it as width alone
+        # is what broke every template for sixteen days (2026-08-27 → 2026-09-12): Fabric's own
+        # defaults are `strokeWidth: 1` with `stroke: null`, so a template — which stores neither
+        # key — came back from `loadFromJSON` carrying a width and no colour and was refused
+        # `design.unsupported_property` on its first live quote. A width with no colour paints
+        # nothing, which is already how every other tier reads it: `_stroke_scale` above returns
+        # 0.0, `render/scene` skips on `stroke_hex is None`, `used-colors.ts` counts no colour and
+        # the toolbar's `hasStroke` requires both. `normalise_hex_stroke` answers only "is this
+        # colour printable" and says so — whether the object *has* a stroke is this caller's
+        # question, and this is the answer.
+        raw_stroke = obj.get("stroke")
+        painted = isinstance(raw_stroke, str) and raw_stroke.strip() != ""
+        if painted and fnum(obj, "strokeWidth", 0.0) > 0 and normalise_hex_stroke(obj) is None:
             raise DesignValidationError(UNSUPPORTED_PROPERTY)
 
 

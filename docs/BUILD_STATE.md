@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**–**T30**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T31**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T30 and not inherited:** `make lint` clean · `make test`
-**1760** backend + **671** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T31 and not inherited:** `make lint` clean · `make test`
+**1765** backend + **671** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,18 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T30 (post-Phase-7) — `make seed` no longer overwrites a real shop**
+Last completed task: **T31 (post-Phase-7) — every ready-made design had been unusable for sixteen
+days** (2026-09-12), found by the product owner clicking Templates on the first manual pass of the
+launch checklist. A seeded template stores no `strokeWidth`; Fabric's defaults are `strokeWidth: 1`
+with `stroke: null`; and the validator read "has a stroke" as **width alone**, so every template was
+refused `design.unsupported_property` on its first live quote. A width with no colour paints
+nothing, which `_stroke_scale`, `render/scene`, `used-colors.ts` and the toolbar all already knew.
+**The finding is the test:** `test_seed_templates_are_loadable_designs` exists to prevent exactly
+this and passed for all sixteen days, because it validates the *stored* canvas and the editor never
+sends the stored canvas — it sends what `loadFromJSON` hands back. Its complement now exists, and
+both new tests were confirmed to fail against the old condition.
+
+Previous task: **T30 (post-Phase-7) — `make seed` no longer overwrites a real shop**
 (2026-09-12). T29 carried this as "one branch in `_upsert_setting`"; reading the seed first showed
 the hazard was **much wider** — every upsert assigns its columns on every run, so a re-seed resets
 every stole and vinyl **price**, `stock_qty` and `stock_length_mm` (the live §11 inventory), the
@@ -49,7 +60,7 @@ keys a new release added without touching the shop's values — the shape `LAUNC
 needed. **Zero test fixtures changed**, because the refusal sits at the CLI and preservation is
 opt-in: the concern that made T29 defer this turned out not to apply.
 
-Previous task: **T29 (post-Phase-7) — the admin settings screen** (2026-09-12), which closes
+Before that: **T29 (post-Phase-7) — the admin settings screen** (2026-09-12), which closes
 T28's finding a day after it was found. **Admin → Settings** edits **52 of the 63** `Setting` rows,
 so the five dispositions that said *"the shop sets a row"* are true as written for the first time.
 The eleven blocked rows are the hazards, not a taste list: a money definition rather than an amount,
@@ -61,7 +72,7 @@ not parse is refused, because the render-tier readers are deliberately forgiving
 accept `0.8mm` and silently ignore it. Still carried: `make seed` overwrites whatever the shop
 enters, which the screen cannot prevent.
 
-Before that: **T28 (post-Phase-7) — the sixteen rows only the shop can fill, and the
+Earlier: **T28 (post-Phase-7) — the sixteen rows only the shop can fill, and the
 surface that does not exist to fill them** (2026-09-12). Nine `Setting` rows ship at zero or blank
 and the seven-row sublimation correction table ships at identity; five gap entries disposed of that
 with *"the shop sets a row"*, four of them saying **"no code"**. `Setting` is **read-only in the
@@ -816,6 +827,47 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T31 (post-Phase-7) — every ready-made design had been unusable for sixteen days, and the test
+  written to prevent it passed throughout** (2026-09-12). `services/design_validation.py`; two
+  tests. deps: —. **Found by the product owner clicking Templates in the editor**, on the first
+  manual pass of the launch checklist.
+  - **The report:** *"in Design your stole, the ready-made designs — it immediately shows ‘this
+    design uses a setting that can't be printed’ no matter what I choose."* That message is
+    `design.unsupported_property`, and it fired on the first live quote after loading any template.
+  - **The cause, and it is a three-line story.** A seeded template stores neither `strokeWidth` nor
+    `stroke`. Fabric's own defaults for a text object are **`strokeWidth: 1` with `stroke: null`**,
+    so enlivening a template through `loadFromJSON` and serialising it back produces a width with no
+    colour. `_check_unsupported_properties` read *"has a stroke"* as **width alone**, so it saw a
+    stroke whose colour it could not name and refused the design. Text the customer adds by hand
+    sets `strokeWidth: 0, stroke: ""` explicitly (`StoleCanvas` addText), which is exactly why only
+    the templates broke and why it survived every automated check.
+  - **A width with no colour paints nothing, and every other tier already knew that**:
+    `_stroke_scale` twenty lines above returns 0.0 for a non-string stroke, `render/scene:733` skips
+    on `stroke_hex is None`, `used-colors.ts` counts no colour, and the toolbar's `hasStroke`
+    requires both. `normalise_hex_stroke`'s docstring even states the division of labour — *"whether
+    the object **has** a stroke is the caller's question; this only answers is the colour
+    printable"* — and the caller asked it wrong. The fix requires a colour **and** a width.
+  - **The security intent is intact**, verified against the live database before and after: a
+    painted `rgb(255,0,0)`, `red` or `hsl(...)` stroke is still refused, because
+    `_check_vinyl_colors` skips a non-hex stroke and without this rule a stroked design could dodge
+    the stock check and the colour cap. The `flipX`/`flipY` and fill branches are untouched.
+  - **Sixteen days: 2026-08-27 (Phase-5 T6, `c634fec`) to 2026-09-12.** §15's Phase-5 acceptance
+    names templates and was signed off inside that window.
+  - **THE FINDING is the test, not the bug.** `test_seed_templates_are_loadable_designs` exists for
+    precisely this and its docstring promises it stops the seed *"shipping a template that answers
+    422 the moment it is clicked"*. It passed every day of the sixteen, because it validates the
+    **stored canvas** — and the editor never sends the stored canvas. It sends what comes back out
+    of `loadFromJSON`, defaults filled in. A test of the artefact at rest cannot see a defect in the
+    round trip. Its complement now exists
+    (`test_every_seeded_template_survives_the_round_trip_the_editor_puts_it_through`), and both new
+    tests were **confirmed to fail against the old condition** before being kept.
+  - Verified: `make lint` green; `make test` **1765** backend (**+5**) + 671 frontend green.
+  - **A correction recorded because it was asserted out loud:** while investigating, a seed run was
+    piped to `/dev/null` with its exit code ignored, and the unchanged row was read as *"`make seed`
+    cannot repair a retired stole"*. It was not: T30's guard **refused the run**, because the
+    product owner's own testing had put 2 orders and 6 saved designs in that database. The guard was
+    working. The method was wrong.
+
 - **T30 (post-Phase-7) — `make seed` no longer overwrites a real shop, and the hazard was wider
   than the entry that carried it** (2026-09-12). `scripts/seed.py`, `Makefile`, two docs.
   deps: T29. **No application code.**
@@ -10369,6 +10421,20 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     toggle.
   - **A visual stole-panel editor** (Phase 7). T13/T14 give panel geometry as numeric forms, which
     the plan itself said to observe rather than predict. Nothing is blocked; the forms work.
+- **A template whose stole has been retired stays listed and fails on click** — found alongside
+  T31, 2026-09-12, **carried: a product decision, not a defect**. `DesignTemplate` points at a
+  `stole_base_id`, and the picker lists every active template regardless of whether that pair is
+  still sold. Retire a colour in the configurator CRUD — which is a legitimate thing for a shop to
+  do — and its ready-made designs keep appearing and answer `design.stole_inactive` when clicked.
+  Seen for real: the seeded *Arabic Script* template points at Black/STANDARD, which was
+  deactivated during the first manual test pass, and it refuses while the other two templates work.
+  - **Why it is not simply a bug:** the refusal is correct and specific (Rule 3 re-validates current
+    state, and the message names the reason), the template row is *not* wrong, and silently hiding
+    content the shop authored is a decision with a cost — a shop that retires a colour for a week
+    may not want its templates to vanish. The options are to hide such templates in the picker, to
+    show them disabled with the reason, or to refuse to retire a stole a template depends on.
+  - **Trigger:** the shop retiring a stole colour that a template uses. **Owner:** the product
+    owner. Whichever way it goes, the fix is in the template read path, not the validator.
 - **A waybill cannot be corrected after the order ships** — audit fix, 2026-09-12, **a bounded
   narrowness in a gap that was itself just closed**. §10's waybill now has a write path: it rides
   the `shipped` transition, because that is the call the `order_shipped` notification is sent from

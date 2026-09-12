@@ -9,6 +9,7 @@ read layer bands availability against. Re-running the seed is idempotent (no dup
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -552,3 +553,40 @@ async def test_the_guard_refuses_a_database_that_holds_orders(db_session, monkey
 
     # …and the override is the way through, deliberately separate from `--yes`.
     await _assert_not_real_data(db_session, over_real_data=True)
+
+
+# --- The templates the shop ships must be buildable (T31) ---------------------------------------
+
+
+async def test_every_seeded_template_survives_the_round_trip_the_editor_puts_it_through(
+    db_session,
+) -> None:
+    """The shape the browser actually sends — which is not the shape the row stores.
+
+    `test_seed_templates_are_loadable_designs` above already validates every stored canvas, and its
+    docstring promises it stops the seed "shipping a template that answers 422 the moment it is
+    clicked". It passed throughout the sixteen days every template did exactly that (2026-08-27 →
+    2026-09-12), because the editor does not send the stored row: it enlivens it through
+    `loadFromJSON`, which fills in Fabric's own defaults for keys the row omits — for a text object
+    `strokeWidth: 1` with `stroke: null` — and sends *that* to the live quote. The validator read a
+    width with no colour as a painted stroke and refused it.
+
+    So this asserts the *other* shape, and it is the one worth having: a template is only usable if
+    what comes back out of Fabric validates.
+    """
+    await seed_all(db_session)
+    templates = (await db_session.scalars(select(DesignTemplate))).all()
+    assert templates, "no templates seeded — this test would pass on an empty set"
+
+    for template in templates:
+        enlivened = copy.deepcopy(template.canvas_json)
+        for obj in enlivened["objects"]:
+            obj.setdefault("strokeWidth", 1)
+            obj.setdefault("stroke", None)
+        # Raises DesignValidationError with a specific code if the loaded design cannot be quoted.
+        await design_validation.validate_design(
+            db_session,
+            stole_base_id=template.stole_base_id,
+            method=template.method,
+            canvas_json=enlivened,
+        )
