@@ -783,6 +783,7 @@ async def validate_design(
     method: PrintMethod,
     canvas_json: dict,
     asset_owner: asset_service.AssetOwner | None = None,
+    layout: tuple[panels.Panel, ...] | None = None,
 ) -> ValidatedDesign:
     """Re-validate a design against the DB (§13.1) and return its pricing snapshot, or raise.
 
@@ -799,6 +800,14 @@ async def validate_design(
     personalise** (object types, §7 fields, fonts, clip art, image assets), then the §5.8 Arabic
     rules and the §5.4 minimums — each with a specific message — and only then the measurement,
     whose bounds check and §5.7 DPI check need everything above to have already passed.
+
+    ``layout`` overrides the panel geometry the design is *measured* against, and exists for one
+    caller: T37's staff correction of a design on a **placed** order, which must measure against the
+    geometry frozen into ``OrderItem.design_json`` at checkout rather than the stole's current
+    style. Object coordinates are absolute canvas millimetres, so a style edited since the sale
+    would move the goalposts under an order already paid for — the same reason the renderer reads
+    the frozen layout (`stole_layout.layout_from_frozen`). Every other caller passes ``None`` and
+    measures against the live rows, which is right for a design still being sold.
     """
     stole = await db.get(StoleBase, stole_base_id)
     if stole is None:
@@ -821,7 +830,7 @@ async def validate_design(
     await _check_minimum_sizes(db, objects, method_value)
     _check_unsupported_properties(objects)
 
-    layout = _panels_of(stole)
+    layout = _panels_of(stole) if layout is None else layout
     # Metadata only — measuring a placement needs its geometry, not its pixels, so a quote never
     # pulls an uploaded file out of storage (`render.scene.ImageSource`).
     image_sources = {asset.id: ImageSource(mime=asset.mime) for asset in image_assets.values()}

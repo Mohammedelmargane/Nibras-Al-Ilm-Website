@@ -37,6 +37,8 @@ from app.models.user import UserRole
 from app.schemas.admin_order import (
     AdminOrderDetailOut,
     AdminOrderQueue,
+    DesignCorrectionOut,
+    DesignCorrectionRequest,
     OutgoingMessageOut,
     OutgoingMessagesOut,
     PaymentVerifyRequest,
@@ -44,8 +46,8 @@ from app.schemas.admin_order import (
     StatusTransitionRequest,
 )
 from app.schemas.catalogue import Locale
+from app.services import admin_design, design_validation, pricing, virusscan
 from app.services import admin_orders as service
-from app.services import pricing, virusscan
 from app.services import proof as proof_service
 
 # One guard object, referenced both at the router level and by the handlers that need to know
@@ -397,6 +399,89 @@ async def record_proof_approval(
         currency=currency,
         role=session.role,
         scan_states=await service.artwork_scan_states(db, order),
+    )
+
+
+@router.post("/{order_number}/design-correction")
+async def correct_design(
+    order_number: str,
+    payload: DesignCorrectionRequest,
+    locale: Locale = "ar",
+    session: SessionData = Depends(require_csrf),
+    db: AsyncSession = Depends(get_session),
+) -> DesignCorrectionOut:
+    """Correct the artwork on a placed order after the customer rejected the proof (§8, §11; T37).
+
+    **The dead end this ends.** Rejecting a proof returns the order to a pre-proof state where the
+    only offered action is "send the proof again" — but the proof renders from the **frozen**
+    ``OrderItem.design_json``, and nothing could write that column after checkout. Re-sending
+    produced a byte-identical proof of the design just rejected, so the shop looped and the order
+    was effectively lost. This route is what makes the re-send mean something.
+
+    **Only the artwork.** The stole, the method, the frozen panel geometry, the personalisation
+    units, the quantity and the price are what was sold and are not editable here; a change to any
+    of those is a different sale, whose honest route is cancel and re-order. The price the customer
+    was quoted is kept even when today's rates would price the corrected artwork differently —
+    ``price_delta`` reports that difference so the shop sees what it is absorbing, and it is written
+    into the §8 audit note rather than charged.
+
+    ``409`` once the §8 gate has opened (``admin_orders.design_not_editable``) — past
+    ``proof_approved`` the customer has approved a specific document and material may be committed.
+    ``422`` with the validator's own specific ``design.*`` code for artwork that cannot be
+    manufactured, which is the same check against the same rows a customer's own save gets.
+    """
+    order = await _load_or_404(db, order_number)
+    item = next((line for line in order.items if line.id == payload.item_id), None)
+    if item is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "admin_orders.item_not_found"},
+        )
+    try:
+        result = await admin_design.correct_design(
+            db,
+            order,
+            item,
+            canvas_json=payload.canvas_json,
+            actor=session.user_id or "system",
+            note=payload.note,
+        )
+    except admin_design.DesignNotEditable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "admin_orders.design_not_editable"},
+        ) from exc
+    except admin_design.ItemNotConfigured as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "admin_orders.item_not_configured"},
+        ) from exc
+    except admin_design.NoteRequired as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "admin_orders.correction_note_required"},
+        ) from exc
+    except design_validation.DesignValidationError as exc:
+        # The customer's own codes, unchanged: a font that has left the catalogue or a colour now
+        # out of stock refuses a staff correction for the same reason and with the same message.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
+
+    await db.commit()
+    await db.refresh(order)
+    currency = await pricing.resolve_currency(db)
+    return DesignCorrectionOut(
+        order=service.build_detail(
+            order,
+            locale=locale,
+            currency=currency,
+            role=session.role,
+            scan_states=await service.artwork_scan_states(db, order),
+        ),
+        price_delta=result.price_delta,
+        invalidated_proof=result.invalidated_proof,
     )
 
 

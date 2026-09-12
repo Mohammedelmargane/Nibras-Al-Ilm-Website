@@ -31,7 +31,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.config import settings
 from app.core.storage import StorageBackend, get_storage
-from app.models.order import Order, OrderEvent, OrderStatus
+from app.models.order import Order, OrderEvent, OrderStatus, PaymentStatus
 from app.models.production import ProductionFile, ProductionFileKind
 from app.services.notifications import enqueue_notification
 from app.services.notifications.base import NotificationChannelKind
@@ -297,25 +297,47 @@ async def record_staff_approval(db: AsyncSession, order: Order, *, actor: str, n
     return order
 
 
+def _pre_proof_status(order: Order) -> OrderStatus:
+    """The status a rejected proof returns the order to (§8, T37).
+
+    **Not always ``payment_confirmed``.** That was hardcoded when bank transfer was the only way to
+    reach the proof at all, and T33 then let a cash order start the proof flow *unpaid* — so a
+    rejection stamped `payment_confirmed` on an order whose money had not arrived, and the admin
+    screen showed a paid order that was not paid. The order goes back where it actually came from:
+    an unpaid cash order to ``awaiting_payment``, everything else to ``payment_confirmed``.
+    """
+    from app.services import admin_orders
+
+    if admin_orders.pays_on_handover(order) and order.payment_status is PaymentStatus.pending:
+        return OrderStatus.awaiting_payment
+    return OrderStatus.payment_confirmed
+
+
 async def reject(db: AsyncSession, token: str, *, note: str | None = None) -> Order:
     """The customer rejects the proof: back to a pre-proof state, and the link dies (Q9).
 
-    The order returns to ``payment_confirmed`` so staff can fix the design and re-send; the token is
-    cleared, so the rejected proof's link cannot be used again.
+    The order returns to its pre-proof status (:func:`_pre_proof_status`) so staff can correct the
+    design and re-send; the token is cleared, so the rejected proof's link cannot be used again.
+
+    **Re-sending alone is not a fix**, which is what T37 exists to say: the proof renders from the
+    frozen ``OrderItem.design_json``, so a re-send without a correction produces a byte-identical
+    document and the customer rejects it again. `services/admin_design.correct_design` is the other
+    half of this path.
     """
     order = await load_by_token(db, token)
     if order.status != OrderStatus.proof_sent:
         raise ProofNotPending()
 
+    to_status = _pre_proof_status(order)
     order.events.append(
         OrderEvent(
             from_status=order.status,
-            to_status=OrderStatus.payment_confirmed,
+            to_status=to_status,
             actor="customer",
             note=note,
         )
     )
-    order.status = OrderStatus.payment_confirmed
+    order.status = to_status
     order.proof_token = None
     order.proof_approved_at = None
     order.proof_reminder_sent_at = None

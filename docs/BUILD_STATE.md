@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**–**T36**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T37**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T36 and not inherited:** `make lint` clean · `make test`
-**1816** backend + **676** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T37 and not inherited:** `make lint` clean · `make test`
+**1828** backend + **678** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,23 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
+Last completed task: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
+(2026-09-13), found by the product owner on the fifth manual pass: *"if a customer refuse and didn't
+aprove the design there's nothing on my end to do again"*. They were right, and it was worse than a
+missing button. Rejecting returns the order to a pre-proof state where §8 **does** offer "send the
+proof again" — but the proof renders from the frozen `OrderItem.design_json`, and **nothing in the
+codebase wrote that column after checkout**, so the re-send was byte-identical to the proof just
+rejected (measured: `PROOF IDENTICAL AFTER RESEND = True`). The shop could loop forever and every
+rejection was an order lost. Staff may now correct the **artwork** on a placed order — and only the
+artwork; the stole, method, frozen geometry, roster, quantity and price are what was sold. Decided
+with the product owner from three options: *"let you edit the design in admin"*. Two further
+defects fell out of the same reproduction: a rejection was labelled **"Payment confirmed"** in the
+timeline (it is recorded as a move back to that status, so the headline said the opposite of what
+happened), and `reject` hardcoded `payment_confirmed` — written when bank transfer was the only
+route there — so after T33 a rejected **cash** order was stamped paid while `payment_status` was
+still `pending`.
+
+Previous task: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
 standing recommendation from the four manual passes, now built. One test per **placeable** payment
 method walks a real checkout all the way to production files — `POST /checkout`,
 `verify_payment` or nothing at all for cash, `transition_order(proof_sent)`, the customer's token,
@@ -46,7 +62,7 @@ Verified by reverting each fix in turn rather than asserted: with T33 backed out
 fail, with T34 backed out three fail. The suite had 1810 passing tests and not one of them asked
 *can the shop reach the gate at all*.
 
-Previous task: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
+Before that: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
 the product owner as the version that needs no provider. §10 makes WhatsApp primary and
 `whatsapp._deliver` is a stub, so every notification the system composed reached nobody; the shop
 now opens a `wa.me` link with the message already written. **It closes the complaint that began this
@@ -58,7 +74,7 @@ full international digits and `customer_phone` is free text, so `core/whatsapp` 
 spelling a customer types (18 tests), yields **no link at all** when there are no usable digits, and
 takes the country code from a `Setting` rather than guessing a country.
 
-Before that: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+And before that: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
 (2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
 and the production files rendered three. `_document_artefacts` renders one proof **per pressed
 panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
@@ -79,14 +95,18 @@ or the customer pays at the counter — a payment action, not a status one, beca
 is already shipped. The risk the decision accepted is made visible: the queue flags **unpaid** on
 any order with material committed. Bank transfer still requires verification first.
 
-**Four manual passes, four findings, one shape** (T31–T34): each component was correct and
+**Five manual passes, five findings, one shape** (T31–T34, T37): each component was correct and
 tested in isolation, and **no test walked the journey**. `test_production` seeds orders already at
 `proof_approved`; the template test validated the stored row rather than what the browser sends; the
 transition graph was tested edge by edge and never "can a cash order get anywhere from checkout";
 and the proof was tested for existing, never for *describing the goods*. More unit tests would not
-have closed any of the four. **That recommendation — one end-to-end test per payment method
+have closed any of the five. **That recommendation — one end-to-end test per payment method
 walking a placed order to production files — is built at T36 and is no longer outstanding**, and it
-does catch T32 and T33 when they are reverted.
+does catch T32 and T33 when they are reverted. **T37 is the shape's fifth instance and the journey
+tests did not catch it either**, for a reason worth writing down: they walk the path where the
+customer *approves*. Nothing walked the rejection branch, so the branch that loops forever looked
+exactly like the branch that works. A journey test proves a path exists; it says nothing about the
+paths beside it.
 
 Earlier: **T32 (post-Phase-7) — the proof gate had no door the shop could open**
 (2026-09-12), found by the product owner on the second manual pass and **a launch blocker**.
@@ -889,6 +909,57 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T37 (post-Phase-7) — a rejected proof was an unbreakable loop; staff can now correct the
+  artwork** (2026-09-13). SPEC §8, §11; §3 deviation (one new table). Backend + admin UI + migration
+  `c4e6a8b0d2f3`. deps: T32, T33, T34, T36. Decided with the product owner, who chose *"let you edit
+  the design in admin"* over sending it back to the customer or cancelling and re-ordering.
+  - **The finding.** *"If a customer refuse and didn't aprove the design there's nothing on my end
+    to do again."* Reproduced end to end before anything was written, and the reproduction is the
+    reason the fix is shaped the way it is:
+    `AFTER REJECT status = payment_confirmed | payment_status = pending | token = None` ·
+    `ALLOWED NEXT = ['cancelled', 'proof_sent', 'refunded']` · **`PROOF IDENTICAL AFTER RESEND =
+    True`**. So it was never a missing button: §8 *does* offer the re-send, and the re-send is
+    **inert**, because the proof renders from the frozen `OrderItem.design_json` and nothing in the
+    codebase wrote that column after checkout. Every rejection was an order the shop could not save.
+  - **What may change: the artwork, and nothing else.** `design_json["canvas_json"]` only. The
+    stole, print method, frozen panel geometry, personalisation units, quantity and price are what
+    was sold; a change to any of them is a different sale, whose honest route is cancel and
+    re-order. The editor reflects that by **omitting** the template, style, colour and method
+    pickers rather than disabling them — a control that cannot be used is a question the screen
+    should not ask.
+  - **The price is frozen and the difference is reported.** An artwork edit moves three §4 terms
+    (printed area, vinyl press passes, font licensing). `price_delta` says what they would total
+    today minus what they were frozen at, and it is **never charged** — silently re-pricing an
+    order the customer has paid for, on a staff edit they never see, would be the worse failure. A
+    non-zero delta is appended to the §8 audit note, so a correction that quietly enlarged the job
+    is visible afterwards rather than merely absorbed.
+  - **Measured against the frozen geometry** (`validate_design(..., layout=…)`, a new optional
+    override with exactly this one caller). Object coordinates are absolute canvas millimetres, so
+    validating against the stole's *current* style would move the goalposts under a paid order —
+    the same reason the renderer reads `stole_layout.layout_from_frozen`. Everything else is
+    re-validated live (Rule 3): a font that has left the catalogue or a colour now out of stock
+    refuses the correction with the **customer's own** `design.*` code, worded from the shared
+    `DesignErrors` bag.
+  - **A live proof link is killed by a correction.** Editing while a proof is out leaves the
+    customer holding a link to the superseded artwork, and letting them approve it would be §8's
+    gate turning on the wrong document — T34 in another costume. The token is cleared and the order
+    falls back, so the shop must deliberately send the corrected proof.
+  - **Never past the gate.** `proof_approved` and beyond are not editable: the customer has approved
+    a specific document and material may be committed. `design_editable` is server-derived and sits
+    beside `allowed_transitions`, so there is no second copy of the rule in the client.
+  - **New table `order_item_design_revision`** (§3 deviation, logged below): the superseded canvas,
+    who changed it, when, and why — mandatory note. `order_event` records *that* a correction
+    happened; this records **what it was before**, which is the half a dispute over pressed material
+    actually asks about.
+  - **Two defects that fell out of the same reproduction, both fixed here.** (1) The timeline
+    labelled a rejection **"Payment confirmed"** — it is recorded as a move back to that status, so
+    the headline said the opposite of what happened, on the one event the shop most needs to see.
+    (2) `reject` hardcoded `payment_confirmed`, written when bank transfer was the only route there;
+    after T33 a rejected **cash** order was stamped paid with `payment_status` still `pending`. It
+    now returns to `awaiting_payment`, where it came from.
+  - Gate: `make lint` clean; **1828** backend (+12) + **678** frontend green; `make openapi` +
+    `make contract` regenerated and passing.
+  - **The shop must run `make migrate`** before the correction screen works against its own database.
 - **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12). SPEC §6, §8, §10; §15
   Phase-4 acceptance. Backend tests only — no production code changed. deps: T31–T35.
   Built on the standing recommendation the four manual passes produced, endorsed by the product
@@ -10591,6 +10662,29 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > Each correction is written **into the entry** rather than appended as a note, so a later reader
 > meets the true state first and the history second.
 
+- **The staff design editor cannot open a stole the shop has since retired — an accepted risk with a
+  name against it** (T37, 2026-09-13; owner: the shop). A correction is re-validated live for
+  everything but the panel geometry (Rule 3), so `validate_design` refuses `design.stole_inactive`
+  if the stole the order was sold on has been deactivated since — and the editor's canvas, which
+  resolves the stole through the public configurator inventory, will not draw it either. **Why it is
+  accepted rather than fixed:** a correction that cannot be manufactured should be refused, and a
+  retired stole is exactly that; the alternative is a screen that lets staff correct a design the
+  shop can no longer press. **The trigger:** a shop that retires a stole with live orders still
+  short of the §8 gate. **The route out today** is to reactivate the stole in Admin → Configurator →
+  Stoles, correct the order, then retire it again — a real answer, not a workaround, because the
+  stole genuinely has to exist to be printed on.
+
+- **A correction can enlarge the job without enlarging the price — an accepted risk with a name
+  against it** (T37, 2026-09-13; owner: the shop). `price_delta` is reported and never charged, so
+  staff can in principle correct a design into a materially bigger one and the order keeps its
+  original price. **Why it is accepted:** re-pricing an order the customer has already agreed and
+  often already paid, without their seeing it, is the worse failure by a wide margin — and the
+  correction is audited in two places (the §8 event carries the delta, and
+  `order_item_design_revision` carries the artwork it replaced), so the cost is visible after the
+  fact rather than silent. **The trigger:** a shop that finds corrections routinely carrying a
+  positive delta, which would mean the boundary between "correction" and "re-sale" is in the wrong
+  place and the honest fix is a re-priced re-order.
+
 - **~~`Setting` rows have no admin surface, so every "the shop sets a row" disposition needs a
   developer~~ — CLOSED at T29 (2026-09-12), one day after it was found.** The trigger named here
   was *"the shop needing to change one of these without a developer"*; the product owner did not
@@ -11687,6 +11781,21 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > failed.
 
 ## Deviations from spec
+- **`order_item_design_revision` — a table §3 does not name, and a placed order's design is no
+  longer immutable** (T37, 2026-09-13 — `models/order.py`, migration `c4e6a8b0d2f3`; decided with
+  the product owner). §3 lists no revision table and could not: until T37 nothing wrote
+  `OrderItem.design_json` after checkout, so there was nothing to revise. §8 likewise describes the
+  proof gate without describing what a shop does *after* a rejection — the lifecycle diagram shows
+  `proof_sent → proof_approved` and says nothing about the branch back. **Reason:** the branch back
+  existed and was a dead end. Rejecting returned the order to a pre-proof state whose only offered
+  action re-rendered the identical proof, so §8's rejection path could never reach §8's own next
+  state. Letting staff correct the artwork is what makes the rejection branch terminate; the table
+  is what makes it safe, because editing the render source of a paid order without keeping what it
+  said before would leave "this is not what I approved" unanswerable — and answering that is the
+  reason the proof gate exists at all (§8: *"eliminates the overwhelming majority of reprint
+  disputes"*). Rule 1 is untouched: `canvas_json` here is a re-editing record, never a print file.
+  The **sale** stays immutable — stole, method, frozen geometry, roster, quantity and price are not
+  editable, and the price is not recomputed even when today's rates would differ.
 - **`personalization_fee` is charged on every roster line, where §4 says "when names differ"**
   (Phase-6 T6 — `services/pricing.py`; recorded 2026-09-12 by the audit, which found the code
   correct and the record missing). §4 annotates the term *"per-unit fee **when names differ** (see

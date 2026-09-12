@@ -242,6 +242,13 @@ class OrderItem(UUIDPKMixin, TimestampMixin, Base):
         back_populates="order_item",
         cascade="all, delete-orphan",
     )
+    # What the artwork said before each staff correction (T37), newest last.
+    design_revisions: Mapped[list[OrderItemDesignRevision]] = relationship(
+        "OrderItemDesignRevision",
+        back_populates="order_item",
+        cascade="all, delete-orphan",
+        order_by="OrderItemDesignRevision.id",
+    )
 
 
 class OrderNumberCounter(Base):
@@ -298,3 +305,43 @@ class OrderEvent(IntPKMixin, TimestampMixin, Base):
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     order: Mapped[Order] = relationship("Order", back_populates="events")
+
+
+class OrderItemDesignRevision(IntPKMixin, TimestampMixin, Base):
+    """The artwork a placed order carried **before** a staff correction (§8, §11; T37).
+
+    **Why the previous canvas is kept rather than overwritten.** §8's proof gate exists so that the
+    document the customer approved is the document that gets pressed. A staff correction after a
+    rejection edits `OrderItem.design_json`, which is the render source for every artefact — so
+    without this row the order would carry no evidence of what it used to say, and "the stole does
+    not match what I approved" would be unanswerable. `OrderEvent` records *that* a correction
+    happened, who made it and why; this records **what it was before**, which is the half that
+    settles a dispute.
+
+    One row per correction, never updated and never deleted while the order lives. `canvas_json` is
+    the superseded `design_json["canvas_json"]` and nothing else: a correction may only change the
+    artwork (the stole, the method, the frozen panel geometry and the personalisation units are not
+    editable), so the rest of the snapshot is invariant across revisions and storing it again would
+    imply it could have differed.
+
+    Rule 1 still holds: this is a re-editing record, never a print file.
+    """
+
+    __tablename__ = "order_item_design_revision"
+
+    order_item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("order_item.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # The superseded `design_json["canvas_json"]` — what the order said before this correction.
+    canvas_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # The staff identifier that made the correction. Never "customer": a customer's own edit is a
+    # new design on a new order, not a revision of a placed one.
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    # Why — mandatory at the service boundary, because a correction with no reason is exactly the
+    # record that cannot be defended later.
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+
+    order_item: Mapped[OrderItem] = relationship("OrderItem", back_populates="design_revisions")

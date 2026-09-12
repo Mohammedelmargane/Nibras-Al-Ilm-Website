@@ -128,11 +128,29 @@ export const adminOrderArtworkSchema = orderArtworkSchema.extend({
   preview_available: z.boolean(),
 });
 
+// The editable artwork on a configured line (T37) — what the correction editor opens.
+//
+// The **frozen** `design_json["canvas_json"]`, not the live `Design` row: the customer may have
+// gone on editing the design they saved, and what this order prints is what it froze at checkout
+// (Rule 3). `stole_base_id` and `method` are here so the editor can lock them — a correction may
+// change the artwork and nothing else.
+export const adminOrderDesignSchema = z.object({
+  item_id: z.string(),
+  stole_base_id: z.number().int(),
+  method: z.string(),
+  // Rule 1: a re-editing record, never a print file. The server renders production artefacts.
+  canvas_json: z.record(z.string(), z.unknown()),
+  // How many times this line has already been corrected, so the screen can say so rather than
+  // implying the artwork on it is the original.
+  revision_count: z.number().int(),
+});
+
 // The customer's frozen line, with the roster and the artwork widened for staff. `.extend` rather
 // than a second object literal, so a field added to the shared order contract reaches this one too.
 export const adminOrderItemSchema = orderItemSchema.extend({
   personalization: adminPersonalizationSchema.nullable(),
   artwork: adminOrderArtworkSchema.nullable(),
+  design: adminOrderDesignSchema.nullable(),
 });
 
 export const adminOrderDetailSchema = z.object({
@@ -177,6 +195,11 @@ export const adminOrderDetailSchema = z.object({
   // UI cannot offer an edge the server would reject — and there is no second copy of the graph
   // here to drift from the one that is enforced (Rule 4).
   allowed_transitions: z.array(z.string()),
+  // Whether staff may still correct the artwork on this order (T37). False once the §8 gate has
+  // opened — past `proof_approved` the customer has approved a specific document and material may
+  // be committed. Server-derived for the same reason `allowed_transitions` is: there is no second
+  // copy of the rule here to drift from the one that is enforced.
+  design_editable: z.boolean(),
   created_at: z.string(),
   items: z.array(adminOrderItemSchema),
   events: z.array(orderEventSchema),
@@ -188,6 +211,7 @@ export type AdminPayment = z.infer<typeof adminPaymentSchema>;
 export type AdminUnit = z.infer<typeof adminUnitSchema>;
 export type AdminPersonalization = z.infer<typeof adminPersonalizationSchema>;
 export type AdminOrderArtwork = z.infer<typeof adminOrderArtworkSchema>;
+export type AdminOrderDesign = z.infer<typeof adminOrderDesignSchema>;
 export type AdminOrderItem = z.infer<typeof adminOrderItemSchema>;
 export type AdminOrderDetail = z.infer<typeof adminOrderDetailSchema>;
 
@@ -332,6 +356,44 @@ export function recordProofApproval(
     `/admin/orders/${encodeURIComponent(orderNumber)}/proof-approval${queryString({ locale })}`,
     adminOrderDetailSchema,
     jsonInit("POST", csrfToken, { note }),
+  );
+}
+
+// The response to a correction: the order as it now stands, plus what the correction would have
+// cost if the order were being sold today.
+export const designCorrectionSchema = z.object({
+  order: adminOrderDetailSchema,
+  // What §4's three artwork-sensitive terms — printed area, vinyl press passes, font licensing —
+  // would add up to now, minus what they were frozen at. **Reported, never charged:** the order
+  // keeps the price it was sold at. Positive means the shop is absorbing a larger job than it sold.
+  price_delta: z.number().int(),
+  // Whether this correction killed a proof link that was live, so the customer can no longer
+  // approve the superseded document.
+  invalidated_proof: z.boolean(),
+});
+
+export type DesignCorrection = z.infer<typeof designCorrectionSchema>;
+
+// Correct the artwork on a placed order after the customer rejected the proof (T37).
+//
+// **Why this route exists at all.** Rejecting a proof returns the order to a pre-proof state whose
+// only offered action is "send the proof again" — and the proof renders from the frozen
+// `design_json`, which nothing could write after checkout. So the re-send was byte-identical to the
+// proof just rejected, and the shop could loop forever. This is what makes a re-send mean something.
+//
+// Only the artwork moves. The stole, the method, the panel geometry, the roster, the quantity and
+// the price are what was sold; `note` is mandatory because this edits the render source of an order
+// the customer has already paid for.
+export function correctOrderDesign(
+  orderNumber: string,
+  body: { item_id: string; canvas_json: Record<string, unknown>; note: string },
+  locale: Locale,
+  csrfToken: string,
+): Promise<DesignCorrection> {
+  return apiFetch(
+    `/admin/orders/${encodeURIComponent(orderNumber)}/design-correction${queryString({ locale })}`,
+    designCorrectionSchema,
+    jsonInit("POST", csrfToken, body),
   );
 }
 

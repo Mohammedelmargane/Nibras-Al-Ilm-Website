@@ -5,6 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
 import { ArtworkPanel } from "./ArtworkPanel";
+import { DesignCorrectionPanel } from "./DesignCorrectionPanel";
 import { MessagePanel } from "./MessagePanel";
 import { PersonalizationTable } from "./PersonalizationTable";
 import { ProductionPanel } from "./ProductionPanel";
@@ -60,6 +61,20 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
     tPayment.has(value) ? tPayment(value) : value;
   const methodLabel = (value: string): string =>
     t.has(`paymentMethod.${value}`) ? t(`paymentMethod.${value}`) : value;
+
+  // A timeline entry's headline. Almost always the status it moved to — except for a **proof
+  // rejection**, which §8 records as a move *back* to a pre-proof status and therefore rendered as
+  // "Payment confirmed": the opposite of what happened, on the one event the shop most needs to
+  // see. Only `proof.reject` writes an edge out of `proof_sent` with `actor: "customer"` (approval
+  // goes to `proof_approved`, a staff withdrawal carries a staff id), so this names it without
+  // keeping a second copy of the §8 graph here.
+  const eventLabel = (event: { from_status: string | null; to_status: string; actor: string }) =>
+    event.from_status === "proof_sent" &&
+    event.to_status !== "cancelled" &&
+    event.to_status !== "proof_approved" &&
+    event.actor === "customer"
+      ? t("correction.rejectedEvent")
+      : statusLabel(event.to_status);
   // A note written by a human is their own words and is shown as they typed them; a note written by
   // the system is a **machine key** (§13.1) — today only `virusscan.infected`, the phase-7 T7 flag
   // §9 asks for when a scan comes back positive — so it is worded from the message files, in the
@@ -320,6 +335,16 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
 
       <MessagePanel orderNumber={orderNumber} />
 
+      {order.is_configured && (
+        <DesignCorrectionPanel
+          order={order}
+          csrfToken={csrfToken}
+          onCorrected={(next) =>
+            queryClient.setQueryData(adminOrderQuery(orderNumber, locale).queryKey, next)
+          }
+        />
+      )}
+
       {order.is_configured && <ProductionPanel order={order} />}
 
       <section className="space-y-3 rounded border p-4">
@@ -398,7 +423,7 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
         <ol className="space-y-3">
           {order.events.map((event, index) => (
             <li key={index} className="border-s-2 ps-4">
-              <p className="font-medium">{statusLabel(event.to_status)}</p>
+              <p className="font-medium">{eventLabel(event)}</p>
               <p className="text-sm text-gray-600">{dateTime(event.created_at)}</p>
               {event.note && <p className="text-sm">{eventNote(event.note)}</p>}
             </li>

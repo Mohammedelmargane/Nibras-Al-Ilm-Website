@@ -1,0 +1,63 @@
+meta {
+  name: Correct Design
+  type: http
+  seq: 43
+}
+
+post {
+  url: {{baseUrl}}/admin/orders/:order_number/design-correction
+  body: json
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+params:query {
+  ~locale: ar
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "item_id": "00000000-0000-0000-0000-000000000000",
+    "canvas_json": {},
+    "note": ""
+  }
+}
+
+docs {
+  Correct Design
+  
+  Correct the artwork on a placed order after the customer rejected the proof (§8, §11; T37).
+  
+  **The dead end this ends.** Rejecting a proof returns the order to a pre-proof state where the
+  only offered action is "send the proof again" — but the proof renders from the **frozen**
+  ``OrderItem.design_json``, and nothing could write that column after checkout. Re-sending
+  produced a byte-identical proof of the design just rejected, so the shop looped and the order
+  was effectively lost. This route is what makes the re-send mean something.
+  
+  **Only the artwork.** The stole, the method, the frozen panel geometry, the personalisation
+  units, the quantity and the price are what was sold and are not editable here; a change to any
+  of those is a different sale, whose honest route is cancel and re-order. The price the customer
+  was quoted is kept even when today's rates would price the corrected artwork differently —
+  ``price_delta`` reports that difference so the shop sees what it is absorbing, and it is written
+  into the §8 audit note rather than charged.
+  
+  ``409`` once the §8 gate has opened (``admin_orders.design_not_editable``) — past
+  ``proof_approved`` the customer has approved a specific document and material may be committed.
+  ``422`` with the validator's own specific ``design.*`` code for artwork that cannot be
+  manufactured, which is the same check against the same rows a customer's own save gets.
+  
+  `POST /admin/orders/{order_number}/design-correction` — operationId `correct_design_admin_orders__order_number__design_correction_post`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

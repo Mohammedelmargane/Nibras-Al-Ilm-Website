@@ -144,8 +144,17 @@ PHASE_6_T2_TABLES = {
 }
 
 
+# T37's audit table. §3 names no revision table, and could not: a placed order's design was
+# immutable until T37 let staff correct the artwork after a proof rejection. The row keeps what the
+# artwork said **before** each correction, which is the half `order_event` cannot carry and the half
+# a dispute over pressed material actually asks about. Logged as a §3 deviation in BUILD_STATE.
+T37_TABLES = {
+    "order_item_design_revision",
+}
+
+
 def test_table_set_exact() -> None:
-    # Exactly the Phase-1 subset plus the additive tables through Phase-5 T11 — no placeholders.
+    # Exactly the Phase-1 subset plus the additive tables through T37 — no placeholders.
     assert set(Base.metadata.tables) == (
         PHASE_1_TABLES
         | PHASE_2_T1_TABLES
@@ -160,6 +169,7 @@ def test_table_set_exact() -> None:
         | PHASE_5_T11_TABLES
         | PHASE_6_T2_TABLES
         | STOLE_STYLE_TABLES
+        | T37_TABLES
     )
 
 

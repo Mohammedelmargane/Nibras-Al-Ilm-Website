@@ -646,7 +646,29 @@
       "production_order_not_found": "Order not found.",
       "virusscan_pending": "The customer's artwork has not cleared the virus scan yet. It cannot be sent to production until it does.",
       "virusscan_infected": "The customer's artwork failed the virus scan and has been quarantined. Contact the customer for a replacement file.",
-      "admin_orders_artwork_not_found": "That artwork file could not be found for this order."
+      "admin_orders_artwork_not_found": "That artwork file could not be found for this order.",
+      "admin_orders_design_not_editable": "This design can no longer be changed — the customer has already approved the proof.",
+      "admin_orders_item_not_configured": "That line has no design to correct.",
+      "admin_orders_correction_note_required": "Say what you changed and why before saving.",
+      "admin_orders_item_not_found": "That line is not part of this order."
+    },
+    "correction": {
+      "title": "Design correction",
+      "intro": "Fix the artwork on this order and send a new proof. Only the design changes — the stole, the print method and the price stay exactly as they were sold.",
+      "rejected": "The customer rejected this proof.",
+      "rejectedEvent": "Proof rejected by the customer",
+      "open": "Correct the design",
+      "locked": "The customer has approved this proof, so the design can no longer be changed. If it still needs to change, cancel this order and take a new one.",
+      "lockedFields": "The stole, the style and the print method are fixed — they're what this order was sold as. You can change the artwork only.",
+      "noteLabel": "What are you changing, and why?",
+      "save": "Save the correction",
+      "saving": "Saving…",
+      "cancel": "Cancel",
+      "saved": "Design corrected. Send the proof again so the customer sees the new version.",
+      "savedWithDelta": "Design corrected. At today's rates this artwork would price {delta} differently — the order keeps the price it was sold at. Send the proof again.",
+      "revisions": "This design has already been corrected {count, plural, one {once} other {# times}}.",
+      "noChanges": "Nothing has changed on the canvas yet.",
+      "resendHint": "Saving does not send anything. Set the status to “Proof sent” afterwards to render the corrected proof and get a new link."
     }
   },
   "AdminConfigurator": {

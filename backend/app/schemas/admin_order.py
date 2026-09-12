@@ -19,6 +19,7 @@ customer's own block widened, not a second one.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 
 from pydantic import BaseModel, Field
@@ -134,6 +135,26 @@ class AdminOrderArtworkOut(OrderArtworkOut):
     preview_available: bool = False
 
 
+class AdminOrderDesignOut(BaseModel):
+    """The artwork on a configured line, as the staff editor loads it (T37).
+
+    Present only on a line that carries a design. ``canvas_json`` is the **frozen**
+    ``design_json["canvas_json"]`` — Rule 1's re-editing record, never a print file — and is what
+    the correction editor opens; ``item_id`` is what a correction is addressed to, since an order
+    may carry more than one configured line.
+
+    ``stole_base_id`` and ``method`` are shown so the editor can lock them: a correction may change
+    the artwork and nothing else. ``revision_count`` is how many times this line has already been
+    corrected, so the screen can say so rather than implying the current artwork is the original.
+    """
+
+    item_id: uuid.UUID
+    stole_base_id: int
+    method: str
+    canvas_json: dict
+    revision_count: int
+
+
 class AdminOrderItemOut(OrderItemOut):
     """A frozen order line as staff read it: the customer's line plus the §11 roster table."""
 
@@ -141,6 +162,38 @@ class AdminOrderItemOut(OrderItemOut):
     # Narrowed from the customer's block to the staff one; ``None`` on every line that is not an
     # §9 upload.
     artwork: AdminOrderArtworkOut | None = None
+    # The editable artwork (T37); ``None`` on every line that is not a configured design.
+    design: AdminOrderDesignOut | None = None
+
+
+class DesignCorrectionRequest(BaseModel):
+    """Correct the artwork on one configured line of a placed order (§8, §11; T37).
+
+    ``note`` is **mandatory and minimum-length** for the same reason T32's attestation note is: this
+    edits the render source of an order the customer has already paid for, and a correction with no
+    stated reason is the record that cannot be defended when the goods are disputed.
+    """
+
+    item_id: uuid.UUID
+    canvas_json: dict
+    note: str = Field(..., min_length=3, max_length=2000)
+
+
+class DesignCorrectionOut(BaseModel):
+    """The order after a correction, plus what the correction would have cost (T37).
+
+    ``price_delta`` is what §4's three artwork-sensitive terms — printed area, vinyl press passes,
+    font licensing — would add up to today minus what they were frozen at. **It is reported, never
+    charged:** the order keeps the price it was sold at. A positive number means the shop is
+    absorbing a larger job than it sold, which is worth seeing at the moment it is chosen.
+
+    ``invalidated_proof`` says the correction killed a proof link that was live, so the customer can
+    no longer approve the superseded document and the shop must send the corrected one.
+    """
+
+    order: AdminOrderDetailOut
+    price_delta: int
+    invalidated_proof: bool
 
 
 class AdminOrderDetailOut(BaseModel):
@@ -210,6 +263,11 @@ class AdminOrderDetailOut(BaseModel):
     # `proof_approved` — the customer's token is its only source — so the staff dropdown stops
     # offering a target the server would always answer with 409.
     allowed_transitions: list[str] = Field(default_factory=list)
+    # Whether staff may still correct the artwork on this order's configured lines (T37). False
+    # once the §8 gate has opened: past ``proof_approved`` the customer has approved a specific
+    # document and material may be committed, so an edit there would break the promise the gate
+    # exists to make. A rejection is the case this is for.
+    design_editable: bool = False
 
     created_at: datetime
     items: list[AdminOrderItemOut] = Field(default_factory=list)

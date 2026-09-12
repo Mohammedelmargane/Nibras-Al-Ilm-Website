@@ -3507,6 +3507,73 @@
         }
       }
     },
+    "/admin/orders/{order_number}/design-correction": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Correct Design",
+        "description": "Correct the artwork on a placed order after the customer rejected the proof (§8, §11; T37).\n\n**The dead end this ends.** Rejecting a proof returns the order to a pre-proof state where the\nonly offered action is \"send the proof again\" — but the proof renders from the **frozen**\n``OrderItem.design_json``, and nothing could write that column after checkout. Re-sending\nproduced a byte-identical proof of the design just rejected, so the shop looped and the order\nwas effectively lost. This route is what makes the re-send mean something.\n\n**Only the artwork.** The stole, the method, the frozen panel geometry, the personalisation\nunits, the quantity and the price are what was sold and are not editable here; a change to any\nof those is a different sale, whose honest route is cancel and re-order. The price the customer\nwas quoted is kept even when today's rates would price the corrected artwork differently —\n``price_delta`` reports that difference so the shop sees what it is absorbing, and it is written\ninto the §8 audit note rather than charged.\n\n``409`` once the §8 gate has opened (``admin_orders.design_not_editable``) — past\n``proof_approved`` the customer has approved a specific document and material may be committed.\n``422`` with the validator's own specific ``design.*`` code for artwork that cannot be\nmanufactured, which is the same check against the same rows a customer's own save gets.",
+        "operationId": "correct_design_admin_orders__order_number__design_correction_post",
+        "parameters": [
+          {
+            "name": "order_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Number"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "ar",
+                "en"
+              ],
+              "type": "string",
+              "default": "ar",
+              "title": "Locale"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DesignCorrectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignCorrectionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/orders/{order_number}/transition": {
       "post": {
         "tags": [
@@ -5703,6 +5770,42 @@
         "title": "AdminOrderArtworkOut",
         "description": "§9's uploaded artwork as the **shop** reads it (phase-7 T7).\n\nA subclass rather than a sibling, so a field added to the customer's §9 block reaches staff\ntoo — the same reasoning :class:`AdminOrderItemOut` already applies to the line it hangs on.\nWhat is added is the handle for the two artwork routes and the three things a press operator\nneeds that a customer does not.\n\n**Nothing here is withheld from ``production_staff``** (D7's pattern, applied rather than\nre-litigated): staff have to open the customer's file to print it, which is the whole job. The\nD7 redaction is about contact details no shop-floor task uses, and this is the opposite case.\n\n**Still absent, as on the customer's block:** the stored URL and the storage key. An artwork\nobject and its preview both live under the non-public ``artwork/`` prefix (§13.5), and the two\nroutes below read them back through the ``StorageBackend`` behind this router's role check —\nthe ``ProductionFileOut`` precedent, which returns an id and no address for the same reason."
       },
+      "AdminOrderDesignOut": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Item Id"
+          },
+          "stole_base_id": {
+            "type": "integer",
+            "title": "Stole Base Id"
+          },
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "canvas_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Canvas Json"
+          },
+          "revision_count": {
+            "type": "integer",
+            "title": "Revision Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "stole_base_id",
+          "method",
+          "canvas_json",
+          "revision_count"
+        ],
+        "title": "AdminOrderDesignOut",
+        "description": "The artwork on a configured line, as the staff editor loads it (T37).\n\nPresent only on a line that carries a design. ``canvas_json`` is the **frozen**\n``design_json[\"canvas_json\"]`` — Rule 1's re-editing record, never a print file — and is what\nthe correction editor opens; ``item_id`` is what a correction is addressed to, since an order\nmay carry more than one configured line.\n\n``stole_base_id`` and ``method`` are shown so the editor can lock them: a correction may change\nthe artwork and nothing else. ``revision_count`` is how many times this line has already been\ncorrected, so the screen can say so rather than implying the current artwork is the original."
+      },
       "AdminOrderDetailOut": {
         "properties": {
           "order_number": {
@@ -5858,6 +5961,11 @@
             "type": "array",
             "title": "Allowed Transitions"
           },
+          "design_editable": {
+            "type": "boolean",
+            "title": "Design Editable",
+            "default": false
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -5957,6 +6065,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/AdminOrderArtworkOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "design": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminOrderDesignOut"
               },
               {
                 "type": "null"
@@ -7685,6 +7803,57 @@
         ],
         "title": "CurrencyOut",
         "description": "The authoritative backend money scale (read from the ``currency.*`` Settings, Rule 4)."
+      },
+      "DesignCorrectionOut": {
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/AdminOrderDetailOut"
+          },
+          "price_delta": {
+            "type": "integer",
+            "title": "Price Delta"
+          },
+          "invalidated_proof": {
+            "type": "boolean",
+            "title": "Invalidated Proof"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order",
+          "price_delta",
+          "invalidated_proof"
+        ],
+        "title": "DesignCorrectionOut",
+        "description": "The order after a correction, plus what the correction would have cost (T37).\n\n``price_delta`` is what §4's three artwork-sensitive terms — printed area, vinyl press passes,\nfont licensing — would add up to today minus what they were frozen at. **It is reported, never\ncharged:** the order keeps the price it was sold at. A positive number means the shop is\nabsorbing a larger job than it sold, which is worth seeing at the moment it is chosen.\n\n``invalidated_proof`` says the correction killed a proof link that was live, so the customer can\nno longer approve the superseded document and the shop must send the corrected one."
+      },
+      "DesignCorrectionRequest": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Item Id"
+          },
+          "canvas_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Canvas Json"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 3,
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "canvas_json",
+          "note"
+        ],
+        "title": "DesignCorrectionRequest",
+        "description": "Correct the artwork on one configured line of a placed order (§8, §11; T37).\n\n``note`` is **mandatory and minimum-length** for the same reason T32's attestation note is: this\nedits the render source of an order the customer has already paid for, and a correction with no\nstated reason is the record that cannot be defended when the goods are disputed."
       },
       "DesignCreateRequest": {
         "properties": {

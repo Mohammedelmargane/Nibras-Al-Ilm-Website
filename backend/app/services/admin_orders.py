@@ -47,6 +47,7 @@ from app.models.order import (
 from app.models.user import UserRole
 from app.schemas.admin_order import (
     AdminOrderArtworkOut,
+    AdminOrderDesignOut,
     AdminOrderDetailOut,
     AdminOrderItemOut,
     AdminOrderListItem,
@@ -56,7 +57,7 @@ from app.schemas.admin_order import (
 )
 from app.schemas.order import OrderArtworkOut, OrderEventOut
 from app.schemas.pricing import CurrencyOut
-from app.services import preflight, production, reports, virusscan
+from app.services import admin_design, preflight, production, reports, virusscan
 from app.services import proof as proof_service
 from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.orders import _item_detail
@@ -179,12 +180,16 @@ class ArtworkNotFound(AdminOrderError):
 
 
 async def load_order(db: AsyncSession, order_number: str) -> Order | None:
-    """Load an order by number with items, the ordered event timeline, and the payment sidecar."""
+    """Load an order by number with items, the ordered event timeline, and the payment sidecar.
+
+    ``design_revisions`` rides along because :func:`build_detail` counts them (T37) and a lazy load
+    there would be IO in an async context — the `MissingGreenlet` this codebase has met before.
+    """
     return await db.scalar(
         select(Order)
         .where(Order.order_number == order_number)
         .options(
-            selectinload(Order.items),
+            selectinload(Order.items).selectinload(OrderItem.design_revisions),
             selectinload(Order.events),
             selectinload(Order.payment),
         )
@@ -439,6 +444,29 @@ async def load_downloadable_artwork(
     return asset
 
 
+def _admin_design(item: OrderItem) -> AdminOrderDesignOut | None:
+    """The editable artwork on a configured line, or ``None`` if the line has none (T37).
+
+    The **frozen** canvas, not the live ``Design`` row: the customer may have gone on editing the
+    design they saved, and what this order prints is what it froze at checkout (Rule 3). That is
+    also what makes it the right thing to open in the correction editor — the shop is fixing the
+    thing that will actually be pressed.
+    """
+    if item.design_id is None or not item.design_json:
+        return None
+    frozen = item.design_json
+    return AdminOrderDesignOut(
+        item_id=item.id,
+        stole_base_id=int(frozen.get("stole_base_id") or 0),
+        method=str(frozen.get("method") or ""),
+        canvas_json=frozen.get("canvas_json") or {},
+        # `design_revisions` is lazy; the callers that build a detail load it explicitly. An
+        # unloaded relationship here would be a lazy IO in an async context, so it is read off the
+        # loaded collection only.
+        revision_count=len(item.design_revisions),
+    )
+
+
 def _admin_item(
     item: OrderItem, *, locale: str, scan_states: Mapping[uuid.UUID, str]
 ) -> AdminOrderItemOut:
@@ -465,15 +493,17 @@ def _admin_item(
         else _admin_artwork(base.artwork, item, scan_states=scan_states)
     )
     shared = base.model_dump(exclude={"personalization", "artwork"})
+    design = _admin_design(item)
 
     roster = base.personalization
     if roster is None:
-        return AdminOrderItemOut(**shared, artwork=artwork)
+        return AdminOrderItemOut(**shared, artwork=artwork, design=design)
 
     width = production.folder_width(max((unit.unit_index for unit in roster.units), default=0))
     return AdminOrderItemOut(
         **shared,
         artwork=artwork,
+        design=design,
         personalization=AdminPersonalizationOut(
             fields=roster.fields,
             unit_count=roster.unit_count,
@@ -551,6 +581,8 @@ def build_detail(
         ),
         # Sorted for a stable dropdown order; the set itself is the authority (§8).
         allowed_transitions=sorted(target.value for target in _allowed_targets(order)),
+        # Whether the artwork may still be corrected (T37) — false once the §8 gate has opened.
+        design_editable=admin_design.is_editable(order),
         created_at=order.created_at,
         items=[
             _admin_item(item, locale=locale, scan_states=scan_states or {}) for item in order.items
