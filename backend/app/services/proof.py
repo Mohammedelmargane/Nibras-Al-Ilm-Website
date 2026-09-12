@@ -231,6 +231,52 @@ async def approve(db: AsyncSession, token: str) -> Order:
     return order
 
 
+async def record_staff_approval(db: AsyncSession, order: Order, *, actor: str, note: str) -> Order:
+    """Record an approval the customer gave **out of band** — on WhatsApp, by phone, in person.
+
+    **Why this exists, and why it is not simply :func:`approve` with a different caller.** The
+    tokenised link is the approval this system was designed around, and it is the better one: the
+    customer's own click is unforgeable and is what the §15 Phase-4 gate is *for*. But §10 names
+    WhatsApp as the shop's primary channel, and a graduation-stole customer who confirms "yes, print
+    it" in a chat — or over the counter — has genuinely approved. Before this, that order could not
+    move: ``proof_approved`` was reachable only through the token, so an order whose customer would
+    not click a link sat at ``proof_sent`` with **no path to production at all**.
+
+    **The gate is opened, the distinction is kept.** ``actor`` is the staff member's own id, never
+    ``"customer"``, and ``note`` is **mandatory** — it records *how* the customer approved. So the
+    §8 audit log answers "who attested this, and on what basis" months later, which is exactly the
+    question a dispute over pressed material asks. A self-certifiable gate with no attestation would
+    be a weaker gate; this is a gate with a signature on it.
+
+    Raises :class:`ProofNotPending` unless the order is sitting at ``proof_sent`` — the same
+    precondition the customer's path has, so a staff approval cannot skip the proof being sent.
+    """
+    if order.status != OrderStatus.proof_sent:
+        raise ProofNotPending()
+
+    order.proof_approved_at = datetime.now(UTC)
+    order.events.append(
+        OrderEvent(
+            from_status=order.status,
+            to_status=OrderStatus.proof_approved,
+            actor=actor,
+            note=note,
+        )
+    )
+    order.status = OrderStatus.proof_approved
+
+    # The customer is told either way: they approved, so a confirmation is expected, and it is also
+    # the thing that surfaces a staff approval the customer did not actually give.
+    enqueue_notification(
+        channel=NotificationChannelKind.whatsapp,
+        template=TEMPLATE_PROOF_APPROVED,
+        recipient=order.customer_phone,
+        context={"order_number": order.order_number, "customer_name": order.customer_name},
+        locale=order.language,
+    )
+    return order
+
+
 async def reject(db: AsyncSession, token: str, *, note: str | None = None) -> Order:
     """The customer rejects the proof: back to a pre-proof state, and the link dies (Q9).
 

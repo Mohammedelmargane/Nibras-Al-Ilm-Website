@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useEffect, useState } from "react";
 
-import type { AdminOrderDetail } from "../../../lib/api/admin-orders";
+import { recordProofApproval, type AdminOrderDetail } from "../../../lib/api/admin-orders";
 import {
   PRODUCTION_FILE_KINDS,
   downloadProductionFile,
@@ -65,6 +65,22 @@ export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
     onSuccess: (job) => {
       setJobId(job.job_id);
       void queryClient.invalidateQueries({ queryKey: ["admin-production-files"] });
+    },
+  });
+
+  // §8's second door (T32). The note is the attestation, so the button stays disabled until there
+  // is one; the server enforces the same minimum and is the authority.
+  const [approvalNote, setApprovalNote] = useState("");
+  const [copied, setCopied] = useState(false);
+  const approvalMutation = useMutation({
+    mutationFn: () =>
+      recordProofApproval(order.order_number, approvalNote.trim(), locale, csrfToken ?? ""),
+    onSuccess: () => {
+      setApprovalNote("");
+      // The order itself changed status, so the detail query is what has to re-read — the gate is
+      // computed from `proof_approved_at` on the order, not from the production-file list.
+      void queryClient.invalidateQueries({ queryKey: ["admin-order"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
     },
   });
 
@@ -184,6 +200,76 @@ export function ProductionPanel({ order }: { order: AdminOrderDetail }) {
           <p className="font-medium text-amber-700">{t("gate.awaitingApproval")}</p>
         )}
       </div>
+
+      {/* The two ways the gate opens, in the order they should be preferred.
+          
+          **The customer's own click is the better approval** — it is the only one that is
+          unforgeable, which is the whole point of §8's gate. So the link comes first, and exists
+          because the platform's own WhatsApp delivery is still a stub: without it the link the
+          customer needs reaches them by no route at all.
+          
+          **Recording an approval they gave elsewhere is the fallback**, for a customer who will
+          not click a link. It demands a note saying how they approved, because that note is the
+          difference between a gate with a signature on it and one anyone may open. */}
+      {!gateOpen && order.proof_url !== null && (
+        <div className="space-y-3 rounded border border-dashed p-3">
+          <div className="space-y-1">
+            <h3 className="font-medium">{t("approval.sendTitle")}</h3>
+            <p className="text-sm text-gray-600">{t("approval.sendHint")}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                readOnly
+                dir="ltr"
+                value={order.proof_url}
+                onFocus={(event) => event.currentTarget.select()}
+                aria-label={t("approval.linkLabel")}
+                className="min-w-0 flex-1 rounded border px-2 py-1 font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    .writeText(order.proof_url as string)
+                    .then(() => setCopied(true))
+                    .catch(() => setCopied(false));
+                }}
+                className="rounded border px-3 py-1 text-sm"
+              >
+                {copied ? t("approval.copied") : t("approval.copy")}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1 border-t pt-3">
+            <h3 className="font-medium">{t("approval.recordTitle")}</h3>
+            <p className="text-sm text-gray-600">{t("approval.recordHint")}</p>
+            <label className="block">
+              <span className="mb-1 block text-sm">{t("approval.noteLabel")}</span>
+              <input
+                type="text"
+                value={approvalNote}
+                maxLength={2000}
+                onChange={(event) => setApprovalNote(event.target.value)}
+                placeholder={t("approval.notePlaceholder")}
+                className="w-full rounded border px-2 py-1 text-sm"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => approvalMutation.mutate()}
+              disabled={approvalNote.trim().length < 3 || approvalMutation.isPending || working}
+              className="rounded bg-black px-4 py-2 text-white disabled:opacity-40"
+            >
+              {approvalMutation.isPending ? t("approval.recording") : t("approval.record")}
+            </button>
+            {approvalMutation.isError && (
+              <p className="text-sm text-red-600" role="alert">
+                {errorMessage(approvalMutation.error)}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* The rendered proof (§11). The download is the reliable route to the file; the embed below
           is a convenience — mobile browsers handle inline PDFs unevenly, and the object URL only

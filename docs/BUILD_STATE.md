@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**–**T31**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T32**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T31 and not inherited:** `make lint` clean · `make test`
-**1765** backend + **671** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T32 and not inherited:** `make lint` clean · `make test`
+**1773** backend + **673** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,18 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T31 (post-Phase-7) — every ready-made design had been unusable for sixteen
+Last completed task: **T32 (post-Phase-7) — the proof gate had no door the shop could open**
+(2026-09-12), found by the product owner on the second manual pass and **a launch blocker**.
+`proof_approved` was never a transition target, the proof token was exposed nowhere, and the
+WhatsApp channel is a stub — so the only door into `proof_approved` was a link the customer could
+not receive, and the entire §6 production pipeline had no live way in. Now the admin order page
+carries the **proof link** to send through the shop's own channel (the customer's own click stays
+the preferred, unforgeable approval) **and** an **attested staff approval** for a customer who will
+not click: the staff member's id and a mandatory note saying how the customer approved, so the §8
+audit log keeps the two paths apart forever. No test caught this because `test_production` seeds
+orders already at `proof_approved` — nothing asked whether a shop could *reach* production.
+
+Previous task: **T31 (post-Phase-7) — every ready-made design had been unusable for sixteen
 days** (2026-09-12), found by the product owner clicking Templates on the first manual pass of the
 launch checklist. A seeded template stores no `strokeWidth`; Fabric's defaults are `strokeWidth: 1`
 with `stroke: null`; and the validator read "has a stroke" as **width alone**, so every template was
@@ -48,7 +59,7 @@ this and passed for all sixteen days, because it validates the *stored* canvas a
 sends the stored canvas — it sends what `loadFromJSON` hands back. Its complement now exists, and
 both new tests were confirmed to fail against the old condition.
 
-Previous task: **T30 (post-Phase-7) — `make seed` no longer overwrites a real shop**
+Before that: **T30 (post-Phase-7) — `make seed` no longer overwrites a real shop**
 (2026-09-12). T29 carried this as "one branch in `_upsert_setting`"; reading the seed first showed
 the hazard was **much wider** — every upsert assigns its columns on every run, so a re-seed resets
 every stole and vinyl **price**, `stock_qty` and `stock_length_mm` (the live §11 inventory), the
@@ -60,7 +71,7 @@ keys a new release added without touching the shop's values — the shape `LAUNC
 needed. **Zero test fixtures changed**, because the refusal sits at the CLI and preservation is
 opt-in: the concern that made T29 defer this turned out not to apply.
 
-Before that: **T29 (post-Phase-7) — the admin settings screen** (2026-09-12), which closes
+Earlier: **T29 (post-Phase-7) — the admin settings screen** (2026-09-12), which closes
 T28's finding a day after it was found. **Admin → Settings** edits **52 of the 63** `Setting` rows,
 so the five dispositions that said *"the shop sets a row"* are true as written for the first time.
 The eleven blocked rows are the hazards, not a taste list: a money definition rather than an amount,
@@ -827,6 +838,52 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T32 (post-Phase-7) — the proof gate had no door the shop could open, so production was
+  unreachable** (2026-09-12). SPEC §8, §10; §11 extension. Backend + admin UI. deps: T31.
+  **Found by the product owner on the second manual pass.** Decided with them: *"both — show the
+  link, and allow attested staff approval"*.
+  - **THE FINDING, and it was a launch blocker.** Three facts compounded, each defensible alone:
+    `proof_approved` is **never a transition target** in `_CONFIGURED_TRANSITIONS` (`api/proof.py`
+    states the intent — *"approving here is the only way `proof_approved_at` is ever set, which is
+    what makes §8's hard gate"*); the proof **token was exposed nowhere** — not in the admin schema,
+    service or UI; and the WhatsApp channel is a **logging stub**. So the only door into
+    `proof_approved` was a link the customer could not receive, `api/admin/production.py:166`
+    refuses generation until `proof_approved_at` is set, and **the entire §6 pipeline — built,
+    tested, correct — had no live way in**. Every order would have stopped at `proof_sent` forever.
+  - **Why it took manual testing.** Nothing was broken in isolation. `test_production` seeds orders
+    *already* at `proof_approved`, so the gate's downstream is thoroughly tested; the proof tests
+    drive the token path directly. No test asks "can a shop, starting from a placed order, actually
+    reach production?" — and that is the only question that would have caught it.
+  - **Fix 1 — the link, which is the preferred route.** `AdminOrderDetailOut.proof_url` carries the
+    tokenised URL whenever a token exists, so the shop can paste it into WhatsApp itself. The
+    customer's own click stays the better approval and the default: it is the only unforgeable one,
+    which is what the gate is *for*. Not a leak — this is the `admin` surface, already behind the
+    role that reads full customer contact details and downloads production files.
+  - **Fix 2 — attested staff approval, for a customer who will not click.**
+    `proof.record_staff_approval` + `POST /admin/orders/{n}/proof-approval`. §10 makes WhatsApp the
+    shop's primary channel, so "yes, print it" in a chat is the ordinary case, not an exception.
+  - **What makes the second door safe is the attestation, not the button.** `actor` is the staff
+    member's id, **never `"customer"`**, and the note is **mandatory** (min length, enforced both
+    sides) recording *how* the customer approved. So the §8 log keeps the two apart permanently —
+    `actor=customer` for a token click, `actor=<staff id>` plus a note for an attested one — which
+    is exactly the question a dispute over pressed material asks months later. A gate anyone may
+    open is a weaker gate; a gate with a signature on it is not. A staff approval also **cannot skip
+    the proof being sent**: 409 unless the order is at `proof_sent`, the same precondition the
+    customer's path has.
+  - **A correction the tests caught, recorded because it was a documentation error not a typo.**
+    The `proof_url` schema comment claimed the field goes `None` on approval *"because the token is
+    cleared then"*. It is not: `proof.approve` deliberately leaves the token alive so the customer
+    can re-open the proof they signed off — only `reject` clears it, and must. The test encoded that
+    false claim and failed. The comment and the test were corrected to match the code, rather than
+    the code changed to match the comment.
+  - **Tests (+8 backend, +2 frontend):** the gate opens; the audit log tells the two approvals
+    apart; the note is mandatory (three parametrized cases, each asserting the gate stays shut); a
+    staff approval cannot precede the proof; the link is exposed while a token lives, survives
+    approval, and is absent before the first send. The OpenAPI contract test caught the new call
+    site and passed the `proof_url` mirror against the schema unchanged.
+  - Verified: `make lint` green; `make openapi` regenerates (one new path, one Bruno request);
+    `make test` **1773** backend (**+8**) + **673** frontend (**+2**) green.
+
 - **T31 (post-Phase-7) — every ready-made design had been unusable for sixteen days, and the test
   written to prevent it passed throughout** (2026-09-12). `services/design_validation.py`; two
   tests. deps: —. **Found by the product owner clicking Templates in the editor**, on the first

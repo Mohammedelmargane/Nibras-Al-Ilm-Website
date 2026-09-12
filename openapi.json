@@ -3340,6 +3340,73 @@
         }
       }
     },
+    "/admin/orders/{order_number}/proof-approval": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Record Proof Approval",
+        "description": "Record an approval the customer gave out of band — WhatsApp, phone, or at the counter (T32).\n\n**Why the §8 gate needed a second door.** The customer's tokenised click was the only way\n``proof_approved_at`` could ever be set, which made the gate unforgeable — and left an order\nwhose customer would not click a link with **no path to production at all**. §10 makes WhatsApp\nthe shop's primary channel, so \"yes, print it\" in a chat is the ordinary case, not an exception.\n\n**The customer's own click stays the better approval and the default.** ``proof_url`` is on the\norder detail so the shop can send the link itself; this route is for when that is not going to\nhappen. The two are told apart permanently in the §8 audit log: the token path records\n``actor=\"customer\"``, this one records the staff member's id **and a mandatory note saying how\nthe customer approved**. A gate anyone may open is weaker; a gate with a signature on it is not.\n\nRefuses ``409`` unless the order is sitting at ``proof_sent`` — the same precondition the\ncustomer's path has, so this cannot skip the proof being sent in the first place.",
+        "operationId": "record_proof_approval_admin_orders__order_number__proof_approval_post",
+        "parameters": [
+          {
+            "name": "order_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Number"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "ar",
+                "en"
+              ],
+              "type": "string",
+              "default": "ar",
+              "title": "Locale"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProofApprovalRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOrderDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/orders/{order_number}/transition": {
       "post": {
         "tags": [
@@ -5672,6 +5739,17 @@
               }
             ],
             "title": "Proof Approved At"
+          },
+          "proof_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proof Url"
           },
           "allowed_transitions": {
             "items": {
@@ -9555,6 +9633,22 @@
         ],
         "title": "ProductionJobOut",
         "description": "The queued generation job (§6 — the endpoint returns a job id, the worker does the work)."
+      },
+      "ProofApprovalRequest": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 3,
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "note"
+        ],
+        "title": "ProofApprovalRequest",
+        "description": "Record an approval the customer gave out of band (§8, T32).\n\n``note`` is **mandatory and minimum-length**, because it is the whole difference between this\nand a self-certifiable gate: it records *how* the customer approved — \"confirmed on WhatsApp\n19:40\", \"approved at the counter\" — so the §8 audit log can answer, months later, who attested\nthis and on what basis. That is the question a dispute over pressed material asks."
       },
       "ProofOut": {
         "properties": {

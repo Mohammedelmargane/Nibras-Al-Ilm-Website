@@ -187,10 +187,22 @@ class AdminOrderDetailOut(BaseModel):
     # from a plain catalogue line, and would offer production controls on both.
     is_configured: bool = False
     # The §8 gate as timestamps, so the admin surface can show *why* generation is unavailable
-    # rather than only that it is. `proof_approved_at` is set exclusively by the customer's
-    # tokenised approval (T11) — staff can read it here, never write it.
+    # rather than only that it is.
     proof_sent_at: datetime | None = None
     proof_approved_at: datetime | None = None
+    # The tokenised approval link, while one is live (T32). Exposed so the shop can send it through
+    # its own channel — §10 makes WhatsApp primary and the platform's own WhatsApp delivery is still
+    # a stub, so without this the link the customer needs reaches them by no route at all. The
+    # customer clicking it stays the preferred approval: it is the only one that is unforgeable.
+    #
+    # Not a leak: this is the `admin` surface, already behind the role that can read the customer's
+    # full contact details and download the production files.
+    #
+    # Present whenever a token exists, which is any time after the proof was sent — **including
+    # after approval**, because `proof.approve` deliberately leaves the token alive so the customer
+    # can re-open the proof they signed off. It is `None` only before the first send and after a
+    # rejection, which *does* clear the token (a rejected proof's link must not work again).
+    proof_url: str | None = None
 
     # The legal next statuses from this order's current state, per its composition (§8). Served
     # rather than re-derived client-side: the transition graph is server business logic (Rule 4),
@@ -208,6 +220,18 @@ class PaymentVerifyRequest(BaseModel):
     """Mark a bank-transfer payment verified (§10); the optional bank transaction reference."""
 
     reference: str | None = Field(default=None, max_length=255)
+
+
+class ProofApprovalRequest(BaseModel):
+    """Record an approval the customer gave out of band (§8, T32).
+
+    ``note`` is **mandatory and minimum-length**, because it is the whole difference between this
+    and a self-certifiable gate: it records *how* the customer approved — "confirmed on WhatsApp
+    19:40", "approved at the counter" — so the §8 audit log can answer, months later, who attested
+    this and on what basis. That is the question a dispute over pressed material asks.
+    """
+
+    note: str = Field(..., min_length=3, max_length=2000)
 
 
 class StatusTransitionRequest(BaseModel):

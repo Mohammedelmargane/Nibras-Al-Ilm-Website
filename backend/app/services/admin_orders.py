@@ -55,6 +55,7 @@ from app.schemas.admin_order import (
 from app.schemas.order import OrderArtworkOut, OrderEventOut
 from app.schemas.pricing import CurrencyOut
 from app.services import preflight, production, reports, virusscan
+from app.services import proof as proof_service
 from app.services.notifications import NotificationChannelKind, enqueue_notification
 from app.services.orders import _item_detail
 from app.services.payments import PaymentContext, get_payment_provider
@@ -538,6 +539,13 @@ def build_detail(
         is_configured=is_configured(order),
         proof_sent_at=order.proof_sent_at,
         proof_approved_at=order.proof_approved_at,
+        # Only while a token is live: `send_proof` mints one and approval/rejection clears it, so a
+        # link is offered exactly when it can still be used (T32).
+        proof_url=(
+            proof_service.proof_url(order.proof_token, locale=order.language)
+            if order.proof_token
+            else None
+        ),
         # Sorted for a stable dropdown order; the set itself is the authority (§8).
         allowed_transitions=sorted(target.value for target in _allowed_targets(order)),
         created_at=order.created_at,

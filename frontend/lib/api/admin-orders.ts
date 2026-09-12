@@ -168,6 +168,10 @@ export const adminOrderDetailSchema = z.object({
   proof_sent_at: z.string().nullable(),
   // Set **only** by the customer's tokenised approval — staff read it, never write it (§8).
   proof_approved_at: z.string().nullable(),
+  // The tokenised approval link while a token exists, so the shop can send it through its own
+  // channel (§10's WhatsApp delivery is still a stub). Null before the first send and after a
+  // rejection, which clears the token.
+  proof_url: z.string().nullable(),
   // The legal next statuses from the current state, computed by the server's own §8 graph. The
   // transition dropdown renders exactly these rather than the full ORDER_STATUSES domain, so the
   // UI cannot offer an edge the server would reject — and there is no second copy of the graph
@@ -263,6 +267,26 @@ export function transitionOrder(
   );
 }
 
+
+// Record an approval the customer gave out of band — WhatsApp, phone, at the counter (T32).
+//
+// The customer's own tokenised click stays the better approval and the preferred route: it is the
+// only one that is unforgeable, which is what §8's gate is for. This is the fallback for a customer
+// who will not click a link, and `note` is mandatory because it is the attestation — the §8 audit
+// log records the staff member's id and *how* the customer approved, so the two paths stay told
+// apart permanently.
+export function recordProofApproval(
+  orderNumber: string,
+  note: string,
+  locale: Locale,
+  csrfToken: string,
+): Promise<AdminOrderDetail> {
+  return apiFetch(
+    `/admin/orders/${encodeURIComponent(orderNumber)}/proof-approval${queryString({ locale })}`,
+    adminOrderDetailSchema,
+    jsonInit("POST", csrfToken, { note }),
+  );
+}
 
 // --- §9 artwork (phase-7 T7) ------------------------------------------------
 

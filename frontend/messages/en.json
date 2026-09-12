@@ -520,6 +520,19 @@
         "approvedAt": "Customer approved",
         "awaitingApproval": "Waiting for the customer to approve the proof."
       },
+      "approval": {
+        "sendTitle": "Send the proof link to the customer",
+        "sendHint": "Paste this into WhatsApp. When the customer opens it and approves, the approval is recorded as theirs — which is the strongest record you can have if they later dispute what was printed.",
+        "linkLabel": "Customer proof link",
+        "copy": "Copy link",
+        "copied": "Copied",
+        "recordTitle": "Or record an approval they already gave",
+        "recordHint": "For a customer who won't open a link. This opens production, so say how they approved — it is stored against your name in the order history.",
+        "noteLabel": "How did the customer approve?",
+        "notePlaceholder": "e.g. confirmed on WhatsApp 19:40",
+        "record": "Record customer approval",
+        "recording": "Recording…"
+      },
       "proofTitle": "Rendered proof",
       "proofPending": "The proof has not been rendered yet.",
       "openProof": "Open the proof",
@@ -595,6 +608,7 @@
       "generic": "Something went wrong. Please try again.",
       "admin_orders_not_found": "Order not found.",
       "admin_orders_illegal_transition": "That status change is not allowed for this order.",
+      "admin_orders_proof_not_pending": "This order isn’t waiting for proof approval. Send the proof first.",
       "admin_orders_waybill_not_shippable": "A waybill number can only be recorded when the order ships.",
       "admin_orders_cancellation_note_required": "A note is required to cancel an order.",
       "admin_orders_payment_not_verifiable": "This payment cannot be verified in its current state.",

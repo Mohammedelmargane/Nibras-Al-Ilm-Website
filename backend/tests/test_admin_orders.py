@@ -1304,3 +1304,136 @@ async def test_the_preview_survives_the_asset_row_going_away(admin_client, uploa
     # And the panel says so rather than claiming a status it cannot know.
     detail = await admin_client.get(f"/admin/orders/{order_number}", headers=staff)
     assert _artwork_of(detail.json())["virus_scan_status"] is None
+
+
+# --- §8's second door: an approval the customer gave out of band (T32) --------------------------
+# The tokenised click was the *only* writer of `proof_approved_at`, which made the gate unforgeable
+# and left an order whose customer would not click a link with no path to production at all. §10
+# makes WhatsApp the shop's primary channel, so "yes, print it" in a chat is the ordinary case.
+# These pin the thing that makes the second door safe: the two approvals stay told apart forever.
+
+
+async def _awaiting_approval(db_session: AsyncSession, *, method: str = "vinyl") -> Order:
+    """A configured order sitting at ``proof_sent`` with a live token, as `send_proof` leaves it."""
+    order = await _seed_configured_order(db_session, method=method)
+    order.status = OrderStatus.proof_sent
+    order.proof_sent_at = datetime(2026, 9, 12, 17, 0, tzinfo=UTC)
+    order.proof_token = "tok-t32-staff-approval"
+    order.proof_approved_at = None
+    await db_session.flush()
+    return order
+
+
+async def test_staff_can_record_an_out_of_band_approval_and_it_opens_the_gate(
+    admin_client, seed, db_session
+):
+    order = await _awaiting_approval(db_session)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.post(
+        f"/admin/orders/{order.order_number}/proof-approval",
+        json={"note": "confirmed on WhatsApp 19:40"},
+        headers=admin,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "proof_approved"
+    # `proof_approved_at` is what `api/admin/production` checks, so this *is* the gate opening.
+    assert body["proof_approved_at"] is not None
+
+    await db_session.refresh(order)
+    assert order.proof_approved_at is not None
+
+
+async def test_the_audit_log_tells_a_staff_approval_from_the_customers_own(
+    admin_client, seed, db_session
+):
+    """The whole reason the second door is safe: the distinction survives in the §8 log.
+
+    A gate anyone may open is a weaker gate. A gate with a signature on it is not — and months
+    later, a dispute about pressed material asks exactly this question.
+    """
+    order = await _awaiting_approval(db_session)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.post(
+        f"/admin/orders/{order.order_number}/proof-approval",
+        json={"note": "approved at the counter"},
+        headers=admin,
+    )
+    assert resp.status_code == 200, resp.text
+
+    event = next(e for e in resp.json()["events"] if e["to_status"] == "proof_approved")
+    assert event["actor"] != "customer", "a staff approval must never impersonate the customer"
+    assert event["note"] == "approved at the counter"
+
+
+@pytest.mark.parametrize("note", ["", "  ", "ok"])
+async def test_a_note_is_mandatory_because_it_is_the_attestation(
+    admin_client, seed, db_session, note: str
+):
+    """Without *how* the customer approved, this is a self-certifiable gate with no signature."""
+    order = await _awaiting_approval(db_session)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.post(
+        f"/admin/orders/{order.order_number}/proof-approval",
+        json={"note": note},
+        headers=admin,
+    )
+    assert resp.status_code == 422, resp.text
+    await db_session.refresh(order)
+    assert order.proof_approved_at is None, "a refused attestation must not open the gate"
+
+
+async def test_staff_approval_cannot_skip_the_proof_being_sent(admin_client, seed, db_session):
+    """The same precondition the customer's path has: approval presupposes a proof."""
+    order = await _seed_configured_order(db_session)
+    order.status = OrderStatus.payment_confirmed
+    order.proof_approved_at = None
+    await db_session.flush()
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.post(
+        f"/admin/orders/{order.order_number}/proof-approval",
+        json={"note": "customer said yes before we sent anything"},
+        headers=admin,
+    )
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "admin_orders.proof_not_pending"
+
+
+async def test_the_proof_link_is_exposed_so_the_shop_can_send_it_itself(
+    admin_client, seed, db_session
+):
+    """§10 makes WhatsApp primary and the platform's own delivery is a stub, so without this the
+    link the customer needs reaches them by no route at all.
+
+    It stays available after approval, because `proof.approve` leaves the token alive on purpose —
+    the customer can re-open the proof they signed off. Only a **rejection** kills the link.
+    """
+    order = await _awaiting_approval(db_session)
+    admin = await _login_admin(db_session, admin_client)
+
+    detail = await admin_client.get(f"/admin/orders/{order.order_number}", headers=admin)
+    assert detail.status_code == 200, detail.text
+    assert order.proof_token in detail.json()["proof_url"]
+
+    await admin_client.post(
+        f"/admin/orders/{order.order_number}/proof-approval",
+        json={"note": "confirmed on WhatsApp"},
+        headers=admin,
+    )
+    after = await admin_client.get(f"/admin/orders/{order.order_number}", headers=admin)
+    assert order.proof_token in after.json()["proof_url"]
+
+
+async def test_an_order_with_no_proof_yet_offers_no_link(admin_client, seed, db_session):
+    order = await _seed_configured_order(db_session)
+    order.status = OrderStatus.payment_confirmed
+    order.proof_token = None
+    await db_session.flush()
+    admin = await _login_admin(db_session, admin_client)
+
+    detail = await admin_client.get(f"/admin/orders/{order.order_number}", headers=admin)
+    assert detail.json()["proof_url"] is None

@@ -38,11 +38,13 @@ from app.schemas.admin_order import (
     AdminOrderDetailOut,
     AdminOrderQueue,
     PaymentVerifyRequest,
+    ProofApprovalRequest,
     StatusTransitionRequest,
 )
 from app.schemas.catalogue import Locale
 from app.services import admin_orders as service
 from app.services import pricing, virusscan
+from app.services import proof as proof_service
 
 # One guard object, referenced both at the router level and by the handlers that need to know
 # *which* staff role is asking. FastAPI caches a dependency by the callable's identity, so reusing
@@ -287,6 +289,54 @@ async def verify_payment(
 
 
 # --- Status transitions (§8, §11) -------------------------------------------
+
+
+@router.post("/{order_number}/proof-approval")
+async def record_proof_approval(
+    order_number: str,
+    payload: ProofApprovalRequest,
+    locale: Locale = "ar",
+    session: SessionData = Depends(require_csrf),
+    db: AsyncSession = Depends(get_session),
+) -> AdminOrderDetailOut:
+    """Record an approval the customer gave out of band — WhatsApp, phone, or at the counter (T32).
+
+    **Why the §8 gate needed a second door.** The customer's tokenised click was the only way
+    ``proof_approved_at`` could ever be set, which made the gate unforgeable — and left an order
+    whose customer would not click a link with **no path to production at all**. §10 makes WhatsApp
+    the shop's primary channel, so "yes, print it" in a chat is the ordinary case, not an exception.
+
+    **The customer's own click stays the better approval and the default.** ``proof_url`` is on the
+    order detail so the shop can send the link itself; this route is for when that is not going to
+    happen. The two are told apart permanently in the §8 audit log: the token path records
+    ``actor="customer"``, this one records the staff member's id **and a mandatory note saying how
+    the customer approved**. A gate anyone may open is weaker; a gate with a signature on it is not.
+
+    Refuses ``409`` unless the order is sitting at ``proof_sent`` — the same precondition the
+    customer's path has, so this cannot skip the proof being sent in the first place.
+    """
+    order = await _load_or_404(db, order_number)
+    try:
+        await proof_service.record_staff_approval(
+            db,
+            order,
+            actor=session.user_id or "system",
+            note=payload.note.strip(),
+        )
+    except proof_service.ProofNotPending as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "admin_orders.proof_not_pending"},
+        ) from exc
+    await db.commit()
+    currency = await pricing.resolve_currency(db)
+    return service.build_detail(
+        order,
+        locale=locale,
+        currency=currency,
+        role=session.role,
+        scan_states=await service.artwork_scan_states(db, order),
+    )
 
 
 @router.post("/{order_number}/transition")
