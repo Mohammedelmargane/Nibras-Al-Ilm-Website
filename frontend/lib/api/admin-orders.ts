@@ -268,6 +268,24 @@ export function transitionOrder(
 }
 
 
+// Record that the cash for a §10 cash order has arrived (T33).
+//
+// A *payment* action, not a status one: by the time the money lands the order is already shipped or
+// waiting at the counter, so this moves `payment_status` and leaves the §8 lifecycle alone. No body
+// — unlike a bank transfer there is no reference to check; the fact recorded is that someone handed
+// over cash.
+export function recordCashPayment(
+  orderNumber: string,
+  locale: Locale,
+  csrfToken: string,
+): Promise<AdminOrderDetail> {
+  return apiFetch(
+    `/admin/orders/${encodeURIComponent(orderNumber)}/cash-payment${queryString({ locale })}`,
+    adminOrderDetailSchema,
+    { method: "POST", headers: { [CSRF_HEADER]: csrfToken } },
+  );
+}
+
 // Record an approval the customer gave out of band — WhatsApp, phone, at the counter (T32).
 //
 // The customer's own tokenised click stays the better approval and the preferred route: it is the

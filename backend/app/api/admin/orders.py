@@ -291,6 +291,41 @@ async def verify_payment(
 # --- Status transitions (§8, §11) -------------------------------------------
 
 
+@router.post("/{order_number}/cash-payment")
+async def record_cash_payment(
+    order_number: str,
+    locale: Locale = "ar",
+    session: SessionData = Depends(require_csrf),
+    db: AsyncSession = Depends(get_session),
+) -> AdminOrderDetailOut:
+    """Record that the cash for a §10 cash order has arrived (T33).
+
+    The counterpart to a cash order being allowed into production unpaid. It moves
+    ``payment_status`` and the `Payment` sidecar and **not** the §8 status, because by the time the
+    money arrives the order is already shipped or waiting at the counter, and pulling it back to
+    ``payment_confirmed`` would rewrite its history to claim the money came first.
+
+    No body: there is nothing to supply. Unlike a bank transfer there is no reference to check — the
+    fact being recorded is that a person handed over cash.
+
+    ``409`` for anything that is not a cash order still awaiting its money.
+    """
+    order = await _load_or_404(db, order_number)
+    try:
+        await service.record_cash_payment(db, order, actor=session.user_id or "system")
+    except service.AdminOrderError as exc:
+        raise _http_error(exc) from exc
+    await db.commit()
+    currency = await pricing.resolve_currency(db)
+    return service.build_detail(
+        order,
+        locale=locale,
+        currency=currency,
+        role=session.role,
+        scan_states=await service.artwork_scan_states(db, order),
+    )
+
+
 @router.post("/{order_number}/proof-approval")
 async def record_proof_approval(
     order_number: str,

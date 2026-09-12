@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**–**T32**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T33**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T32 and not inherited:** `make lint` clean · `make test`
-**1773** backend + **673** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T33 and not inherited:** `make lint` clean · `make test`
+**1782** backend + **675** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,24 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T32 (post-Phase-7) — the proof gate had no door the shop could open**
+Last completed task: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
+undeliverable** (2026-09-12), found by the product owner on the third manual pass and **a larger
+blocker than T32's**. `payment_confirmed` is reachable only through `verify_payment`, which requires
+bank transfer's `awaiting_verification`; both cash methods sit at `pending`, so from
+`awaiting_payment` the only target was `cancelled` — **two of §10's four payment methods could not
+be fulfilled at all**, standard orders included. Now an unpaid cash order may do whatever a paid one
+may do **except be refunded**, and `record_cash_payment` marks the money in when the courier remits
+or the customer pays at the counter — a payment action, not a status one, because by then the order
+is already shipped. The risk the decision accepted is made visible: the queue flags **unpaid** on
+any order with material committed. Bank transfer still requires verification first.
+
+**Three manual passes, three findings, one shape** (T31, T32, T33): each component was correct and
+tested in isolation, and **no test walked the journey**. `test_production` seeds orders already at
+`proof_approved`; the template test validated the stored row rather than what the browser sends; the
+transition graph was tested edge by edge and never "can a cash order get anywhere from checkout".
+More unit tests would not have closed any of the three.
+
+Previous task: **T32 (post-Phase-7) — the proof gate had no door the shop could open**
 (2026-09-12), found by the product owner on the second manual pass and **a launch blocker**.
 `proof_approved` was never a transition target, the proof token was exposed nowhere, and the
 WhatsApp channel is a stub — so the only door into `proof_approved` was a link the customer could
@@ -48,7 +65,7 @@ not click: the staff member's id and a mandatory note saying how the customer ap
 audit log keeps the two paths apart forever. No test caught this because `test_production` seeds
 orders already at `proof_approved` — nothing asked whether a shop could *reach* production.
 
-Previous task: **T31 (post-Phase-7) — every ready-made design had been unusable for sixteen
+Before that: **T31 (post-Phase-7) — every ready-made design had been unusable for sixteen
 days** (2026-09-12), found by the product owner clicking Templates on the first manual pass of the
 launch checklist. A seeded template stores no `strokeWidth`; Fabric's defaults are `strokeWidth: 1`
 with `stroke: null`; and the validator read "has a stroke" as **width alone**, so every template was
@@ -59,7 +76,7 @@ this and passed for all sixteen days, because it validates the *stored* canvas a
 sends the stored canvas — it sends what `loadFromJSON` hands back. Its complement now exists, and
 both new tests were confirmed to fail against the old condition.
 
-Before that: **T30 (post-Phase-7) — `make seed` no longer overwrites a real shop**
+Earlier: **T30 (post-Phase-7) — `make seed` no longer overwrites a real shop**
 (2026-09-12). T29 carried this as "one branch in `_upsert_setting`"; reading the seed first showed
 the hazard was **much wider** — every upsert assigns its columns on every run, so a re-seed resets
 every stole and vinyl **price**, `stock_qty` and `stock_length_mm` (the live §11 inventory), the
@@ -838,6 +855,57 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was undeliverable**
+  (2026-09-12). SPEC §8, §10. Backend + admin UI. deps: T32. **Found by the product owner on the
+  third manual pass.** Decided with them: *"produce first, record cash on handover"*.
+  - **THE FINDING, and it is larger than T32's.** `admin_orders.py:16` documents the intent —
+    *"`payment_confirmed` is deliberately **not** a generic-transition target"* — and it is reached
+    only through `verify_payment`, which requires `payment_status == awaiting_verification`. That is
+    **bank transfer's state alone**. Cash on delivery and cash on pickup both sit at `pending` from
+    checkout, so from `awaiting_payment` the only legal target was `cancelled`. **Two of §10's four
+    payment methods could not be fulfilled at all** — and because both graphs share that row,
+    standard catalogue orders were stuck too, not just configured ones. For a Libyan shop, COD is
+    plausibly the dominant method.
+  - **The graph was written around the case where money comes first, and generalised.** For bank
+    transfer "payment before material" is right and stays enforced (pinned by a test). For cash the
+    money arrives *at handover* — after production — so the precondition was not a safeguard but an
+    impossibility.
+  - **Fix 1 — an unpaid cash order may do whatever a paid one may do, except be refunded.**
+    Expressed as `graph[payment_confirmed] - {refunded}` rather than a second set of edges, so the
+    §8 pipeline stays defined in one place and a cash order cannot drift from a paid one. There is
+    nothing to refund before any money has arrived, which is the one thing it may not do.
+  - **Fix 2 — `record_cash_payment` + `POST /admin/orders/{n}/cash-payment`**, the counterpart. The
+    providers were already right: `pickup.verify`'s docstring reads *"cash paid at the counter: mark
+    paid"*. Only the admin gate was wrong.
+  - **Deliberately not a status transition.** By the time the cash arrives the order is wherever
+    fulfilment left it — `shipped`, `ready_for_pickup`, sometimes `completed` — and pulling it back
+    to `payment_confirmed` would rewrite its history to say the money came first.
+    `Order.payment_status` is the authoritative payment column (§3 / the T6 sidecar rule), so this
+    moves that and the `Payment` row and leaves §8's lifecycle alone. **The two axes are independent
+    for a cash order, which is what "cash on delivery" means.** The §8 log still records *when* the
+    money arrived (`from_status == to_status`, note "cash payment received"), because that is an
+    auditable fact even though nothing moved.
+  - **The risk is named and made visible**, which is the condition the decision was taken under: a
+    cash order can commit material before anyone has paid. The order queue now flags **unpaid** on
+    any order at `in_production`, `quality_check`, `ready_for_pickup` or `shipped` whose money has
+    not arrived — the shop's exposure at a glance, computed from `payment_status` rather than
+    inferred from the lifecycle.
+  - **Also fixed, the same report's first half: the proof action read backwards.** The §8 status
+    names describe things already done, so "Proof sent" reads as *recording* a send — while choosing
+    it is what **renders the proof, mints the link and sends it**. The status was not renamed (the
+    audit log, the customer's order page and the reports all share it); selecting it now says so,
+    and points at the production section where T32's link can be copied afterwards.
+  - **Tests (+9):** the deadlock itself, parametrized over both cash methods **and** both order
+    shapes (configured and standard — the standard half is the one that would have been missed);
+    bank transfer still requiring verification first; recording cash marking it paid while moving no
+    status; a double record refused; and a bank-transfer order refused by the cash route. Two test
+    fixtures were corrected along the way — a hand-built order with no `Payment` sidecar is not a
+    shape production can produce, and reading `order.payment` off the relationship lazy-loaded
+    outside the async context; the service gained the same `payment is None` guard `verify_payment`
+    already had.
+  - Verified: `make lint` green; `make openapi` regenerates (one new path, one Bruno request);
+    `make test` **1782** backend (**+9**) + **675** frontend (**+2**) green.
+
 - **T32 (post-Phase-7) — the proof gate had no door the shop could open, so production was
   unreachable** (2026-09-12). SPEC §8, §10; §11 extension. Backend + admin UI. deps: T31.
   **Found by the product owner on the second manual pass.** Decided with them: *"both — show the

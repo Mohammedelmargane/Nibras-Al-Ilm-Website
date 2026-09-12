@@ -8,6 +8,7 @@ import { ArtworkPanel } from "./ArtworkPanel";
 import { PersonalizationTable } from "./PersonalizationTable";
 import { ProductionPanel } from "./ProductionPanel";
 import {
+  recordCashPayment,
   transitionOrder,
   verifyPayment,
   type AdminOrderDetail as AdminOrderDetailData,
@@ -86,6 +87,11 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
     onSuccess: onMutated,
   });
 
+  const cashMutation = useMutation({
+    mutationFn: () => recordCashPayment(orderNumber, locale, csrfToken ?? ""),
+    onSuccess: onMutated,
+  });
+
   const transitionMutation = useMutation({
     mutationFn: () =>
       transitionOrder(
@@ -122,7 +128,15 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
   // a variant that promises none.
   const shipping = toStatus === "shipped";
   const csrfReady = csrfToken !== null;
-  const busy = verifyMutation.isPending || transitionMutation.isPending;
+  // A cash order whose money has not arrived yet. `payment_status` is the authoritative column
+  // (§3), so this reads it rather than inferring from the lifecycle — the point of T33 is that the
+  // two are independent for a cash order.
+  const canRecordCash =
+    (order.payment_method === "cash_on_delivery" || order.payment_method === "cash_on_pickup") &&
+    order.payment_status === "pending";
+
+  const busy =
+    verifyMutation.isPending || transitionMutation.isPending || cashMutation.isPending;
   const canTransition =
     csrfReady && !busy && toStatus !== "" && (!noteRequired || note.trim() !== "");
   // A terminal order (completed/cancelled/refunded) has no legal targets at all — show why rather
@@ -277,6 +291,30 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
         </section>
       )}
 
+      {/* §10 cash orders: the money arrives at handover, so this is a *payment* action and not a
+          status one — the order stays wherever fulfilment left it (T33). Offered whenever the cash
+          is still outstanding, including after the goods have gone out, which is exactly when a
+          courier remits. */}
+      {canRecordCash && (
+        <section className="space-y-3 rounded border p-4">
+          <h2 className="text-lg font-semibold">{t("actions.recordCash")}</h2>
+          <p className="max-w-prose text-sm text-gray-600">{t("actions.recordCashHint")}</p>
+          {cashMutation.isError && (
+            <p className="text-red-600" role="alert">
+              {errorMessage(cashMutation.error)}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => cashMutation.mutate()}
+            disabled={!csrfReady || busy}
+            className="rounded bg-black px-4 py-2 text-white disabled:opacity-40"
+          >
+            {cashMutation.isPending ? t("actions.recordingCash") : t("actions.confirmCash")}
+          </button>
+        </section>
+      )}
+
       {order.is_configured && <ProductionPanel order={order} />}
 
       <section className="space-y-3 rounded border p-4">
@@ -314,6 +352,13 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
                 />
                 <span className="block text-xs text-gray-600">{t("actions.waybillHint")}</span>
               </label>
+            )}
+            {/* The status names read as records of something already done, and for this one that
+                is backwards: choosing it is what renders the proof, mints the link and sends it.
+                Said plainly here rather than renaming the §8 status, which the audit log, the
+                customer's order page and the reports all share. */}
+            {toStatus === "proof_sent" && (
+              <p className="max-w-prose text-sm text-amber-700">{t("actions.proofSentHint")}</p>
             )}
             <label className="block space-y-1">
               <span className="text-sm font-medium">

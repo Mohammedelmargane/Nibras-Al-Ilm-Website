@@ -502,6 +502,11 @@
       "verifyPayment": "Verify payment",
       "verifyReference": "Bank transaction reference (optional)",
       "confirmVerify": "Mark payment verified",
+      "recordCash": "Record cash payment",
+      "recordCashHint": "This order is paid in cash on handover, so it can go into production before the money arrives. Record the payment once the courier has remitted or the customer has paid at the counter. It marks the order paid and does not change its status.",
+      "confirmCash": "Mark cash received",
+      "recordingCash": "Recording…",
+      "proofSentHint": "Choosing this is what renders the proof and sends the customer their approval link — do it now, not after sending something yourself. You can copy the link afterwards from the production section.",
       "transition": "Update status",
       "newStatus": "New status",
       "chooseStatus": "Choose a status…",
@@ -512,6 +517,7 @@
       "apply": "Apply",
       "noTransitions": "No status changes are available for this order."
     },
+    "unpaidFlag": "unpaid",
     "production": {
       "title": "Production files",
       "gate": {

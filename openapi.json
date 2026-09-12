@@ -3340,6 +3340,63 @@
         }
       }
     },
+    "/admin/orders/{order_number}/cash-payment": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Record Cash Payment",
+        "description": "Record that the cash for a §10 cash order has arrived (T33).\n\nThe counterpart to a cash order being allowed into production unpaid. It moves\n``payment_status`` and the `Payment` sidecar and **not** the §8 status, because by the time the\nmoney arrives the order is already shipped or waiting at the counter, and pulling it back to\n``payment_confirmed`` would rewrite its history to claim the money came first.\n\nNo body: there is nothing to supply. Unlike a bank transfer there is no reference to check — the\nfact being recorded is that a person handed over cash.\n\n``409`` for anything that is not a cash order still awaiting its money.",
+        "operationId": "record_cash_payment_admin_orders__order_number__cash_payment_post",
+        "parameters": [
+          {
+            "name": "order_number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Order Number"
+            }
+          },
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "ar",
+                "en"
+              ],
+              "type": "string",
+              "default": "ar",
+              "title": "Locale"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOrderDetailOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/orders/{order_number}/proof-approval": {
       "post": {
         "tags": [

@@ -35,7 +35,8 @@ from app.main import app
 from app.models.asset import UploadedAsset, VirusScanStatus
 from app.models.configurator import PrintMethod
 from app.models.design import Design
-from app.models.order import Order, OrderEvent, OrderStatus
+from app.models.order import Order, OrderEvent, OrderStatus, PaymentMethod, PaymentStatus
+from app.models.payment import Payment
 from app.models.personalization import EntrySource, PersonalizationEntry, PersonalizationSet
 from app.models.setting import Setting
 from app.models.user import User, UserRole
@@ -1437,3 +1438,138 @@ async def test_an_order_with_no_proof_yet_offers_no_link(admin_client, seed, db_
 
     detail = await admin_client.get(f"/admin/orders/{order.order_number}", headers=admin)
     assert detail.json()["proof_url"] is None
+
+
+# --- §10 cash orders: the money arrives at handover (T33) ---------------------------------------
+# The §8 graph was written around bank transfer, where the money lands first — `payment_confirmed`
+# is reachable only through `verify_payment`, which requires the bank-transfer
+# `awaiting_verification` state. Cash on delivery and cash on pickup both sit at `pending`, so they
+# could reach no status but `cancelled`: **every COD and pickup order was undeliverable**, standard
+# ones included. Found by the product owner on the third manual pass.
+
+
+async def _cash_order(
+    db_session: AsyncSession, *, method: PaymentMethod, configured: bool
+) -> Order:
+    """A placed cash order sitting where checkout leaves it: awaiting_payment / pending."""
+    if configured:
+        order = await _seed_configured_order(db_session)
+    else:
+        order = Order(
+            order_number=f"NB-2026-C{int(method is PaymentMethod.cash_on_pickup)}{configured:d}",
+            customer_name="سيف",
+            customer_phone=_PHONE,
+            status=OrderStatus.awaiting_payment,
+            payment_method=method,
+            payment_status=PaymentStatus.pending,
+            grand_total=120_000,
+        )
+        db_session.add(order)
+        await db_session.flush()
+        # Every real checkout writes one `Payment` sidecar per order (T6), and `stamp_status`
+        # writes through it — a hand-built order without one is not a shape production can produce.
+        db_session.add(Payment(order_id=order.id, method=method))
+        await db_session.flush()
+        return order
+    order.status = OrderStatus.awaiting_payment
+    order.payment_method = method
+    order.payment_status = PaymentStatus.pending
+    order.proof_approved_at = None
+    # Queried, never read off the relationship: `_seed_configured_order` does not eager-load
+    # `payment`, and touching it here would lazy-load outside the async context.
+    existing = await db_session.scalar(select(Payment).where(Payment.order_id == order.id))
+    if existing is None:
+        db_session.add(Payment(order_id=order.id, method=method))
+    else:
+        existing.method = method
+    await db_session.flush()
+    return order
+
+
+@pytest.mark.parametrize("method", [PaymentMethod.cash_on_delivery, PaymentMethod.cash_on_pickup])
+async def test_a_cash_order_can_reach_production_without_being_paid_first(
+    admin_client, seed, db_session, method: PaymentMethod
+):
+    """The deadlock, in the form the shop hit it: a cash order that could only be cancelled."""
+    order = await _cash_order(db_session, method=method, configured=True)
+    admin = await _login_admin(db_session, admin_client)
+
+    detail = await admin_client.get(f"/admin/orders/{order.order_number}", headers=admin)
+    allowed = detail.json()["allowed_transitions"]
+    assert "proof_sent" in allowed, f"a cash order must be able to start the proof flow: {allowed}"
+    # Nothing to refund yet — that is the one thing a paid order may do and this may not.
+    assert "refunded" not in allowed
+
+
+@pytest.mark.parametrize("method", [PaymentMethod.cash_on_delivery, PaymentMethod.cash_on_pickup])
+async def test_an_unpaid_cash_catalogue_order_can_still_be_fulfilled(
+    admin_client, seed, db_session, method: PaymentMethod
+):
+    """A standard order was stuck too — the graph's `awaiting_payment` row is shared."""
+    order = await _cash_order(db_session, method=method, configured=False)
+    admin = await _login_admin(db_session, admin_client)
+
+    detail = await admin_client.get(f"/admin/orders/{order.order_number}", headers=admin)
+    allowed = set(detail.json()["allowed_transitions"])
+    assert {"shipped", "ready_for_pickup"} <= allowed, allowed
+
+
+async def test_a_bank_transfer_order_still_has_to_be_verified_first(admin_client, seed, db_session):
+    """The rule that was right: money before material, when the money is supposed to come first."""
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed, method="bank_transfer")
+    admin = await _login_admin(db_session, admin_client)
+
+    detail = await admin_client.get(f"/admin/orders/{order_number}", headers=admin)
+    assert detail.json()["allowed_transitions"] == ["cancelled"]
+
+
+@pytest.mark.parametrize("method", [PaymentMethod.cash_on_delivery, PaymentMethod.cash_on_pickup])
+async def test_recording_the_cash_marks_it_paid_and_moves_no_status(
+    admin_client, seed, db_session, method: PaymentMethod
+):
+    """By the time the cash arrives the order is already shipped or at the counter.
+
+    Dragging it back to `payment_confirmed` would rewrite its history to say the money came first,
+    so the two axes move independently — which is what "cash on delivery" means.
+    """
+    order = await _cash_order(db_session, method=method, configured=False)
+    order.status = OrderStatus.shipped
+    await db_session.flush()
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.post(
+        f"/admin/orders/{order.order_number}/cash-payment", headers=admin
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["payment_status"] == "paid"
+    assert body["status"] == "shipped", "recording cash must not move the lifecycle"
+    # Still auditable: the §8 log records when the money arrived even though nothing moved.
+    assert any(e["note"] == "cash payment received" for e in body["events"])
+
+
+async def test_recording_cash_twice_is_refused(admin_client, seed, db_session):
+    order = await _cash_order(db_session, method=PaymentMethod.cash_on_pickup, configured=False)
+    admin = await _login_admin(db_session, admin_client)
+    first = await admin_client.post(
+        f"/admin/orders/{order.order_number}/cash-payment", headers=admin
+    )
+    assert first.status_code == 200, first.text
+    again = await admin_client.post(
+        f"/admin/orders/{order.order_number}/cash-payment", headers=admin
+    )
+    assert again.status_code == 409
+    assert again.json()["detail"]["code"] == "admin_orders.payment_not_verifiable"
+
+
+async def test_a_bank_transfer_order_cannot_be_paid_through_the_cash_route(
+    admin_client, seed, db_session
+):
+    """Bank transfer has its own route, which checks a receipt. This one records a handover."""
+    headers = await _guest(admin_client)
+    order_number = await _place_order(admin_client, headers, seed, method="bank_transfer")
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.post(f"/admin/orders/{order_number}/cash-payment", headers=admin)
+    assert resp.status_code == 409, resp.text

@@ -45,6 +45,13 @@ export function AdminOrderQueue() {
     t.has(`paymentMethod.${value}`) ? t(`paymentMethod.${value}`) : value;
   const printMethodLabel = (value: string): string =>
     tPrintMethod.has(value) ? tPrintMethod(value) : value;
+  // The statuses where material has been or is being committed. `ready_for_pickup` and `shipped`
+  // count: the stole exists by then, so an unpaid order at either is money outstanding on goods
+  // already made.
+  const COMMITTED = ["in_production", "quality_check", "ready_for_pickup", "shipped"];
+  const unpaidInProduction = (order: { status: string; payment_status: string }) =>
+    COMMITTED.includes(order.status) && order.payment_status !== "paid";
+
   // A standard catalogue order has nothing to print, which is a fact worth showing rather than a
   // blank cell.
   const printMethodsLabel = (values: string[]): string =>
@@ -190,7 +197,17 @@ export function AdminOrderQueue() {
                       </Link>
                     </td>
                     <td className="py-2">{order.customer_name}</td>
-                    <td className="py-2">{statusLabel(order.status)}</td>
+                    <td className="py-2">
+                      {statusLabel(order.status)}
+                      {/* Your exposure, at a glance: a cash order is allowed into production
+                          before the money arrives (T33), so material can be committed against an
+                          order nobody has paid for. Shown only while that is actually true. */}
+                      {unpaidInProduction(order) && (
+                        <span className="ms-2 whitespace-nowrap rounded-full border border-amber-600 px-2 py-0.5 text-xs text-amber-700">
+                          {t("unpaidFlag")}
+                        </span>
+                      )}
+                    </td>
                     <td className="py-2">{methodLabel(order.payment_method)}</td>
                     <td className="py-2">{printMethodsLabel(order.print_methods)}</td>
                     <td className="py-2">{money(order.grand_total)}</td>

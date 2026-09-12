@@ -570,13 +570,39 @@ def is_configured(order: Order) -> bool:
     return any(item.design_id is not None for item in order.items)
 
 
+#: Payment methods where the money arrives **at handover**, not before it — §10's two cash options.
+#: Card is not among them: the stub is inert, so a card order has no payment path at all and must
+#: not be given a fulfilment one either.
+_PAYS_ON_HANDOVER: frozenset[PaymentMethod] = frozenset(
+    {PaymentMethod.cash_on_delivery, PaymentMethod.cash_on_pickup}
+)
+
+
+def pays_on_handover(order: Order) -> bool:
+    """Whether this order's money arrives when the goods do (§10 cash on delivery / on pickup)."""
+    return order.payment_method in _PAYS_ON_HANDOVER
+
+
 def _allowed_targets(order: Order) -> frozenset[OrderStatus]:
     """The legal next statuses from the order's current state, per its composition (§8).
 
     A standard order keeps the Phase-2 graph and never reaches the proof/production states; an
     order with a configured design walks the full §8 pipeline (Phase-4 T11).
+
+    **A cash order may leave ``awaiting_payment`` without being paid** (T33, decided with the
+    product owner 2026-09-12). The graph was written around bank transfer, where the money lands
+    first: ``payment_confirmed`` is reachable only through `verify_payment`, which requires the
+    bank-transfer ``awaiting_verification`` state. For cash on delivery or on pickup the money
+    arrives *at handover* — after production — so those orders could reach no status but
+    ``cancelled``, and **every COD and pickup order was undeliverable**, standard ones included.
+
+    So an unpaid cash order may do whatever a paid one may do, **except be refunded** — there is
+    nothing to refund yet. Payment is recorded separately when the cash actually arrives
+    (:func:`record_cash_payment`), which is the shop's real sequence rather than a fiction about it.
     """
     graph = _CONFIGURED_TRANSITIONS if is_configured(order) else _STANDARD_TRANSITIONS
+    if order.status is OrderStatus.awaiting_payment and pays_on_handover(order):
+        return graph.get(OrderStatus.payment_confirmed, frozenset()) - {OrderStatus.refunded}
     return graph.get(order.status, frozenset())
 
 
@@ -646,6 +672,50 @@ async def verify_payment(
     )
     _apply_transition(order, OrderStatus.payment_confirmed, actor=actor)
     await _notify(order, OrderStatus.payment_confirmed)
+    return order
+
+
+async def record_cash_payment(db: AsyncSession, order: Order, *, actor: str) -> Order:
+    """Record that the cash for a §10 cash order has been received (T33).
+
+    The counterpart to letting a cash order into production unpaid: this is how the money gets
+    written down when the courier remits or the customer pays at the counter.
+
+    **Deliberately not a status transition.** By the time the cash arrives the order is wherever
+    fulfilment left it — ``shipped``, ``ready_for_pickup``, sometimes ``completed`` — and dragging
+    it back to ``payment_confirmed`` would rewrite its history to say the money came first.
+    ``Order.payment_status`` is the authoritative payment column (§3, the T6 sidecar rule), so this
+    moves that and the `Payment` row and leaves §8's lifecycle alone. The two axes are independent
+    for a cash order, which is exactly what "cash on delivery" means.
+
+    Refuses anything that is not a cash order awaiting its money: bank transfer has its own route
+    (`verify_payment`, which checks a receipt), and a card order has no payment path at all.
+    """
+    if (
+        order.payment is None
+        or not pays_on_handover(order)
+        or order.payment_status is not PaymentStatus.pending
+    ):
+        raise PaymentNotVerifiable(order.order_number)
+
+    provider = get_payment_provider(order.payment_method)
+    await provider.verify(
+        db,
+        PaymentContext(order=order, payment=order.payment),
+        actor=actor,
+        reference=None,
+    )
+    # The §8 log still records it, because "when did the money arrive" is an auditable fact about
+    # the order even though it moved no status. `from_status` and `to_status` are the same on
+    # purpose: nothing about the lifecycle changed.
+    order.events.append(
+        OrderEvent(
+            from_status=order.status,
+            to_status=order.status,
+            actor=actor,
+            note="cash payment received",
+        )
+    )
     return order
 
 
