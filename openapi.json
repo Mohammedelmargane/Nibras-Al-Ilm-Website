@@ -4843,6 +4843,81 @@
         }
       }
     },
+    "/admin/settings": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Settings",
+        "description": "Every `Setting` row in key order, each with its kind and whether it may be written.\n\nBlocked rows are included and flagged rather than filtered out, so the screen shows the whole\nconfiguration and says which parts a developer owns.",
+        "operationId": "list_settings_admin_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingListOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/settings/{key}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update Setting",
+        "description": "Write one row, after validating the value against the key's declared kind.\n\n``PUT`` rather than ``PATCH``: the row has one field the shop owns, so the request carries its\nwhole editable state and is idempotent. The response is the stored row, which is the\n**normalised** value — ``\" 15 \"`` comes back ``\"15\"`` — so the screen shows what was actually\nsaved rather than what was typed.",
+        "operationId": "update_setting_admin_settings__key__put",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/inventory": {
       "get": {
         "tags": [
@@ -10267,6 +10342,90 @@
         ],
         "title": "SetRushRequest",
         "description": "Ask for, or cancel, §4 rush turnaround on the cart.\n\nA flag and nothing else: what rush *costs* is the ``pricing.rush_fee`` Setting the next\nre-price reads (Rule 2/4), so there is no amount here for a client to supply. One ``PUT`` with\na boolean rather than the coupon's ``POST``/``DELETE`` pair, because a toggle has one state to\nset, not a resource to create and destroy."
+      },
+      "SettingKind": {
+        "type": "string",
+        "enum": [
+          "integer",
+          "decimal",
+          "boolean",
+          "text",
+          "json_object",
+          "timezone",
+          "csv_integers"
+        ],
+        "title": "SettingKind",
+        "description": "How a value is parsed — and therefore which input the admin screen renders.\n\nMirrors the readers in ``render/settings`` plus the three shapes they do not cover (a JSON\nobject, an IANA zone name, a comma-separated day list)."
+      },
+      "SettingListOut": {
+        "properties": {
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/SettingOut"
+            },
+            "type": "array",
+            "title": "Settings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "settings"
+        ],
+        "title": "SettingListOut"
+      },
+      "SettingOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SettingKind"
+          },
+          "editable": {
+            "type": "boolean",
+            "title": "Editable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "value",
+          "kind",
+          "editable"
+        ],
+        "title": "SettingOut",
+        "description": "One `Setting` row as the admin screen reads it.\n\n``kind`` is what lets the screen render a number field for a fee, a checkbox for\n``mirror_cut`` and a textarea for a JSON map, instead of one text box for all sixty-three —\nand it is the server's answer rather than a pattern the client matches on the key name.\n\n``editable`` is false for a blocked row (``services/admin_settings.BLOCKED``). Blocked rows are\nstill returned: the shop seeing the value and being told a developer owns it is more useful than\na row that appears not to exist."
+      },
+      "SettingUpdateRequest": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "maxLength": 8192,
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "title": "SettingUpdateRequest",
+        "description": "A new value for one row.\n\nAlways a string, whatever the ``kind``: `Setting.value` is a text column and the service\nnormalises on the way in, so the client is not asked to guess whether a fee travels as `25000`\nor `\"25000\"`. Length-capped to the column (`Text` is unbounded, but a 100 kB swatch map is not\na configuration value)."
       },
       "ShippingOptionOut": {
         "properties": {

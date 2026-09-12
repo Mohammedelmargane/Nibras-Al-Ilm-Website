@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**–**T28**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T29**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T27 and not inherited:** `make lint` clean · `make test`
-**1725** backend + **669** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T29 and not inherited:** `make lint` clean · `make test`
+**1756** backend + **671** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -32,12 +32,24 @@ shop that sells: hardware (the VPS, and its `WEB_CONCURRENCY`), a handful of `Se
 shop can fill (the low-stock WhatsApp recipient, the platen ceiling, a social card image), **the
 sublimation colour-correction table, which ships as identity and has never been measured against a
 test print** (found undispositioned at T27), and the two measurements that need devices nobody here
-has. **All sixteen of those rows are written by a developer, not by the shop** — `Setting` has no admin
-surface and `make seed` overwrites it — so `docs/LAUNCH_SETTINGS.md` is the procedure, and a
-settings editor is the one piece of new work launch might still want — Safari/iOS Arabic shaping (an accepted launch
+has. **Fifteen of those sixteen rows are now the shop's own to enter** through Admin → Settings
+(T29); `docs/LAUNCH_SETTINGS.md` carries how to measure each, and the one remaining hazard is that
+`make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T28 (post-Phase-7) — the sixteen rows only the shop can fill, and the
+Last completed task: **T29 (post-Phase-7) — the admin settings screen** (2026-09-12), which closes
+T28's finding a day after it was found. **Admin → Settings** edits **52 of the 63** `Setting` rows,
+so the five dispositions that said *"the shop sets a row"* are true as written for the first time.
+The eleven blocked rows are the hazards, not a taste list: a money definition rather than an amount,
+§13.6's magic-byte allowlist, the §13.4 ceilings, a retention policy, and a font reference that must
+resolve or every artefact fails to render. **A blocklist, chosen over the whitelist I recommended** —
+so the hole I named (a blocklist fails open) is closed at development time instead: a test fails when
+a seeded key is neither blocked nor typed. Every editable key declares a kind and a write that does
+not parse is refused, because the render-tier readers are deliberately forgiving and would otherwise
+accept `0.8mm` and silently ignore it. Still carried: `make seed` overwrites whatever the shop
+enters, which the screen cannot prevent.
+
+Previous task: **T28 (post-Phase-7) — the sixteen rows only the shop can fill, and the
 surface that does not exist to fill them** (2026-09-12). Nine `Setting` rows ship at zero or blank
 and the seven-row sublimation correction table ships at identity; five gap entries disposed of that
 with *"the shop sets a row"*, four of them saying **"no code"**. `Setting` is **read-only in the
@@ -50,7 +62,7 @@ in it against the dev database and rolling back**, which disproved its own first
 ten keys do not exist in a database seeded before they were added, so the `UPDATE` it originally
 prescribed would have reported success and changed nothing.
 
-Previous task: **T27 (post-Phase-7) — the deferral ledger, and the five undispositioned
+Before that: **T27 (post-Phase-7) — the deferral ledger, and the five undispositioned
 deferrals writing it found** (2026-09-12). T25 and T26 fixed different things and had one cause: a
 requirement deferred in a phase plan's *"Deferred out of Phase N"* list, never promoted to the gap
 register, and therefore invisible to every audit that followed. `docs/DEFERRALS.md` now answers for
@@ -61,7 +73,7 @@ so, and one that is not: **§6's sublimation colour-correction table ships as id
 owned calibrating it**, so every sublimation transfer is currently pressed with no colour correction
 at all. It is now carried, with the first production run as its trigger and an owner against it.
 
-Before that: **T26 (post-Phase-7) — the first spec audit since 2026-09-01, and the eight
+And before that: **T26 (post-Phase-7) — the first spec audit since 2026-09-01, and the eight
 findings it closed** (2026-09-12). The previous audit predated all 24 Phase-7 tasks and T25, so
 everything built in between had never been read against the spec as a whole. **Three of the eight
 are the class T25 was built to fix — a stated requirement that was simply never implemented** — and
@@ -792,6 +804,66 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T29 (post-Phase-7) — the admin settings screen: the surface five dispositions assumed existed**
+  (2026-09-12). SPEC **§11 extension** (decided, not a reading of §11), §13.1. Backend + admin UI.
+  deps: T28. **Closes T28's finding one day after it was found.**
+  - **What it is.** `GET /admin/settings` and `PUT /admin/settings/{key}`, plus
+    **Admin → Settings** — every `Setting` row grouped by key prefix, each rendered by its declared
+    kind, with a *"show only the rows nobody has filled in yet"* filter that turns sixty-three rows
+    into a launch checklist. **52 of 63 rows editable**, 11 blocked.
+  - **Beyond §11, and recorded as such.** §11 lists the admin surfaces it asks for and a settings
+    screen is not among them. This is a decided extension, not a requirement that was missed.
+  - **A blocklist, chosen against my recommendation, and the hole closed anyway.** I proposed a
+    whitelist (~30 rows) and argued a blocklist *fails open* — a `Setting` added later is editable
+    unless someone remembers to block it. **The product owner chose the blocklist**, so the runtime
+    rule is "everything not blocked". The failure mode I named was that the exposure would be
+    *silent*, and that part is fixed without touching the semantics chosen:
+    `test_every_seeded_key_is_classified` fails when a seeded key is neither blocked nor typed, so a
+    new row cannot arrive unexamined. Two smaller guards ride along — the blocklist and the kinds
+    may not overlap (a key is the shop's or it is not), and a blocklist entry for a key nobody seeds
+    is dead weight that reads as protection.
+  - **What is blocked, by hazard rather than by taste** (11 rows): a money *definition* rather than
+    an amount (`currency.minor_unit_scale` is the divisor every stored price is expressed in —
+    editing it converts nothing and silently reinterprets every integer by a factor of a thousand;
+    `currency.code` relabels prices without touching them); §13.6's magic-byte allowlist and the
+    §13.4 resource ceilings (`upload.accepted_types`, `upload.max_bytes`,
+    `configurator.max_image_bytes`, the three `personalization.max_*`, `reports.max_range_days`);
+    a retention policy whose typo deletes customer work (`assets.guest_retention_days`); and a
+    reference that must resolve or **every** proof and job sheet fails to render
+    (`production.document_font` — a free-text box over a foreign key is a picker, a different
+    feature).
+  - **Typed, because the readers are forgiving — and that is the interesting part.**
+    `render/settings` parses these rows with `to_int`/`to_float`/`to_bool`, each falling back to a
+    default on anything unparseable. That is right for a render path that must not crash and
+    **wrong as the only check on a human's input**: the shop would type `0.8mm` into the weeding
+    minimum, see it accepted, and never learn the check it thought it had enabled was still off. So
+    every editable key declares a kind (26 integer, 10 decimal, 11 text, 2 boolean, 1 each of JSON
+    object, IANA zone and comma-separated integers) and a write that does not parse is **422
+    `admin.setting_invalid`**. Twelve parametrized cases pin it, including `0.8mm`, `25000.5` for a
+    whole-dirham fee, `Mars/Olympus`, a JSON array where a map is required, and `7,-30`.
+  - **Values are normalised on the way in and the response is what was stored**, so `" 15 "` comes
+    back `15`, `TRUE` comes back `true`, and a hand-typed swatch map comes back re-serialised. The
+    row shows what is saved rather than what was typed — otherwise the shop reads its own draft back
+    and believes it.
+  - **Three refusals, three meanings** (§13.1): **404** for a key with no row, because the key set
+    belongs to the code that reads it and this route never invents one; **403** for a blocked row,
+    because the refusal is about authority — and it is checked **before** the value is parsed, so a
+    refusal leaks nothing about what would have been accepted; **422** for a value that does not
+    parse. `admin` only, never `production_staff`: these rows carry every pricing rate and the
+    shop's bank account, and §11 scopes that role to "order queue and files only".
+  - **Blocked rows are listed, not hidden.** The shop seeing the currency scale and being told a
+    developer owns it is more useful than a row that appears not to exist — and it is honest about
+    what the platform holds.
+  - `docs/LAUNCH_SETTINGS.md` now names the screen as the way to do this and demotes its SQL to the
+    fallback for the eleven blocked rows and for scripted installs.
+  - **Not closed, and now its own entry:** `make seed` still overwrites every value the shop enters,
+    which this screen cannot protect against. Carried with a trigger (the first re-seed of a
+    configured database) and a named one-branch fix.
+  - Verified: `make lint` green; `make openapi` regenerates (two new paths, two new Bruno requests);
+    **the OpenAPI contract test caught the two new call sites and passed both Zod mirrors against
+    the schema unchanged**; `make test` **1756** backend (**+31**) + **671** frontend (**+2**, the
+    contract test being parametrized per call site) green.
+
 - **T28 (post-Phase-7) — the sixteen rows only the shop can fill, and the surface that does not
   exist to fill them** (2026-09-12). `docs/LAUNCH_SETTINGS.md` (new); four gap entries corrected.
   deps: T27. **No application code.**
@@ -10136,6 +10208,14 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > Each correction is written **into the entry** rather than appended as a note, so a later reader
 > meets the true state first and the history second.
 
+- **~~`Setting` rows have no admin surface, so every "the shop sets a row" disposition needs a
+  developer~~ — CLOSED at T29 (2026-09-12), one day after it was found.** The trigger named here
+  was *"the shop needing to change one of these without a developer"*; the product owner did not
+  wait for it and commissioned the screen. **Admin → Settings** (`/admin/settings`, `admin` only)
+  now edits **52 of the 63** rows with per-kind validation, and the remaining 11 are listed as
+  "a developer changes this" rather than hidden. The five dispositions that said *"the shop sets a
+  row"* are true as written for the first time. What is **not** closed: `make seed` still
+  overwrites, which the screen cannot protect against — carried below. Original entry follows.
 - **`Setting` rows have no admin surface, so every "the shop sets a row" disposition needs a
   developer** — found 2026-09-12 while explaining T27's own closing suggestion, which is a fair
   description of how it stayed hidden. **Nine rows ship at zero or blank and the seven-row
@@ -10160,6 +10240,23 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     calibration, which is measured once. **Owner:** the product owner, because the fix is a **new
     feature beyond §11** — a guarded editor over a *whitelist* of shop-owned keys, never raw access
     to the table, since `Setting` also holds pricing rates where a typo is a wrong price.
+- **`make seed` silently overwrites every value the shop has entered** — T28/T29, 2026-09-12,
+  **carried, and the half of the settings problem the admin screen does not solve**.
+  `_upsert_setting` assigns `value` *and* `description` on every run, so re-seeding a database
+  discards a measured platen ceiling, a weeding minimum or a colour calibration without a word —
+  whether it was typed into `/admin/settings` or written by hand. The screen makes the values easy
+  to enter and does nothing to protect them.
+  - **Why it is like this, and why that was right until now:** the seed is the single source of the
+    *row set*, and `_upsert_setting` overwriting is what lets `make seed` add a key introduced by
+    new code to an existing database (four keys are missing from any database seeded before T25 for
+    exactly this reason). Preserving shop values would mean the seed could no longer repair a row.
+  - **Trigger:** the first time `make seed` is run against a database a shop has configured — most
+    likely during a deploy or a restore, which is precisely when nobody is watching a settings
+    screen. **Owner:** the product owner. **The fix, when it fires:** seed *inserts* a missing key
+    and leaves an existing `value` alone, updating only `description` — one branch in
+    `_upsert_setting` plus a flag for the deliberate reset. Not done here because changing seed
+    semantics touches every test fixture that relies on re-seeding to a known state, which is a
+    task rather than a line.
 - **§6's sublimation colour-correction table ships as identity and nobody owns calibrating it** —
   found 2026-09-12 by T27's sweep, and **the most launch-relevant of the five it found**. §6
   requires the correction table be calibrated against a physical test print. It ships as

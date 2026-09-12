@@ -10,6 +10,7 @@ import {
   listAdminTemplates,
   listAdminVinylColors,
 } from "./admin-configurator";
+import { listSettings } from "./admin-settings";
 import { getAdminInventory } from "./admin-inventory";
 import { getReports } from "./reports";
 import type { ReportParams } from "./reports";
@@ -282,6 +283,15 @@ export function adminFontsQuery() {
   return queryOptions({
     queryKey: ["admin-fonts"] as const,
     queryFn: listAdminFonts,
+  });
+}
+
+// The shop's own configuration (§11 extension). No parameters: the screen shows every row and
+// decides locally which are editable, because `editable` travels on each one.
+export function adminSettingsQuery() {
+  return queryOptions({
+    queryKey: ["admin-settings"] as const,
+    queryFn: listSettings,
   });
 }
 

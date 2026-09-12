@@ -42,7 +42,7 @@ const OPENAPI_PATH = join(__dirname, "..", "..", "..", "openapi.json");
 // This test is the only thing that may go silently quiet: a scan that found nothing would pass
 // every assertion below. The count is pinned so a refactor that moved the fetchers out of
 // `lib/api/` has to come here and say so.
-const EXPECTED_CALL_SITES = 99;
+const EXPECTED_CALL_SITES = 101;
 
 const doc: OpenApiDocument = JSON.parse(readFileSync(OPENAPI_PATH, "utf8")) as OpenApiDocument;
 

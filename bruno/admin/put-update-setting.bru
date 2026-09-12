@@ -1,0 +1,44 @@
+meta {
+  name: Update Setting
+  type: http
+  seq: 61
+}
+
+put {
+  url: {{baseUrl}}/admin/settings/:key
+  body: json
+  auth: none
+}
+
+params:path {
+  key: {{key}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "value": ""
+  }
+}
+
+docs {
+  Update Setting
+  
+  Write one row, after validating the value against the key's declared kind.
+  
+  ``PUT`` rather than ``PATCH``: the row has one field the shop owns, so the request carries its
+  whole editable state and is idempotent. The response is the stored row, which is the
+  **normalised** value — ``" 15 "`` comes back ``"15"`` — so the screen shows what was actually
+  saved rather than what was typed.
+  
+  `PUT /admin/settings/{key}` — operationId `update_setting_admin_settings__key__put`.
+  
+  Path variables (set them in the environment): {{key}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

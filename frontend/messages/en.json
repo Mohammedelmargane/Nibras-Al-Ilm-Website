@@ -413,7 +413,39 @@
     "ordersNav": "Orders",
     "configuratorNav": "Configurator inventory",
     "inventoryNav": "Stock",
-    "reportsNav": "Reports"
+    "reportsNav": "Reports",
+    "settingsNav": "Settings"
+  },
+  "AdminSettings": {
+    "title": "Shop settings",
+    "intro": "The numbers only your shop can know — press and cutter limits, colour correction, fees, bank details. Rows shown as “a developer changes this” are structural and are not edited here. docs/LAUNCH_SETTINGS.md explains how to measure each one.",
+    "loading": "Loading…",
+    "save": "Save",
+    "saving": "Saving…",
+    "revert": "Revert",
+    "savedNotice": "Saved.",
+    "developerOwned": "A developer changes this",
+    "on": "On",
+    "off": "Off",
+    "unsetOnly": "Show only the {count} rows nobody has filled in yet",
+    "noneMatch": "Nothing to show — every row has a value.",
+    "kinds": {
+      "integer": "whole number",
+      "decimal": "number",
+      "boolean": "on / off",
+      "text": "text",
+      "json_object": "JSON map",
+      "timezone": "time zone",
+      "csv_integers": "numbers, comma-separated"
+    },
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "admin_setting_invalid": "That value isn’t the right shape for this setting. Check the type shown beside it.",
+      "admin_setting_blocked": "This setting is not editable here — a developer changes it.",
+      "admin_setting_not_found": "That setting no longer exists.",
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again.",
+      "auth_forbidden": "You don’t have access to this."
+    }
   },
   "AdminOrders": {
     "queueTitle": "Orders",

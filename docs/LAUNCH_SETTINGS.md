@@ -11,19 +11,27 @@ and exactly how to write it.
 
 > ## Two things to know before you start
 >
-> **1. There is no admin screen for these.** `Setting` rows are **read-only everywhere in the
-> application** — no API writes one, and the admin dashboard has no settings page (§11 does not ask
-> for one). The only writer in the repo is `backend/scripts/seed.py`. So every change below needs a
-> developer with database access. Several gap-register entries used to say *"one Setting row, no
-> code"*, which was true about the code and misleading about the effort; they now say this instead.
+> **1. There is now an admin screen — use it.** **Admin → Settings** (`/admin/settings`, `admin`
+> role only) lists every row grouped by prefix, renders the right input for each one, and
+> **validates before saving**: a fee will not accept `0.8mm`, a time zone will not accept
+> `Mars/Olympus`, and a JSON map will not accept broken JSON. Tick *"show only the rows nobody has
+> filled in yet"* and it becomes a launch checklist. Fifty-two of the sixty-three rows are editable
+> there; the other eleven are structural and show as **"a developer changes this"** — the currency
+> scale, the upload allowlist, the §7 limits, the retention policy and the document font (see
+> `services/admin_settings.BLOCKED` for why each).
+>
+> The SQL in each section below is the fallback: for the eleven blocked rows, for a database with no
+> admin user yet, and for scripting an install. **Prefer the screen** — it validates, and raw SQL
+> does not.
 >
 > **2. `make seed` overwrites these rows.** `_upsert_setting` assigns `value` and `description` on
-> every run, so re-seeding a database **silently discards every measurement recorded here**. After
-> calibrating, either stop running `make seed` against that database, or put the measured values
-> into `scripts/seed.py` so the seed and the database agree. This is the one way to lose a
-> calibration that cost a test print.
+> every run, so re-seeding a database **silently discards every measurement recorded here** —
+> whether it was entered through the screen or by hand. After calibrating, either stop running
+> `make seed` against that database, or put the measured values into `scripts/seed.py` so the seed
+> and the database agree. This is the one way to lose a calibration that cost a test print, and the
+> admin screen does not protect you from it.
 
-## How to write a row
+## How to write a row by hand
 
 `Setting` is `key` (primary key) / `value` (text) / `description`. Every value is stored as **text**
 and parsed by its reader, so quote everything.

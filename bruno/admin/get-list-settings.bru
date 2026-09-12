@@ -1,0 +1,25 @@
+meta {
+  name: List Settings
+  type: http
+  seq: 60
+}
+
+get {
+  url: {{baseUrl}}/admin/settings
+  body: none
+  auth: none
+}
+
+docs {
+  List Settings
+  
+  Every `Setting` row in key order, each with its kind and whether it may be written.
+  
+  Blocked rows are included and flagged rather than filtered out, so the screen shows the whole
+  configuration and says which parts a developer owns.
+  
+  `GET /admin/settings` — operationId `list_settings_admin_settings_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}
