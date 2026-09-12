@@ -369,7 +369,10 @@ sudo chmod 600 backend/.env                            # it holds the DB passwor
 
 # 4. Schema and demo data
 sudo -u nibras make migrate
-sudo -u nibras make seed         # optional: only for a demo shop, never over real data
+sudo -u nibras make seed         # optional: only for a demo shop. The script now enforces this —
+                                 # it refuses a database holding orders or designs (T30). To pick up
+                                 # Setting keys a new release added without touching the shop's
+                                 # values: make seed SEED_ARGS=--keep-settings
 
 # 5. Build the frontend BEFORE starting its unit (see "Releasing" below)
 sudo -u nibras make build

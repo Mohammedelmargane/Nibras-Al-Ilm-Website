@@ -79,7 +79,7 @@ from app.models.setting import Setting
 from app.models.template import DesignTemplate
 from app.models.user import User, UserRole
 from app.services.stole_layout import layout_of_stole
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -589,13 +589,31 @@ for _channel in ("r", "g", "b"):
     )
 
 
-async def _upsert_setting(db: AsyncSession, key: str, value: str, description: str) -> None:
+async def _upsert_setting(
+    db: AsyncSession, key: str, value: str, description: str, *, keep_values: bool = False
+) -> None:
+    """Write one `Setting`. With ``keep_values``, an existing row keeps the value it holds.
+
+    **Why the option exists.** This function's plain behaviour — assign both columns every run — is
+    what lets ``make seed`` *repair* a row and, more importantly, **add a key introduced by new
+    code to an existing database**: four keys are missing from any database seeded before T25 for
+    exactly that reason, and `docs/LAUNCH_SETTINGS.md` tells the shop to run the seed to materialise
+    them. The same assignment is what would then discard a measured platen ceiling or a colour
+    calibration — the one way to lose a calibration that cost a test print (T28).
+
+    So the default is unchanged (a demo reset is still a reset, and every test fixture that re-seeds
+    to a known state keeps working), and ``--keep-settings`` makes the materialising run safe: a
+    missing key is created at its default, an existing one keeps its value, and the **description is
+    refreshed either way** because that is documentation shipped with the code rather than shop
+    content.
+    """
     row = await db.get(Setting, key)
     if row is None:
         db.add(Setting(key=key, value=value, description=description))
-    else:
+        return
+    if not keep_values:
         row.value = value
-        row.description = description
+    row.description = description
 
 
 async def _get_or_create_category(
@@ -1430,11 +1448,18 @@ async def _seed_templates(db: AsyncSession) -> int:
     return sum([await _upsert_template(db, spec) for spec in _TEMPLATES])
 
 
-async def seed_all(db: AsyncSession) -> SeedSummary:
-    """Populate the demo catalogue. Idempotent; runs in the caller's transaction."""
+async def seed_all(db: AsyncSession, *, keep_settings: bool = False) -> SeedSummary:
+    """Populate the demo catalogue. Idempotent; runs in the caller's transaction.
+
+    ``keep_settings`` leaves an existing `Setting` row's **value** alone while still creating any
+    key the database is missing — the shape a configured shop needs when new code introduces a row
+    (see :func:`_upsert_setting`). Everything else this function writes is demo catalogue data and
+    is overwritten regardless; the CLI's real-data guard, not this flag, is what protects a live
+    shop's prices and stock.
+    """
     # --- Settings ------------------------------------------------------------------------
     for key, value, description in _SETTINGS:
-        await _upsert_setting(db, key, value, description)
+        await _upsert_setting(db, key, value, description, keep_values=keep_settings)
 
     # --- Admin user ----------------------------------------------------------------------
     await _upsert_admin(db)
@@ -1721,16 +1746,85 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Skip confirmation when the target does not end in '_dev'/'_test'.",
     )
+    parser.add_argument(
+        "--keep-settings",
+        action="store_true",
+        help=(
+            "Create Setting rows the database is missing but leave existing values alone — the "
+            "safe way to pick up keys a new release added on a configured shop."
+        ),
+    )
+    parser.add_argument(
+        "--over-real-data",
+        action="store_true",
+        help=(
+            "Seed even though the database holds orders or saved designs. Resets prices, stock, "
+            "product copy and the admin password. Separate from --yes on purpose."
+        ),
+    )
     return parser.parse_args(argv)
 
 
-async def _seed(url: str) -> None:
+#: Tables whose presence means a real shop has used this database. Orders are the decisive one —
+#: nothing writes an `order` row but a completed checkout — and designs catch a shop that has been
+#: configured and demonstrated but has not sold yet.
+_REAL_DATA_PROBES: tuple[tuple[str, str, str], ...] = (
+    ('"order"', "order", "orders"),
+    ("design", "saved design", "saved designs"),
+)
+
+
+async def _assert_not_real_data(db: AsyncSession, *, over_real_data: bool) -> None:
+    """Refuse to seed a database that has been used, whatever it is called.
+
+    **The hole this closes.** :func:`_confirm_target` guards on the database *name*, and a name is
+    a proxy for "throwaway" that a real deployment breaks: ``.env.example`` ships
+    ``DATABASE_URL=…/nibras_dev``, so the database on the shop's own VPS is very plausibly called
+    ``nibras_dev`` — and ``_dev`` passes the name guard **silently**. `make seed` would then
+    overwrite far more than the settings T28 was worried about: every stole and vinyl **price**,
+    `stock_qty` and `stock_length_mm` (the live §11 inventory), the product names and descriptions
+    the shop edited through the admin CRUD, the demo coupon, **and the admin password**, which is
+    reset to the seed default.
+
+    RUNBOOK line 372 already says *"only for a demo shop, never over real data"*. This makes the
+    script enforce its own documented rule instead of trusting a comment, and it is content-based,
+    so it holds whatever the database is named.
+
+    ``--over-real-data`` overrides it, deliberately separate from ``--yes``: confirming *which*
+    database you meant and accepting that it contains a real shop's data are two different
+    statements, and one should not silently grant the other.
+    """
+    if over_real_data:
+        return
+    found: list[str] = []
+    for table, singular, plural in _REAL_DATA_PROBES:
+        # The table names are fixed literals in this module, never input.
+        count = await db.scalar(text(f"SELECT count(*) FROM {table}"))  # noqa: S608
+        if count:
+            found.append(f"{count} {singular if count == 1 else plural}")
+    if not found:
+        return
+    print(
+        "seed: refusing to seed a database that holds real data "
+        f"({', '.join(found)}).\n"
+        "  Seeding would reset every stole and vinyl price, the stock levels the §11 inventory\n"
+        "  tracks, the product copy edited in the admin UI, and the admin password.\n"
+        "  To add Setting keys a new release introduced without touching the shop's values, use\n"
+        "    make seed SEED_ARGS=--keep-settings\n"
+        "  which still refuses here. To seed anyway and accept the loss, pass --over-real-data.",
+        file=sys.stderr,
+    )
+    raise SystemExit(1)
+
+
+async def _seed(url: str, *, keep_settings: bool, over_real_data: bool) -> None:
     """Seed ``url`` in its own engine (not the app's module-level engine bound to settings)."""
     seed_engine = create_async_engine(url)
     session_factory = async_sessionmaker(seed_engine, class_=AsyncSession, expire_on_commit=False)
     try:
         async with session_factory() as db:
-            summary = await seed_all(db)
+            await _assert_not_real_data(db, over_real_data=over_real_data)
+            summary = await seed_all(db, keep_settings=keep_settings)
             await db.commit()
     finally:
         await seed_engine.dispose()
@@ -1765,7 +1859,7 @@ def main(argv: list[str] | None = None) -> None:
     configure_logging(settings.log_level)
     url = _resolve_target_url(args.database_url)
     _confirm_target(url, assume_yes=args.yes)
-    asyncio.run(_seed(url))
+    asyncio.run(_seed(url, keep_settings=args.keep_settings, over_real_data=args.over_real_data))
 
 
 if __name__ == "__main__":

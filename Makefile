@@ -21,6 +21,11 @@ LIGHTHOUSE_URL ?= http://localhost:3000/ar/configure
 LOADCHECK_QUOTE_LIMIT ?= 5000
 LOADCHECK_ARGS        ?=
 
+# Extra flags for `make seed`. The two that matter on a configured shop:
+#   SEED_ARGS=--keep-settings    create Setting rows a new release added, keep the shop's values
+#   SEED_ARGS=--over-real-data   seed anyway over orders/designs (resets prices, stock, password)
+SEED_ARGS ?=
+
 # Worker processes for `make loadcheck`'s API. Matches deploy/nibras-api.service's own
 # `Environment=WEB_CONCURRENCY=2` fallback, so the load check measures the deployed shape.
 WEB_CONCURRENCY ?= 2
@@ -121,7 +126,7 @@ seed: ## Load demo catalogue data into an explicit target (SEED_DATABASE_URL, or
 	    echo "make seed: no target database. Set SEED_DATABASE_URL=... or DATABASE_URL in backend/.env" >&2; \
 	    exit 2; \
 	  fi; \
-	  .venv/bin/python scripts/seed.py --database-url "$$url"
+	  .venv/bin/python scripts/seed.py --database-url "$$url" $(SEED_ARGS)
 
 scratch-reset: ## Drop, recreate, migrate and seed the throwaway scratch DB (fresh state for a walkthrough)
 	@cd $(BACKEND_DIR) && \

@@ -2,7 +2,7 @@
 
 ## Current position
 Phase: **7 — Upload Orders and Hardening, COMPLETE (2026-09-11).** All **24 tasks** built, plus
-**T25**–**T29**, post-phase tasks closing gaps the phase's own completeness claim had
+**T25**–**T30**, post-phase tasks closing gaps the phase's own completeness claim had
 missed — and, at T27, closing the *route* by which they were missed.
 **Phases 1–7 are complete and there is no Phase 8** — §16's deliverables checklist is fully ticked
 and both remaining §15 acceptances were run live at T24 rather than argued.
@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T29 and not inherited:** `make lint` clean · `make test`
-**1756** backend + **671** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T30 and not inherited:** `make lint` clean · `make test`
+**1760** backend + **671** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,19 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T29 (post-Phase-7) — the admin settings screen** (2026-09-12), which closes
+Last completed task: **T30 (post-Phase-7) — `make seed` no longer overwrites a real shop**
+(2026-09-12). T29 carried this as "one branch in `_upsert_setting`"; reading the seed first showed
+the hazard was **much wider** — every upsert assigns its columns on every run, so a re-seed resets
+every stole and vinyl **price**, `stock_qty` and `stock_length_mm` (the live §11 inventory), the
+product copy edited in the admin UI, **and the admin password**. The existing name guard does not
+catch it, because `.env.example` ships `nibras_dev` and `_dev` passes silently. Now a
+**content-based** refusal (orders or designs present → refuse, whatever the database is named,
+override only via the separate `--over-real-data`) plus **`--keep-settings`**, which materialises
+keys a new release added without touching the shop's values — the shape `LAUNCH_SETTINGS.md` already
+needed. **Zero test fixtures changed**, because the refusal sits at the CLI and preservation is
+opt-in: the concern that made T29 defer this turned out not to apply.
+
+Previous task: **T29 (post-Phase-7) — the admin settings screen** (2026-09-12), which closes
 T28's finding a day after it was found. **Admin → Settings** edits **52 of the 63** `Setting` rows,
 so the five dispositions that said *"the shop sets a row"* are true as written for the first time.
 The eleven blocked rows are the hazards, not a taste list: a money definition rather than an amount,
@@ -49,7 +61,7 @@ not parse is refused, because the render-tier readers are deliberately forgiving
 accept `0.8mm` and silently ignore it. Still carried: `make seed` overwrites whatever the shop
 enters, which the screen cannot prevent.
 
-Previous task: **T28 (post-Phase-7) — the sixteen rows only the shop can fill, and the
+Before that: **T28 (post-Phase-7) — the sixteen rows only the shop can fill, and the
 surface that does not exist to fill them** (2026-09-12). Nine `Setting` rows ship at zero or blank
 and the seven-row sublimation correction table ships at identity; five gap entries disposed of that
 with *"the shop sets a row"*, four of them saying **"no code"**. `Setting` is **read-only in the
@@ -62,7 +74,7 @@ in it against the dev database and rolling back**, which disproved its own first
 ten keys do not exist in a database seeded before they were added, so the `UPDATE` it originally
 prescribed would have reported success and changed nothing.
 
-Before that: **T27 (post-Phase-7) — the deferral ledger, and the five undispositioned
+Earlier: **T27 (post-Phase-7) — the deferral ledger, and the five undispositioned
 deferrals writing it found** (2026-09-12). T25 and T26 fixed different things and had one cause: a
 requirement deferred in a phase plan's *"Deferred out of Phase N"* list, never promoted to the gap
 register, and therefore invisible to every audit that followed. `docs/DEFERRALS.md` now answers for
@@ -804,6 +816,52 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T30 (post-Phase-7) — `make seed` no longer overwrites a real shop, and the hazard was wider
+  than the entry that carried it** (2026-09-12). `scripts/seed.py`, `Makefile`, two docs.
+  deps: T29. **No application code.**
+  - **What I said the fix was, and why that was wrong.** T29 carried this as *"one branch in
+    `_upsert_setting`"* — insert a missing key, leave an existing value alone. Reading the seed
+    before writing that branch showed the framing was too narrow in one direction and too pessimistic
+    in the other.
+  - **THE FINDING — the hazard is not about settings.** Every upsert in the seed assigns its
+    columns on every run: `_upsert_stole` writes **`base_price` and `stock_qty`**, `_upsert_vinyl`
+    writes **`price_per_press` and `stock_length_mm`** — the live §11 inventory, the numbers the
+    low-stock alert and the vinyl-consumption maths read — `_get_or_create_product` rewrites names,
+    descriptions and base price, `_upsert_coupon` re-enables the demo coupon, and `_upsert_admin`
+    **resets the admin password to the seed default**. A re-seed of a working shop is not a lost
+    calibration; it is lost prices, lost stock and a changed password.
+  - **And the existing guard does not catch it.** `_confirm_target` already refuses a database whose
+    name does not end `_dev`/`_test`/`_scratch` — better than I expected — but a name is a *proxy*
+    for "throwaway" that a real deployment breaks: **`.env.example` ships
+    `DATABASE_URL=…/nibras_dev`**, so the database on the shop's own VPS is plausibly called
+    `nibras_dev` and passes **silently**. `docs/RUNBOOK.md` line 372 already said *"only for a demo
+    shop, never over real data"* — a true instruction with nothing enforcing it.
+  - **Fix 1 — a content-based refusal.** `_assert_not_real_data` counts orders and saved designs
+    and refuses if either exists, **whatever the database is named**, printing what a seed would
+    reset and the two ways forward. Overriding takes `--over-real-data`, deliberately **separate
+    from `--yes`**: confirming *which* database you meant and accepting that it holds a real shop's
+    data are different statements, and one must not silently grant the other.
+  - **Fix 2 — `--keep-settings`.** Creates any `Setting` key the database is missing and leaves
+    existing values alone, still refreshing descriptions (documentation ships with the code). This
+    is the shape `LAUNCH_SETTINGS.md` already needed: its own advice was to seed in order to pick up
+    keys a release added — `pricing.rush_fee` is absent from any database seeded before T25 — which
+    would have discarded the measurements the same document tells the shop to take.
+  - **The default is unchanged, which was the concern that made me defer this.** T29 said changing
+    seed semantics *"touches every fixture that relies on re-seeding to a known state"*. It does not,
+    because the two fixes sit in the right layers: the refusal is at the **CLI** (`_seed`), not in
+    `seed_all`, so the library function tests call is untouched; and value-preservation is an
+    **opt-in parameter** whose default is the old behaviour. Zero fixtures changed.
+  - **Still carried, narrowly:** a brand-new shop with no orders has nothing for the refusal to fire
+    on, so between install and the first sale `--keep-settings` is the only protection. Stated in
+    both documents rather than left as an implication.
+  - **Tests (+4):** the hazard asserted rather than described (a measured value *is* overwritten by
+    default — the demo reset must stay a reset); `--keep-settings` keeping a measured value while
+    creating a deleted key and still refreshing its description; the flag changing nothing else
+    about the seed; and the guard passing on a clean database, refusing (`SystemExit(1)`) once an
+    order exists, and passing again under the override.
+  - Verified: `make lint` green; `make test` **1760** backend (**+4**) + **671** frontend green;
+    `scripts/seed.py --help` shows both flags; `make seed SEED_ARGS=…` passes them through.
+
 - **T29 (post-Phase-7) — the admin settings screen: the surface five dispositions assumed existed**
   (2026-09-12). SPEC **§11 extension** (decided, not a reading of §11), §13.1. Backend + admin UI.
   deps: T28. **Closes T28's finding one day after it was found.**
@@ -10240,6 +10298,19 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
     calibration, which is measured once. **Owner:** the product owner, because the fix is a **new
     feature beyond §11** — a guarded editor over a *whitelist* of shop-owned keys, never raw access
     to the table, since `Setting` also holds pricing rates where a typo is a wrong price.
+- **~~`make seed` silently overwrites every value the shop has entered~~ — CLOSED at T30
+  (2026-09-12), and the hazard was **wider than this entry said**.** Investigating it found that
+  `make seed` overwrites far more than settings: every stole and vinyl **price**, `stock_qty` and
+  `stock_length_mm` (the live §11 inventory), the product copy edited through the admin CRUD, the
+  demo coupon, **and the admin password**. And the existing name guard (`_confirm_target`) does not
+  catch it, because `.env.example` ships `DATABASE_URL=…/nibras_dev` — so the database on the
+  shop's own VPS is plausibly called `nibras_dev`, and `_dev` passes **silently**. Two fixes:
+  a **content-based refusal** (a database holding orders or saved designs is refused whatever it is
+  named, overridable only with the separate `--over-real-data`), and **`--keep-settings`**, which
+  creates missing keys and leaves existing values alone — the shape `LAUNCH_SETTINGS.md`'s own
+  "seed to materialise new keys" workflow needed. **What remains, and it is narrow:** a brand-new
+  shop with no orders yet has nothing for the refusal to fire on, so between install and the first
+  sale `--keep-settings` is the only protection — documented in both places. Original entry follows.
 - **`make seed` silently overwrites every value the shop has entered** — T28/T29, 2026-09-12,
   **carried, and the half of the settings problem the admin screen does not solve**.
   `_upsert_setting` assigns `value` *and* `description` on every run, so re-seeding a database

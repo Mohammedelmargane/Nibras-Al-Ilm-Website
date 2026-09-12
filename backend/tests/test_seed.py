@@ -33,6 +33,7 @@ from app.models.commerce import (
     ShippingZone,
 )
 from app.models.configurator import ClipArt, DesignFont, StoleBase, StoleColour, VinylColor
+from app.models.order import Order, OrderStatus, PaymentMethod, PaymentStatus
 from app.models.setting import Setting
 from app.models.template import DesignTemplate
 from app.models.user import User, UserRole
@@ -455,3 +456,99 @@ async def test_seed_creates_the_preflight_thresholds(db_session: AsyncSession) -
     # whose rows were deleted behave identically.
     assert await preflight.warn_dpi(db_session) == 300.0
     assert await preflight.expected_pages(db_session) == 1
+
+
+# --- Re-seeding a configured shop (T30) ---------------------------------------------------------
+# `make seed` assigns every column it writes on every run. That is what lets it *repair* a row and,
+# more importantly, add a key a new release introduced — four keys are missing from any database
+# seeded before T25 for exactly that reason, and `docs/LAUNCH_SETTINGS.md` tells the shop to seed to
+# materialise them. The same assignment is what discards a measured platen ceiling or a colour
+# calibration. These pin both halves of the fix: an opt-in that keeps values, and a content-based
+# refusal that protects everything else.
+
+
+async def test_re_seeding_overwrites_a_measured_setting_by_default(db_session) -> None:
+    """The hazard, asserted rather than described — and the default is deliberately unchanged.
+
+    A demo reset has to be a reset, and every fixture in this suite re-seeds to a known state.
+    """
+    await seed_all(db_session)
+    row = await db_session.get(Setting, "configurator.min_vinyl_stroke_mm")
+    row.value = "0.8"  # the shop measures its cutter
+    await db_session.flush()
+
+    await seed_all(db_session)
+    assert (await db_session.get(Setting, "configurator.min_vinyl_stroke_mm")).value == "0"
+
+
+async def test_keep_settings_materialises_a_new_key_without_touching_the_measured_one(
+    db_session,
+) -> None:
+    """The shape a configured shop needs: add what is missing, keep what was measured.
+
+    This is the workflow `LAUNCH_SETTINGS.md` prescribes — seed to pick up keys a release added —
+    made safe. The description is still refreshed, because it is documentation shipped with the
+    code rather than shop content.
+    """
+    await seed_all(db_session)
+    measured = await db_session.get(Setting, "configurator.min_vinyl_stroke_mm")
+    measured.value = "0.8"
+    measured.description = "stale text from an older release"
+    # A key the database is missing, exactly as `pricing.rush_fee` was before T25.
+    await db_session.delete(await db_session.get(Setting, "pricing.rush_fee"))
+    await db_session.flush()
+
+    await seed_all(db_session, keep_settings=True)
+
+    kept = await db_session.get(Setting, "configurator.min_vinyl_stroke_mm")
+    assert kept.value == "0.8", "a measured value must survive a materialising seed"
+    assert kept.description != "stale text from an older release", "the docs half still refreshes"
+    created = await db_session.get(Setting, "pricing.rush_fee")
+    assert created is not None and created.value == "0", "a missing key is created at its default"
+
+
+async def test_keep_settings_changes_nothing_else_about_the_seed(db_session) -> None:
+    """It is a settings flag, not a mode: the catalogue is demo data and is written either way."""
+    first = await seed_all(db_session)
+    second = await seed_all(db_session, keep_settings=True)
+    assert (first.products, first.variants, first.settings) == (
+        second.products,
+        second.variants,
+        second.settings,
+    )
+
+
+async def test_the_guard_refuses_a_database_that_holds_orders(db_session, monkeypatch) -> None:
+    """Content-based, because the name guard is a proxy a real deployment breaks.
+
+    `.env.example` ships `DATABASE_URL=…/nibras_dev`, so the database on the shop's own VPS is
+    plausibly called `nibras_dev` — and `_dev` passes `_confirm_target` **silently**. Seeding there
+    resets every price, the stock levels §11 tracks, the product copy edited in the admin UI and the
+    admin password. RUNBOOK line 372 already says "never over real data"; this is the script
+    enforcing its own rule.
+    """
+    from scripts.seed import _assert_not_real_data
+
+    await seed_all(db_session)
+    # No orders yet: the guard passes and says nothing.
+    await _assert_not_real_data(db_session, over_real_data=False)
+
+    db_session.add(
+        Order(
+            order_number="NB-2026-9001",
+            customer_name="سيف",
+            customer_phone="0910000000",
+            status=OrderStatus.awaiting_payment,
+            payment_method=PaymentMethod.bank_transfer,
+            payment_status=PaymentStatus.pending,
+            grand_total=1,
+        )
+    )
+    await db_session.flush()
+
+    with pytest.raises(SystemExit) as exit_info:
+        await _assert_not_real_data(db_session, over_real_data=False)
+    assert exit_info.value.code == 1
+
+    # …and the override is the way through, deliberately separate from `--yes`.
+    await _assert_not_real_data(db_session, over_real_data=True)

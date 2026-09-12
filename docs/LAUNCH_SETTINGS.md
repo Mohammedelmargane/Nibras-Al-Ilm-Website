@@ -24,12 +24,23 @@ and exactly how to write it.
 > admin user yet, and for scripting an install. **Prefer the screen** — it validates, and raw SQL
 > does not.
 >
-> **2. `make seed` overwrites these rows.** `_upsert_setting` assigns `value` and `description` on
-> every run, so re-seeding a database **silently discards every measurement recorded here** —
-> whether it was entered through the screen or by hand. After calibrating, either stop running
-> `make seed` against that database, or put the measured values into `scripts/seed.py` so the seed
-> and the database agree. This is the one way to lose a calibration that cost a test print, and the
-> admin screen does not protect you from it.
+> **2. A plain `make seed` overwrites these rows — use `SEED_ARGS=--keep-settings`.** The seed
+> assigns every column it writes on every run, which is what lets it *repair* a row and add a key a
+> new release introduced. It is also what would discard a measured platen ceiling or a colour
+> calibration. Two protections now exist (T30):
+>
+> * **`make seed SEED_ARGS=--keep-settings`** creates any `Setting` key the database is missing and
+>   **leaves existing values alone**, refreshing only the descriptions. This is the right way to
+>   pick up new keys on a configured shop — and it is what §7 below needs, since `pricing.rush_fee`
+>   is absent from any database seeded before T25.
+> * **A plain `make seed` now refuses outright** on a database that holds orders or saved designs,
+>   whatever the database is *called* — the name guard alone was not enough, because
+>   `.env.example` ships `nibras_dev` and `_dev` passed silently. Overriding needs
+>   `--over-real-data`, which also resets every price, the stock levels §11 tracks, the product copy
+>   edited in the admin UI, and the admin password.
+>
+> **A brand-new shop with no orders yet is still exposed**: the refusal has nothing to fire on, so
+> `--keep-settings` is what protects the measurements between install and the first sale.
 
 ## How to write a row by hand
 
@@ -63,9 +74,9 @@ since raw SQL does not trigger the ORM's `onupdate`.
 A wrong key name fails **silently** — nothing rejects it, and the reader finds no row and falls back
 to its default, which for all of these is the "unset" behaviour you were trying to leave.
 
-**Or run `make seed` first** to materialise every key the current code knows about at its default,
-then upsert the measured values on top. Mind warning 2 above: seeding overwrites, so do it *before*
-you record measurements, never after.
+**Or run `make seed SEED_ARGS=--keep-settings`** to materialise every key the current code knows
+about at its default while leaving anything already measured alone. That is safe in either order —
+which the plain `make seed` warned about above is not.
 
 **Every number in the examples below is illustrative.** `400`, `0.8`, `10`, `15` and the swatch
 hexes are there to show the format, not to be copied: the whole reason these rows ship unset is that
@@ -200,7 +211,7 @@ non-zero.
 | `pricing.printed_area_rate` | §4 coverage, **dirham per mm²** — a rate, so a wrong magnitude is wrong by orders of magnitude. Check against a known design before trusting it |
 
 `pricing.rush_fee` arrived at T25 and so is **absent** from any database seeded before then — which
-is precisely why these are upserts and not updates:
+is precisely why these are upserts and not updates (and why `--keep-settings` exists):
 
 ```sql
 INSERT INTO setting (key, value) VALUES ('pricing.rush_fee', '25000')
