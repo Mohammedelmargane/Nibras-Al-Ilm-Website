@@ -470,7 +470,13 @@ async def correct_design(
         ) from exc
 
     await db.commit()
-    await db.refresh(order)
+    # Re-read the whole graph rather than `refresh(order)`: a refresh expires the lazy `items` /
+    # `events` / `payment` relationships, and building the detail from it was a lazy load in an
+    # async context — the correction committed and the route still answered 500. Expiring first
+    # also picks up the revision row just written, which `load_order` would otherwise not see on
+    # an item already in the identity map, so `revision_count` is current.
+    db.expire_all()
+    order = await _load_or_404(db, order_number)
     currency = await pricing.resolve_currency(db)
     return DesignCorrectionOut(
         order=service.build_detail(

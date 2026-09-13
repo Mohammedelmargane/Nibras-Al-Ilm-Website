@@ -393,3 +393,41 @@ async def test_a_standard_line_carries_no_editable_artwork(
 
     assert detail.design_editable is False
     assert detail.items[0].design is None
+
+
+# --- The route, as the admin screen calls it -------------------------------------------------
+
+
+async def test_the_correction_route_saves_and_returns_the_corrected_order(
+    checkout_client: AsyncClient, db_session: AsyncSession, seed, media_root
+) -> None:
+    """Every test above drives the service; this one drives the HTTP route the editor posts to.
+
+    Found on the sixth manual pass: the correction **committed** and then the route answered 500,
+    so staff saw an error on every save while revision rows piled up behind it. The service was
+    right — the response was built from an order whose relationships the post-commit refresh had
+    expired, which is a lazy load in an async context.
+    """
+    from tests.test_admin_orders import _login_admin
+
+    order = await _rejected_order(checkout_client, db_session, seed)
+    item_id = str(admin_design.editable_items(order)[0].id)
+    headers = await _login_admin(db_session, checkout_client)
+
+    resp = await checkout_client.post(
+        f"/admin/orders/{order.order_number}/design-correction",
+        json={
+            "item_id": item_id,
+            "canvas_json": _corrected_canvas(),
+            "note": "fixed the year per WhatsApp",
+        },
+        headers=headers,
+    )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    design = body["order"]["items"][0]["design"]
+    assert design["canvas_json"]["objects"][0]["text"] == "خريج 2027"
+    assert design["revision_count"] == 1
+    assert body["order"]["design_editable"] is True
+    assert body["order"]["events"][-1]["note"] == "fixed the year per WhatsApp"

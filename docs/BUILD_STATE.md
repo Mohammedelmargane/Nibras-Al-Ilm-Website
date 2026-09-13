@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T37 and not inherited:** `make lint` clean · `make test`
-**1828** backend + **678** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T38 and not inherited:** `make lint` clean · `make test`
+**1829** backend + **678** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,20 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
+Last completed task: **T38 (post-Phase-7) — saving a design correction always showed an error**
+(2026-09-13), found by the product owner on the sixth manual pass: *"when a customer rejects the
+design and then i try to make it right and edit anything and click on save design i get an error"*.
+The correction **was saved** every time — the dev database held five revision rows for NB-2026-0005,
+one per click, and the artwork had changed — and then `POST /admin/orders/{n}/design-correction`
+answered **500**. The route called `db.refresh(order)` after the commit, which expires the lazy
+`items` / `events` / `payment` relationships, and building the response then read `order.items`: a
+lazy load in an async context (`MissingGreenlet`). **Every T37 test drove `services/admin_design`
+directly and none drove the route**, which is how twelve green tests shipped a Save button that could
+never succeed. Fixed by expiring and re-reading the graph through `load_order`, which also makes
+`revision_count` current, and pinned by a route-level test that failed with the exact
+`MissingGreenlet` before the fix.
+
+Previous task: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
 (2026-09-13), found by the product owner on the fifth manual pass: *"if a customer refuse and didn't
 aprove the design there's nothing on my end to do again"*. They were right, and it was worse than a
 missing button. Rejecting returns the order to a pre-proof state where §8 **does** offer "send the
@@ -53,7 +66,7 @@ happened), and `reject` hardcoded `payment_confirmed` — written when bank tran
 route there — so after T33 a rejected **cash** order was stamped paid while `payment_status` was
 still `pending`.
 
-Previous task: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
+Before that: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
 standing recommendation from the four manual passes, now built. One test per **placeable** payment
 method walks a real checkout all the way to production files — `POST /checkout`,
 `verify_payment` or nothing at all for cash, `transition_order(proof_sent)`, the customer's token,
@@ -62,7 +75,7 @@ Verified by reverting each fix in turn rather than asserted: with T33 backed out
 fail, with T34 backed out three fail. The suite had 1810 passing tests and not one of them asked
 *can the shop reach the gate at all*.
 
-Before that: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
+And before that: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
 the product owner as the version that needs no provider. §10 makes WhatsApp primary and
 `whatsapp._deliver` is a stub, so every notification the system composed reached nobody; the shop
 now opens a `wa.me` link with the message already written. **It closes the complaint that began this
@@ -74,7 +87,7 @@ full international digits and `customer_phone` is free text, so `core/whatsapp` 
 spelling a customer types (18 tests), yields **no link at all** when there are no usable digits, and
 takes the country code from a `Setting` rather than guessing a country.
 
-And before that: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+Earlier still: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
 (2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
 and the production files rendered three. `_document_artefacts` renders one proof **per pressed
 panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
@@ -909,6 +922,30 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T38 (post-Phase-7) — saving a design correction always answered 500** (2026-09-13). SPEC §8,
+  §11. Backend only: one route, one test. deps: T37.
+  - **The finding.** *"When a customer rejects the design and then i try to make it right and edit
+    anything and click on save design i get an error."* Read from the database before any code:
+    five `order_item_design_revision` rows and five correction events on NB-2026-0005 between
+    23:39:09 and 23:39:49, and the frozen `canvas_json` no longer matching the first revision. **The
+    save worked; the answer did not** — so staff clicked again, and every click wrote another
+    revision.
+  - **The cause.** `await db.refresh(order)` after the commit in `api/admin/orders.py`
+    `correct_design`. The session runs `expire_on_commit=False`, which is why every other order route
+    builds its detail straight after committing; `refresh` is what threw the loaded graph away,
+    expiring the three lazy relationships `load_order` had selectin-loaded. `artwork_scan_states`
+    then read `order.items` → `MissingGreenlet` → 500.
+  - **The fix: `db.expire_all()`, then `_load_or_404` again.** Not merely deleting the refresh: the
+    revision row is `db.add`-ed rather than appended to `item.design_revisions`, so the in-memory
+    collection would still count zero and the screen would claim the artwork was the original.
+  - **Why twelve green tests missed it.** All of them drove the service; the route had no test.
+    `test_the_correction_route_saves_and_returns_the_corrected_order` posts exactly what the admin
+    screen posts and **failed with the same `MissingGreenlet`** before the fix. T31–T37's shape once
+    more — each part correct, nothing walked the whole path — this time the last metre, from a
+    correct service to the HTTP response.
+  - **Also found on this pass, operational rather than a defect:** the admin order pages 500 on a
+    database without T37's migration (`c4e6a8b0d2f3`). `make migrate` after every pull.
+  - **Gate:** `make test` **1829** backend (+1) + **678** frontend green; `make lint` clean.
 - **T37 (post-Phase-7) — a rejected proof was an unbreakable loop; staff can now correct the
   artwork** (2026-09-13). SPEC §8, §11; §3 deviation (one new table). Backend + admin UI + migration
   `c4e6a8b0d2f3`. deps: T32, T33, T34, T36. Decided with the product owner, who chose *"let you edit
