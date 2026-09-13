@@ -429,5 +429,7 @@ async def test_the_correction_route_saves_and_returns_the_corrected_order(
     design = body["order"]["items"][0]["design"]
     assert design["canvas_json"]["objects"][0]["text"] == "خريج 2027"
     assert design["revision_count"] == 1
+    # T39: what the panel reads to retire the rejection banner and offer the send button.
+    assert design["last_corrected_at"] is not None
     assert body["order"]["design_editable"] is True
     assert body["order"]["events"][-1]["note"] == "fixed the year per WhatsApp"

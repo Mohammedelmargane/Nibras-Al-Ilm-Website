@@ -668,7 +668,11 @@
       "savedWithDelta": "Design corrected. At today's rates this artwork would price {delta} differently — the order keeps the price it was sold at. Send the proof again.",
       "revisions": "This design has already been corrected {count, plural, one {once} other {# times}}.",
       "noChanges": "Nothing has changed on the canvas yet.",
-      "resendHint": "Saving does not send anything. Set the status to “Proof sent” afterwards to render the corrected proof and get a new link."
+      "resendHint": "Saving does not send anything. Once the correction is saved, a “Send the proof to the customer” button appears here.",
+      "send": "Send the proof to the customer",
+      "sending": "Sending…",
+      "openAgain": "Change the design again",
+      "sent": "The corrected proof is ready with a new link. Send it to the customer from “Send on WhatsApp” above."
     }
   },
   "AdminConfigurator": {

@@ -5793,6 +5793,18 @@
           "revision_count": {
             "type": "integer",
             "title": "Revision Count"
+          },
+          "last_corrected_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Corrected At"
           }
         },
         "type": "object",
@@ -5804,7 +5816,7 @@
           "revision_count"
         ],
         "title": "AdminOrderDesignOut",
-        "description": "The artwork on a configured line, as the staff editor loads it (T37).\n\nPresent only on a line that carries a design. ``canvas_json`` is the **frozen**\n``design_json[\"canvas_json\"]`` — Rule 1's re-editing record, never a print file — and is what\nthe correction editor opens; ``item_id`` is what a correction is addressed to, since an order\nmay carry more than one configured line.\n\n``stole_base_id`` and ``method`` are shown so the editor can lock them: a correction may change\nthe artwork and nothing else. ``revision_count`` is how many times this line has already been\ncorrected, so the screen can say so rather than implying the current artwork is the original."
+        "description": "The artwork on a configured line, as the staff editor loads it (T37).\n\nPresent only on a line that carries a design. ``canvas_json`` is the **frozen**\n``design_json[\"canvas_json\"]`` — Rule 1's re-editing record, never a print file — and is what\nthe correction editor opens; ``item_id`` is what a correction is addressed to, since an order\nmay carry more than one configured line.\n\n``stole_base_id`` and ``method`` are shown so the editor can lock them: a correction may change\nthe artwork and nothing else. ``revision_count`` is how many times this line has already been\ncorrected, so the screen can say so rather than implying the current artwork is the original.\n\n``last_corrected_at`` is when the latest correction was saved, ``None`` if there has been none\n(T39). The screen compares it with the rejection and with ``proof_sent_at``: a rejection the\nshop has already corrected is no longer the open matter, and a correction newer than the last\nproof sent is one the customer has not seen — which is when the send button belongs beside it."
       },
       "AdminOrderDetailOut": {
         "properties": {

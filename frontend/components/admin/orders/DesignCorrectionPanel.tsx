@@ -4,7 +4,16 @@ import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 
-import { correctOrderDesign, type AdminOrderDetail } from "../../../lib/api/admin-orders";
+import {
+  PROOF_SENT,
+  canSendCorrectedProof,
+  openRejection,
+} from "../../../lib/admin/proof-correction";
+import {
+  correctOrderDesign,
+  transitionOrder,
+  type AdminOrderDetail,
+} from "../../../lib/api/admin-orders";
 import { useApiErrorMessage } from "../../../lib/hooks/useApiErrorMessage";
 import { useConfiguratorStore } from "../../../lib/store/configurator";
 import type { Locale } from "../../../i18n/routing";
@@ -22,6 +31,12 @@ import type { Locale } from "../../../i18n/routing";
 // disabled — a control that cannot be used is a question the screen should not be asking. What is
 // left is the artwork: the canvas, undo/redo, text, clip art, and the method's own colour tool.
 //
+// **Sending the corrected proof happens here too** (T39). A saved correction is never the last step
+// — the customer has to see it — and the only way to send used to be the status dropdown at the
+// bottom of the page, past the production panel. So once a correction is saved and not yet sent,
+// the send button sits where the save button was. It is the same `proof_sent` transition the
+// dropdown drives, enforced by the same server graph: placement, not a second route.
+//
 // The editor is mounted only once the shop asks for it. It pulls in Fabric and the whole canvas
 // stack, and most visits to an order detail are not corrections (§14).
 const DesignCorrectionEditor = dynamic(
@@ -29,30 +44,14 @@ const DesignCorrectionEditor = dynamic(
   { ssr: false },
 );
 
-// The §8 event shape a rejection leaves behind: the customer sent the order back from `proof_sent`
-// to a pre-proof state. Only `proof.reject` writes that edge with `actor: "customer"` — approval
-// goes to `proof_approved`, and a staff withdrawal carries a staff id — so this identifies a
-// rejection without a second copy of the §8 graph living here.
-function lastRejection(order: AdminOrderDetail) {
-  return [...order.events]
-    .reverse()
-    .find(
-      (event) =>
-        event.from_status === "proof_sent" &&
-        event.to_status !== "cancelled" &&
-        event.to_status !== "proof_approved" &&
-        event.actor === "customer",
-    );
-}
-
 export function DesignCorrectionPanel({
   order,
   csrfToken,
-  onCorrected,
+  onChanged,
 }: {
   order: AdminOrderDetail;
   csrfToken: string | null;
-  onCorrected: (next: AdminOrderDetail) => void;
+  onChanged: (next: AdminOrderDetail) => void;
 }) {
   const t = useTranslations("AdminOrders.correction");
   const locale = useLocale() as Locale;
@@ -62,13 +61,17 @@ export function DesignCorrectionPanel({
   const errorMessage = useApiErrorMessage("AdminOrders.errors");
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [delta, setDelta] = useState<number | null>(null);
 
   const line = order.items.find((item) => item.design !== null);
   const design = line?.design ?? null;
-  const rejection = lastRejection(order);
+  // Both read off the server's own fields, so a reload shows the same thing (T39).
+  const rejection = openRejection(order);
+  const readyToSend = canSendCorrectedProof(order);
 
   // The store is a singleton shared with the customer configurator, so a correction session is
   // cleared on the way out — otherwise the next visit to /configure would resume a customer's
@@ -80,7 +83,7 @@ export function DesignCorrectionPanel({
   }
 
   // Past the §8 gate the customer has approved a specific document and material may be committed,
-  // so the editor is gone — but the rejection, if there was one, is still worth showing.
+  // so the editor is gone.
   const editable = order.design_editable;
 
   async function submit() {
@@ -90,7 +93,7 @@ export function DesignCorrectionPanel({
       setError(t("noChanges"));
       return;
     }
-    setBusy(true);
+    setSaving(true);
     setError(null);
     try {
       const result = await correctOrderDesign(
@@ -106,11 +109,35 @@ export function DesignCorrectionPanel({
       setDelta(result.price_delta);
       setNote("");
       setOpen(false);
-      onCorrected(result.order);
+      setSent(false);
+      onChanged(result.order);
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
-      setBusy(false);
+      setSaving(false);
+    }
+  }
+
+  async function sendProof() {
+    if (csrfToken === null) return;
+    setSending(true);
+    setError(null);
+    try {
+      const next = await transitionOrder(
+        order.order_number,
+        PROOF_SENT,
+        null,
+        null,
+        locale,
+        csrfToken,
+      );
+      setDelta(null);
+      setSent(true);
+      onChanged(next);
+    } catch (cause) {
+      setError(errorMessage(cause));
+    } finally {
+      setSending(false);
     }
   }
 
@@ -121,8 +148,9 @@ export function DesignCorrectionPanel({
         <p className="max-w-prose text-sm text-gray-600">{t("intro")}</p>
       </div>
 
-      {/* The rejection, said plainly. The §8 timeline records it as a move back to a pre-proof
-          status, which reads as "payment confirmed" and is the opposite of what happened. */}
+      {/* The rejection, said plainly — until the shop has corrected the design or sent a new proof.
+          The §8 timeline records it as a move back to a pre-proof status, which reads as "payment
+          confirmed" and is the opposite of what happened. */}
       {rejection && (
         <div className="space-y-1 rounded border border-amber-300 bg-amber-50 p-3">
           <p className="text-sm font-medium text-amber-900">{t("rejected")}</p>
@@ -142,16 +170,45 @@ export function DesignCorrectionPanel({
         </p>
       )}
 
+      {sent && <p className="text-sm text-gray-700">{t("sent")}</p>}
+
       {!editable && <p className="text-sm text-gray-600">{t("locked")}</p>}
 
+      {error && !open && (
+        <p className="text-sm text-red-700" role="alert">
+          {error}
+        </p>
+      )}
+
       {editable && !open && (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          className="rounded bg-black px-4 py-2 text-sm text-white"
-        >
-          {t("open")}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {readyToSend && (
+            <button
+              type="button"
+              onClick={sendProof}
+              disabled={sending || csrfToken === null}
+              className="rounded bg-black px-4 py-2 text-sm text-white disabled:opacity-50"
+            >
+              {sending ? t("sending") : t("send")}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(true);
+              setError(null);
+              setSent(false);
+            }}
+            disabled={sending}
+            className={
+              readyToSend
+                ? "rounded border px-4 py-2 text-sm disabled:opacity-50"
+                : "rounded bg-black px-4 py-2 text-sm text-white disabled:opacity-50"
+            }
+          >
+            {readyToSend ? t("openAgain") : t("open")}
+          </button>
+        </div>
       )}
 
       {editable && open && (
@@ -168,16 +225,20 @@ export function DesignCorrectionPanel({
             />
           </label>
 
-          {error && <p className="text-sm text-red-700">{error}</p>}
+          {error && (
+            <p className="text-sm text-red-700" role="alert">
+              {error}
+            </p>
+          )}
 
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={submit}
-              disabled={busy || csrfToken === null || note.trim().length < 3}
+              disabled={saving || csrfToken === null || note.trim().length < 3}
               className="rounded bg-black px-4 py-2 text-sm text-white disabled:opacity-50"
             >
-              {busy ? t("saving") : t("save")}
+              {saving ? t("saving") : t("save")}
             </button>
             <button
               type="button"

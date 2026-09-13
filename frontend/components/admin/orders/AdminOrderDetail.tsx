@@ -9,6 +9,7 @@ import { DesignCorrectionPanel } from "./DesignCorrectionPanel";
 import { MessagePanel } from "./MessagePanel";
 import { PersonalizationTable } from "./PersonalizationTable";
 import { ProductionPanel } from "./ProductionPanel";
+import { isProofRejection } from "../../../lib/admin/proof-correction";
 import {
   recordCashPayment,
   transitionOrder,
@@ -65,16 +66,9 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
   // A timeline entry's headline. Almost always the status it moved to — except for a **proof
   // rejection**, which §8 records as a move *back* to a pre-proof status and therefore rendered as
   // "Payment confirmed": the opposite of what happened, on the one event the shop most needs to
-  // see. Only `proof.reject` writes an edge out of `proof_sent` with `actor: "customer"` (approval
-  // goes to `proof_approved`, a staff withdrawal carries a staff id), so this names it without
-  // keeping a second copy of the §8 graph here.
+  // see. `isProofRejection` is the one place that shape is named, shared with the correction panel.
   const eventLabel = (event: { from_status: string | null; to_status: string; actor: string }) =>
-    event.from_status === "proof_sent" &&
-    event.to_status !== "cancelled" &&
-    event.to_status !== "proof_approved" &&
-    event.actor === "customer"
-      ? t("correction.rejectedEvent")
-      : statusLabel(event.to_status);
+    isProofRejection(event) ? t("correction.rejectedEvent") : statusLabel(event.to_status);
   // A note written by a human is their own words and is shown as they typed them; a note written by
   // the system is a **machine key** (§13.1) — today only `virusscan.infected`, the phase-7 T7 flag
   // §9 asks for when a scan comes back positive — so it is worded from the message files, in the
@@ -335,14 +329,10 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
 
       <MessagePanel orderNumber={orderNumber} />
 
+      {/* A correction and a proof send both change the order, and a send also changes which
+          WhatsApp message is worth offering — so both take the same refresh as every other action. */}
       {order.is_configured && (
-        <DesignCorrectionPanel
-          order={order}
-          csrfToken={csrfToken}
-          onCorrected={(next) =>
-            queryClient.setQueryData(adminOrderQuery(orderNumber, locale).queryKey, next)
-          }
-        />
+        <DesignCorrectionPanel order={order} csrfToken={csrfToken} onChanged={onMutated} />
       )}
 
       {order.is_configured && <ProductionPanel order={order} />}

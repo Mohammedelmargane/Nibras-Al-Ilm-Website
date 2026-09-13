@@ -464,6 +464,9 @@ def _admin_design(item: OrderItem) -> AdminOrderDesignOut | None:
         # unloaded relationship here would be a lazy IO in an async context, so it is read off the
         # loaded collection only.
         revision_count=len(item.design_revisions),
+        last_corrected_at=max(
+            (revision.created_at for revision in item.design_revisions), default=None
+        ),
     )
 
 

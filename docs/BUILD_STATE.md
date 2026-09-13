@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T38 and not inherited:** `make lint` clean · `make test`
-**1829** backend + **678** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T39 and not inherited:** `make lint` clean · `make test`
+**1829** backend + **690** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,18 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T38 (post-Phase-7) — saving a design correction always showed an error**
+Last completed task: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
+(2026-09-14), two changes asked for by the product owner on the sixth manual pass: *"when i finish the
+edit design the message that says customer rejected this proof should not be still in there"*, and
+*"i should not have to go down again to click proof sent but it should show next to the save edit"*.
+The rejection banner now shows only while nothing the shop has done answers it — a correction saved
+after the rejection, or a proof sent after it, retires it. Once a correction is saved and not yet
+sent, a **Send the proof to the customer** button sits where the save button was: the same
+`proof_sent` transition the status dropdown drives, enforced by the same server graph. Both are read
+from server fields (a new `last_corrected_at` on the design block, beside `proof_sent_at` and
+`allowed_transitions`), so a reload shows what the click showed.
+
+Previous task: **T38 (post-Phase-7) — saving a design correction always showed an error**
 (2026-09-13), found by the product owner on the sixth manual pass: *"when a customer rejects the
 design and then i try to make it right and edit anything and click on save design i get an error"*.
 The correction **was saved** every time — the dev database held five revision rows for NB-2026-0005,
@@ -50,7 +61,7 @@ never succeed. Fixed by expiring and re-reading the graph through `load_order`, 
 `revision_count` current, and pinned by a route-level test that failed with the exact
 `MissingGreenlet` before the fix.
 
-Previous task: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
+Before that: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
 (2026-09-13), found by the product owner on the fifth manual pass: *"if a customer refuse and didn't
 aprove the design there's nothing on my end to do again"*. They were right, and it was worse than a
 missing button. Rejecting returns the order to a pre-proof state where §8 **does** offer "send the
@@ -66,7 +77,7 @@ happened), and `reject` hardcoded `payment_confirmed` — written when bank tran
 route there — so after T33 a rejected **cash** order was stamped paid while `payment_status` was
 still `pending`.
 
-Before that: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
+And before that: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
 standing recommendation from the four manual passes, now built. One test per **placeable** payment
 method walks a real checkout all the way to production files — `POST /checkout`,
 `verify_payment` or nothing at all for cash, `transition_order(proof_sent)`, the customer's token,
@@ -75,7 +86,7 @@ Verified by reverting each fix in turn rather than asserted: with T33 backed out
 fail, with T34 backed out three fail. The suite had 1810 passing tests and not one of them asked
 *can the shop reach the gate at all*.
 
-And before that: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
+Earlier still: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
 the product owner as the version that needs no provider. §10 makes WhatsApp primary and
 `whatsapp._deliver` is a stub, so every notification the system composed reached nobody; the shop
 now opens a `wa.me` link with the message already written. **It closes the complaint that began this
@@ -87,7 +98,7 @@ full international digits and `customer_phone` is free text, so `core/whatsapp` 
 spelling a customer types (18 tests), yields **no link at all** when there are no usable digits, and
 takes the country code from a `Setting` rather than guessing a country.
 
-Earlier still: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+Earlier again: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
 (2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
 and the production files rendered three. `_document_artefacts` renders one proof **per pressed
 panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
@@ -922,6 +933,35 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T39 (post-Phase-7) — the correction panel retires the rejection and sends the proof**
+  (2026-09-14). SPEC §8, §11. Backend (one response field) + admin UI. deps: T37, T38.
+  - **The two asks.** *"When i finish the edit design the message that says customer rejected this
+    proof should not be still in there"* and *"when i finish the edit i should not have to go down
+    again to click proof sent but it should show next to the save edit in the same design
+    correction so i can send it again directly."*
+  - **Why the banner could not tell.** T37's panel showed the *last* rejection in the timeline, full
+    stop; nothing on the order said whether the shop had since corrected it. `AdminOrderDesignOut`
+    gains **`last_corrected_at`** (the newest `order_item_design_revision.created_at`, already loaded
+    with the detail). Inferring it from the timeline instead was rejected: a correction's event is
+    `from_status == to_status`, which is also exactly what `record_cash_payment` writes.
+  - **The rule, in `frontend/lib/admin/proof-correction.ts`** (pure, 12 vitest cases). The banner
+    shows while the rejection is newer than both `last_corrected_at` and `proof_sent_at` — `reject`
+    leaves `proof_sent_at` on the refused proof, which is older than the rejection, so only a proof
+    sent *afterwards* retires it. The send button shows when `last_corrected_at` is newer than
+    `proof_sent_at` (or no proof is live — a correction made while one was out clears it) **and**
+    `allowed_transitions` includes `proof_sent`, so the browser never offers an edge the server would
+    refuse. `isProofRejection` moved there too, and the timeline's "Proof rejected by the customer"
+    label now reads it rather than keeping its own copy of the predicate.
+  - **The button is placement, not a new route.** It calls `transitionOrder(…, "proof_sent")`, which
+    renders the corrected proof and mints the new link exactly as the dropdown does. The panel now
+    takes the page's shared `onMutated`, so a send also refreshes the WhatsApp panel, where the new
+    proof message is. The success line says the proof is *ready with a new link* and points at that
+    panel — never that it was *sent*, which T35 established this system cannot know.
+  - **Contract:** `openapi.json` regenerated (the Bruno collection is unchanged — it carries request
+    bodies, not this response). Both locales carry the four new keys (`send`, `sending`, `openAgain`,
+    `sent`) and a rewritten `resendHint`.
+  - **Gate:** `make test` **1829** backend + **690** frontend (+12) green; `make lint` clean. The
+    route test from T38 now also asserts `last_corrected_at` is returned.
 - **T38 (post-Phase-7) — saving a design correction always answered 500** (2026-09-13). SPEC §8,
   §11. Backend only: one route, one test. deps: T37.
   - **The finding.** *"When a customer rejects the design and then i try to make it right and edit

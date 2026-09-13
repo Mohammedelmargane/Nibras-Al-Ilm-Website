@@ -146,6 +146,11 @@ class AdminOrderDesignOut(BaseModel):
     ``stole_base_id`` and ``method`` are shown so the editor can lock them: a correction may change
     the artwork and nothing else. ``revision_count`` is how many times this line has already been
     corrected, so the screen can say so rather than implying the current artwork is the original.
+
+    ``last_corrected_at`` is when the latest correction was saved, ``None`` if there has been none
+    (T39). The screen compares it with the rejection and with ``proof_sent_at``: a rejection the
+    shop has already corrected is no longer the open matter, and a correction newer than the last
+    proof sent is one the customer has not seen — which is when the send button belongs beside it.
     """
 
     item_id: uuid.UUID
@@ -153,6 +158,7 @@ class AdminOrderDesignOut(BaseModel):
     method: str
     canvas_json: dict
     revision_count: int
+    last_corrected_at: datetime | None = None
 
 
 class AdminOrderItemOut(OrderItemOut):

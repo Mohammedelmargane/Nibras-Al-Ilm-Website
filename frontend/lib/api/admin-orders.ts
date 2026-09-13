@@ -143,6 +143,9 @@ export const adminOrderDesignSchema = z.object({
   // How many times this line has already been corrected, so the screen can say so rather than
   // implying the artwork on it is the original.
   revision_count: z.number().int(),
+  // When the latest correction was saved, null if there has been none (T39). Compared with the
+  // rejection and with `proof_sent_at` in `lib/admin/proof-correction`.
+  last_corrected_at: z.string().nullable(),
 });
 
 // The customer's frozen line, with the roster and the artwork widened for staff. `.extend` rather
