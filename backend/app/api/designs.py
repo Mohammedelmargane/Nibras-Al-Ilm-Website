@@ -249,6 +249,8 @@ async def update_design(
             db,
             owner,
             design_id,
+            stole_base_id=payload.stole_base_id,
+            method=payload.method,
             canvas_json=payload.canvas_json,
             thumbnail_url=thumbnail_url,
         )
@@ -256,6 +258,12 @@ async def update_design(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "design.not_found"},
+        ) from exc
+    except design_validation.DesignValidationError as exc:
+        # Only a stole that does not exist reaches here: an autosave is not otherwise validated.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
         ) from exc
     await db.commit()
     # ``updated_at`` is server-computed via ``onupdate`` and expired at flush; refresh it inside the

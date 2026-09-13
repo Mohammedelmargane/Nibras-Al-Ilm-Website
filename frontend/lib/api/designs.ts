@@ -29,7 +29,13 @@ export type DesignCreateBody = {
   thumbnail_data_url?: string;
 };
 
+// Every save carries the stole and method as they are **now**, not only the canvas (T40). A design
+// row is created the moment a template loads, and the cart and checkout read the method and stole
+// off that row — so a canvas-only update left a template's sublimation on an order the customer had
+// switched to vinyl.
 export type DesignUpdateBody = {
+  stole_base_id: number;
+  method: PrintMethod;
   canvas_json: unknown;
   thumbnail_data_url?: string;
 };
@@ -49,8 +55,8 @@ export function createDesign(body: DesignCreateBody, csrfToken: string): Promise
   return apiFetch("/designs", designSchema, jsonInit("POST", csrfToken, body));
 }
 
-// Autosave a design's canvas (§5.3). Not re-validated (a draft may be mid-edit); the Rule-3 gate is
-// cart-add / checkout.
+// Autosave a design (§5.3): its canvas, and the stole and method it is currently on. Not
+// re-validated (a draft may be mid-edit); the Rule-3 gate is cart-add / checkout.
 export function updateDesign(
   id: string,
   body: DesignUpdateBody,

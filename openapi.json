@@ -7980,6 +7980,28 @@
       },
       "DesignUpdateRequest": {
         "properties": {
+          "stole_base_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stole Base Id"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "canvas_json": {
             "additionalProperties": true,
             "type": "object",
@@ -8000,7 +8022,7 @@
         },
         "type": "object",
         "title": "DesignUpdateRequest",
-        "description": "Autosave a design's canvas (§5.3, Q7) — a bare ``canvas_json`` update, optionally a new\nthumbnail. A draft may be mid-edit, so this is **not** re-validated; the Rule-3 gate is\ncart-add / checkout (§13.1)."
+        "description": "Autosave a design (§5.3, Q7): its canvas, optionally a new thumbnail, and the stole and\nmethod it is currently on. A draft may be mid-edit, so this is **not** re-validated; the Rule-3\ngate is cart-add / checkout (§13.1).\n\n``stole_base_id`` and ``method`` exist because the row is created before the customer has chosen\nanything — a template writes it the moment it loads — and the cart and checkout read both off\nthe row. Canvas-only, a customer who loaded a sublimation template and switched to vinyl was\nsold sublimation (T40). Optional so a client that omits them keeps the row's current values; the\none check made here is that a named stole exists, since the column is a foreign key."
       },
       "DpiReportOut": {
         "properties": {

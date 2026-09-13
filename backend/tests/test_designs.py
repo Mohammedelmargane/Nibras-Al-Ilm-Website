@@ -463,6 +463,77 @@ async def test_from_template_creates_a_new_design_and_leaves_the_template_alone(
     assert template.canvas_json == original
 
 
+async def test_a_method_switched_after_loading_a_template_reaches_the_cart(
+    design_client, db_session, seed
+):
+    """Found on the sixth manual pass (T40): a template's method stuck to the order.
+
+    Loading a template writes the design row immediately, with the template's method, and every
+    later save was a canvas-only ``PUT`` — so switching to vinyl in the editor never reached the
+    row, and the cart and checkout read sublimation off it.
+    """
+    headers = await _guest(design_client)
+    template = await _seed_template(db_session, seed, method=PrintMethod.sublimation)
+    loaded = await design_client.post(
+        "/designs/from-template", json={"template_id": template.id}, headers=headers
+    )
+    assert loaded.status_code == 201, loaded.text
+    design_id = loaded.json()["id"]
+
+    put = await design_client.put(
+        f"/designs/{design_id}",
+        json={"stole_base_id": seed.normal_stole_id, "method": "vinyl", "canvas_json": _canvas()},
+        headers=headers,
+    )
+    assert put.status_code == 200, put.text
+    assert put.json()["method"] == "vinyl"
+    assert (await design_client.get(f"/designs/{design_id}")).json()["method"] == "vinyl"
+
+    cart = await design_client.post(
+        "/cart/items", json={"design_id": design_id, "quantity": 1}, headers=headers
+    )
+    assert cart.status_code == 201, cart.text
+    assert cart.json()["items"][0]["method"] == "vinyl"
+
+
+async def test_an_autosave_carries_a_stole_change(design_client, seed):
+    """The stole goes stale the same way: a colour picked after the row exists must reach it."""
+    headers = await _guest(design_client)
+    create = await design_client.post(
+        "/designs",
+        json={"stole_base_id": seed.normal_stole_id, "method": "vinyl", "canvas_json": {}},
+        headers=headers,
+    )
+    design_id = create.json()["id"]
+
+    put = await design_client.put(
+        f"/designs/{design_id}",
+        json={"stole_base_id": seed.dark_stole_id, "method": "vinyl", "canvas_json": _canvas()},
+        headers=headers,
+    )
+    assert put.status_code == 200, put.text
+    assert put.json()["stole_base_id"] == seed.dark_stole_id
+
+
+async def test_an_autosave_to_a_stole_that_does_not_exist_is_refused(design_client, seed):
+    """The column is a foreign key, so a missing stole is a specific 422 rather than a 500."""
+    headers = await _guest(design_client)
+    create = await design_client.post(
+        "/designs",
+        json={"stole_base_id": seed.normal_stole_id, "method": "sublimation", "canvas_json": {}},
+        headers=headers,
+    )
+    design_id = create.json()["id"]
+
+    put = await design_client.put(
+        f"/designs/{design_id}",
+        json={"stole_base_id": 9_999_999, "method": "sublimation", "canvas_json": {}},
+        headers=headers,
+    )
+    assert put.status_code == 422, put.text
+    assert put.json()["detail"]["code"] == "design.stole_not_found"
+
+
 async def test_from_template_rejects_an_out_of_bounds_template_on_save(
     design_client, db_session, seed
 ):

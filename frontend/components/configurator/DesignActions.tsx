@@ -74,7 +74,18 @@ export function DesignActions() {
         store.setDirty(false);
         return created.id;
       }
-      await updateDesign(store.designId, { canvas_json, thumbnail_data_url: thumbnail }, token);
+      // The stole and method ride every update, not just the create: a template writes the row
+      // before the customer has chosen anything, and the cart reads them off that row (T40).
+      await updateDesign(
+        store.designId,
+        {
+          stole_base_id: store.selectedStoleId,
+          method: store.selectedMethod,
+          canvas_json,
+          thumbnail_data_url: thumbnail,
+        },
+        token,
+      );
       store.setDirty(false);
       return store.designId;
     } finally {
@@ -174,8 +185,22 @@ export function DesignActions() {
   useEffect(() => {
     const flush = () => {
       const store = useConfiguratorStore.getState();
-      if (store.isDirty && store.designId && csrfRef.current) {
-        keepaliveUpdateDesign(store.designId, { canvas_json: (store.canvasJson as object) ?? {} }, csrfRef.current);
+      if (
+        store.isDirty &&
+        store.designId &&
+        store.selectedStoleId !== null &&
+        store.selectedMethod !== null &&
+        csrfRef.current
+      ) {
+        keepaliveUpdateDesign(
+          store.designId,
+          {
+            stole_base_id: store.selectedStoleId,
+            method: store.selectedMethod,
+            canvas_json: (store.canvasJson as object) ?? {},
+          },
+          csrfRef.current,
+        );
       }
     };
     const onVisibility = () => {

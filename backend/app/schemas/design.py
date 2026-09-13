@@ -3,8 +3,8 @@
 A ``Design`` is a **first-class row** enabling save/resume/share (§3). The create request carries
 the same three columns the T5 validator + PricingService consume (``stole_base_id`` + ``method`` +
 ``canvas_json``) so a saved design re-prices through the identical design path; autosave (§5.3, Q7)
-is a bare ``canvas_json`` update. ``canvas_json`` is ``canvas.toJSON()`` — a re-editing record,
-**never a print file** (Rule 1).
+carries the canvas and, since T40, the stole and method the design is currently on.
+``canvas_json`` is ``canvas.toJSON()`` — a re-editing record, **never a print file** (Rule 1).
 
 Thumbnails arrive as an optional ``data:`` URL (the browser's ``canvas.toDataURL()`` output); the
 router decodes + stores the bytes and persists **only the URL** — base64 is never stored in the DB
@@ -63,10 +63,19 @@ class DesignFromTemplateRequest(BaseModel):
 
 
 class DesignUpdateRequest(BaseModel):
-    """Autosave a design's canvas (§5.3, Q7) — a bare ``canvas_json`` update, optionally a new
-    thumbnail. A draft may be mid-edit, so this is **not** re-validated; the Rule-3 gate is
-    cart-add / checkout (§13.1)."""
+    """Autosave a design (§5.3, Q7): its canvas, optionally a new thumbnail, and the stole and
+    method it is currently on. A draft may be mid-edit, so this is **not** re-validated; the Rule-3
+    gate is cart-add / checkout (§13.1).
 
+    ``stole_base_id`` and ``method`` exist because the row is created before the customer has chosen
+    anything — a template writes it the moment it loads — and the cart and checkout read both off
+    the row. Canvas-only, a customer who loaded a sublimation template and switched to vinyl was
+    sold sublimation (T40). Optional so a client that omits them keeps the row's current values; the
+    one check made here is that a named stole exists, since the column is a foreign key.
+    """
+
+    stole_base_id: int | None = Field(default=None, ge=1)
+    method: PrintMethod | None = None
     canvas_json: dict = Field(default_factory=dict)
     thumbnail_data_url: str | None = Field(default=None, max_length=_MAX_THUMBNAIL_DATA_URL)
 

@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T39 and not inherited:** `make lint` clean · `make test`
-**1829** backend + **690** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T40 and not inherited:** `make lint` clean · `make test`
+**1832** backend + **690** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,18 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
+Last completed task: **T40 (post-Phase-7) — a template's print method stuck to the order**
+(2026-09-14), found by the product owner on the sixth manual pass: *"if i choose the ready made
+designs it will automatically choose sublimation and it will stay on sublimation in the order even if
+i changed it vinyl"*. Loading a template writes the `Design` row the moment it loads, with the
+template's stole and method, and **every later save was a canvas-only `PUT`** — so the editor could
+be switched to vinyl and the row never heard about it, while the cart and checkout read the method
+(and the stole) off that row. Not template-specific: any design saved once and then switched had the
+same fault, and a colour changed after the first save was lost the same way. `PUT /designs/{id}` now
+carries `stole_base_id` and `method` and saves both; the editor sends them on every autosave, manual
+save and unload save.
+
+Previous task: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
 (2026-09-14), two changes asked for by the product owner on the sixth manual pass: *"when i finish the
 edit design the message that says customer rejected this proof should not be still in there"*, and
 *"i should not have to go down again to click proof sent but it should show next to the save edit"*.
@@ -48,7 +59,7 @@ sent, a **Send the proof to the customer** button sits where the save button was
 from server fields (a new `last_corrected_at` on the design block, beside `proof_sent_at` and
 `allowed_transitions`), so a reload shows what the click showed.
 
-Previous task: **T38 (post-Phase-7) — saving a design correction always showed an error**
+Before that: **T38 (post-Phase-7) — saving a design correction always showed an error**
 (2026-09-13), found by the product owner on the sixth manual pass: *"when a customer rejects the
 design and then i try to make it right and edit anything and click on save design i get an error"*.
 The correction **was saved** every time — the dev database held five revision rows for NB-2026-0005,
@@ -61,7 +72,7 @@ never succeed. Fixed by expiring and re-reading the graph through `load_order`, 
 `revision_count` current, and pinned by a route-level test that failed with the exact
 `MissingGreenlet` before the fix.
 
-Before that: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
+And before that: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
 (2026-09-13), found by the product owner on the fifth manual pass: *"if a customer refuse and didn't
 aprove the design there's nothing on my end to do again"*. They were right, and it was worse than a
 missing button. Rejecting returns the order to a pre-proof state where §8 **does** offer "send the
@@ -77,7 +88,7 @@ happened), and `reject` hardcoded `payment_confirmed` — written when bank tran
 route there — so after T33 a rejected **cash** order was stamped paid while `payment_status` was
 still `pending`.
 
-And before that: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
+Earlier still: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
 standing recommendation from the four manual passes, now built. One test per **placeable** payment
 method walks a real checkout all the way to production files — `POST /checkout`,
 `verify_payment` or nothing at all for cash, `transition_order(proof_sent)`, the customer's token,
@@ -86,7 +97,7 @@ Verified by reverting each fix in turn rather than asserted: with T33 backed out
 fail, with T34 backed out three fail. The suite had 1810 passing tests and not one of them asked
 *can the shop reach the gate at all*.
 
-Earlier still: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
+Earlier again: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
 the product owner as the version that needs no provider. §10 makes WhatsApp primary and
 `whatsapp._deliver` is a stub, so every notification the system composed reached nobody; the shop
 now opens a `wa.me` link with the message already written. **It closes the complaint that began this
@@ -98,7 +109,7 @@ full international digits and `customer_phone` is free text, so `core/whatsapp` 
 spelling a customer types (18 tests), yields **no link at all** when there are no usable digits, and
 takes the country code from a `Setting` rather than guessing a country.
 
-Earlier again: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+Earlier yet: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
 (2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
 and the production files rendered three. `_document_artefacts` renders one proof **per pressed
 panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
@@ -933,6 +944,35 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T40 (post-Phase-7) — a template's print method stuck to the order; autosave now carries the
+  stole and method** (2026-09-14). SPEC §3, §5.3, §5.7. Backend + configurator. deps: T6, T11.
+  - **The finding.** *"If i choose the ready made designs it will automatically choose sublimation
+    and it will stay on sublimation in the order even if i changed it vinyl."* The first half is by
+    design — loading a template switches the style, colour and method to the ones it was authored on
+    (product owner, 2026-08-29). The second half is the defect.
+  - **The cause.** `POST /designs/from-template` writes the `Design` row immediately, and
+    `DesignActions.doSave` only ever *creates* when there is no `designId` — every save after that
+    was `updateDesign(id, { canvas_json, thumbnail })`, and `DesignUpdateRequest` had no other
+    fields. `services/cart.py` and `services/checkout.py` read `design.method` and
+    `design.stole_base_id` off the row. So the row kept the template's sublimation for good. The
+    template made it common, not unique: a design saved once by hand and then switched, and a stole
+    colour changed after the first save, went stale identically.
+  - **The fix.** `DesignUpdateRequest` gains optional `stole_base_id` and `method`;
+    `design_service.update_design` saves them (`None` keeps the row's value, so an older client that
+    omits them is unaffected). The frontend's `DesignUpdateBody` makes both **required**, and all
+    three save paths send the store's current values — the 30 s autosave, the manual save (which
+    add-to-cart and the class list also run through), and the unload `keepalive` save.
+  - **Still not validated at autosave, deliberately.** A draft may be mid-edit, and a stole that does
+    not allow the chosen method is refused where it always was — at cart-add and checkout (Rule 3).
+    The one check added is that a named stole **exists**, because the column is a foreign key: a
+    missing one is `422 design.stole_not_found` rather than an integrity error.
+  - **Tests.** `test_a_method_switched_after_loading_a_template_reaches_the_cart` walks the whole
+    path the owner did — load a sublimation template, autosave as vinyl, add to cart — and asserts
+    the cart line says vinyl. Plus a stole change reaching the row, and the missing-stole 422.
+  - **Existing orders are untouched.** An order freezes `design_json` at checkout, so any order
+    placed before this fix keeps whatever method its design row held then.
+  - **Contract:** `openapi.json` and `bruno/designs/put-update-design.bru` regenerated.
+  - **Gate:** `make test` **1832** backend (+3) + **690** frontend green; `make lint` clean.
 - **T39 (post-Phase-7) — the correction panel retires the rejection and sends the proof**
   (2026-09-14). SPEC §8, §11. Backend (one response field) + admin UI. deps: T37, T38.
   - **The two asks.** *"When i finish the edit design the message that says customer rejected this

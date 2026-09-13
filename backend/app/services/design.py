@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import fabric
 from app.core.storage import get_storage
 from app.models.asset import UploadedAsset
-from app.models.configurator import PrintMethod
+from app.models.configurator import PrintMethod, StoleBase
 from app.models.design import Design
 from app.models.template import DesignTemplate
 from app.services import assets as asset_service
@@ -182,13 +182,36 @@ async def update_design(
     design_id: uuid.UUID,
     *,
     canvas_json: dict,
+    stole_base_id: int | None = None,
+    method: PrintMethod | None = None,
     thumbnail_url: str | None = None,
 ) -> Design:
-    """Autosave a design's canvas (§5.3, Q7); optionally replace its thumbnail. Owner-scoped.
+    """Autosave a design (§5.3, Q7): its canvas and the stole and method it is now on.
 
-    Not re-validated — a draft may be legitimately mid-edit; the Rule-3 gate is cart-add / checkout.
+    Owner-scoped.
+
+    Not re-validated — a draft may be legitimately mid-edit; the Rule-3 gate is cart-add / checkout,
+    which is also where a stole that does not allow the chosen method is refused.
+
+    **The stole and method are saved here, not only at create** (T40). The row exists before the
+    customer has chosen anything — :func:`create_design_from_template` writes it the moment a
+    template loads — and the cart and checkout read both off it. When this saved the canvas alone, a
+    customer who loaded a sublimation template and switched to vinyl was sold sublimation. ``None``
+    keeps the row's current value.
+
+    The one check is that a named stole **exists**: the column is a foreign key, so a missing one
+    would otherwise surface as an integrity error rather than a ``design.*`` code.
+
+    Raises :class:`DesignNotFound`, or :class:`design_validation.DesignValidationError` with
+    ``design.stole_not_found``.
     """
     design = await get_design(db, owner, design_id)
+    if stole_base_id is not None and stole_base_id != design.stole_base_id:
+        if await db.get(StoleBase, stole_base_id) is None:
+            raise design_validation.DesignValidationError(design_validation.STOLE_NOT_FOUND)
+        design.stole_base_id = stole_base_id
+    if method is not None:
+        design.method = method
     design.canvas_json = canvas_json
     if thumbnail_url is not None:
         design.thumbnail_url = thumbnail_url
