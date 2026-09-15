@@ -1,0 +1,40 @@
+meta {
+  name: Update City
+  type: http
+  seq: 69
+}
+
+put {
+  url: {{baseUrl}}/admin/shipping/cities/:zone_id
+  body: json
+  auth: none
+}
+
+params:path {
+  zone_id: {{zone_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name_ar": "",
+    "name_en": "",
+    "fee": 0,
+    "is_active": true
+  }
+}
+
+docs {
+  Update City
+  
+  `PUT /admin/shipping/cities/{zone_id}` — operationId `update_city_admin_shipping_cities__zone_id__put`.
+  
+  Path variables (set them in the environment): {{zone_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

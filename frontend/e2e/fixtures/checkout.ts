@@ -36,9 +36,8 @@ export async function placeGuestOrder(page: Page, locale: Locale): Promise<Place
   await page.getByLabel(t(locale, "Checkout.fields.recipientName")).fill(GUEST.recipientName);
   await page.getByLabel(t(locale, "Checkout.fields.recipientPhone")).fill(GUEST.recipientPhone);
   await page.getByLabel(t(locale, "Checkout.fields.line1")).fill(GUEST.line1);
-  await page.getByLabel(t(locale, "Checkout.fields.city")).fill(GUEST.city);
-  await page.getByLabel(t(locale, "Checkout.fields.region")).fill(GUEST.region);
-  await page.getByRole("button", { name: t(locale, "Checkout.getShippingOptions") }).click();
+  // A listed city is priced the moment it is chosen — there is no button to press.
+  await page.getByLabel(t(locale, "Checkout.fields.city")).selectOption(GUEST.city);
 
   const rates = page.locator('input[name="shipping-rate"]');
   await expect(rates.first()).toBeVisible();

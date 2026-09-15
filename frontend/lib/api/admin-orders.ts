@@ -170,6 +170,8 @@ export const adminOrderDetailSchema = z.object({
   customer_name: z.string(),
   customer_email: z.string().nullable(),
   customer_phone: z.string(),
+  // The optional second number from checkout (T42) — a backup contact, not redacted from staff.
+  customer_phone_alt: z.string().nullable(),
   language: z.string(),
   shipping_method: z.string().nullable(),
   shipping_address: z.record(z.string(), z.unknown()).nullable(),

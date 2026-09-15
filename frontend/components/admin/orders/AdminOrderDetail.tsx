@@ -190,6 +190,11 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
         <p>{order.customer_name}</p>
         {order.customer_email && <p className="text-gray-600">{order.customer_email}</p>}
         <p className="text-gray-600">{order.customer_phone}</p>
+        {order.customer_phone_alt && (
+          <p className="text-gray-600">
+            {t("detail.phoneAlt")}: {order.customer_phone_alt}
+          </p>
+        )}
         {order.shipping_method && (
           <p>
             {t("detail.shippingMethod")}: {order.shipping_method}

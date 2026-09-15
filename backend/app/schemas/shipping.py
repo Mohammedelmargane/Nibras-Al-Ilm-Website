@@ -27,17 +27,45 @@ Fulfilment = Literal["delivery", "pickup"]
 
 
 class ShippingOptionsRequest(BaseModel):
-    """The fulfilment asked about, and for a delivery the address its zone is resolved from."""
+    """The fulfilment asked about, and for a delivery the city its zone is resolved from.
+
+    ``region`` is optional: the checkout picks the city from the shop's delivery list (T42).
+    """
 
     fulfilment: Fulfilment = "delivery"
     city: str | None = Field(default=None, min_length=1)
     region: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
-    def _delivery_needs_an_address(self) -> ShippingOptionsRequest:
-        if self.fulfilment == "delivery" and (self.city is None or self.region is None):
-            raise ValueError("a delivery needs a city and a region to resolve its zone")
+    def _delivery_needs_a_city(self) -> ShippingOptionsRequest:
+        if self.fulfilment == "delivery" and self.city is None:
+            raise ValueError("a delivery needs a city to resolve its zone")
         return self
+
+
+class DeliveryCityOut(BaseModel):
+    """One city the shop delivers to, named in the request's language, with its delivery fee.
+
+    ``name`` is the value to send back as the address ``city``. ``fee`` is integer dirham (§2).
+    """
+
+    name: str
+    fee: int
+
+
+class OtherCityOut(BaseModel):
+    """The fee for a city the list does not name — the default zone's delivery rate (Q9)."""
+
+    fee: int
+
+
+class DeliveryCitiesOut(BaseModel):
+    """The checkout's city list (``GET /shipping/cities``). ``other`` is null when there is no
+    default zone, in which case the shop delivers only to the cities listed."""
+
+    cities: list[DeliveryCityOut]
+    other: OtherCityOut | None = None
+    currency: CurrencyOut
 
 
 class ShippingOptionOut(BaseModel):

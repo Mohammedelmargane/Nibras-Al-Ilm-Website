@@ -170,6 +170,22 @@ async def test_resolve_zone_by_region(db_session: AsyncSession, seed: ShippingSe
     assert zone2.code == "tripoli"
 
 
+async def test_a_city_alone_resolves_its_zone(db_session: AsyncSession, seed: ShippingSeed) -> None:
+    # The checkout picks the city from a list and sends no region (T42).
+    zone = await shipping_service.resolve_zone(db_session, city="طرابلس")
+    assert zone.code == "tripoli"
+
+
+async def test_the_city_list_names_each_city_with_its_delivery_fee(
+    db_session: AsyncSession, seed: ShippingSeed
+) -> None:
+    result = await shipping_service.delivery_cities(db_session, locale="en")
+    # The fee is the first active delivery rate — pickup and the retired rate are not fees.
+    assert [(c.name, c.fee) for c in result.cities] == [("Tripoli", FLAT_TRIPOLI)]
+    # The default zone is "any other city", not a named city.
+    assert result.other is not None and result.other.fee == FLAT_NATIONAL
+
+
 async def test_unknown_region_falls_back_to_default(
     db_session: AsyncSession, seed: ShippingSeed
 ) -> None:
@@ -330,6 +346,17 @@ async def test_options_endpoint_prices_the_session_cart(shipping_client, seed) -
     # 680_000 ≥ 500_000 threshold → free shipping kicks in.
     assert by_type["free_above_threshold"]["cost"] == 0
     assert body["cod"] == {"max_total": COD_CAP_ZONE}
+
+
+async def test_cities_endpoint_lists_the_cities_in_the_customers_language(
+    shipping_client, seed
+) -> None:
+    headers = await _guest(shipping_client)
+    resp = await shipping_client.get("/shipping/cities", params={"locale": "ar"}, headers=headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["cities"] == [{"name": "طرابلس", "fee": FLAT_TRIPOLI}]
+    assert body["other"] == {"fee": FLAT_NATIONAL}
 
 
 async def test_options_endpoint_offers_pickup_without_an_address(shipping_client, seed) -> None:

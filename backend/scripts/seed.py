@@ -746,64 +746,91 @@ async def _upsert_admin(db: AsyncSession) -> None:
     await db.flush()
 
 
+#: **The delivery fee for each city, in LYD — edit this list to change them** (T42, 2026-09-16).
+#:
+#: Every fee below is a **PLACEHOLDER**, not the shop's price. Change a number here and run
+#: ``make seed-shipping``, which rewrites only these rows and leaves orders, products, stock and
+#: settings alone — or change a fee live in Admin → Shipping. Each entry is
+#: ``(code, Arabic name, English name, fee in LYD)``. The code is the row's stable key: rename a
+#: city here and it is updated, not added twice. These are seed rows, not a price in code
+#: (Rule 4) — checkout only ever reads the database.
+DELIVERY_CITIES: list[tuple[str, str, str, int]] = [
+    ("tripoli", "طرابلس", "Tripoli", 15),
+    ("benghazi", "بنغازي", "Benghazi", 40),
+    ("misrata", "مصراتة", "Misrata", 30),
+    ("zawiya", "الزاوية", "Zawiya", 20),
+    ("zliten", "زليتن", "Zliten", 25),
+    ("khoms", "الخمس", "Khoms", 25),
+    ("sabratha", "صبراتة", "Sabratha", 20),
+    ("zuwara", "زوارة", "Zuwara", 25),
+    ("gharyan", "غريان", "Gharyan", 25),
+    ("tarhuna", "ترهونة", "Tarhuna", 25),
+    ("bani-walid", "بني وليد", "Bani Walid", 30),
+    ("sirte", "سرت", "Sirte", 35),
+    ("ajdabiya", "أجدابيا", "Ajdabiya", 40),
+    ("bayda", "البيضاء", "Bayda", 45),
+    ("marj", "المرج", "Marj", 45),
+    ("derna", "درنة", "Derna", 50),
+    ("tobruk", "طبرق", "Tobruk", 50),
+    ("sabha", "سبها", "Sabha", 50),
+    ("ubari", "أوباري", "Ubari", 55),
+    ("murzuq", "مرزق", "Murzuq", 55),
+    ("ghat", "غات", "Ghat", 60),
+    ("hun", "هون", "Hun", 45),
+    ("kufra", "الكفرة", "Kufra", 60),
+    ("nalut", "نالوت", "Nalut", 35),
+    ("yefren", "يفرن", "Yefren", 30),
+]
+
+#: The fee for a city **not** in the list above — the customer picks "Other city" and types
+#: its name. A placeholder, like the list.
+OTHER_CITY_FEE_LYD = 50
+
+#: The zones that are not cities: "any other city" (the default zone, Q9) and in-store pickup, which
+#: answers to no name so it is never mistaken for a city.
+OTHER_CITY_ZONE_CODE = "national"
+PICKUP_ZONE_CODE = "store-pickup"
+
+
 async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
-    """Replace the demo shipping zones + rates wholesale; return ``(zones, rates)``.
+    """Replace the delivery cities, "any other city" and in-store pickup; return ``(zones, rates)``.
 
-    Idempotent like the product children: rates cascade-delete with their zone, and zones are
-    deleted by natural ``code`` then re-inserted. Demonstrates all three Phase-2 rate types
-    (Q9) and a regional zone plus a national default fallback. Money is dirham via ``_dirham``.
+    One zone per city in :data:`DELIVERY_CITIES`, answering to both of its names and carrying one
+    flat rate — its fee (T42). The default zone is "any other city". In-store pickup is a zone
+    of its own with no names, so the city list never offers it. Idempotent like the product
+    children: each zone is deleted by its natural ``code`` (its rates cascade) and re-inserted. A
+    city added in Admin → Shipping has its own code and is left alone. Money is dirham via
+    ``_dirham``.
     """
-    # ``zones`` = (code, name_ar, name_en, regions, is_default, rates), where each rate =
-    #              (name_ar, name_en, rate_type, price_lyd, free_above_lyd|None, sort_order).
-    zones: list[tuple] = [
-        (
-            "tripoli",
-            "طرابلس",
-            "Tripoli",
-            ["Tripoli", "طرابلس", "tripoli"],
-            False,
-            [
-                ("الاستلام من المتجر", "In-store pickup", ShippingRateType.pickup, 0, None, 0),
-                (
-                    "توصيل داخل طرابلس",
-                    "Delivery within Tripoli",
-                    ShippingRateType.flat,
-                    15,
-                    None,
-                    1,
-                ),
-                (
-                    "توصيل مجاني فوق 500 د.ل",
-                    "Free over 500 LYD",
-                    ShippingRateType.free_above_threshold,
-                    15,
-                    500,
-                    2,
-                ),
-            ],
-        ),
-        (
-            "national",
-            "شحن وطني",
-            "National Shipping",
-            [],
-            True,  # default/national fallback when no zone matches the address (Q9).
-            [
-                ("شحن وطني", "National courier", ShippingRateType.flat, 25, None, 0),
-                (
-                    "شحن مجاني فوق 800 د.ل",
-                    "Free over 800 LYD",
-                    ShippingRateType.free_above_threshold,
-                    25,
-                    800,
-                    1,
-                ),
-            ],
-        ),
+    # (code, name_ar, name_en, regions, is_default, rate_type, fee_lyd)
+    zones: list[tuple[str, str, str, list[str], bool, ShippingRateType, int]] = [
+        (code, name_ar, name_en, [name_ar, name_en], False, ShippingRateType.flat, fee_lyd)
+        for code, name_ar, name_en, fee_lyd in DELIVERY_CITIES
     ]
+    zones.append(
+        (
+            OTHER_CITY_ZONE_CODE,
+            "مدينة أخرى",
+            "Other city",
+            [],
+            True,
+            ShippingRateType.flat,
+            OTHER_CITY_FEE_LYD,
+        )
+    )
+    zones.append(
+        (
+            PICKUP_ZONE_CODE,
+            "الاستلام من المتجر",
+            "In-store pickup",
+            [],
+            False,
+            ShippingRateType.pickup,
+            0,
+        )
+    )
 
-    n_rates = 0
-    for code, name_ar, name_en, regions, is_default, rates in zones:
+    for code, name_ar, name_en, regions, is_default, rate_type, fee_lyd in zones:
         existing = await db.scalar(select(ShippingZone).where(ShippingZone.code == code))
         if existing is not None:
             await db.delete(existing)
@@ -818,23 +845,20 @@ async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
         )
         db.add(zone)
         await db.flush()
-        for r_name_ar, r_name_en, rate_type, price_lyd, free_above_lyd, sort_order in rates:
-            db.add(
-                ShippingRate(
-                    shipping_zone_id=zone.id,
-                    name_ar=r_name_ar,
-                    name_en=r_name_en,
-                    rate_type=rate_type,
-                    price=_dirham(price_lyd),
-                    free_above_threshold=(
-                        None if free_above_lyd is None else _dirham(free_above_lyd)
-                    ),
-                    sort_order=sort_order,
-                )
+        db.add(
+            ShippingRate(
+                shipping_zone_id=zone.id,
+                # A rate is named after its zone: the checkout lists a city's fee under the city.
+                name_ar=name_ar,
+                name_en=name_en,
+                rate_type=rate_type,
+                price=_dirham(fee_lyd),
+                sort_order=0,
             )
-            n_rates += 1
+        )
 
-    return len(zones), n_rates
+    # One rate per zone.
+    return len(zones), len(zones)
 
 
 async def _upsert_coupon(db: AsyncSession) -> int:
@@ -1756,6 +1780,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--only-shipping",
+        action="store_true",
+        help=(
+            "Replace only the delivery cities, their fees and in-store pickup (DELIVERY_CITIES). "
+            "Safe on a shop with orders: an order froze its shipping at checkout."
+        ),
+    )
+    parser.add_argument(
         "--over-real-data",
         action="store_true",
         help=(
@@ -1818,10 +1850,26 @@ async def _assert_not_real_data(db: AsyncSession, *, over_real_data: bool) -> No
     raise SystemExit(1)
 
 
-async def _seed(url: str, *, keep_settings: bool, over_real_data: bool) -> None:
+async def _seed(
+    url: str, *, keep_settings: bool, over_real_data: bool, only_shipping: bool = False
+) -> None:
     """Seed ``url`` in its own engine (not the app's module-level engine bound to settings)."""
     seed_engine = create_async_engine(url)
     session_factory = async_sessionmaker(seed_engine, class_=AsyncSession, expire_on_commit=False)
+    if only_shipping:
+        # No real-data guard: replacing the delivery table touches no order, product, stock or
+        # setting, and a placed order froze its shipping method and cost at checkout (§3).
+        try:
+            async with session_factory() as db:
+                n_zones, n_rates = await _replace_shipping(db)
+                await db.commit()
+        finally:
+            await seed_engine.dispose()
+        print(
+            f"Delivery cities replaced on database {_database_name(url)!r}: "
+            f"{n_zones} zones, {n_rates} rates."
+        )
+        return
     try:
         async with session_factory() as db:
             await _assert_not_real_data(db, over_real_data=over_real_data)
@@ -1860,7 +1908,14 @@ def main(argv: list[str] | None = None) -> None:
     configure_logging(settings.log_level)
     url = _resolve_target_url(args.database_url)
     _confirm_target(url, assume_yes=args.yes)
-    asyncio.run(_seed(url, keep_settings=args.keep_settings, over_real_data=args.over_real_data))
+    asyncio.run(
+        _seed(
+            url,
+            keep_settings=args.keep_settings,
+            over_real_data=args.over_real_data,
+            only_shipping=args.only_shipping,
+        )
+    )
 
 
 if __name__ == "__main__":

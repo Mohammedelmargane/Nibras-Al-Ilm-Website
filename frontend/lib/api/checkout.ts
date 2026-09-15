@@ -22,14 +22,18 @@ export type CheckoutAddress = {
   line1: string;
   line2?: string;
   city: string;
-  region: string;
+  // Optional since the city is chosen from the shop's delivery list (T42).
+  region?: string;
   notes?: string;
 };
 
 export type CheckoutRequest = {
   customer_name: string;
   customer_email?: string;
+  // Digits only (`lib/checkout/phone`); the server refuses anything else.
   customer_phone: string;
+  // An optional second number for staff and the courier; never a tracking credential.
+  customer_phone_alt?: string;
   language: "ar" | "en";
   // Required with a delivery rate (`checkout.address_required`); a pickup sends none.
   shipping_address?: CheckoutAddress;

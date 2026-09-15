@@ -125,13 +125,18 @@
     "fields": {
       "customerName": "Full name",
       "customerPhone": "Phone number",
+      "customerPhoneAlt": "Second phone number (optional)",
+      "phoneHint": "Digits only — between 6 and 15 of them.",
       "customerEmail": "Email (optional)",
       "recipientName": "Recipient name",
       "recipientPhone": "Recipient phone",
       "line1": "Address line 1",
       "line2": "Address line 2 (optional)",
       "city": "City",
-      "region": "Region",
+      "chooseCity": "Choose your city",
+      "cityOption": "{city} — {fee}",
+      "otherCity": "Other city — {fee}",
+      "otherCityName": "City name",
       "notes": "Delivery notes (optional)"
     },
     "fulfilment": {
@@ -145,6 +150,7 @@
     "shipping": {
       "none": "No shipping options are available for this address.",
       "nonePickup": "In-store pickup isn't available right now.",
+      "chooseCityFirst": "Choose your city to see its delivery fee.",
       "free": "Free",
       "rateType": {
         "flat": "Flat rate",
@@ -422,7 +428,8 @@
     "configuratorNav": "Configurator inventory",
     "inventoryNav": "Stock",
     "reportsNav": "Reports",
-    "settingsNav": "Settings"
+    "settingsNav": "Settings",
+    "shippingNav": "Shipping"
   },
   "AdminSettings": {
     "title": "Shop settings",
@@ -455,6 +462,35 @@
       "auth_forbidden": "You don’t have access to this."
     }
   },
+  "AdminShipping": {
+    "title": "Delivery cities",
+    "intro": "Every city you deliver to and the fee the customer pays for it. A change applies from the next checkout; orders already placed keep the fee they were charged. “Any other city” is charged when the customer's city isn't in the list.",
+    "loading": "Loading…",
+    "addTitle": "Add a city",
+    "nameAr": "Name (Arabic)",
+    "nameEn": "Name (English)",
+    "fee": "Delivery fee (LYD)",
+    "active": "Active",
+    "actions": "Actions",
+    "add": "Add city",
+    "adding": "Adding…",
+    "save": "Save",
+    "saving": "Saving…",
+    "savedNotice": "Saved.",
+    "delete": "Delete",
+    "confirmDelete": "Yes, delete",
+    "cancel": "Cancel",
+    "deleteWarning": "Customers will no longer be able to choose this city. Orders already placed are not affected.",
+    "otherHint": "Any other city — charged when the customer's city isn't listed. It can't be switched off or deleted.",
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "admin_shipping_city_not_found": "That city no longer exists.",
+      "admin_shipping_city_name_taken": "Another city already uses that name.",
+      "admin_shipping_other_city_protected": "“Any other city” can't be switched off or deleted.",
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again.",
+      "auth_forbidden": "You don’t have access to this."
+    }
+  },
   "AdminOrders": {
     "queueTitle": "Orders",
     "loading": "Loading…",
@@ -482,6 +518,7 @@
       "paymentStatus": "Payment",
       "method": "Payment method",
       "customer": "Customer",
+      "phoneAlt": "Second phone",
       "shippingMethod": "Shipping method",
       "waybill": "Waybill number",
       "items": "Items",

@@ -3,9 +3,8 @@
 The request carries the customer identity (incl. the **phone stored for guest lookup**, §13.8), a
 delivery address (none for in-store pickup), the chosen shipping rate, the payment method, and the
 client's **displayed** grand total. That total is a display hint only (Rule 2, §13.2): the server
-re-prices every line
-from scratch and returns ``409`` with a fresh breakdown if it disagrees (§4). The coupon is taken
-from the cart, not the request.
+re-prices every line from scratch and returns ``409`` with a fresh breakdown if it disagrees (§4).
+The coupon is taken from the cart, not the request.
 
 The response echoes the frozen order number + totals and any payment ``instructions`` (e.g. bank
 account details — data-driven Setting values, Rule 4; the client labels them, no literals). Money
@@ -14,23 +13,33 @@ is integer minor units (dirham) — no floats (§2).
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
 from app.models.order import PaymentMethod
 from app.schemas.pricing import CurrencyOut, PriceBreakdown
 
+#: A phone number as the checkout collects it: **digits only** (2026-09-16). The field
+#: strips everything else as it is typed and turns Arabic-Indic digits into these, so a request that
+#: still carries a space, a dash or a letter did not come from the form and is refused (§13.1).
+#: 6–15 covers a local landline through a full international number with its ``00`` prefix.
+PhoneDigits = Annotated[str, Field(min_length=6, max_length=15, pattern=r"^[0-9]+$")]
+
 
 class CheckoutAddress(BaseModel):
-    """Delivery address: ``city``/``region`` resolve the zone and are frozen on the order (§3)."""
+    """Delivery address: ``city`` resolves the zone and is frozen on the order (§3).
+
+    ``region`` is optional: the city is chosen from the shop's delivery list (T42), which already
+    says everything the zone needs. It is still accepted and frozen when a caller sends one.
+    """
 
     recipient_name: str = Field(..., min_length=1, max_length=255)
-    phone: str = Field(..., min_length=1, max_length=32)
+    phone: PhoneDigits
     line1: str = Field(..., min_length=1, max_length=512)
     line2: str | None = Field(default=None, max_length=512)
     city: str = Field(..., min_length=1, max_length=128)
-    region: str = Field(..., min_length=1, max_length=128)
+    region: str | None = Field(default=None, min_length=1, max_length=128)
     notes: str | None = Field(default=None, max_length=1024)
 
 
@@ -42,7 +51,9 @@ class CheckoutRequest(BaseModel):
     # avoid the ``email-validator`` runtime dependency; a stricter type can swap in later.
     customer_email: str | None = Field(default=None, max_length=320)
     # The phone used at checkout; guest lookup is order_number + this phone (§13.8).
-    customer_phone: str = Field(..., min_length=1, max_length=32)
+    customer_phone: PhoneDigits
+    # An optional second number for staff and the courier (T42) — never a lookup credential.
+    customer_phone_alt: PhoneDigits | None = None
 
     @field_validator("customer_email")
     @classmethod

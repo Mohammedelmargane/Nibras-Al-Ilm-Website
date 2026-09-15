@@ -97,6 +97,9 @@ class Order(UUIDPKMixin, TimestampMixin, Base):
     customer_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     # The phone used at checkout; guest lookup is order_number + this phone (§13.8).
     customer_phone: Mapped[str] = mapped_column(String(32), nullable=False)
+    # An optional second number, for staff and the courier to try (T42). Never a lookup credential:
+    # tracking and notifications use `customer_phone` alone.
+    customer_phone_alt: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Which bilingual notification templates + numerals this order uses (§12, Q4).
     language: Mapped[str] = mapped_column(String(8), default="ar", nullable=False)
 

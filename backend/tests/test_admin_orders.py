@@ -449,6 +449,21 @@ async def test_a_rush_order_is_flagged_for_staff(admin_client, seed, db_session)
         assert detail.json()["is_rush"] is expected
 
 
+async def test_staff_see_the_second_phone_the_customer_gave(admin_client, seed, db_session):
+    """A backup number for dispatch (T42) — shown to production staff too, unlike the email."""
+    headers = await _guest(admin_client)
+    await _add_navy(admin_client, headers, seed.navy_variant_id, 10)
+    body = _checkout_body(rate_id=seed.tripoli_flat_rate_id, grand_total=695_000)
+    body["customer_phone_alt"] = "0920000000"
+    placed = await admin_client.post("/checkout", json=body, headers=headers)
+    assert placed.status_code == 201, placed.text
+    staff = await _login_admin(db_session, admin_client, role=UserRole.production_staff)
+
+    resp = await admin_client.get(f"/admin/orders/{placed.json()['order_number']}", headers=staff)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["customer_phone_alt"] == "0920000000"
+
+
 async def test_the_staff_receipt_link_is_signed_and_expiring(admin_client, seed, db_session):
     """§13.5 on the staff side of the same object (phase-7 T10).
 

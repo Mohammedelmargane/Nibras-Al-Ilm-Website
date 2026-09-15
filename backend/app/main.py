@@ -43,6 +43,7 @@ from app.api.admin import production as admin_production
 from app.api.admin import products as admin_products
 from app.api.admin import reports as admin_reports
 from app.api.admin import settings as admin_settings
+from app.api.admin import shipping as admin_shipping
 from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.core.observability import RequestContextMiddleware, init_sentry
@@ -229,6 +230,7 @@ app.include_router(admin_products.router)
 app.include_router(admin_orders.router)
 app.include_router(admin_configurator.router)
 app.include_router(admin_settings.router)
+app.include_router(admin_shipping.router)
 app.include_router(admin_inventory.router)
 app.include_router(admin_production.router)
 app.include_router(admin_reports.router)

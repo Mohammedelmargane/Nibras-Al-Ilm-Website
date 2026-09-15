@@ -2053,6 +2053,54 @@
         }
       }
     },
+    "/shipping/cities": {
+      "get": {
+        "tags": [
+          "shipping"
+        ],
+        "summary": "Delivery Cities",
+        "description": "The cities the shop delivers to, each with its fee, plus the fee for any other city (T42).\n\nRead-only and cart-independent, but on the session-scoped router with the rest of checkout.",
+        "operationId": "delivery_cities_shipping_cities_get",
+        "parameters": [
+          {
+            "name": "locale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "ar",
+                "en"
+              ],
+              "type": "string",
+              "default": "ar",
+              "title": "Locale"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCitiesOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/shipping/options": {
       "post": {
         "tags": [
@@ -5152,6 +5200,152 @@
         }
       }
     },
+    "/admin/shipping/cities": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "List Cities",
+        "description": "Every city with its fee, \"any other city\" last, and the currency the fees are in.",
+        "operationId": "list_cities_admin_shipping_cities_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingCityListOut"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Create City",
+        "operationId": "create_city_admin_shipping_cities_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShippingCityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingCityOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/shipping/cities/{zone_id}": {
+      "put": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Update City",
+        "operationId": "update_city_admin_shipping_cities__zone_id__put",
+        "parameters": [
+          {
+            "name": "zone_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Zone Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShippingCityRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShippingCityOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Delete City",
+        "operationId": "delete_city_admin_shipping_cities__zone_id__delete",
+        "parameters": [
+          {
+            "name": "zone_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Zone Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/inventory": {
       "get": {
         "tags": [
@@ -5854,6 +6048,17 @@
           "customer_phone": {
             "type": "string",
             "title": "Customer Phone"
+          },
+          "customer_phone_alt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Phone Alt"
           },
           "language": {
             "type": "string",
@@ -7258,8 +7463,9 @@
           },
           "phone": {
             "type": "string",
-            "maxLength": 32,
-            "minLength": 1,
+            "maxLength": 15,
+            "minLength": 6,
+            "pattern": "^[0-9]+$",
             "title": "Phone"
           },
           "line1": {
@@ -7287,9 +7493,16 @@
             "title": "City"
           },
           "region": {
-            "type": "string",
-            "maxLength": 128,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Region"
           },
           "notes": {
@@ -7310,11 +7523,10 @@
           "recipient_name",
           "phone",
           "line1",
-          "city",
-          "region"
+          "city"
         ],
         "title": "CheckoutAddress",
-        "description": "Delivery address: ``city``/``region`` resolve the zone and are frozen on the order (§3)."
+        "description": "Delivery address: ``city`` resolves the zone and is frozen on the order (§3).\n\n``region`` is optional: the city is chosen from the shop's delivery list (T42), which already\nsays everything the zone needs. It is still accepted and frozen when a caller sends one."
       },
       "CheckoutRequest": {
         "properties": {
@@ -7338,9 +7550,24 @@
           },
           "customer_phone": {
             "type": "string",
-            "maxLength": 32,
-            "minLength": 1,
+            "maxLength": 15,
+            "minLength": 6,
+            "pattern": "^[0-9]+$",
             "title": "Customer Phone"
+          },
+          "customer_phone_alt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 15,
+                "minLength": 6,
+                "pattern": "^[0-9]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Phone Alt"
           },
           "language": {
             "type": "string",
@@ -7814,6 +8041,56 @@
         ],
         "title": "CurrencyOut",
         "description": "The authoritative backend money scale (read from the ``currency.*`` Settings, Rule 4)."
+      },
+      "DeliveryCitiesOut": {
+        "properties": {
+          "cities": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryCityOut"
+            },
+            "type": "array",
+            "title": "Cities"
+          },
+          "other": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OtherCityOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CurrencyOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cities",
+          "currency"
+        ],
+        "title": "DeliveryCitiesOut",
+        "description": "The checkout's city list (``GET /shipping/cities``). ``other`` is null when there is no\ndefault zone, in which case the shop delivers only to the cities listed."
+      },
+      "DeliveryCityOut": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "fee": {
+            "type": "integer",
+            "title": "Fee"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "fee"
+        ],
+        "title": "DeliveryCityOut",
+        "description": "One city the shop delivers to, named in the request's language, with its delivery fee.\n\n``name`` is the value to send back as the address ``city``. ``fee`` is integer dirham (§2)."
       },
       "DesignCorrectionOut": {
         "properties": {
@@ -8783,6 +9060,20 @@
         ],
         "title": "OrderedSizeOut",
         "description": "The millimetres a §9 preflight was measured against.\n\nA two-field shape, not a free-form ``dict``: `services/preflight` and `services/checkout` both\nbuild exactly ``{\"width_mm\": …, \"height_mm\": …}``, and the frontend has always mirrored it as\nthose two floats. Typing it here is what makes the two statements one statement — a ``dict``\ntold the client nothing and could be changed without the client hearing about it (phase-7 T20)."
+      },
+      "OtherCityOut": {
+        "properties": {
+          "fee": {
+            "type": "integer",
+            "title": "Fee"
+          }
+        },
+        "type": "object",
+        "required": [
+          "fee"
+        ],
+        "title": "OtherCityOut",
+        "description": "The fee for a city the list does not name — the default zone's delivery rate (Q9)."
       },
       "OutgoingMessageOut": {
         "properties": {
@@ -10869,6 +11160,99 @@
         "title": "SettingUpdateRequest",
         "description": "A new value for one row.\n\nAlways a string, whatever the ``kind``: `Setting.value` is a text column and the service\nnormalises on the way in, so the client is not asked to guess whether a fee travels as `25000`\nor `\"25000\"`. Length-capped to the column (`Text` is unbounded, but a 100 kB swatch map is not\na configuration value)."
       },
+      "ShippingCityListOut": {
+        "properties": {
+          "cities": {
+            "items": {
+              "$ref": "#/components/schemas/ShippingCityOut"
+            },
+            "type": "array",
+            "title": "Cities"
+          },
+          "currency": {
+            "$ref": "#/components/schemas/CurrencyOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cities",
+          "currency"
+        ],
+        "title": "ShippingCityListOut"
+      },
+      "ShippingCityOut": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name_ar": {
+            "type": "string",
+            "title": "Name Ar"
+          },
+          "name_en": {
+            "type": "string",
+            "title": "Name En"
+          },
+          "fee": {
+            "type": "integer",
+            "title": "Fee"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "is_other": {
+            "type": "boolean",
+            "title": "Is Other"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name_ar",
+          "name_en",
+          "fee",
+          "is_active",
+          "is_other"
+        ],
+        "title": "ShippingCityOut",
+        "description": "One row of the table: a delivery zone and the fee its delivery rate charges.\n\n``id`` is the zone's. ``is_other`` marks the default zone — the fee for every city the table\ndoes not name — which may be renamed and re-priced but never switched off or deleted, because\nwithout it an unlisted city could not be delivered to at all."
+      },
+      "ShippingCityRequest": {
+        "properties": {
+          "name_ar": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name Ar"
+          },
+          "name_en": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name En"
+          },
+          "fee": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fee"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "name_ar",
+          "name_en",
+          "fee"
+        ],
+        "title": "ShippingCityRequest",
+        "description": "A city's whole editable state — the body of both create (``POST``) and edit (``PUT``)."
+      },
       "ShippingOptionOut": {
         "properties": {
           "rate_id": {
@@ -10947,7 +11331,7 @@
         },
         "type": "object",
         "title": "ShippingOptionsRequest",
-        "description": "The fulfilment asked about, and for a delivery the address its zone is resolved from."
+        "description": "The fulfilment asked about, and for a delivery the city its zone is resolved from.\n\n``region`` is optional: the checkout picks the city from the shop's delivery list (T42)."
       },
       "ShippingOptionsResponse": {
         "properties": {

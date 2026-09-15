@@ -1,0 +1,30 @@
+meta {
+  name: Delete City
+  type: http
+  seq: 68
+}
+
+delete {
+  url: {{baseUrl}}/admin/shipping/cities/:zone_id
+  body: none
+  auth: none
+}
+
+params:path {
+  zone_id: {{zone_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Delete City
+  
+  `DELETE /admin/shipping/cities/{zone_id}` — operationId `delete_city_admin_shipping_cities__zone_id__delete`.
+  
+  Path variables (set them in the environment): {{zone_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

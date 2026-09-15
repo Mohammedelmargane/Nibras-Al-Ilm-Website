@@ -50,10 +50,8 @@ test("a guest buys a standard product and tracks the order by number plus phone"
     await page.getByLabel(t(LOCALE, "Checkout.fields.recipientName")).fill(GUEST.recipientName);
     await page.getByLabel(t(LOCALE, "Checkout.fields.recipientPhone")).fill(GUEST.recipientPhone);
     await page.getByLabel(t(LOCALE, "Checkout.fields.line1")).fill(GUEST.line1);
-    await page.getByLabel(t(LOCALE, "Checkout.fields.city")).fill(GUEST.city);
-    await page.getByLabel(t(LOCALE, "Checkout.fields.region")).fill(GUEST.region);
-
-    await page.getByRole("button", { name: t(LOCALE, "Checkout.getShippingOptions") }).click();
+    // A listed city is priced the moment it is chosen — there is no button to press.
+    await page.getByLabel(t(LOCALE, "Checkout.fields.city")).selectOption(GUEST.city);
 
     // The zone and its rates are database rows (Rule 4), so the spec asserts that *some* option came
     // back for a real address, never which ones. Pickup is not among a delivery's options, so the

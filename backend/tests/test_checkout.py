@@ -498,6 +498,45 @@ async def test_cod_over_cap_rejected(checkout_client, seed):
     assert resp.json()["detail"]["code"] == "checkout.cod_over_cap"
 
 
+@pytest.mark.parametrize(
+    "path",
+    [("customer_phone",), ("customer_phone_alt",), ("shipping_address", "phone")],
+)
+async def test_a_phone_with_anything_but_digits_is_refused(checkout_client, seed, db_session, path):
+    """Digits only (T42). The form strips everything else, so the form never sends this."""
+    headers = await _guest(checkout_client)
+    await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
+    body = _checkout_body(rate_id=seed.tripoli_flat_rate_id, grand_total=695_000)
+    target = body
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = "091-000 0000"
+
+    resp = await checkout_client.post("/checkout", json=body, headers=headers)
+    assert resp.status_code == 422, resp.text
+    assert await _order_count(db_session) == 0
+
+
+async def test_the_second_phone_is_kept_and_the_region_is_optional(
+    checkout_client, seed, db_session
+):
+    headers = await _guest(checkout_client)
+    await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
+    body = _checkout_body(rate_id=seed.tripoli_flat_rate_id, grand_total=695_000)
+    body["customer_phone_alt"] = "0920000000"
+    # The city is chosen from the delivery list, so the checkout sends no region.
+    del body["shipping_address"]["region"]
+
+    resp = await checkout_client.post("/checkout", json=body, headers=headers)
+    assert resp.status_code == 201, resp.text
+    order = await db_session.scalar(
+        select(Order).where(Order.order_number == resp.json()["order_number"])
+    )
+    assert order.customer_phone == "0910000000"
+    assert order.customer_phone_alt == "0920000000"
+    assert "region" not in order.shipping_address
+
+
 async def test_cash_on_delivery_adds_nothing_to_the_amount_due(checkout_client, seed):
     headers = await _guest(checkout_client)
     await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)

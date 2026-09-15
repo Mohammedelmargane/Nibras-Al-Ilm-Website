@@ -225,6 +225,10 @@ class AdminOrderDetailOut(BaseModel):
     customer_name: str
     customer_email: str | None = None
     customer_phone: str
+    # The optional second number from checkout (T42). Staff and the courier try it when the first
+    # does not answer; unlike the email it is not redacted from `production_staff`, whose dispatch
+    # work is exactly what it is for.
+    customer_phone_alt: str | None = None
     language: str
 
     shipping_method: str | None = None

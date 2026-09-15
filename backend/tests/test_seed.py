@@ -46,6 +46,7 @@ from fontTools.svgLib.path import parse_path
 from scripts.seed import ADMIN_EMAIL, ADMIN_PASSWORD, seed_all
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 pytestmark = pytest.mark.db
 
@@ -154,28 +155,38 @@ async def test_seed_creates_admin_and_settings(db_session: AsyncSession) -> None
 
 
 async def test_seed_creates_shipping_and_coupon(db_session: AsyncSession) -> None:
+    from scripts.seed import DELIVERY_CITIES, OTHER_CITY_ZONE_CODE, PICKUP_ZONE_CODE
+
     summary = await seed_all(db_session)
-    assert (summary.shipping_zones, summary.shipping_rates, summary.coupons) == (2, 5, 1)
+    # One zone and one rate per city, plus "any other city" and in-store pickup (T42).
+    expected = len(DELIVERY_CITIES) + 2
+    assert (summary.shipping_zones, summary.shipping_rates, summary.coupons) == (
+        expected,
+        expected,
+        1,
+    )
 
-    zones = (await db_session.scalars(select(ShippingZone))).all()
-    # Exactly one national/default fallback zone (Q9); at least one regional zone besides it.
-    assert sum(z.is_default for z in zones) == 1
-    tripoli = next(z for z in zones if z.code == "tripoli")
-    assert not tripoli.is_default and tripoli.regions  # matched by city/region
+    zones = {
+        z.code: z
+        for z in (
+            await db_session.scalars(select(ShippingZone).options(selectinload(ShippingZone.rates)))
+        ).all()
+    }
+    # Exactly one default zone (Q9), and it is "any other city".
+    assert [code for code, z in zones.items() if z.is_default] == [OTHER_CITY_ZONE_CODE]
 
-    rates = (
-        await db_session.scalars(
-            select(ShippingRate).where(ShippingRate.shipping_zone_id == tripoli.id)
-        )
-    ).all()
-    types = {r.rate_type for r in rates}
-    assert ShippingRateType.pickup in types  # in-store pickup, zero cost (§10)
-    pickup = next(r for r in rates if r.rate_type == ShippingRateType.pickup)
-    assert pickup.price == 0
-    free = next(r for r in rates if r.rate_type == ShippingRateType.free_above_threshold)
-    assert free.free_above_threshold is not None and free.free_above_threshold > 0
+    # Every listed city answers to both of its names and carries one flat fee.
+    for code, name_ar, name_en, _fee in DELIVERY_CITIES:
+        city = zones[code]
+        assert set(city.regions) == {name_ar, name_en}
+        assert [r.rate_type for r in city.rates] == [ShippingRateType.flat]
+
+    # In-store pickup is its own zone with no names, so it is never offered as a city (§10).
+    pickup = zones[PICKUP_ZONE_CODE]
+    assert pickup.regions == [] and not pickup.is_default
+    assert [(r.rate_type, r.price) for r in pickup.rates] == [(ShippingRateType.pickup, 0)]
     # Money columns are integer minor units (never floats).
-    assert all(isinstance(r.price, int) for r in rates)
+    assert all(isinstance(r.price, int) for z in zones.values() for r in z.rates)
 
     coupon = await db_session.scalar(select(Coupon).where(Coupon.code == "WELCOME10"))
     assert coupon is not None

@@ -217,9 +217,7 @@ test("a class representative orders sixty stoles, three of which do not fit at f
     await page.getByLabel(t(LOCALE, "Checkout.fields.recipientName")).fill(GUEST.recipientName);
     await page.getByLabel(t(LOCALE, "Checkout.fields.recipientPhone")).fill(GUEST.recipientPhone);
     await page.getByLabel(t(LOCALE, "Checkout.fields.line1")).fill(GUEST.line1);
-    await page.getByLabel(t(LOCALE, "Checkout.fields.city")).fill(GUEST.city);
-    await page.getByLabel(t(LOCALE, "Checkout.fields.region")).fill(GUEST.region);
-    await page.getByRole("button", { name: t(LOCALE, "Checkout.getShippingOptions") }).click();
+    await page.getByLabel(t(LOCALE, "Checkout.fields.city")).selectOption(GUEST.city);
 
     const rates = page.locator('input[name="shipping-rate"]');
     await expect(rates.first()).toBeVisible();

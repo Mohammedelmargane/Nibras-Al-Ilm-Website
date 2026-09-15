@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T41 and not inherited:** `make lint` clean · `make test`
-**1843** backend + **693** frontend green · `make build` (last measured at T40) green with the §14 bundle budget
+**The state of the gate, re-measured at T42 and not inherited:** `make lint` clean · `make test`
+**1859** backend + **706** frontend green · `make build` (last measured at T40) green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,18 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T41 (post-Phase-7) — rush changed nothing, pickup was asked for an
+Last completed task: **T42 (post-Phase-7) — phones take digits only, a second phone, and a
+table of delivery cities** (2026-09-16), three requests from the product owner's seventh manual
+pass. **Every phone field accepts digits only** — anything else is dropped as it is typed, Arabic-Indic
+digits are converted rather than erased, and the server refuses a non-digit number on its own. **An
+optional second phone** is stored on the order (`order.customer_phone_alt`) and shown to staff,
+production staff included; tracking and WhatsApp still use the main number. **Delivery is priced per
+city**: the checkout's free-text city and region became a list of 25 Libyan cities, each showing its
+fee, plus "Other city" at a default fee. The fees are **placeholders** in one marked list,
+`DELIVERY_CITIES` in `backend/scripts/seed.py`, written by the new `make seed-shipping` (safe over
+orders), and editable live in the new **Admin → Shipping** table.
+
+Previous task: **T41 (post-Phase-7) — rush changed nothing, pickup was asked for an
 address, and cash on pickup paid for a delivery** (2026-09-15), four findings from the product
 owner's seventh manual pass, each decided with them before any code. **Rush** had a fee seeded at 0
 and — the code half — no staff screen that read `order.is_rush`, so a rush order looked like any
@@ -49,7 +60,7 @@ pickup with a delivery (and cash on delivery with a pickup), so "cash on pickup"
 a shipping charge. **The COD surcharge is removed** at the owner's choice over a zero Setting — a
 recorded deviation from §10; the COD order cap stays.
 
-Previous task: **T40 (post-Phase-7) — a template's print method stuck to the order**
+Before that: **T40 (post-Phase-7) — a template's print method stuck to the order**
 (2026-09-14), found by the product owner on the sixth manual pass: *"if i choose the ready made
 designs it will automatically choose sublimation and it will stay on sublimation in the order even if
 i changed it vinyl"*. Loading a template writes the `Design` row the moment it loads, with the
@@ -60,7 +71,7 @@ same fault, and a colour changed after the first save was lost the same way. `PU
 carries `stole_base_id` and `method` and saves both; the editor sends them on every autosave, manual
 save and unload save.
 
-Before that: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
+And before that: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
 (2026-09-14), two changes asked for by the product owner on the sixth manual pass: *"when i finish the
 edit design the message that says customer rejected this proof should not be still in there"*, and
 *"i should not have to go down again to click proof sent but it should show next to the save edit"*.
@@ -71,7 +82,7 @@ sent, a **Send the proof to the customer** button sits where the save button was
 from server fields (a new `last_corrected_at` on the design block, beside `proof_sent_at` and
 `allowed_transitions`), so a reload shows what the click showed.
 
-And before that: **T38 (post-Phase-7) — saving a design correction always showed an error**
+Earlier: **T38 (post-Phase-7) — saving a design correction always showed an error**
 (2026-09-13), found by the product owner on the sixth manual pass: *"when a customer rejects the
 design and then i try to make it right and edit anything and click on save design i get an error"*.
 The correction **was saved** every time — the dev database held five revision rows for NB-2026-0005,
@@ -956,6 +967,66 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T42 (post-Phase-7) — phone fields take digits only, an optional second phone, and a delivery
+  fee per city** (2026-09-16). SPEC §3, §10, §11 (extension), §13.1. Backend + checkout + admin.
+  deps: T41.
+  - **The finding.** *"in the checkout the phone number field should only accept numbers not texts
+    and and the ability to add another optioanl phone number and also for the delivery add a table
+    of cities with each of it's shipping rate add random fees for each city or keep them at 0 i will
+    edit them in the code later on my own for each city"*. Decided with the product owner before any
+    code: the fees live in **both** a seed list and an admin screen; the list is the main Libyan
+    cities; a city not listed gets an "Other city" choice at a default fee; the second phone is shown
+    to staff only.
+  - **Rule 4 and "edit them in the code".** Checkout must never read a price from code, so the fees
+    are rows like every other rate. What the owner edits is a **seed list** — `DELIVERY_CITIES` and
+    `OTHER_CITY_FEE_LYD` at one marked place in `backend/scripts/seed.py` — and the new
+    `make seed-shipping` (`seed.py --only-shipping`) writes just those rows. It skips `make seed`'s
+    real-data guard on purpose: replacing zones touches no order, product, stock or setting, and a
+    placed order froze its shipping name and cost. **Every fee in the list is a placeholder**
+    (15–60 LYD by rough distance from Tripoli), marked as such. `make seed-shipping` was run on the dev
+    database: 27 zones, 27 rates.
+  - **A city is a zone with one delivery rate — nothing new is modelled.** Each city's zone answers to
+    both of its names (`regions`) and carries one flat rate, its fee. The `national` default zone is
+    "Other city". In-store pickup moves to its own `store-pickup` zone with no names, so it is never
+    offered as a city and no city's deletion takes pickup with it. `GET /shipping/cities` is the
+    checkout's list: active cities named in the customer's language with their fee, sorted by name,
+    plus the "other" fee. `services/shipping.resolve_zone` now resolves on the city alone;
+    `region` is optional everywhere (the checkout no longer asks for it).
+  - **Admin → Shipping** (`/admin/shipping/cities`, `admin` only — these are prices): a table to add a
+    city, rename one, change its fee (typed in LYD, sent as dirham), switch it off, or delete it.
+    Names must be unique across all zones, case-folded, in either language
+    (`409 admin.shipping_city_name_taken`) — two zones answering to "Tripoli" would charge whichever
+    has the lower id. "Other city" can be renamed and re-priced but not switched off or deleted
+    (`422 admin.shipping_other_city_protected`), because every unlisted city depends on it. Each test
+    in `test_admin_shipping.py` asserts the **fee checkout would then charge**, through
+    `services.shipping`, not just the stored row. **Known interaction:** `make seed-shipping`
+    overwrites an admin-edited fee for any city that is in `DELIVERY_CITIES`; a city added in the
+    admin table has its own code and is left alone. Said in the Makefile comment beside the target.
+  - **Checkout.** The city is a `<select>` showing each fee; choosing a listed city prices it at once,
+    with no button. "Other city" reveals a name field and the existing "show shipping options" button.
+    The Region field is gone.
+  - **Phones.** `PhoneDigits` (`schemas/checkout.py`): 6–15 ASCII digits on `customer_phone`, the new
+    `customer_phone_alt` and the delivery address `phone`; anything else is a 422. The form's
+    `lib/checkout/phone.phoneDigits` drops non-digits as they are typed and **converts** Arabic-Indic
+    (٠–٩) and Extended Arabic-Indic (۰–۹) digits — a plain `[0-9]` filter would have erased every
+    digit an Arabic keyboard types. A too-short number says so under its field, and Place order waits
+    until every number the server will check is valid, so the customer never meets a raw 422.
+  - **Second phone.** `order.customer_phone_alt` (migration `e7a9c1d3f5b8`, nullable), shown on the
+    admin order page for `admin` and `production_staff` alike — dispatch is what it is for. Not on the
+    customer's tracking view, not a lookup credential, not a WhatsApp recipient.
+  - **Tests.** Backend: `test_admin_shipping.py` (8, new); `test_shipping` (city-only resolution, the
+    city list, the cities endpoint); `test_checkout` (digits-only on all three phone fields,
+    parametrized; second phone kept and region optional); `test_admin_orders` (production staff see
+    the second phone); `test_seed` (one zone and one flat rate per listed city, the default zone, the
+    pickup zone). Frontend: `lib/checkout/phone.test.ts`; `EXPECTED_CALL_SITES` 105 → 110 for the five
+    new fetchers. e2e specs now choose the city from the select instead of typing city and region.
+  - **Verified:** `make lint` clean; `make test` **1859** backend (+16) + **706** frontend (+13)
+    green; `make openapi` regenerated `openapi.json` and the Bruno collection (five new requests, a
+    `zone_id` environment variable); migration `e7a9c1d3f5b8` applied to the dev database and
+    `make seed-shipping` run there (27 zones, 27 rates).
+  - **Not verified:** `make test-e2e` — the dev API was listening on :8000 both times it was tried,
+    which the target refuses. That now covers T41's pickup journey as well as T42's city select:
+    both are linted and type-checked, neither has been driven in a browser. `make build` not re-run.
 - **T41 (post-Phase-7) — rush changed nothing, checkout asked a pickup for an address, and cash on
   pickup still paid for a delivery** (2026-09-15). SPEC §3, §4, §10. Backend + checkout + admin
   orders. deps: T25, T33.
@@ -11969,6 +12040,14 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > failed.
 
 ## Deviations from spec
+- **Admin → Shipping — a delivery-city table beyond §11's list of admin surfaces** (T42, 2026-09-16
+  — `api/admin/shipping.py`, `services/admin_shipping.py`; asked for by the product owner). §10 models
+  delivery as `ShippingZone` × `ShippingRate`, and §11's admin surfaces do not include editing either,
+  so until T42 every zone and fee came only from `scripts/seed.py`. **Reason:** the owner prices
+  delivery per city and needs to change a fee without a re-seed, which on a shop with orders also
+  resets prices and stock. **Shape:** no new table — a city is a zone whose `regions` are its two
+  names plus one flat rate; the default zone is "Other city". `admin` only, the same posture as
+  settings and reports. A decided extension, like the settings screen (T29), not a reading of §11.
 - **Cash on delivery carries no surcharge, and the surcharge is removed rather than configured to
   zero** (T41, 2026-09-15 — migration `d6f8a0b2c4e7`; decided with the product owner, who was offered
   a zero-valued Setting and chose removal). SPEC §10 gives cash on delivery *"a configurable per-zone

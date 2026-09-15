@@ -19,12 +19,28 @@ from app.api.cart import get_cart_owner
 from app.api.deps import get_redis_client, require_csrf
 from app.db.session import get_session
 from app.schemas.catalogue import Locale
-from app.schemas.shipping import ShippingOptionsRequest, ShippingOptionsResponse
+from app.schemas.shipping import (
+    DeliveryCitiesOut,
+    ShippingOptionsRequest,
+    ShippingOptionsResponse,
+)
 from app.services import cart as cart_service
 from app.services import shipping as shipping_service
 from app.services.cart import CartOwner
 
 router = APIRouter(prefix="/shipping", tags=["shipping"], dependencies=[Depends(require_csrf)])
+
+
+@router.get("/cities")
+async def delivery_cities(
+    locale: Locale = Query("ar"),
+    db: AsyncSession = Depends(get_session),
+) -> DeliveryCitiesOut:
+    """The cities the shop delivers to, each with its fee, plus the fee for any other city (T42).
+
+    Read-only and cart-independent, but on the session-scoped router with the rest of checkout.
+    """
+    return await shipping_service.delivery_cities(db, locale=locale)
 
 
 @router.post("/options")
@@ -40,8 +56,8 @@ async def shipping_options(
     priced = await cart_service.price_cart(db, redis, cart, locale=locale)
     if payload.fulfilment == "pickup":
         return await shipping_service.pickup_options(db, subtotal=priced.subtotal, locale=locale)
-    # The request validator guarantees both for a delivery.
-    assert payload.city is not None and payload.region is not None
+    # The request validator guarantees a city for a delivery.
+    assert payload.city is not None
     try:
         return await shipping_service.shipping_options(
             db,

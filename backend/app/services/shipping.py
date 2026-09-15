@@ -13,6 +13,12 @@ it, and §3 freezes no address for a collected order, so :func:`pickup_options` 
 :func:`shipping_options` — delivery — never offers pickup. Before this split a customer typed a full
 delivery address to be offered the option that did not need one.
 
+**A delivery zone is a city** (product owner, 2026-09-16). The shop's delivery table is one zone per
+city, each carrying one delivery rate — its fee — and the one ``is_default`` zone is "any other
+city". :func:`delivery_cities` is that table as the checkout's city list reads it; the admin screen
+that edits it is ``services/admin_shipping``. Nothing about the shape is enforced beyond what the
+list needs: a zone with no delivery rate (the in-store pickup zone) is simply not a city.
+
 The caller supplies the goods ``subtotal`` (recomputed server-side via the PricingService, never
 taken from the client — Rule 2); it decides whether a free-above-threshold rate is free. All money
 stays in integer minor units (dirham, §2).
@@ -29,6 +35,9 @@ from app.models.setting import Setting
 from app.schemas.catalogue import Locale
 from app.schemas.shipping import (
     CodInfoOut,
+    DeliveryCitiesOut,
+    DeliveryCityOut,
+    OtherCityOut,
     ShippingOptionOut,
     ShippingOptionsResponse,
     ZoneRefOut,
@@ -58,8 +67,22 @@ def is_pickup(rate: ShippingRate) -> bool:
     return rate.rate_type == ShippingRateType.pickup
 
 
-async def resolve_zone(db: AsyncSession, *, city: str, region: str) -> ShippingZone:
-    """Return the active zone covering ``city``/``region``, else the default zone (Q9).
+def delivery_rate(zone: ShippingZone, *, active_only: bool = True) -> ShippingRate | None:
+    """A zone's delivery fee row: its first non-pickup rate in display order, or ``None``.
+
+    A city in the delivery table carries exactly one, so "first" is only a tie-break for a zone
+    built by hand with several. ``active_only=False`` is the admin's view, which must still find the
+    row of a fee someone switched off.
+    """
+    rates = sorted(
+        (r for r in zone.rates if not is_pickup(r) and (r.is_active or not active_only)),
+        key=lambda r: (r.sort_order, r.id),
+    )
+    return rates[0] if rates else None
+
+
+async def resolve_zone(db: AsyncSession, *, city: str, region: str | None = None) -> ShippingZone:
+    """Return the active zone covering ``city`` (or ``region``), else the default zone (Q9).
 
     An explicit regional match wins: the first active zone whose ``regions`` list contains the
     (case-folded) city or region. With no match, the active ``is_default`` zone is the national
@@ -75,7 +98,7 @@ async def resolve_zone(db: AsyncSession, *, city: str, region: str) -> ShippingZ
         )
     ).all()
 
-    targets = {_normalise(city), _normalise(region)}
+    targets = {_normalise(value) for value in (city, region) if value}
     for zone in zones:
         if {_normalise(r) for r in zone.regions} & targets:
             return zone
@@ -158,11 +181,47 @@ async def _resolve_cod(db: AsyncSession, zone: ShippingZone) -> CodInfoOut:
     return CodInfoOut(max_total=max_total)
 
 
+async def delivery_cities(db: AsyncSession, *, locale: Locale) -> DeliveryCitiesOut:
+    """The checkout's city list: every active city with its delivery fee, and "any other city".
+
+    ``name`` is what the checkout sends back as the address ``city``, and it resolves to the same
+    zone because a city's ``regions`` hold both of its names. Cities are ordered by that name in the
+    customer's language. ``fee`` is the rate's listed price — what :func:`shipping_options` then
+    charges for a flat fee; a free-above-threshold rate may come out lower for a large cart, and the
+    options call is the one that says so (Rule 2).
+    """
+    zones = (
+        await db.scalars(
+            select(ShippingZone)
+            .where(ShippingZone.is_active.is_(True))
+            .options(selectinload(ShippingZone.rates))
+            .order_by(ShippingZone.id)
+        )
+    ).all()
+
+    cities: list[DeliveryCityOut] = []
+    other: OtherCityOut | None = None
+    for zone in zones:
+        rate = delivery_rate(zone)
+        if rate is None:
+            continue
+        if zone.is_default:
+            other = OtherCityOut(fee=rate.price)
+            continue
+        name = _pick(zone.name_ar, zone.name_en, locale) or zone.code
+        cities.append(DeliveryCityOut(name=name, fee=rate.price))
+
+    cities.sort(key=lambda city: city.name.casefold())
+    return DeliveryCitiesOut(
+        cities=cities, other=other, currency=await pricing.resolve_currency(db)
+    )
+
+
 async def shipping_options(
     db: AsyncSession,
     *,
     city: str,
-    region: str,
+    region: str | None = None,
     subtotal: int,
     locale: Locale,
 ) -> ShippingOptionsResponse:

@@ -561,6 +561,7 @@ def build_detail(
         customer_name=order.customer_name,
         customer_email=order.customer_email if role == UserRole.admin.value else None,
         customer_phone=order.customer_phone,
+        customer_phone_alt=order.customer_phone_alt,
         language=order.language,
         shipping_method=order.shipping_method,
         shipping_address=order.shipping_address,

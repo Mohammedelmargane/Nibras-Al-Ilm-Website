@@ -4,7 +4,13 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { useState } from "react";
 
-import { ContactForm, DeliveryAddressForm, emptyCheckoutForm, type CheckoutForm } from "./AddressForm";
+import {
+  ContactForm,
+  DeliveryAddressForm,
+  OTHER_CITY,
+  emptyCheckoutForm,
+  type CheckoutForm,
+} from "./AddressForm";
 import { CheckoutSuccess } from "./CheckoutSuccess";
 import { FulfilmentChoice } from "./FulfilmentChoice";
 import { OrderSummary } from "./OrderSummary";
@@ -24,8 +30,9 @@ import {
   type ShippingOptions as ShippingOptionsData,
 } from "../../lib/api/shipping";
 import { PAYMENT_METHODS, type PaymentMethod } from "../../lib/api/payments";
-import { cartQuery, sessionQuery } from "../../lib/api/queries";
+import { cartQuery, deliveryCitiesQuery, sessionQuery } from "../../lib/api/queries";
 import { paymentMethodsFor, type Fulfilment } from "../../lib/checkout/fulfilment";
+import { isValidPhone } from "../../lib/checkout/phone";
 import { orderTotal } from "../../lib/checkout/total";
 import { formatMoney, numeralSystemForLocale } from "../../lib/format/numerals";
 import { useApiErrorMessage } from "../../lib/hooks/useApiErrorMessage";
@@ -33,13 +40,14 @@ import { Link } from "../../i18n/navigation";
 import type { Locale } from "../../i18n/routing";
 
 // The checkout page body. Ensures a storefront session, guards the cart and collects the contact
-// details, then asks how the order leaves the shop (§10). A **delivery** collects the address and
-// resolves that zone's delivery rates (T5); an **in-store pickup** asks for no address at all and
-// lists the pickup rate straight away. The payment methods offered follow the same choice — cash at
-// the door for a delivery, at the counter for a pickup — and the order is placed via T8.
-// Money shown is server-computed (Rule 2): the displayed total is a hint the server re-verifies; on
-// a §4 409 we show the server's fresh breakdown and require re-confirm. Strings from message files
-// (§12); logical Tailwind only (Rule 5).
+// details, then asks how the order leaves the shop (§10). A **delivery** asks for the city from the
+// shop's delivery list — each city with its fee (T42) — and prices that city's delivery rate the
+// moment it is chosen; "any other city" asks for the name first. An **in-store pickup** asks for no
+// address at all and lists the pickup rate straight away. The payment methods offered follow the
+// same choice — cash at the door for a delivery, at the counter for a pickup — and the order is
+// placed via T8. Money shown is server-computed (Rule 2): the displayed total is a hint the server
+// re-verifies; on a §4 409 we show the server's fresh breakdown and require re-confirm. Strings from
+// message files (§12); logical Tailwind only (Rule 5).
 export function CheckoutView() {
   const locale = useLocale() as Locale;
   const t = useTranslations("Checkout");
@@ -55,17 +63,28 @@ export function CheckoutView() {
 
   const [form, setForm] = useState<CheckoutForm>(emptyCheckoutForm);
   const [fulfilment, setFulfilment] = useState<Fulfilment | null>(null);
+  // A listed city's name, `OTHER_CITY`, or nothing chosen yet.
+  const [cityChoice, setCityChoice] = useState<string | null>(null);
   const [shipping, setShipping] = useState<ShippingOptionsData | null>(null);
   const [selectedRateId, setSelectedRateId] = useState<number | null>(null);
   const [method, setMethod] = useState<PaymentMethod>("bank_transfer");
   const [success, setSuccess] = useState<CheckoutResponse | null>(null);
 
-  // Changing the delivery city/region invalidates any resolved delivery options (they belong to a
-  // zone). Pickup options belong to no zone, so an address edit leaves them alone.
+  const cities = useQuery({
+    ...deliveryCitiesQuery(locale),
+    enabled: session.isSuccess && fulfilment === "delivery",
+  });
+
+  const clearShipping = () => {
+    setShipping(null);
+    setSelectedRateId(null);
+  };
+
+  // A city typed under "any other city" invalidates the options resolved for the previous name.
+  // Pickup options belong to no city, so an address edit leaves them alone.
   const onFormChange = (next: CheckoutForm) => {
-    if (fulfilment === "delivery" && (next.city !== form.city || next.region !== form.region)) {
-      setShipping(null);
-      setSelectedRateId(null);
+    if (fulfilment === "delivery" && next.city !== form.city) {
+      clearShipping();
     }
     setForm(next);
   };
@@ -79,10 +98,24 @@ export function CheckoutView() {
     },
   });
 
+  // A listed city is priced as soon as it is chosen; "any other city" waits for its name.
+  const chooseCity = (choice: string) => {
+    setCityChoice(choice);
+    clearShipping();
+    shippingMutation.reset();
+    if (choice === OTHER_CITY) {
+      setForm({ ...form, city: "" });
+      return;
+    }
+    setForm({ ...form, city: choice });
+    shippingMutation.mutate({ fulfilment: "delivery", city: choice });
+  };
+
   const buildRequest = (expectedGrandTotal: number): CheckoutRequest => ({
     customer_name: form.customer_name,
     customer_email: form.customer_email || undefined,
     customer_phone: form.customer_phone,
+    customer_phone_alt: form.customer_phone_alt || undefined,
     language: locale,
     // Only a delivery sends an address. A pickup freezes none (§3), so nothing typed into a
     // delivery form the customer then abandoned travels with the order.
@@ -94,7 +127,6 @@ export function CheckoutView() {
             line1: form.line1,
             line2: form.line2 || undefined,
             city: form.city,
-            region: form.region,
             notes: form.notes || undefined,
           }
         : undefined,
@@ -110,12 +142,12 @@ export function CheckoutView() {
 
   // Delivery and pickup have different rates and different cash methods, so switching clears the
   // options and any error about them, and moves the payment method off a cash method that no longer
-  // applies. Pickup needs no address, so its options are fetched at once; a delivery waits for one.
+  // applies. Pickup needs no address, so its options are fetched at once; returning to a delivery
+  // re-prices the city already chosen.
   const chooseFulfilment = (next: Fulfilment) => {
     if (next === fulfilment) return;
     setFulfilment(next);
-    setShipping(null);
-    setSelectedRateId(null);
+    clearShipping();
     shippingMutation.reset();
     placeMutation.reset();
     if (!paymentMethodsFor(next, PAYMENT_METHODS).includes(method)) {
@@ -123,6 +155,8 @@ export function CheckoutView() {
     }
     if (next === "pickup") {
       shippingMutation.mutate({ fulfilment: "pickup" });
+    } else if (cityChoice !== null && cityChoice !== OTHER_CITY) {
+      shippingMutation.mutate({ fulfilment: "delivery", city: cityChoice });
     }
   };
 
@@ -166,8 +200,13 @@ export function CheckoutView() {
 
   const busy = shippingMutation.isPending || placeMutation.isPending;
   const notReady = csrfToken === null || busy;
-  const canGetShipping = form.city.trim() !== "" && form.region.trim() !== "";
-  const canPlace = shipping !== null && selectedRateId !== null && !notReady;
+  // The server refuses a malformed phone with a validation error nobody could act on, so the button
+  // waits until every number it will check is one it accepts (`lib/checkout/phone`).
+  const phonesValid =
+    isValidPhone(form.customer_phone) &&
+    (form.customer_phone_alt === "" || isValidPhone(form.customer_phone_alt)) &&
+    (fulfilment !== "delivery" || isValidPhone(form.recipient_phone));
+  const canPlace = shipping !== null && selectedRateId !== null && phonesValid && !notReady;
 
   const shippingError = shippingMutation.error && (
     <p className="text-red-600" role="alert">
@@ -185,26 +224,24 @@ export function CheckoutView() {
 
       {fulfilment === "delivery" && (
         <>
-          <DeliveryAddressForm value={form} onChange={onFormChange} disabled={notReady} />
+          <DeliveryAddressForm
+            value={form}
+            onChange={onFormChange}
+            disabled={notReady}
+            cities={cities.data}
+            cityChoice={cityChoice}
+            onCityChoice={chooseCity}
+            money={money}
+          />
+          {cities.error && (
+            <p className="text-red-600" role="alert">
+              {errorMessage(cities.error)}
+            </p>
+          )}
 
           <div className="space-y-4">
             <h2 className="text-lg font-semibold">{t("sections.shippingMethod")}</h2>
-            {shipping === null ? (
-              <button
-                type="button"
-                onClick={() =>
-                  shippingMutation.mutate({
-                    fulfilment: "delivery",
-                    city: form.city,
-                    region: form.region,
-                  })
-                }
-                disabled={notReady || !canGetShipping}
-                className="rounded bg-black px-4 py-2 text-white disabled:opacity-40"
-              >
-                {t("getShippingOptions")}
-              </button>
-            ) : (
+            {shipping !== null ? (
               <ShippingOptions
                 options={shipping.options}
                 selectedRateId={selectedRateId}
@@ -213,6 +250,21 @@ export function CheckoutView() {
                 disabled={notReady}
                 emptyLabel={t("shipping.none")}
               />
+            ) : cityChoice === OTHER_CITY ? (
+              <button
+                type="button"
+                onClick={() =>
+                  shippingMutation.mutate({ fulfilment: "delivery", city: form.city.trim() })
+                }
+                disabled={notReady || form.city.trim() === ""}
+                className="rounded bg-black px-4 py-2 text-white disabled:opacity-40"
+              >
+                {t("getShippingOptions")}
+              </button>
+            ) : shippingMutation.isPending ? (
+              <p>{tCommon("loading")}</p>
+            ) : (
+              <p className="text-sm text-gray-600">{t("shipping.chooseCityFirst")}</p>
             )}
             {shippingError}
           </div>

@@ -25,10 +25,10 @@ export const GUEST = {
   recipientName: "سالم المرغني",
   recipientPhone: "0910000002",
   line1: "شارع عمر المختار، مبنى 12",
-  // Matches a seeded `ShippingZone.regions` entry, so the spec resolves a real regional zone rather
-  // than falling through to the national default. `resolve_zone` case-folds and checks both fields.
+  // A city in the seeded delivery list (`DELIVERY_CITIES`), chosen from the checkout's city select by
+  // its Arabic name — the value the option carries in the `ar` locale. Naming it rather than taking
+  // "the first option" keeps the spec off the "other city" row, which asks for a typed name.
   city: "طرابلس",
-  region: "طرابلس",
 } as const;
 
 /** A phone that is not the customer's, for the §13.8 refusal check. */

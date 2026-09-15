@@ -35,7 +35,7 @@ WEB_CONCURRENCY ?= 2
 SCRATCH_DB_NAME ?= nibras_scratch
 
 .DEFAULT_GOAL := help
-.PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed \
+.PHONY: help install install-api install-web dev-api dev-api-scratch dev-web migrate seed seed-shipping \
         dev-worker dev-worker-scratch \
         proof-reminders asset-sweep asset-sweep-scratch lighthouse-configure loadcheck \
         scratch-reset openapi contract backup \
@@ -127,6 +127,13 @@ seed: ## Load demo catalogue data into an explicit target (SEED_DATABASE_URL, or
 	    exit 2; \
 	  fi; \
 	  .venv/bin/python scripts/seed.py --database-url "$$url" $(SEED_ARGS)
+
+# The delivery-city table alone (T42): edit DELIVERY_CITIES / OTHER_CITY_FEE_LYD in
+# backend/scripts/seed.py, then run this. Unlike `make seed` it is safe on a shop with orders — it
+# rewrites only the listed cities, "other city" and in-store pickup. A fee changed in
+# Admin → Shipping for one of those cities is overwritten by it.
+seed-shipping: ## Replace only the delivery cities and fees from backend/scripts/seed.py (safe over orders)
+	@$(MAKE) --no-print-directory seed SEED_ARGS="--only-shipping $(SEED_ARGS)"
 
 scratch-reset: ## Drop, recreate, migrate and seed the throwaway scratch DB (fresh state for a walkthrough)
 	@cd $(BACKEND_DIR) && \

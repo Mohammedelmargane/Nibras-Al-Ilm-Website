@@ -11,6 +11,8 @@ import {
   listAdminVinylColors,
 } from "./admin-configurator";
 import { listSettings } from "./admin-settings";
+import { listShippingCities } from "./admin-shipping";
+import { getDeliveryCities } from "./shipping";
 import { getAdminInventory } from "./admin-inventory";
 import { getReports } from "./reports";
 import type { ReportParams } from "./reports";
@@ -293,6 +295,23 @@ export function adminSettingsQuery() {
   return queryOptions({
     queryKey: ["admin-settings"] as const,
     queryFn: listSettings,
+  });
+}
+
+// The delivery-city table as the shop edits it (T42). Every mutation on that screen invalidates this
+// key, so a saved fee is what the table shows next.
+export function adminShippingCitiesQuery() {
+  return queryOptions({
+    queryKey: ["admin-shipping-cities"] as const,
+    queryFn: listShippingCities,
+  });
+}
+
+// The checkout's city list, each city named in the customer's language with its fee (T42).
+export function deliveryCitiesQuery(locale: Locale) {
+  return queryOptions({
+    queryKey: ["delivery-cities", locale] as const,
+    queryFn: () => getDeliveryCities(locale),
   });
 }
 

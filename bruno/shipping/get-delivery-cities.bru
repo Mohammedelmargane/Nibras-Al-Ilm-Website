@@ -1,0 +1,28 @@
+meta {
+  name: Delivery Cities
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/shipping/cities
+  body: none
+  auth: none
+}
+
+params:query {
+  ~locale: ar
+}
+
+docs {
+  Delivery Cities
+  
+  The cities the shop delivers to, each with its fee, plus the fee for any other city (T42).
+  
+  Read-only and cart-independent, but on the session-scoped router with the rest of checkout.
+  
+  `GET /shipping/cities` — operationId `delivery_cities_shipping_cities_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}
