@@ -195,6 +195,13 @@ export function AdminOrderQueue() {
                       >
                         {order.order_number}
                       </Link>
+                      {/* §4 rush: the customer was told this moves their order up the queue, and
+                          this is the queue. */}
+                      {order.is_rush && (
+                        <span className="ms-2 whitespace-nowrap rounded-full border border-red-600 px-2 py-0.5 text-xs font-semibold text-red-700">
+                          {t("rushFlag")}
+                        </span>
+                      )}
                     </td>
                     <td className="py-2">{order.customer_name}</td>
                     <td className="py-2">

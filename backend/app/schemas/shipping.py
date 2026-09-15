@@ -1,10 +1,11 @@
 """Shipping options schemas — the wire contract for ``POST /shipping/options`` (SPEC §10).
 
-Given a delivery address (city/region) and the current cart, the endpoint resolves the matching
-:class:`~app.models.commerce.ShippingZone` and lists its applicable rates with each one's
-**effective cost** for this cart — flat, free-above-threshold (free once the goods subtotal
-clears the threshold) and in-store pickup (always zero, §10). The response also surfaces the
-zone's COD surcharge/cap so the checkout UI (T12) can present cash-on-delivery.
+The request names a **fulfilment** first. For ``delivery`` it carries the address (city/region) the
+matching :class:`~app.models.commerce.ShippingZone` is resolved from, and the response lists that
+zone's delivery rates with each one's **effective cost** for this cart — flat, or
+free-above-threshold (free once the goods subtotal clears the threshold) — plus the zone's COD cap
+so the checkout UI can present cash-on-delivery. For ``pickup`` it carries no address, and the
+response lists the in-store pickup rates (always zero, §10) with no zone and no COD terms.
 
 Bilingual rate/zone names are **locale-resolved** in the read layer (like ``schemas.catalogue``);
 the client never sees a ``*_ar``/``*_en`` pair. Every money field is integer minor units
@@ -15,16 +16,28 @@ server-side, never taken from the client (Rule 2). ``rate_type`` mirrors
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.pricing import CurrencyOut
 
+#: How the order leaves the shop: brought to the customer, or collected at the counter (§10).
+Fulfilment = Literal["delivery", "pickup"]
+
 
 class ShippingOptionsRequest(BaseModel):
-    """The delivery address fields the zone is resolved from (§10 — zone by city/region)."""
+    """The fulfilment asked about, and for a delivery the address its zone is resolved from."""
 
-    city: str = Field(..., min_length=1)
-    region: str = Field(..., min_length=1)
+    fulfilment: Fulfilment = "delivery"
+    city: str | None = Field(default=None, min_length=1)
+    region: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _delivery_needs_an_address(self) -> ShippingOptionsRequest:
+        if self.fulfilment == "delivery" and (self.city is None or self.region is None):
+            raise ValueError("a delivery needs a city and a region to resolve its zone")
+        return self
 
 
 class ShippingOptionOut(BaseModel):
@@ -44,12 +57,12 @@ class ShippingOptionOut(BaseModel):
 class CodInfoOut(BaseModel):
     """Cash-on-delivery terms for the resolved zone (per-zone value, else global default, §10/Q10).
 
-    ``surcharge`` is the fee added when COD is chosen; ``max_total`` is the order cap above which
-    COD is disallowed (``None`` = no cap). Enforcing the cap against the grand total is the
-    checkout/payment layer's job (T6/T8); this is informational for the UI.
+    ``max_total`` is the order cap above which COD is disallowed (``None`` = no cap). Enforcing it
+    against the grand total is the checkout/payment layer's job (T6/T8); this is informational for
+    the UI. There is no surcharge: paying on delivery costs the customer nothing extra (product
+    owner, 2026-09-15 — see "Deviations from spec").
     """
 
-    surcharge: int
     max_total: int | None = None
 
 
@@ -62,10 +75,14 @@ class ZoneRefOut(BaseModel):
 
 
 class ShippingOptionsResponse(BaseModel):
-    """The resolved zone, its priced options, COD terms and the money basis they were built on."""
+    """The priced options, the zone and COD terms behind them, and the money basis they used.
 
-    zone: ZoneRefOut
+    ``zone`` and ``cod`` are ``None`` for pickup: no zone is resolved for an order collected at the
+    counter, and cash on delivery is not offered for one.
+    """
+
+    zone: ZoneRefOut | None = None
     options: list[ShippingOptionOut]
-    cod: CodInfoOut
+    cod: CodInfoOut | None = None
     subtotal: int
     currency: CurrencyOut

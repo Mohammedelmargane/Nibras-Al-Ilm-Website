@@ -3,8 +3,15 @@
 Web-agnostic (no ``Request``/``HTTPException``); the router owns HTTP and maps the domain error
 here to a machine ``{"code": …}`` key. Everything this service returns comes from database rows
 (Rule 4): the zone is matched from ``ShippingZone.regions``, each option's cost from a
-``ShippingRate`` row, and the COD surcharge/cap from the zone (with a global ``Setting`` fallback,
+``ShippingRate`` row, and the COD order cap from the zone (with a global ``Setting`` fallback,
 Q10). No method name, price or threshold is hardcoded here — those live in the seed / admin data.
+
+**Delivery and in-store pickup are two questions, not one list** (product owner, 2026-09-15). A
+delivery rate belongs to the zone an address resolves to, so delivery needs the address first. A
+pickup rate is collection at the shop's own counter: where the customer lives changes nothing about
+it, and §3 freezes no address for a collected order, so :func:`pickup_options` asks for none and
+:func:`shipping_options` — delivery — never offers pickup. Before this split a customer typed a full
+delivery address to be offered the option that did not need one.
 
 The caller supplies the goods ``subtotal`` (recomputed server-side via the PricingService, never
 taken from the client — Rule 2); it decides whether a free-above-threshold rate is free. All money
@@ -29,9 +36,8 @@ from app.schemas.shipping import (
 from app.services import pricing
 from app.services.catalogue import _pick
 
-# Global COD fallbacks used when a zone leaves its own columns null (Rule 4, Q10). The per-zone
-# ShippingZone.cod_surcharge/cod_max_total win; these Setting rows are the shop-wide default.
-COD_SURCHARGE_SETTING = "shipping.cod_surcharge"
+# Global COD cap fallback used when a zone leaves its own column null (Rule 4, Q10). The per-zone
+# ShippingZone.cod_max_total wins; this Setting row is the shop-wide default.
 COD_MAX_TOTAL_SETTING = "shipping.cod_max_total"
 
 
@@ -45,6 +51,11 @@ class NoShippingZone(ShippingError):
 
 def _normalise(value: str) -> str:
     return value.strip().casefold()
+
+
+def is_pickup(rate: ShippingRate) -> bool:
+    """Whether a rate is in-store collection rather than a delivery (§10)."""
+    return rate.rate_type == ShippingRateType.pickup
 
 
 async def resolve_zone(db: AsyncSession, *, city: str, region: str) -> ShippingZone:
@@ -75,19 +86,57 @@ async def resolve_zone(db: AsyncSession, *, city: str, region: str) -> ShippingZ
     raise NoShippingZone(f"{city}/{region}")
 
 
+async def pickup_rates(db: AsyncSession) -> list[ShippingRate]:
+    """Every active in-store pickup rate of an active zone, in display order (§10).
+
+    Not narrowed to a zone: the zone is how a *delivery* is priced, and a customer collecting at the
+    counter has no delivery to price. A pickup rate still lives on a zone row because that is where
+    the shop edits rates, so a zone switched off takes its pickup rate with it.
+    """
+    return list(
+        (
+            await db.scalars(
+                select(ShippingRate)
+                .join(ShippingZone, ShippingRate.shipping_zone_id == ShippingZone.id)
+                .where(
+                    ShippingRate.rate_type == ShippingRateType.pickup,
+                    ShippingRate.is_active.is_(True),
+                    ShippingZone.is_active.is_(True),
+                )
+                .order_by(ShippingRate.sort_order, ShippingRate.id)
+            )
+        ).all()
+    )
+
+
+async def pickup_rate(db: AsyncSession, rate_id: int) -> ShippingRate | None:
+    """The active pickup rate with this id, or ``None`` when it is not one (or not active)."""
+    return next((rate for rate in await pickup_rates(db) if rate.id == rate_id), None)
+
+
 def _rate_cost(rate: ShippingRate, subtotal: int) -> int:
     """The effective cost of a rate for ``subtotal`` (dirham).
 
     Pickup is always free (§10); a free-above-threshold rate is free once the subtotal reaches
     its threshold, otherwise it charges ``price``; a flat rate always charges ``price``.
     """
-    if rate.rate_type == ShippingRateType.pickup:
+    if is_pickup(rate):
         return 0
     if rate.rate_type == ShippingRateType.free_above_threshold:
         if rate.free_above_threshold is not None and subtotal >= rate.free_above_threshold:
             return 0
         return rate.price
     return rate.price
+
+
+def _option(rate: ShippingRate, subtotal: int, locale: Locale) -> ShippingOptionOut:
+    return ShippingOptionOut(
+        rate_id=rate.id,
+        method=_pick(rate.name_ar, rate.name_en, locale) or rate.rate_type.value,
+        rate_type=rate.rate_type.value,
+        cost=_rate_cost(rate, subtotal),
+        free_above_threshold=rate.free_above_threshold,
+    )
 
 
 async def _setting_int(db: AsyncSession, key: str) -> int | None:
@@ -102,14 +151,11 @@ async def _setting_int(db: AsyncSession, key: str) -> int | None:
 
 
 async def _resolve_cod(db: AsyncSession, zone: ShippingZone) -> CodInfoOut:
-    """Resolve COD terms: the zone's own value, else the global Setting, else 0/None (Q10)."""
-    surcharge = zone.cod_surcharge
-    if surcharge is None:
-        surcharge = await _setting_int(db, COD_SURCHARGE_SETTING) or 0
+    """Resolve COD terms: the zone's own cap, else the global Setting, else no cap (Q10)."""
     max_total = zone.cod_max_total
     if max_total is None:
         max_total = await _setting_int(db, COD_MAX_TOTAL_SETTING)
-    return CodInfoOut(surcharge=surcharge, max_total=max_total)
+    return CodInfoOut(max_total=max_total)
 
 
 async def shipping_options(
@@ -120,23 +166,18 @@ async def shipping_options(
     subtotal: int,
     locale: Locale,
 ) -> ShippingOptionsResponse:
-    """Resolve the zone for an address and list its active rates priced for ``subtotal`` (§10).
+    """Resolve the zone for an address and list its active **delivery** rates for ``subtotal``.
 
+    Pickup rates are left out: they are offered by :func:`pickup_options`, without an address.
     Raises :class:`NoShippingZone` when the address matches no zone and none is default; the
     router maps it to a machine error code.
     """
     zone = await resolve_zone(db, city=city, region=region)
 
     options = [
-        ShippingOptionOut(
-            rate_id=rate.id,
-            method=_pick(rate.name_ar, rate.name_en, locale) or rate.rate_type.value,
-            rate_type=rate.rate_type.value,
-            cost=_rate_cost(rate, subtotal),
-            free_above_threshold=rate.free_above_threshold,
-        )
+        _option(rate, subtotal, locale)
         for rate in sorted(
-            (r for r in zone.rates if r.is_active),
+            (r for r in zone.rates if r.is_active and not is_pickup(r)),
             key=lambda r: (r.sort_order, r.id),
         )
     ]
@@ -149,6 +190,23 @@ async def shipping_options(
         ),
         options=options,
         cod=await _resolve_cod(db, zone),
+        subtotal=subtotal,
+        currency=await pricing.resolve_currency(db),
+    )
+
+
+async def pickup_options(
+    db: AsyncSession, *, subtotal: int, locale: Locale
+) -> ShippingOptionsResponse:
+    """The in-store pickup choices, which need no address (§10).
+
+    ``zone`` and ``cod`` are ``None``: no zone was resolved, and cash on delivery is not a way to
+    pay for an order nobody delivers. An empty ``options`` list means the shop offers no pickup.
+    """
+    return ShippingOptionsResponse(
+        zone=None,
+        options=[_option(rate, subtotal, locale) for rate in await pickup_rates(db)],
+        cod=None,
         subtotal=subtotal,
         currency=await pricing.resolve_currency(db),
     )

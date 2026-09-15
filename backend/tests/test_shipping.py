@@ -3,8 +3,9 @@
 Service-level coverage (against the throwaway ``nibras_test`` DB, rolled back per test): zone
 resolution by city/region, the national default fallback for an unmatched address (Q9), the
 ``NoShippingZone`` error when no zone and no default exist, the per-rate cost of flat /
-free-above-threshold (with the subtotal boundary) / pickup, COD surcharge precedence (per-zone
-over the global Setting, Q10), locale-resolved names, and active-only ordered rates.
+free-above-threshold (with the subtotal boundary), pickup offered apart from delivery and without an
+address, COD cap precedence (per-zone over the global Setting, Q10), locale-resolved names, and
+active-only ordered rates.
 
 API-level coverage (ASGI, over a real guest session like ``test_cart``): the endpoint prices the
 session cart server-side (Rule 2) and returns options for the resolved zone; a missing CSRF token
@@ -34,12 +35,12 @@ pytestmark = pytest.mark.db
 
 _CSRF = settings.csrf_header_name
 
-# Money in dirham (minor units): 15 LYD delivery, 500 LYD free-shipping threshold, COD fees.
+# Money in dirham (minor units): 15 LYD delivery, 500 LYD free-shipping threshold, COD caps.
 FLAT_TRIPOLI = 15_000
 FREE_THRESHOLD = 500_000
 FLAT_NATIONAL = 25_000
-COD_ZONE = 3_000  # tripoli's per-zone surcharge
-COD_GLOBAL = 5_000  # the shipping.cod_surcharge Setting fallback
+COD_CAP_ZONE = 1_000_000  # tripoli's per-zone cap
+COD_CAP_GLOBAL = 2_000_000  # the shipping.cod_max_total Setting fallback
 
 
 @dataclass
@@ -70,17 +71,17 @@ async def _seed(db: AsyncSession) -> ShippingSeed:
     navy = ProductVariant(product_id=stole.id, sku="STOLE-NAVY", price_delta=0, stock_qty=40)
     db.add(navy)
 
-    # Regional zone (matched by city/region) with all three rate types + a per-zone COD override.
+    # Regional zone (matched by city/region) with all three rate types + a per-zone COD cap.
     tripoli = ShippingZone(
         code="tripoli",
         name_ar="طرابلس",
         name_en="Tripoli",
         regions=["Tripoli", "طرابلس"],
         is_default=False,
-        cod_surcharge=COD_ZONE,
+        cod_max_total=COD_CAP_ZONE,
         is_active=True,
     )
-    # National default fallback (empty regions) — no per-zone COD, so it uses the global Setting.
+    # National default fallback (empty regions) — no per-zone cap, so it uses the global Setting.
     national = ShippingZone(
         code="national",
         name_ar="شحن وطني",
@@ -145,7 +146,7 @@ async def _seed(db: AsyncSession) -> ShippingSeed:
             Setting(key="currency.code", value="LYD"),
             Setting(key="currency.minor_unit_scale", value="1000"),
             Setting(key="tax.rate_percent", value="0"),
-            Setting(key=shipping_service.COD_SURCHARGE_SETTING, value=str(COD_GLOBAL)),
+            Setting(key=shipping_service.COD_MAX_TOTAL_SETTING, value=str(COD_CAP_GLOBAL)),
         ]
     )
     await db.flush()
@@ -188,15 +189,38 @@ async def test_no_zone_and_no_default_raises(db_session: AsyncSession, seed: Shi
 # --- Service: rate costs -----------------------------------------------------------------------
 
 
-async def test_pickup_zero_and_flat_charges(db_session: AsyncSession, seed: ShippingSeed) -> None:
+async def test_delivery_options_charge_and_leave_pickup_out(
+    db_session: AsyncSession, seed: ShippingSeed
+) -> None:
     result = await shipping_service.shipping_options(
         db_session, city="Tripoli", region="Tripoli", subtotal=100_000, locale="en"
     )
     by_type = {o.rate_type: o for o in result.options}
-    assert by_type["pickup"].cost == 0
+    # Pickup is its own choice, asked without an address — never a row among the deliveries.
+    assert "pickup" not in by_type
     assert by_type["flat"].cost == FLAT_TRIPOLI
     # Below the threshold the free-above rate still charges its price.
     assert by_type["free_above_threshold"].cost == FLAT_TRIPOLI
+
+
+async def test_pickup_options_need_no_address_and_are_free(
+    db_session: AsyncSession, seed: ShippingSeed
+) -> None:
+    result = await shipping_service.pickup_options(db_session, subtotal=100_000, locale="en")
+    assert [(o.rate_type, o.cost) for o in result.options] == [("pickup", 0)]
+    # No zone was resolved, and cash on delivery is not offered for an order nobody delivers.
+    assert result.zone is None
+    assert result.cod is None
+
+
+async def test_a_switched_off_zone_takes_its_pickup_rate_with_it(
+    db_session: AsyncSession, seed: ShippingSeed
+) -> None:
+    tripoli = await shipping_service.resolve_zone(db_session, city="Tripoli", region="Tripoli")
+    tripoli.is_active = False
+    await db_session.flush()
+    result = await shipping_service.pickup_options(db_session, subtotal=0, locale="en")
+    assert result.options == []
 
 
 async def test_free_above_threshold_boundary(db_session: AsyncSession, seed: ShippingSeed) -> None:
@@ -217,23 +241,27 @@ async def test_only_active_rates_returned_and_ordered(
     result = await shipping_service.shipping_options(
         db_session, city="Tripoli", region="Tripoli", subtotal=0, locale="en"
     )
-    # The inactive 99_000 rate is excluded; the three active rates come back in sort order.
-    assert [o.rate_type for o in result.options] == ["pickup", "flat", "free_above_threshold"]
+    # The inactive 99_000 rate is excluded; the active delivery rates come back in sort order.
+    assert [o.rate_type for o in result.options] == ["flat", "free_above_threshold"]
     assert all(o.cost != 99_000 for o in result.options)
 
 
 # --- Service: COD precedence + locale ----------------------------------------------------------
 
 
-async def test_cod_per_zone_overrides_global(db_session: AsyncSession, seed: ShippingSeed) -> None:
+async def test_cod_cap_per_zone_overrides_global(
+    db_session: AsyncSession, seed: ShippingSeed
+) -> None:
     tripoli = await shipping_service.shipping_options(
         db_session, city="Tripoli", region="Tripoli", subtotal=0, locale="en"
     )
-    assert tripoli.cod.surcharge == COD_ZONE  # per-zone value wins
+    assert tripoli.cod is not None
+    assert tripoli.cod.max_total == COD_CAP_ZONE  # per-zone value wins
     national = await shipping_service.shipping_options(
         db_session, city="Sabha", region="Sabha", subtotal=0, locale="en"
     )
-    assert national.cod.surcharge == COD_GLOBAL  # falls back to the global Setting
+    assert national.cod is not None
+    assert national.cod.max_total == COD_CAP_GLOBAL  # falls back to the global Setting
 
 
 async def test_names_are_locale_resolved(db_session: AsyncSession, seed: ShippingSeed) -> None:
@@ -244,7 +272,7 @@ async def test_names_are_locale_resolved(db_session: AsyncSession, seed: Shippin
         db_session, city="Tripoli", region="Tripoli", subtotal=0, locale="en"
     )
     assert ar.zone.name == "طرابلس" and en.zone.name == "Tripoli"
-    assert {o.method for o in ar.options} == {"استلام", "توصيل", "مجاني"}
+    assert {o.method for o in ar.options} == {"توصيل", "مجاني"}
 
 
 # --- API: over a guest session -----------------------------------------------------------------
@@ -298,10 +326,32 @@ async def test_options_endpoint_prices_the_session_cart(shipping_client, seed) -
     assert body["subtotal"] == 680_000
     assert body["currency"] == {"code": "LYD", "minor_unit_scale": 1000}
     by_type = {o["rate_type"]: o for o in body["options"]}
-    assert by_type["pickup"]["cost"] == 0
+    assert "pickup" not in by_type
     # 680_000 ≥ 500_000 threshold → free shipping kicks in.
     assert by_type["free_above_threshold"]["cost"] == 0
-    assert body["cod"]["surcharge"] == COD_ZONE
+    assert body["cod"] == {"max_total": COD_CAP_ZONE}
+
+
+async def test_options_endpoint_offers_pickup_without_an_address(shipping_client, seed) -> None:
+    headers = await _guest(shipping_client)
+    resp = await shipping_client.post(
+        "/shipping/options", json={"fulfilment": "pickup"}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert [(o["rate_type"], o["cost"]) for o in body["options"]] == [("pickup", 0)]
+    assert body["zone"] is None
+    assert body["cod"] is None
+
+
+async def test_options_endpoint_refuses_a_delivery_without_an_address(
+    shipping_client, seed
+) -> None:
+    headers = await _guest(shipping_client)
+    resp = await shipping_client.post(
+        "/shipping/options", json={"fulfilment": "delivery"}, headers=headers
+    )
+    assert resp.status_code == 422, resp.text
 
 
 async def test_options_endpoint_requires_csrf(shipping_client, seed) -> None:

@@ -2,7 +2,7 @@
 
 Admin-configured rule/lookup tables → integer primary keys (CONVENTIONS §3, like the
 catalogue tables). These rows are the **data** behind Rule 4: coupons, shipping rates and the
-COD surcharge/cap all live here, never hardcoded in code. This module only *stores* the values;
+COD order cap all live here, never hardcoded in code. This module only *stores* the values;
 all validation and arithmetic (coupon window/uses/percent range, tier/shipping/tax math,
 banker's rounding) is the T3 ``PricingService``'s job (Rule 2 / §4).
 
@@ -91,9 +91,8 @@ class ShippingZone(IntPKMixin, TimestampMixin, Base):
     # (data-driven, Rule 4). One default/national zone (``is_default``) is the fallback (Q9).
     regions: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
-    # COD surcharge and order cap live per-zone (§10, Q10), in dirham; nullable = fall back to a
-    # global Setting default at pricing time.
-    cod_surcharge: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The COD order cap lives per-zone (§10, Q10), in dirham; nullable = fall back to a global
+    # Setting default at checkout. (The per-zone COD surcharge was removed 2026-09-15.)
     cod_max_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 

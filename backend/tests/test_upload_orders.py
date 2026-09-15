@@ -155,7 +155,6 @@ async def _seed(db: AsyncSession) -> UploadSeed:
         name_en="Tripoli",
         regions=["Tripoli"],
         is_default=True,
-        cod_surcharge=0,
         cod_max_total=None,
         is_active=True,
     )

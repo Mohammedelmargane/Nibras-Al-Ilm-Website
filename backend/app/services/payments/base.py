@@ -7,7 +7,7 @@ other service here: they mutate the domain objects and raise domain errors; the 
 surface (T8 checkout / T10 admin verify / T12 UI) maps those errors to status codes.
 
 The authoritative payment status is ``Order.payment_status`` (§3); providers transition it. The
-:class:`~app.models.payment.Payment` row is a metadata sidecar (Q5) — surcharge, receipt URL,
+:class:`~app.models.payment.Payment` row is a metadata sidecar (Q5) — amount, receipt URL,
 provider reference, verifier. All money is integer minor units (dirham, §2).
 """
 
@@ -52,14 +52,13 @@ class PaymentContext:
     """Everything a provider needs to act on a payment, bundled to keep signatures uniform.
 
     Passing the already-loaded ``order`` + ``payment`` avoids an async relationship lazy-load
-    (``MissingGreenlet``). COD terms are resolved by the shipping service (per-zone value with a
+    (``MissingGreenlet``). The COD cap is resolved by the shipping service (per-zone value with a
     global Setting fallback, Q10) and handed in, so the COD provider stays decoupled from
     shipping internals.
     """
 
     order: Order
     payment: Payment
-    cod_surcharge: int = 0
     cod_max_total: int | None = None
 
 

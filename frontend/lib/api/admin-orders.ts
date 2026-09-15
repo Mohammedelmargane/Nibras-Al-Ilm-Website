@@ -9,7 +9,7 @@ import type { Locale } from "../../i18n/routing";
 
 // Zod mirrors of the T10 admin order contract (backend/app/schemas/admin_order.py). The staff
 // surface carries MORE than the §13.7-redacted customer view: the full customer contact and the
-// T6 Payment sidecar (receipt URL, surcharge, verifier). Every money field is integer minor units
+// T6 Payment sidecar (amount, receipt URL, verifier). Every money field is integer minor units
 // (dirham) — a **frozen** PricingService result read off the order, never recomputed here (Rule 2).
 // Items/events reuse the T9 mirrors; currency the cart mirror.
 
@@ -59,6 +59,8 @@ export const adminOrderListItemSchema = z.object({
   // design snapshot — empty for a standard catalogue order. Not to be confused with
   // `payment_method` above.
   print_methods: z.array(z.string()),
+  // §4's rush request, frozen at checkout — the customer was told it moves the order up the queue.
+  is_rush: z.boolean(),
 });
 
 export const adminOrderQueueSchema = z.object({
@@ -74,7 +76,6 @@ export const adminPaymentSchema = z.object({
   method: z.string(),
   status: z.string(),
   amount: z.number().int(),
-  surcharge: z.number().int(),
   receipt_url: z.string().nullable(),
   provider_reference: z.string().nullable(),
   verified_by: z.string().nullable(),
@@ -173,6 +174,8 @@ export const adminOrderDetailSchema = z.object({
   shipping_method: z.string().nullable(),
   shipping_address: z.record(z.string(), z.unknown()).nullable(),
   waybill_number: z.string().nullable(),
+  // Whether the customer asked for rush turnaround (§4), frozen at checkout.
+  is_rush: z.boolean(),
   // Frozen totals — the PricingService output at checkout, read not recomputed (Rule 2).
   subtotal: z.number().int(),
   discount: z.number().int(),

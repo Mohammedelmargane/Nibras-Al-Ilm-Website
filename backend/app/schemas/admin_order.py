@@ -2,7 +2,7 @@
 
 The admin/staff counterpart to the T9 customer read model. It carries **more** than the customer
 sees: the customer contact details (staff are authorized — unlike the §13.7-redacted tracking view,
-though the **email is admin-only**, Phase-7 D7), the T6 ``Payment`` sidecar (receipt URL, surcharge,
+though the **email is admin-only**, Phase-7 D7), the T6 ``Payment`` sidecar (receipt URL, amount,
 verifier), and the request bodies for
 verifying a bank-transfer payment (§10) and driving a §8 status transition (with the
 mandatory-on-cancellation note, §11). Money is integer minor units (dirham, §2); every total is a
@@ -43,6 +43,9 @@ class AdminOrderListItem(BaseModel):
     # snapshot of each configured line (Q16). Empty for a standard catalogue order — there is
     # nothing to print. Distinct from ``payment_method`` above, which is how the customer paid.
     print_methods: list[str] = Field(default_factory=list)
+    # §4's rush request, frozen at checkout. The customer was told rush moves the order to the front
+    # of the queue, and the queue is the one place staff would see that it should.
+    is_rush: bool = False
 
 
 class AdminOrderQueue(BaseModel):
@@ -56,12 +59,11 @@ class AdminOrderQueue(BaseModel):
 
 
 class AdminPaymentOut(BaseModel):
-    """The T6 ``Payment`` sidecar as the admin sees it (receipt URL, surcharge, verifier)."""
+    """The T6 ``Payment`` sidecar as the admin sees it (amount, receipt URL, verifier)."""
 
     method: str
     status: str
     amount: int
-    surcharge: int
     receipt_url: str | None = None
     provider_reference: str | None = None
     verified_by: str | None = None
@@ -228,6 +230,9 @@ class AdminOrderDetailOut(BaseModel):
     shipping_method: str | None = None
     shipping_address: dict | None = None
     waybill_number: str | None = None
+    # Whether the customer asked for rush turnaround (§4), frozen at checkout. Without it a rush
+    # order reads exactly like any other, and the fee the customer paid buys nothing.
+    is_rush: bool = False
 
     # Frozen totals — the PricingService output at checkout, read not recomputed (Rule 2, §2).
     subtotal: int

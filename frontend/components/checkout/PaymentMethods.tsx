@@ -2,22 +2,26 @@
 
 import { useTranslations } from "next-intl";
 
-import { PAYMENT_METHODS, type PaymentMethod } from "../../lib/api/payments";
+import type { PaymentMethod } from "../../lib/api/payments";
 import type { CodInfo } from "../../lib/api/shipping";
 
-// Payment-method selection (§10): bank transfer (the dominant, first-class flow), cash on delivery
-// (with the zone's surcharge/cap surfaced), and cash on pickup. The `card` stub is not offered.
-// COD terms come straight from the resolved zone (Rule 4). Logical Tailwind only (Rule 5).
+// Payment-method selection (§10), narrowed by the caller to the methods that suit the chosen
+// fulfilment: bank transfer (the dominant, first-class flow) for both, and cash where the goods change
+// hands — cash on delivery for a delivery, cash on pickup for a pickup. The `card` stub is not
+// offered. Paying cash on delivery adds nothing to the total; only the zone's order cap is surfaced,
+// straight from the resolved zone (Rule 4). Logical Tailwind only (Rule 5).
 export function PaymentMethods({
+  methods,
   selected,
   onSelect,
   cod,
   money,
   disabled,
 }: {
+  methods: readonly PaymentMethod[];
   selected: PaymentMethod;
   onSelect: (method: PaymentMethod) => void;
-  cod: CodInfo;
+  cod: CodInfo | null;
   money: (minor: number) => string;
   disabled: boolean;
 }) {
@@ -25,7 +29,7 @@ export function PaymentMethods({
 
   return (
     <ul className="space-y-2">
-      {PAYMENT_METHODS.map((method) => (
+      {methods.map((method) => (
         <li key={method}>
           <label className="flex items-start gap-3 rounded border px-4 py-3">
             <input
@@ -38,14 +42,9 @@ export function PaymentMethods({
             />
             <span>
               <span className="block">{t(`payment.${method}`)}</span>
-              {method === "cash_on_delivery" && (
+              {method === "cash_on_delivery" && cod?.max_total != null && (
                 <span className="block text-sm text-gray-600">
-                  {cod.surcharge > 0
-                    ? t("payment.codSurcharge", { amount: money(cod.surcharge) })
-                    : t("payment.codNoSurcharge")}
-                  {cod.max_total != null
-                    ? ` · ${t("payment.codCap", { amount: money(cod.max_total) })}`
-                    : ""}
+                  {t("payment.codCap", { amount: money(cod.max_total) })}
                 </span>
               )}
             </span>

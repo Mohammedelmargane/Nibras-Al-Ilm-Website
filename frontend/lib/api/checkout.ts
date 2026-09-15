@@ -12,7 +12,7 @@ import { priceBreakdownSchema, type PriceBreakdown } from "./pricing";
 
 // Zod schemas mirroring the T8 checkout contract (backend/app/schemas/checkout.py). The request
 // carries the customer identity (incl. the phone stored for §13.8 guest lookup), the delivery
-// address, the chosen shipping rate, the payment method, and the client's **displayed** grand
+// address (omitted for in-store pickup), the chosen shipping rate, the payment method, and the client's **displayed** grand
 // total. That total is a display hint only (Rule 2, §13.2): the server re-prices from scratch and
 // returns 409 with a fresh breakdown if it disagrees (§4). Money is integer minor units (dirham).
 
@@ -31,7 +31,8 @@ export type CheckoutRequest = {
   customer_email?: string;
   customer_phone: string;
   language: "ar" | "en";
-  shipping_address: CheckoutAddress;
+  // Required with a delivery rate (`checkout.address_required`); a pickup sends none.
+  shipping_address?: CheckoutAddress;
   shipping_rate_id: number;
   payment_method: PaymentMethod;
   expected_grand_total: number;
@@ -47,7 +48,7 @@ export const checkoutResponseSchema = z.object({
   tax: z.number().int(),
   shipping_total: z.number().int(),
   grand_total: z.number().int(),
-  cod_surcharge: z.number().int(),
+  // What the customer pays — the grand total; no payment method adds to it.
   amount_due: z.number().int(),
   currency: currencySchema,
   // Data-driven payment instructions (e.g. bank account details); the client labels them (Rule 4).

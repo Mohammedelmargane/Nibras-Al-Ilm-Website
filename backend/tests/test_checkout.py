@@ -4,9 +4,11 @@ Exercises ``POST /checkout`` against the throwaway ``nibras_test`` database (rol
 Coverage: the happy path freezes an ``Order`` + ``OrderItem`` snapshots + an
 ``OrderEvent(draft→awaiting_payment)`` with a unique ``NB-YYYY-NNNN`` number and totals equal to the
 PricingService output (Rule 2); a **tampered client price → 409** with the recomputed breakdown
-(§4/§15); out-of-stock at checkout is rejected; the COD cap is enforced; pickup stores no address
-and costs zero; order numbers increment; the card stub is inert; the CSRF guard holds; and the
-confirmation notification fires (§10). A guest session is established over HTTP so the cookie + CSRF
+(§4/§15); out-of-stock at checkout is rejected; the COD cap is enforced and COD adds no surcharge;
+pickup needs no address, stores none and costs zero; a delivery needs an address; each cash method
+is refused for the other fulfilment; order numbers increment; the card stub is inert; the CSRF
+guard holds; and the confirmation notification fires (§10). A guest session is established over
+HTTP so the cookie + CSRF
 token round-trip exactly as a browser's would.
 
 Phase-6 T7 adds the **class order** (§7 items 4/5): sixty names become sixty ``Design`` rows and
@@ -108,7 +110,6 @@ async def _seed(db: AsyncSession) -> CheckoutSeed:
         name_en="Tripoli",
         regions=["Tripoli", "طرابلس"],
         is_default=False,
-        cod_surcharge=3_000,
         cod_max_total=2_000_000,
         is_active=True,
     )
@@ -118,7 +119,6 @@ async def _seed(db: AsyncSession) -> CheckoutSeed:
         name_en="Lowcap",
         regions=["Lowcap"],
         is_default=False,
-        cod_surcharge=1_000,
         cod_max_total=1_000,  # tiny cap → any real order is over it
         is_active=True,
     )
@@ -286,27 +286,31 @@ async def _add_design(
 def _checkout_body(
     *,
     rate_id: int,
-    city: str,
-    region: str,
     grand_total: int,
+    city: str = "Tripoli",
+    region: str = "Tripoli",
     method: str = "bank_transfer",
+    with_address: bool = True,
 ) -> dict:
-    return {
+    body: dict = {
         "customer_name": "سيف",
         "customer_email": "buyer@example.com",
         "customer_phone": "0910000000",
         "language": "ar",
-        "shipping_address": {
+        "shipping_rate_id": rate_id,
+        "payment_method": method,
+        "expected_grand_total": grand_total,
+    }
+    # An in-store pickup sends no address at all — the checkout form does not ask for one.
+    if with_address:
+        body["shipping_address"] = {
             "recipient_name": "سيف",
             "phone": "0910000000",
             "line1": "شارع 1",
             "city": city,
             "region": region,
-        },
-        "shipping_rate_id": rate_id,
-        "payment_method": method,
-        "expected_grand_total": grand_total,
-    }
+        }
+    return body
 
 
 # --- Happy path -------------------------------------------------------------------------------
@@ -494,7 +498,7 @@ async def test_cod_over_cap_rejected(checkout_client, seed):
     assert resp.json()["detail"]["code"] == "checkout.cod_over_cap"
 
 
-async def test_cod_applies_surcharge_to_amount_due(checkout_client, seed):
+async def test_cash_on_delivery_adds_nothing_to_the_amount_due(checkout_client, seed):
     headers = await _guest(checkout_client)
     await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
 
@@ -502,8 +506,6 @@ async def test_cod_applies_surcharge_to_amount_due(checkout_client, seed):
         "/checkout",
         json=_checkout_body(
             rate_id=seed.tripoli_flat_rate_id,
-            city="Tripoli",
-            region="Tripoli",
             grand_total=695_000,
             method="cash_on_delivery",
         ),
@@ -511,14 +513,18 @@ async def test_cod_applies_surcharge_to_amount_due(checkout_client, seed):
     )
     assert resp.status_code == 201, resp.text
     body = resp.json()
-    # Tripoli zone COD surcharge is 3_000; grand_total is unchanged, amount_due adds the surcharge.
-    assert body["cod_surcharge"] == 3_000
+    # Paying at the door costs nothing extra (product owner, 2026-09-15): the total is what is due.
+    assert "cod_surcharge" not in body
     assert body["grand_total"] == 695_000
-    assert body["amount_due"] == 698_000
+    assert body["amount_due"] == 695_000
     assert body["payment_status"] == PaymentStatus.pending.value
 
 
-async def test_pickup_stores_no_address_and_is_free(checkout_client, seed, db_session):
+async def _order_count(db: AsyncSession) -> int:
+    return await db.scalar(select(func.count()).select_from(Order))
+
+
+async def test_pickup_needs_no_address_and_is_free(checkout_client, seed, db_session):
     headers = await _guest(checkout_client)
     await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
 
@@ -526,19 +532,118 @@ async def test_pickup_stores_no_address_and_is_free(checkout_client, seed, db_se
         "/checkout",
         json=_checkout_body(
             rate_id=seed.tripoli_pickup_rate_id,
-            city="Tripoli",
-            region="Tripoli",
             grand_total=680_000,  # pickup is free
+            method="cash_on_pickup",
+            with_address=False,
         ),
         headers=headers,
     )
     assert resp.status_code == 201, resp.text
     assert resp.json()["shipping_total"] == 0
+    assert resp.json()["amount_due"] == 680_000
 
     order = await db_session.scalar(
         select(Order).where(Order.order_number == resp.json()["order_number"])
     )
     assert order.shipping_address is None  # §3 — pickup freezes no delivery address
+
+
+async def test_an_address_sent_with_pickup_is_not_frozen(checkout_client, seed, db_session):
+    headers = await _guest(checkout_client)
+    await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
+
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(rate_id=seed.tripoli_pickup_rate_id, grand_total=680_000),
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+    order = await db_session.scalar(
+        select(Order).where(Order.order_number == resp.json()["order_number"])
+    )
+    assert order.shipping_address is None
+
+
+async def test_a_delivery_needs_an_address(checkout_client, seed, db_session):
+    headers = await _guest(checkout_client)
+    await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
+
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id, grand_total=695_000, with_address=False
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "checkout.address_required"
+    assert await _order_count(db_session) == 0
+
+
+async def test_a_retired_pickup_rate_is_a_stale_choice_not_a_missing_address(
+    checkout_client, seed, db_session
+):
+    """The shop switched pickup off between the options being shown and the order being placed.
+
+    Telling that customer to enter a delivery address would be wrong; the choice itself went stale.
+    """
+    rate = await db_session.get(ShippingRate, seed.tripoli_pickup_rate_id)
+    rate.is_active = False
+    await db_session.flush()
+    headers = await _guest(checkout_client)
+    await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
+
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_pickup_rate_id,
+            grand_total=680_000,
+            method="cash_on_pickup",
+            with_address=False,
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "checkout.invalid_shipping_rate"
+
+
+async def test_cash_on_pickup_is_refused_for_a_delivery(checkout_client, seed, db_session):
+    """The complaint that started this: cash on pickup was charged for a delivery it never used.
+
+    Cash on pickup is paid at the counter, so it only goes with an order that is collected there.
+    """
+    headers = await _guest(checkout_client)
+    await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
+
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_flat_rate_id, grand_total=695_000, method="cash_on_pickup"
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "checkout.payment_method_mismatch"
+    assert await _order_count(db_session) == 0
+
+
+async def test_cash_on_delivery_is_refused_for_a_pickup(checkout_client, seed, db_session):
+    headers = await _guest(checkout_client)
+    await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
+
+    resp = await checkout_client.post(
+        "/checkout",
+        json=_checkout_body(
+            rate_id=seed.tripoli_pickup_rate_id,
+            grand_total=680_000,
+            method="cash_on_delivery",
+            with_address=False,
+        ),
+        headers=headers,
+    )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "checkout.payment_method_mismatch"
+    assert await _order_count(db_session) == 0
 
 
 async def test_card_method_is_inert(checkout_client, seed):
@@ -1093,3 +1198,26 @@ async def test_an_ordinary_order_is_not_a_rush_order(checkout_client, seed, db_s
         select(Order).where(Order.order_number == resp.json()["order_number"])
     )
     assert order.is_rush is False
+
+
+async def test_the_rush_request_is_used_up_by_the_order_it_was_made_for(checkout_client, seed):
+    """Rush is a request about one order, like the coupon checkout already clears.
+
+    Left on the cart, the flag would rush — and charge for — the customer's next order too.
+    """
+    headers = await _guest(checkout_client)
+    await _add_navy(checkout_client, headers, seed.navy_variant_id, 10)
+    rushed = await checkout_client.put("/cart/rush", json={"rush": True}, headers=headers)
+    assert rushed.status_code == 200, rushed.text
+
+    resp = await checkout_client.post(
+        "/checkout",
+        # A variant line carries no rush fee (§4 charges it on configured lines): a plain total.
+        json=_checkout_body(rate_id=seed.tripoli_flat_rate_id, grand_total=695_000),
+        headers=headers,
+    )
+    assert resp.status_code == 201, resp.text
+
+    cart = await checkout_client.get("/cart", headers=headers)
+    assert cart.status_code == 200, cart.text
+    assert cart.json()["is_rush"] is False

@@ -176,6 +176,11 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
           <span className="rounded bg-gray-100 px-2 py-1">
             {t("detail.method")}: {methodLabel(order.payment_method)}
           </span>
+          {order.is_rush && (
+            <span className="rounded border border-red-600 px-2 py-1 font-semibold text-red-700">
+              {t("rushFlag")}
+            </span>
+          )}
         </div>
         <p className="text-sm text-gray-600">{dateTime(order.created_at)}</p>
       </header>
@@ -238,11 +243,6 @@ export function AdminOrderDetail({ orderNumber }: { orderNumber: string }) {
           <p>
             {t("payment.amount")}: {money(order.payment.amount)}
           </p>
-          {order.payment.surcharge > 0 && (
-            <p>
-              {t("payment.surcharge")}: {money(order.payment.surcharge)}
-            </p>
-          )}
           {order.payment.provider_reference && (
             <p>
               {t("payment.reference")}: {order.payment.provider_reference}

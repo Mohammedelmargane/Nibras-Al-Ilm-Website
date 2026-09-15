@@ -116,7 +116,6 @@ KINDS: dict[str, SettingKind] = {
     "pricing.rush_fee": SettingKind.integer,
     "pricing.setup_fee": SettingKind.integer,
     "shipping.cod_max_total": SettingKind.integer,
-    "shipping.cod_surcharge": SettingKind.integer,
     # A rate per mm², so genuinely fractional — the one money row that is not an integer.
     "pricing.printed_area_rate": SettingKind.decimal,
     "tax.rate_percent": SettingKind.decimal,

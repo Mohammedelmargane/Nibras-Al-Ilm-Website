@@ -36,7 +36,7 @@ from redis.asyncio import Redis
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.commerce import ShippingRate, ShippingRateType
+from app.models.commerce import ShippingRate, ShippingZone
 from app.models.design import Design
 from app.models.order import (
     Order,
@@ -44,6 +44,7 @@ from app.models.order import (
     OrderItem,
     OrderNumberCounter,
     OrderStatus,
+    PaymentMethod,
 )
 from app.models.payment import Payment
 from app.models.personalization import PersonalizationSet
@@ -67,6 +68,18 @@ class CheckoutError(Exception):
 
 class InvalidShippingRate(CheckoutError):
     """The selected shipping rate is not an active rate of the resolved zone."""
+
+
+class AddressRequired(CheckoutError):
+    """A delivery rate was chosen without an address to resolve its zone from or deliver to."""
+
+
+class PaymentMethodMismatch(CheckoutError):
+    """The payment method belongs to the other fulfilment (§10).
+
+    Cash on pickup is paid at the counter, so it needs an order that is collected; cash on delivery
+    is paid at the door, so it needs one that is delivered.
+    """
 
 
 class PriceChanged(CheckoutError):
@@ -109,6 +122,38 @@ def _select_rate(rates: list[ShippingRate], rate_id: int) -> ShippingRate:
     if rate is None:
         raise InvalidShippingRate(str(rate_id))
     return rate
+
+
+async def _resolve_fulfilment(
+    db: AsyncSession, request: CheckoutRequest
+) -> tuple[ShippingRate, ShippingZone | None]:
+    """The chosen rate, and the delivery zone it was resolved through (``None`` for pickup).
+
+    In-store pickup is found by its rate alone: it is collected at the counter, so there is no
+    address to ask for and no zone to price. A delivery resolves its zone from the address, and the
+    rate must be one of that zone's. Either way the payment method must suit the fulfilment — an
+    order accepted as "cash on pickup" but delivered would leave nobody placed to take the money.
+    """
+    pickup = await shipping.pickup_rate(db, request.shipping_rate_id)
+    if pickup is not None:
+        if request.payment_method == PaymentMethod.cash_on_delivery:
+            raise PaymentMethodMismatch(request.payment_method.value)
+        return pickup, None
+
+    if request.shipping_address is None:
+        # Not an active pickup, and nothing to resolve a delivery zone from. A pickup rate the shop
+        # retired after the options were shown is a stale choice; any other rate is a delivery asked
+        # for without an address — two different things to tell the customer.
+        chosen = await db.get(ShippingRate, request.shipping_rate_id)
+        if chosen is None or shipping.is_pickup(chosen):
+            raise InvalidShippingRate(str(request.shipping_rate_id))
+        raise AddressRequired(str(request.shipping_rate_id))
+    if request.payment_method == PaymentMethod.cash_on_pickup:
+        raise PaymentMethodMismatch(request.payment_method.value)
+    zone = await shipping.resolve_zone(
+        db, city=request.shipping_address.city, region=request.shipping_address.region
+    )
+    return _select_rate(list(zone.rates), request.shipping_rate_id), zone
 
 
 def _freeze_personalization(
@@ -231,11 +276,9 @@ async def place_order(
             if validated is not None:
                 artwork_by_item[item.id] = validated
 
-    # Resolve the delivery zone + the chosen rate (Rule 4 — all from DB rows).
-    zone = await shipping.resolve_zone(
-        db, city=request.shipping_address.city, region=request.shipping_address.region
-    )
-    rate = _select_rate(list(zone.rates), request.shipping_rate_id)
+    # Resolve how the order leaves the shop — pickup by rate, delivery by address → zone → rate —
+    # and refuse a payment method that belongs to the other one (Rule 4 — all from DB rows).
+    rate, zone = await _resolve_fulfilment(db, request)
 
     # Re-price from scratch (Rule 2, §4). Shipping is costed against the recomputed subtotal.
     coupon_code = cart.coupon.code if cart.coupon is not None else None
@@ -273,8 +316,9 @@ async def place_order(
         units_by_item[item.id] = units
         rosters.append(roster)
 
-    cod = await shipping._resolve_cod(db, zone)
-    is_pickup = rate.rate_type == ShippingRateType.pickup
+    # The COD cap is a term of the delivery zone (§10); a collected order has no zone and no COD.
+    cod = await shipping._resolve_cod(db, zone) if zone is not None else None
+    is_pickup = zone is None
 
     order = Order(
         user_id=owner.user_id,
@@ -283,7 +327,11 @@ async def place_order(
         customer_email=request.customer_email,
         customer_phone=request.customer_phone,
         language=request.language,
-        shipping_address=None if is_pickup else _address_snapshot(request.shipping_address),
+        shipping_address=(
+            None
+            if is_pickup or request.shipping_address is None
+            else _address_snapshot(request.shipping_address)
+        ),
         shipping_method=_pick(rate.name_ar, rate.name_en, request.language) or rate.rate_type.value,
         status=OrderStatus.awaiting_payment,
         payment_method=request.payment_method,
@@ -400,8 +448,9 @@ async def place_order(
     )
 
     # Initiate payment behind the provider interface (§10). The provider sets ``payment_status``
-    # and, for COD, the surcharge (rejecting an over-cap order); the card stub raises (inert seam).
-    payment = Payment(method=request.payment_method, amount=grand_total, surcharge=0)
+    # and, for COD, rejects an over-cap order; the card stub raises (inert seam). No method adds a
+    # surcharge, so the amount collected is the grand total however it is paid (§2, dirham).
+    payment = Payment(method=request.payment_method, amount=grand_total)
     order.payment = payment
     provider = get_payment_provider(request.payment_method)
     initiation = await provider.initiate(
@@ -409,12 +458,9 @@ async def place_order(
         PaymentContext(
             order=order,
             payment=payment,
-            cod_surcharge=cod.surcharge,
-            cod_max_total=cod.max_total,
+            cod_max_total=cod.max_total if cod is not None else None,
         ),
     )
-    # The amount actually collected includes any COD surcharge (§2 — integer dirham).
-    payment.amount = grand_total + payment.surcharge
 
     # The coupon usage increment T4 deferred to checkout (Rule 4 — the cap is enforced in pricing).
     if cart.coupon is not None:
@@ -430,6 +476,9 @@ async def place_order(
     for item in list(cart.items):
         await db.delete(item)
     cart.coupon_id = None
+    # The rush request belonged to this order, like the coupon. Left set, the customer's next order
+    # would be rushed — and charged for it — without their having asked.
+    cart.is_rush = False
 
     await db.flush()
 
@@ -455,7 +504,6 @@ async def place_order(
         tax=order.tax,
         shipping_total=order.shipping_total,
         grand_total=order.grand_total,
-        cod_surcharge=payment.surcharge,
         amount_due=payment.amount,
         currency=breakdown.currency,
         payment_instructions=initiation.instructions,

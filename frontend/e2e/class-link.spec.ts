@@ -167,6 +167,9 @@ test("a classmate adds their own name, and the class order tracks by number plus
       await page.getByLabel(t(LOCALE, "Checkout.fields.customerName")).fill(GUEST.customerName);
       await page.getByLabel(t(LOCALE, "Checkout.fields.customerPhone")).fill(GUEST.customerPhone);
       await page.getByLabel(t(LOCALE, "Checkout.fields.customerEmail")).fill(GUEST.customerEmail);
+      await page
+        .getByRole("radio", { name: t(LOCALE, "Checkout.fulfilment.delivery") })
+        .check();
       await page.getByLabel(t(LOCALE, "Checkout.fields.recipientName")).fill(GUEST.recipientName);
       await page.getByLabel(t(LOCALE, "Checkout.fields.recipientPhone")).fill(GUEST.recipientPhone);
       await page.getByLabel(t(LOCALE, "Checkout.fields.line1")).fill(GUEST.line1);

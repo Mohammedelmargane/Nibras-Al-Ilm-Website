@@ -115,8 +115,10 @@
     "backToCart": "Back to cart",
     "sections": {
       "contact": "Contact details",
+      "fulfilment": "How would you like to receive your order?",
       "shippingAddress": "Delivery address",
       "shippingMethod": "Shipping method",
+      "pickupPoint": "Where to collect",
       "paymentMethod": "Payment method",
       "summary": "Order summary"
     },
@@ -132,10 +134,17 @@
       "region": "Region",
       "notes": "Delivery notes (optional)"
     },
+    "fulfilment": {
+      "delivery": "Delivery",
+      "deliveryHint": "We bring the order to your address. Shipping is priced for your city.",
+      "pickup": "In-store pickup",
+      "pickupHint": "Collect the order from our shop. There is no delivery charge."
+    },
     "getShippingOptions": "Show shipping options",
     "placeOrder": "Place order",
     "shipping": {
       "none": "No shipping options are available for this address.",
+      "nonePickup": "In-store pickup isn't available right now.",
       "free": "Free",
       "rateType": {
         "flat": "Flat rate",
@@ -147,8 +156,6 @@
       "bank_transfer": "Bank transfer",
       "cash_on_delivery": "Cash on delivery",
       "cash_on_pickup": "Cash on pickup",
-      "codSurcharge": "Surcharge {amount}",
-      "codNoSurcharge": "No surcharge",
       "codCap": "Cap {amount}"
     },
     "summary": {
@@ -164,7 +171,6 @@
       "title": "Order placed",
       "orderNumber": "Your order number is {number}. Keep it with your phone number to track the order.",
       "amountDue": "Amount due",
-      "codSurcharge": "Includes cash-on-delivery surcharge",
       "bankDetailsTitle": "Bank transfer details",
       "continueShopping": "Continue shopping"
     },
@@ -188,6 +194,8 @@
       "checkout_insufficient_stock": "There isn't enough stock for your order.",
       "checkout_no_shipping_zone": "We don't deliver to that address.",
       "checkout_invalid_shipping_rate": "That shipping option is no longer valid.",
+      "checkout_address_required": "Please enter a delivery address.",
+      "checkout_payment_method_mismatch": "That payment method doesn't suit how you're receiving the order. Please choose again.",
       "checkout_cod_over_cap": "Cash on delivery isn't available for an order this large.",
       "checkout_card_unavailable": "Card payment isn't available yet.",
       "shipping_no_zone": "We don't deliver to that address.",
@@ -493,7 +501,6 @@
     "payment": {
       "title": "Payment",
       "amount": "Amount due",
-      "surcharge": "Surcharge",
       "reference": "Reference",
       "downloadReceipt": "Download receipt",
       "verifiedBy": "Verified by"
@@ -535,6 +542,7 @@
       }
     },
     "unpaidFlag": "unpaid",
+    "rushFlag": "Rush",
     "production": {
       "title": "Production files",
       "gate": {

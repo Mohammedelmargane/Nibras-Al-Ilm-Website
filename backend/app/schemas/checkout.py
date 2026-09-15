@@ -1,8 +1,9 @@
 """Checkout schemas — the wire contract for ``POST /checkout`` (SPEC §3, §4, §10, §13.8).
 
 The request carries the customer identity (incl. the **phone stored for guest lookup**, §13.8), a
-delivery address, the chosen shipping rate, the payment method, and the client's **displayed**
-grand total. That total is a display hint only (Rule 2, §13.2): the server re-prices every line
+delivery address (none for in-store pickup), the chosen shipping rate, the payment method, and the
+client's **displayed** grand total. That total is a display hint only (Rule 2, §13.2): the server
+re-prices every line
 from scratch and returns ``409`` with a fresh breakdown if it disagrees (§4). The coupon is taken
 from the cart, not the request.
 
@@ -56,7 +57,9 @@ class CheckoutRequest(BaseModel):
     # Selects the bilingual notification templates + numerals for this order (§12, Q4).
     language: Literal["ar", "en"] = "ar"
 
-    shipping_address: CheckoutAddress
+    # Required for a delivery rate (``checkout.address_required``) and ignored for in-store pickup,
+    # which freezes no address (§3). Whether a rate is a pickup is a DB row, so the service checks.
+    shipping_address: CheckoutAddress | None = None
     shipping_rate_id: int = Field(..., ge=1)
     payment_method: PaymentMethod
     # The grand total the client displayed — a hint for the §4 409 tamper-check, never stored money.
@@ -76,8 +79,7 @@ class CheckoutResponse(BaseModel):
     tax: int
     shipping_total: int
     grand_total: int
-    # COD surcharge applied (0 for other methods); ``amount_due`` is what the customer pays.
-    cod_surcharge: int
+    # What the customer pays: the grand total. No payment method adds to it.
     amount_due: int
     currency: CurrencyOut
 

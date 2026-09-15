@@ -143,11 +143,6 @@ _SETTINGS: list[tuple[str, str, str]] = [
         "At or below this stock_qty a variant is banded 'low_stock' (0 = only in/out).",
     ),
     (
-        "shipping.cod_surcharge",
-        str(_dirham(5)),
-        "Global cash-on-delivery surcharge (dirham); a zone's own value overrides it.",
-    ),
-    (
         "shipping.cod_max_total",
         str(_dirham(2000)),
         "Global cash-on-delivery order cap (dirham); a zone's own value overrides it.",
@@ -758,9 +753,8 @@ async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
     deleted by natural ``code`` then re-inserted. Demonstrates all three Phase-2 rate types
     (Q9) and a regional zone plus a national default fallback. Money is dirham via ``_dirham``.
     """
-    # ``zones`` = (code, name_ar, name_en, regions, is_default, cod_surcharge_lyd|None,
-    #              rates), where each rate = (name_ar, name_en, rate_type, price_lyd,
-    #              free_above_lyd|None, sort_order).
+    # ``zones`` = (code, name_ar, name_en, regions, is_default, rates), where each rate =
+    #              (name_ar, name_en, rate_type, price_lyd, free_above_lyd|None, sort_order).
     zones: list[tuple] = [
         (
             "tripoli",
@@ -768,7 +762,6 @@ async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
             "Tripoli",
             ["Tripoli", "طرابلس", "tripoli"],
             False,
-            3,  # per-zone COD surcharge overrides the global Setting default.
             [
                 ("الاستلام من المتجر", "In-store pickup", ShippingRateType.pickup, 0, None, 0),
                 (
@@ -795,7 +788,6 @@ async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
             "National Shipping",
             [],
             True,  # default/national fallback when no zone matches the address (Q9).
-            None,  # falls back to the global COD surcharge Setting.
             [
                 ("شحن وطني", "National courier", ShippingRateType.flat, 25, None, 0),
                 (
@@ -811,7 +803,7 @@ async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
     ]
 
     n_rates = 0
-    for code, name_ar, name_en, regions, is_default, cod_surcharge_lyd, rates in zones:
+    for code, name_ar, name_en, regions, is_default, rates in zones:
         existing = await db.scalar(select(ShippingZone).where(ShippingZone.code == code))
         if existing is not None:
             await db.delete(existing)
@@ -822,7 +814,6 @@ async def _replace_shipping(db: AsyncSession) -> tuple[int, int]:
             name_en=name_en,
             regions=regions,
             is_default=is_default,
-            cod_surcharge=None if cod_surcharge_lyd is None else _dirham(cod_surcharge_lyd),
             is_active=True,
         )
         db.add(zone)

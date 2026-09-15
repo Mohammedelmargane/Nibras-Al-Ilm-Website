@@ -162,8 +162,6 @@ async def test_seed_creates_shipping_and_coupon(db_session: AsyncSession) -> Non
     assert sum(z.is_default for z in zones) == 1
     tripoli = next(z for z in zones if z.code == "tripoli")
     assert not tripoli.is_default and tripoli.regions  # matched by city/region
-    # Per-zone COD surcharge overrides the global Setting (Q10).
-    assert tripoli.cod_surcharge is not None
 
     rates = (
         await db_session.scalars(

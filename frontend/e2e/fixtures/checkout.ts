@@ -20,9 +20,9 @@ import { t, type Locale } from "./messages";
  * Fill the guest address, take a real delivery rate, and place the order.
  *
  * Assumes the cart already holds what the caller put in it and the browser is anywhere — it
- * navigates to the cart itself. The shipping rate is chosen **positionally** (the last one, which
- * skips the free pickup rate that sorts first) because zones and rates are database rows: a spec
- * that named one would break the day the shop edited it, for no reason to do with the code.
+ * navigates to the cart itself. Delivery is chosen, so the address is asked for. The shipping rate
+ * is chosen **positionally** (the last delivery rate) because zones and rates are database rows: a
+ * spec that named one would break the day the shop edited it, for no reason to do with the code.
  */
 export async function placeGuestOrder(page: Page, locale: Locale): Promise<PlacedOrder> {
   await page.goto(`/${locale}/cart`);
@@ -32,6 +32,7 @@ export async function placeGuestOrder(page: Page, locale: Locale): Promise<Place
   await page.getByLabel(t(locale, "Checkout.fields.customerName")).fill(GUEST.customerName);
   await page.getByLabel(t(locale, "Checkout.fields.customerPhone")).fill(GUEST.customerPhone);
   await page.getByLabel(t(locale, "Checkout.fields.customerEmail")).fill(GUEST.customerEmail);
+  await page.getByRole("radio", { name: t(locale, "Checkout.fulfilment.delivery") }).check();
   await page.getByLabel(t(locale, "Checkout.fields.recipientName")).fill(GUEST.recipientName);
   await page.getByLabel(t(locale, "Checkout.fields.recipientPhone")).fill(GUEST.recipientPhone);
   await page.getByLabel(t(locale, "Checkout.fields.line1")).fill(GUEST.line1);

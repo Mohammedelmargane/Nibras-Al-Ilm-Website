@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T40 and not inherited:** `make lint` clean · `make test`
-**1832** backend + **690** frontend green · `make build` green with the §14 bundle budget
+**The state of the gate, re-measured at T41 and not inherited:** `make lint` clean · `make test`
+**1843** backend + **693** frontend green · `make build` (last measured at T40) green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,19 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T40 (post-Phase-7) — a template's print method stuck to the order**
+Last completed task: **T41 (post-Phase-7) — rush changed nothing, pickup was asked for an
+address, and cash on pickup paid for a delivery** (2026-09-15), four findings from the product
+owner's seventh manual pass, each decided with them before any code. **Rush** had a fee seeded at 0
+and — the code half — no staff screen that read `order.is_rush`, so a rush order looked like any
+other; the queue and the order page now flag it, and checkout now clears the cart's rush request
+instead of carrying it into the customer's next order. **Checkout asks delivery or pickup first**:
+pickup asks for no address and lists the pickup rate straight away, delivery asks for the address and
+lists only delivery rates. **The payment methods follow that choice**, and the server refuses cash on
+pickup with a delivery (and cash on delivery with a pickup), so "cash on pickup" can no longer carry
+a shipping charge. **The COD surcharge is removed** at the owner's choice over a zero Setting — a
+recorded deviation from §10; the COD order cap stays.
+
+Previous task: **T40 (post-Phase-7) — a template's print method stuck to the order**
 (2026-09-14), found by the product owner on the sixth manual pass: *"if i choose the ready made
 designs it will automatically choose sublimation and it will stay on sublimation in the order even if
 i changed it vinyl"*. Loading a template writes the `Design` row the moment it loads, with the
@@ -48,7 +60,7 @@ same fault, and a colour changed after the first save was lost the same way. `PU
 carries `stole_base_id` and `method` and saves both; the editor sends them on every autosave, manual
 save and unload save.
 
-Previous task: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
+Before that: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
 (2026-09-14), two changes asked for by the product owner on the sixth manual pass: *"when i finish the
 edit design the message that says customer rejected this proof should not be still in there"*, and
 *"i should not have to go down again to click proof sent but it should show next to the save edit"*.
@@ -59,7 +71,7 @@ sent, a **Send the proof to the customer** button sits where the save button was
 from server fields (a new `last_corrected_at` on the design block, beside `proof_sent_at` and
 `allowed_transitions`), so a reload shows what the click showed.
 
-Before that: **T38 (post-Phase-7) — saving a design correction always showed an error**
+And before that: **T38 (post-Phase-7) — saving a design correction always showed an error**
 (2026-09-13), found by the product owner on the sixth manual pass: *"when a customer rejects the
 design and then i try to make it right and edit anything and click on save design i get an error"*.
 The correction **was saved** every time — the dev database held five revision rows for NB-2026-0005,
@@ -72,7 +84,7 @@ never succeed. Fixed by expiring and re-reading the graph through `load_order`, 
 `revision_count` current, and pinned by a route-level test that failed with the exact
 `MissingGreenlet` before the fix.
 
-And before that: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
+Earlier still: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
 (2026-09-13), found by the product owner on the fifth manual pass: *"if a customer refuse and didn't
 aprove the design there's nothing on my end to do again"*. They were right, and it was worse than a
 missing button. Rejecting returns the order to a pre-proof state where §8 **does** offer "send the
@@ -88,7 +100,7 @@ happened), and `reject` hardcoded `payment_confirmed` — written when bank tran
 route there — so after T33 a rejected **cash** order was stamped paid while `payment_status` was
 still `pending`.
 
-Earlier still: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
+Earlier again: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
 standing recommendation from the four manual passes, now built. One test per **placeable** payment
 method walks a real checkout all the way to production files — `POST /checkout`,
 `verify_payment` or nothing at all for cash, `transition_order(proof_sent)`, the customer's token,
@@ -97,7 +109,7 @@ Verified by reverting each fix in turn rather than asserted: with T33 backed out
 fail, with T34 backed out three fail. The suite had 1810 passing tests and not one of them asked
 *can the shop reach the gate at all*.
 
-Earlier again: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
+Earlier yet: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
 the product owner as the version that needs no provider. §10 makes WhatsApp primary and
 `whatsapp._deliver` is a stub, so every notification the system composed reached nobody; the shop
 now opens a `wa.me` link with the message already written. **It closes the complaint that began this
@@ -109,7 +121,7 @@ full international digits and `customer_phone` is free text, so `core/whatsapp` 
 spelling a customer types (18 tests), yields **no link at all** when there are no usable digits, and
 takes the country code from a `Setting` rather than guessing a country.
 
-Earlier yet: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+Further back: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
 (2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
 and the production files rendered three. `_document_artefacts` renders one proof **per pressed
 panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
@@ -119,7 +131,7 @@ proof is now one PDF with a page per inked panel (`merge_pdfs`, the byte-level t
 only of the class path — an ordinary order's artefacts are a fully-materialised list that
 interleaves manufacturing *first*.
 
-And before that: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
+Before those: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
 undeliverable** (2026-09-12), found by the product owner on the third manual pass and **a larger
 blocker than T32's**. `payment_confirmed` is reachable only through `verify_payment`, which requires
 bank transfer's `awaiting_verification`; both cash methods sit at `pending`, so from
@@ -944,6 +956,65 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T41 (post-Phase-7) — rush changed nothing, checkout asked a pickup for an address, and cash on
+  pickup still paid for a delivery** (2026-09-15). SPEC §3, §4, §10. Backend + checkout + admin
+  orders. deps: T25, T33.
+  - **The finding.** *"when ordering now the rush turnaround does not do anything and also and in the
+    checkout after the cart the delivery address should only appear if the customer choose it will be
+    delivery and in the payment method there should not be a surcharge on Cash on delivery and also if
+    i choose cash on pickup (this means that the customer will come to the store to pick it up right?
+    if yes then it should take off the shiping costs"*. Four decisions were taken with the product
+    owner **before** any code: rush keeps its fee *and* gains a staff flag; pickup asks for contact
+    details only; the payment methods follow the fulfilment; the COD surcharge is **removed**, not
+    set to zero.
+  - **Why rush did nothing — one reason was data, one was code.** `pricing.rush_fee` ships at **0**
+    (T25, D48 — what rush is worth is the shop's policy), and the dev database still held 0, so the
+    tick changed no number. And **no staff surface read `order.is_rush`**: the admin queue and the
+    order page showed a rush order exactly like any other, so the request moved nothing up the queue
+    the cart's hint promises. `AdminOrderListItem` and `AdminOrderDetailOut` now carry `is_rush`; the
+    queue shows a **Rush** badge beside the order number and the order page one beside the payment
+    method. The fee is still the `pricing.rush_fee` Setting, entered in Admin → Settings (Rule 4).
+    **The owner has not named an amount and none is invented here** — until one is entered, rush is
+    free and flagged.
+  - **A second rush fault, found on the way.** Checkout deleted the cart's lines and cleared its
+    coupon but **left `cart.is_rush` set**, so a customer's next order would have been rushed — and,
+    once a fee exists, charged for it — without their asking. Cleared beside the coupon; pinned by
+    `test_the_rush_request_is_used_up_by_the_order_it_was_made_for`.
+  - **Delivery or pickup is now asked first.** `POST /shipping/options` takes
+    `fulfilment: "delivery" | "pickup"`. A delivery still needs city and region, and now lists only
+    that zone's **delivery** rates. A pickup takes no address and lists every active pickup rate of an
+    active zone (`services/shipping.pickup_options`), with `zone` and `cod` null — collection does not
+    depend on where the customer lives, and a zone switched off takes its pickup rate with it.
+    `CheckoutRequest.shipping_address` is optional: `place_order` resolves a pickup by its rate
+    alone and freezes no address; a delivery without one is `422 checkout.address_required`; a pickup
+    rate retired after the options were shown is `checkout.invalid_shipping_rate`, not "enter an
+    address". The page splits `AddressForm` into `ContactForm` + `DeliveryAddressForm`, adds
+    `FulfilmentChoice` with nothing pre-selected, shows the address only for a delivery, and fetches
+    the pickup options the moment pickup is chosen.
+  - **Cash on pickup no longer pays for a delivery.** The methods offered follow the fulfilment —
+    delivery: bank transfer or cash on delivery; pickup: bank transfer or cash on pickup
+    (`lib/checkout/fulfilment.paymentMethodsFor`, unit-tested). That is a display filter. **The rule is
+    the server's:** `place_order` refuses either cash method with the other fulfilment,
+    `422 checkout.payment_method_mismatch`, so a hand-built request cannot record a "cash on pickup"
+    order that a courier delivers with nobody placed to take the money.
+  - **The COD surcharge is removed** — a deviation, recorded under "Deviations from spec". Migration
+    `d6f8a0b2c4e7` drops `shipping_zone.cod_surcharge`, `payment.surcharge` and the
+    `shipping.cod_surcharge` Setting row; `CodInfoOut.surcharge`, `CheckoutResponse.cod_surcharge`
+    and `AdminPaymentOut.surcharge` leave the wire; the COD provider enforces the cap and nothing else.
+    `amount_due` is the grand total for every method. **The COD order cap is untouched.**
+  - **Tests.** Backend: the COD, pickup and address cases in `test_checkout` (seven, replacing two),
+    pickup-apart-from-delivery and the cap precedence in `test_shipping` (five new or rewritten), the
+    staff rush flag in `test_admin_orders`, and `test_order_journey`'s cash-on-pickup journey now
+    walks a real pickup — it had been placing cash on pickup against the flat delivery rate, which is
+    the exact pairing now refused. Frontend: `lib/checkout/fulfilment.test.ts`; `e2e/checkout.spec.ts`
+    gains the pickup journey, and every spec that checks out now chooses delivery first.
+  - **Verified:** `make lint` clean; `make test` **1843** backend (+11) + **693** frontend (+3)
+    green; `make openapi` regenerated `openapi.json` and `bruno/shipping/post-shipping-options.bru`;
+    migration `d6f8a0b2c4e7` applied, downgraded and re-applied on the dev database.
+  - **Not verified:** `make test-e2e` did not run — the dev API was listening on :8000, which the
+    target refuses (it must start its own API against the scratch DB). The updated specs and the new
+    pickup journey are type-checked and linted but have not been driven in a browser. `make build`
+    was not re-run.
 - **T40 (post-Phase-7) — a template's print method stuck to the order; autosave now carries the
   stole and method** (2026-09-14). SPEC §3, §5.3, §5.7. Backend + configurator. deps: T6, T11.
   - **The finding.** *"If i choose the ready made designs it will automatically choose sublimation
@@ -11898,6 +11969,15 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > failed.
 
 ## Deviations from spec
+- **Cash on delivery carries no surcharge, and the surcharge is removed rather than configured to
+  zero** (T41, 2026-09-15 — migration `d6f8a0b2c4e7`; decided with the product owner, who was offered
+  a zero-valued Setting and chose removal). SPEC §10 gives cash on delivery *"a configurable per-zone
+  surcharge and an order cap"*. **Reason:** the shop does not charge customers for paying at the
+  door. **Cost, accepted by the owner:** introducing a fee again is a code change and a migration, not
+  an Admin → Settings edit. **What stays:** the order-cap half of §10's sentence — per-zone
+  `cod_max_total` with the `shipping.cod_max_total` fallback, enforced at checkout. **History:**
+  `payment.amount` on an order placed before the migration still includes any surcharge it was
+  charged; only its itemisation was dropped.
 - **`order_item_design_revision` — a table §3 does not name, and a placed order's design is no
   longer immutable** (T37, 2026-09-13 — `models/order.py`, migration `c4e6a8b0d2f3`; decided with
   the product owner). §3 lists no revision table and could not: until T37 nothing wrote
@@ -12247,7 +12327,8 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   **built in T6** — `models/payment.py`, migration `e6f3a4b5c7d8`). §3 models payment only as
   `payment_method`/`payment_status` columns on `Order` and names no `Payment` table. T6 adds one
   `Payment` row per order (unique `order_id`) to hold provider metadata, the bank-transfer receipt
-  URL, the applied COD surcharge, and verifier/verified-at, because §10's bank-transfer flow
+  URL, the applied COD surcharge (column dropped at T41 with the surcharge itself), and
+  verifier/verified-at, because §10's bank-transfer flow
   (receipt upload → admin verify) and the card-gateway stub need an auditable home that
   column-stuffing on `Order` would not give. **`Order.payment_status` stays the authoritative
   status column (§3); the `Payment` row is a metadata sidecar** (providers transition

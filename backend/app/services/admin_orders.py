@@ -301,6 +301,7 @@ def _list_item(order: Order) -> AdminOrderListItem:
         grand_total=order.grand_total,
         created_at=order.created_at,
         print_methods=_print_methods(order),
+        is_rush=order.is_rush,
     )
 
 
@@ -317,7 +318,6 @@ def _payment_out(order: Order) -> AdminPaymentOut | None:
         method=payment.method.value,
         status=order.payment_status.value,
         amount=payment.amount,
-        surcharge=payment.surcharge,
         receipt_url=reissue_url(payment.receipt_url),
         provider_reference=payment.provider_reference,
         verified_by=payment.verified_by,
@@ -565,6 +565,7 @@ def build_detail(
         shipping_method=order.shipping_method,
         shipping_address=order.shipping_address,
         waybill_number=order.waybill_number,
+        is_rush=order.is_rush,
         subtotal=order.subtotal,
         discount=order.discount,
         tax=order.tax,

@@ -152,6 +152,16 @@ async def create_order(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={"code": "checkout.invalid_shipping_rate"},
         ) from exc
+    except checkout_service.AddressRequired as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "checkout.address_required"},
+        ) from exc
+    except checkout_service.PaymentMethodMismatch as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "checkout.payment_method_mismatch"},
+        ) from exc
     except pricing.CouponError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

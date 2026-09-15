@@ -39,12 +39,6 @@ export function CheckoutSuccess({
           <dt>{t("success.amountDue")}</dt>
           <dd className="font-medium">{money(response.amount_due)}</dd>
         </div>
-        {response.cod_surcharge > 0 && (
-          <div className="flex justify-between gap-4 text-sm text-gray-600">
-            <dt>{t("success.codSurcharge")}</dt>
-            <dd>{money(response.cod_surcharge)}</dd>
-          </div>
-        )}
       </dl>
 
       {isBankTransfer && (

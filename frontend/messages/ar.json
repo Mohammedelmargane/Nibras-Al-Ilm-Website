@@ -115,8 +115,10 @@
     "backToCart": "العودة إلى السلة",
     "sections": {
       "contact": "بيانات التواصل",
+      "fulfilment": "كيف تريد استلام طلبك؟",
       "shippingAddress": "عنوان التوصيل",
       "shippingMethod": "طريقة الشحن",
+      "pickupPoint": "مكان الاستلام",
       "paymentMethod": "طريقة الدفع",
       "summary": "ملخص الطلب"
     },
@@ -132,10 +134,17 @@
       "region": "المنطقة",
       "notes": "ملاحظات التوصيل (اختياري)"
     },
+    "fulfilment": {
+      "delivery": "التوصيل",
+      "deliveryHint": "نوصل الطلب إلى عنوانك، وتُحسب تكلفة الشحن حسب مدينتك.",
+      "pickup": "الاستلام من المتجر",
+      "pickupHint": "استلم طلبك من متجرنا دون أي رسوم توصيل."
+    },
     "getShippingOptions": "عرض خيارات الشحن",
     "placeOrder": "إتمام الطلب",
     "shipping": {
       "none": "لا توجد خيارات شحن متاحة لهذا العنوان.",
+      "nonePickup": "الاستلام من المتجر غير متاح حالياً.",
       "free": "مجاني",
       "rateType": {
         "flat": "سعر ثابت",
@@ -147,8 +156,6 @@
       "bank_transfer": "تحويل بنكي",
       "cash_on_delivery": "الدفع عند الاستلام",
       "cash_on_pickup": "الدفع عند الاستلام من المتجر",
-      "codSurcharge": "رسوم إضافية {amount}",
-      "codNoSurcharge": "بدون رسوم إضافية",
       "codCap": "الحد الأقصى {amount}"
     },
     "summary": {
@@ -164,7 +171,6 @@
       "title": "تم استلام الطلب",
       "orderNumber": "رقم طلبك هو {number}. احتفظ به مع رقم هاتفك لتتبّع الطلب.",
       "amountDue": "المبلغ المستحق",
-      "codSurcharge": "يشمل رسوم الدفع عند الاستلام",
       "bankDetailsTitle": "تفاصيل التحويل البنكي",
       "continueShopping": "متابعة التسوق"
     },
@@ -188,6 +194,8 @@
       "checkout_insufficient_stock": "لا يوجد مخزون كافٍ لطلبك.",
       "checkout_no_shipping_zone": "لا نوصّل إلى هذا العنوان.",
       "checkout_invalid_shipping_rate": "خيار الشحن هذا لم يعد صالحًا.",
+      "checkout_address_required": "يرجى إدخال عنوان التوصيل.",
+      "checkout_payment_method_mismatch": "طريقة الدفع هذه لا تناسب طريقة استلام الطلب. يرجى الاختيار مجدداً.",
       "checkout_cod_over_cap": "الدفع عند الاستلام غير متاح لطلب بهذا الحجم.",
       "checkout_card_unavailable": "الدفع بالبطاقة غير متاح بعد.",
       "shipping_no_zone": "لا نوصّل إلى هذا العنوان.",
@@ -493,7 +501,6 @@
     "payment": {
       "title": "الدفع",
       "amount": "المبلغ المستحق",
-      "surcharge": "رسوم إضافية",
       "reference": "المرجع",
       "downloadReceipt": "تنزيل الإيصال",
       "verifiedBy": "تم التحقق بواسطة"
@@ -535,6 +542,7 @@
       }
     },
     "unpaidFlag": "غير مدفوع",
+    "rushFlag": "مستعجل",
     "production": {
       "title": "ملفات الإنتاج",
       "gate": {

@@ -3,8 +3,8 @@
 Service-level coverage against the throwaway ``nibras_test`` DB (rolled back per test): the
 registry returns the right provider per method; bank transfer surfaces account details from
 Setting rows (Rule 4), stores a receipt as a URL — never base64 (§13.3) — validated by magic
-bytes (§13.6), and verify/refund transition ``Order.payment_status``; COD applies the surcharge
-and rejects an over-cap order; pickup is surcharge-free; the card stub is present but inert (§10).
+bytes (§13.6), and verify/refund transition ``Order.payment_status``; COD rejects an over-cap order
+and otherwise awaits the cash; pickup awaits collection; the card stub is present but inert (§10).
 Money is written directly in dirham (integer minor units, §2).
 """
 
@@ -39,7 +39,6 @@ pytestmark = pytest.mark.db
 _PNG_BYTES = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
 
 # Money in dirham (minor units).
-COD_SURCHARGE = 5_000
 COD_CAP = 2_000_000
 
 
@@ -181,21 +180,18 @@ async def test_bank_transfer_verify_and_refund_transition_status(
 # --- Cash on delivery --------------------------------------------------------------------
 
 
-async def test_cod_initiate_applies_surcharge_under_cap(db_session: AsyncSession) -> None:
+async def test_cod_initiate_under_cap_awaits_cash_for_the_total(db_session: AsyncSession) -> None:
     order, payment = await _make_order(
         db_session, method=PaymentMethod.cash_on_delivery, grand_total=1_000_000
     )
     provider = get_payment_provider(PaymentMethod.cash_on_delivery)
 
     result = await provider.initiate(
-        db_session,
-        PaymentContext(
-            order=order, payment=payment, cod_surcharge=COD_SURCHARGE, cod_max_total=COD_CAP
-        ),
+        db_session, PaymentContext(order=order, payment=payment, cod_max_total=COD_CAP)
     )
     assert result.status == PaymentStatus.pending
     assert order.payment_status == PaymentStatus.pending
-    assert payment.surcharge == COD_SURCHARGE
+    assert payment.amount == 1_000_000  # nothing added for paying at the door
 
 
 async def test_cod_initiate_rejects_over_cap(db_session: AsyncSession) -> None:
@@ -206,10 +202,7 @@ async def test_cod_initiate_rejects_over_cap(db_session: AsyncSession) -> None:
 
     with pytest.raises(OrderCapExceeded):
         await provider.initiate(
-            db_session,
-            PaymentContext(
-                order=order, payment=payment, cod_surcharge=COD_SURCHARGE, cod_max_total=COD_CAP
-            ),
+            db_session, PaymentContext(order=order, payment=payment, cod_max_total=COD_CAP)
         )
 
 
@@ -219,25 +212,20 @@ async def test_cod_initiate_allows_when_no_cap(db_session: AsyncSession) -> None
     )
     provider = get_payment_provider(PaymentMethod.cash_on_delivery)
     result = await provider.initiate(
-        db_session,
-        PaymentContext(
-            order=order, payment=payment, cod_surcharge=COD_SURCHARGE, cod_max_total=None
-        ),
+        db_session, PaymentContext(order=order, payment=payment, cod_max_total=None)
     )
     assert result.status == PaymentStatus.pending
-    assert payment.surcharge == COD_SURCHARGE
 
 
 # --- Cash on pickup ----------------------------------------------------------------------
 
 
-async def test_pickup_initiate_is_surcharge_free(db_session: AsyncSession) -> None:
+async def test_pickup_initiate_awaits_collection(db_session: AsyncSession) -> None:
     order, payment = await _make_order(db_session, method=PaymentMethod.cash_on_pickup)
     provider = get_payment_provider(PaymentMethod.cash_on_pickup)
     result = await provider.initiate(db_session, PaymentContext(order=order, payment=payment))
     assert result.status == PaymentStatus.pending
     assert order.payment_status == PaymentStatus.pending
-    assert payment.surcharge == 0
 
 
 # --- Card stub ---------------------------------------------------------------------------

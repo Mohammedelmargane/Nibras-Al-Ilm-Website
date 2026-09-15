@@ -3,7 +3,7 @@
 A **metadata sidecar** for an order's payment, added per Phase-2 decision Q5. ``Order`` keeps the
 authoritative ``payment_method``/``payment_status`` columns (§3); this row holds the provider
 metadata that would otherwise clutter ``Order`` — the bank-transfer **receipt URL** (never base64,
-§13.3), the COD surcharge actually applied, a provider/gateway reference (the card-gateway stub's
+§13.3), the amount to collect, a provider/gateway reference (the card-gateway stub's
 home), and who verified the payment and when. One row per order (``order_id`` is unique).
 
 This is a **modelling addition beyond §3's explicit column list** (§3 names no ``Payment`` table);
@@ -55,9 +55,9 @@ class Payment(UUIDPKMixin, TimestampMixin, Base):
         nullable=False,
     )
 
-    # Amount to be collected + the COD surcharge folded into it (both integer dirham, §2).
+    # Amount to be collected — the order's grand total, whichever method pays it (integer dirham,
+    # §2). Rows from before 2026-09-15 may include the since-removed COD surcharge.
     amount: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
-    surcharge: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
 
     # Provider/gateway or bank transaction reference (card-gateway stub's home too).
     provider_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)

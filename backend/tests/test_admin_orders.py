@@ -420,6 +420,33 @@ async def test_detail_exposes_customer_breakdown_and_payment(admin_client, seed,
     assert body["payment"]["method"] == "bank_transfer"
     assert body["payment"]["status"] == "awaiting_verification"
     assert body["payment"]["amount"] == 695_000
+    assert "surcharge" not in body["payment"]
+
+
+async def test_a_rush_order_is_flagged_for_staff(admin_client, seed, db_session):
+    """§4's rush request, as the shop sees it.
+
+    The customer is told rush moves their order up the queue. Until the flag reached the staff
+    surface, a rush order read in the queue and on its own page exactly like any other — so the
+    request, and any fee paid for it, bought nothing.
+    """
+    headers = await _guest(admin_client)
+    plain_number = await _place_order(admin_client, headers, seed)
+    rushed = await admin_client.put("/cart/rush", json={"rush": True}, headers=headers)
+    assert rushed.status_code == 200, rushed.text
+    rush_number = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    queue = await admin_client.get("/admin/orders", headers=admin)
+    assert queue.status_code == 200, queue.text
+    flags = {o["order_number"]: o["is_rush"] for o in queue.json()["orders"]}
+    assert flags[rush_number] is True
+    assert flags[plain_number] is False
+
+    for number, expected in ((rush_number, True), (plain_number, False)):
+        detail = await admin_client.get(f"/admin/orders/{number}", headers=admin)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["is_rush"] is expected
 
 
 async def test_the_staff_receipt_link_is_signed_and_expiring(admin_client, seed, db_session):

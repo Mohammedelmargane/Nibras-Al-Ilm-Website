@@ -183,7 +183,6 @@ def test_money_columns_are_integers() -> None:
         CartItem.__table__.c.line_total,
         Coupon.__table__.c.value,
         Coupon.__table__.c.min_order_total,
-        ShippingZone.__table__.c.cod_surcharge,
         ShippingZone.__table__.c.cod_max_total,
         ShippingRate.__table__.c.price,
         ShippingRate.__table__.c.free_above_threshold,
@@ -195,7 +194,6 @@ def test_money_columns_are_integers() -> None:
         OrderItem.__table__.c.unit_price,
         OrderItem.__table__.c.line_total,
         Payment.__table__.c.amount,
-        Payment.__table__.c.surcharge,
         StoleBase.__table__.c.base_price,
         VinylColor.__table__.c.price_per_press,
     ]

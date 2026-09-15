@@ -67,9 +67,12 @@ PLACEABLE = ["bank_transfer", "cash_on_delivery", "cash_on_pickup"]
 #: The two §10 methods whose money arrives at handover, so fulfilment must precede payment (T33).
 PAYS_ON_HANDOVER = {"cash_on_delivery", "cash_on_pickup"}
 
-#: A configured stole: base 120_000 + the flat Tripoli rate 15_000. COD's surcharge lands on
-#: ``amount_due``, never on ``grand_total``, so all three methods quote the same number here.
+#: A configured stole, delivered: base 120_000 + the flat Tripoli rate 15_000. No payment method
+#: adds a surcharge, so bank transfer and cash on delivery quote the same number.
 CONFIGURED_TOTAL = 135_000
+
+#: The same stole collected in store. Pickup is free — and cash on pickup is only accepted with it.
+CONFIGURED_PICKUP_TOTAL = 120_000
 
 #: A one-off navy variant: tier price 75_000 + the same flat rate.
 STANDARD_TOTAL = 90_000
@@ -142,14 +145,16 @@ async def _place_configured_order(
         client, headers, seed.stole_base_id, canvas_json=_two_sided_canvas()
     )
     await _add_design(client, headers, design_id, qty=1)
+    # Cash on pickup is paid at the counter of an order collected there (§10), so it takes the
+    # pickup rate and sends no address; checkout refuses it with a delivery.
+    pickup = method == "cash_on_pickup"
     resp = await client.post(
         "/checkout",
         json=_checkout_body(
-            rate_id=seed.tripoli_flat_rate_id,
-            city="Tripoli",
-            region="Tripoli",
-            grand_total=CONFIGURED_TOTAL,
+            rate_id=seed.tripoli_pickup_rate_id if pickup else seed.tripoli_flat_rate_id,
+            grand_total=CONFIGURED_PICKUP_TOTAL if pickup else CONFIGURED_TOTAL,
             method=method,
+            with_address=not pickup,
         ),
         headers=headers,
     )

@@ -1,8 +1,9 @@
 """Shipping options route (SPEC §10, §13).
 
-``POST /shipping/options`` returns the shipping choices for the caller's session cart delivered to
-a given address. It is session-scoped and CSRF-guarded like ``api/cart.py`` (``require_csrf``
-requires a session on every method and enforces the token on this POST). Business logic lives in
+``POST /shipping/options`` returns the shipping choices for the caller's session cart: the delivery
+rates for a given address, or — with ``fulfilment: "pickup"`` and no address — the in-store pickup
+rates. It is session-scoped and CSRF-guarded like ``api/cart.py`` (``require_csrf`` requires a
+session on every method and enforces the token on this POST). Business logic lives in
 ``services/shipping``; this layer resolves the cart owner, recomputes the goods subtotal
 server-side through the PricingService (Rule 2 — the free-above-threshold decision never trusts a
 client price), and maps the domain error to a machine ``{"code": …}`` key the client localizes.
@@ -37,6 +38,10 @@ async def shipping_options(
     # Recompute the goods subtotal from the session cart (Rule 2); an empty cart prices to 0.
     cart = await cart_service.get_or_create_cart(db, owner)
     priced = await cart_service.price_cart(db, redis, cart, locale=locale)
+    if payload.fulfilment == "pickup":
+        return await shipping_service.pickup_options(db, subtotal=priced.subtotal, locale=locale)
+    # The request validator guarantees both for a delivery.
+    assert payload.city is not None and payload.region is not None
     try:
         return await shipping_service.shipping_options(
             db,

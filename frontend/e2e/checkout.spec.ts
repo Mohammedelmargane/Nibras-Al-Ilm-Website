@@ -45,6 +45,8 @@ test("a guest buys a standard product and tracks the order by number plus phone"
     await page.getByLabel(t(LOCALE, "Checkout.fields.customerName")).fill(GUEST.customerName);
     await page.getByLabel(t(LOCALE, "Checkout.fields.customerPhone")).fill(GUEST.customerPhone);
     await page.getByLabel(t(LOCALE, "Checkout.fields.customerEmail")).fill(GUEST.customerEmail);
+    // Delivery is what asks for the address; pickup never shows it.
+    await page.getByRole("radio", { name: t(LOCALE, "Checkout.fulfilment.delivery") }).check();
     await page.getByLabel(t(LOCALE, "Checkout.fields.recipientName")).fill(GUEST.recipientName);
     await page.getByLabel(t(LOCALE, "Checkout.fields.recipientPhone")).fill(GUEST.recipientPhone);
     await page.getByLabel(t(LOCALE, "Checkout.fields.line1")).fill(GUEST.line1);
@@ -54,8 +56,8 @@ test("a guest buys a standard product and tracks the order by number plus phone"
     await page.getByRole("button", { name: t(LOCALE, "Checkout.getShippingOptions") }).click();
 
     // The zone and its rates are database rows (Rule 4), so the spec asserts that *some* option came
-    // back for a real address, never which ones. Taking the last leaves the free pickup rate that
-    // sorts first and selects a delivery rate, so the summary carries a real shipping cost.
+    // back for a real address, never which ones. Pickup is not among a delivery's options, so the
+    // last is a delivery rate and the summary carries a real shipping cost.
     const rates = page.locator('input[name="shipping-rate"]');
     await expect(rates.first()).toBeVisible();
     await rates.last().check();
@@ -104,5 +106,53 @@ test("a guest buys a standard product and tracks the order by number plus phone"
     await expect(
       page.getByRole("heading", { name: t(LOCALE, "Orders.detail.items") }),
     ).toBeVisible();
+  });
+});
+
+// §10's in-store pickup, as the product owner described it: collecting at the shop is chosen before
+// any address is asked for, asks for none, and is paid for at the counter — never with a delivery
+// charge, and never with cash on delivery beside it. The pickup rate itself is a database row
+// (Rule 4); the spec asserts that one is offered and selected, not what it is called.
+test("a guest collecting in store is asked for no address and pays at the counter", async ({
+  page,
+}) => {
+  // Payment radios are addressed inside their own group, because a method's label and a fulfilment's
+  // label can share words ("pickup") and a bare role query would match both.
+  const paymentRadio = (key: string) =>
+    page
+      .getByRole("radio", { name: t(LOCALE, key) })
+      .and(page.locator('input[name="payment-method"]'));
+
+  await test.step("a standard product goes into the cart", async () => {
+    await page.goto(`/${LOCALE}/product/${STANDARD_PRODUCT_SLUG}`);
+    await page.getByRole("button", { name: t(LOCALE, "Product.addToCart") }).click();
+    await expect(page.getByText(t(LOCALE, "Product.added"))).toBeVisible();
+    await page.goto(`/${LOCALE}/checkout`);
+    await expect(page.getByRole("heading", { name: t(LOCALE, "Checkout.title") })).toBeVisible();
+    await page.getByLabel(t(LOCALE, "Checkout.fields.customerName")).fill(GUEST.customerName);
+    await page.getByLabel(t(LOCALE, "Checkout.fields.customerPhone")).fill(GUEST.customerPhone);
+  });
+
+  await test.step("choosing pickup asks for no address and offers no cash on delivery", async () => {
+    await page
+      .getByRole("radio", { name: t(LOCALE, "Checkout.fulfilment.pickup") })
+      .and(page.locator('input[name="fulfilment"]'))
+      .check();
+    // The pickup options arrive without an address, and the first is selected for the customer.
+    await expect(page.locator('input[name="shipping-rate"]').first()).toBeChecked();
+    await expect(page.getByLabel(t(LOCALE, "Checkout.fields.line1"))).toHaveCount(0);
+    await expect(paymentRadio("Checkout.payment.cash_on_delivery")).toHaveCount(0);
+    await expect(paymentRadio("Checkout.payment.cash_on_pickup")).toBeVisible();
+  });
+
+  await test.step("the order is placed as cash on pickup", async () => {
+    await paymentRadio("Checkout.payment.cash_on_pickup").check();
+    const placed = waitForApiJson<PlacedOrder>(page, "POST", "/checkout");
+    await page.getByRole("button", { name: t(LOCALE, "Checkout.placeOrder") }).click();
+    const response = await placed;
+    await expect(
+      page.getByRole("heading", { name: t(LOCALE, "Checkout.success.title") }),
+    ).toBeVisible();
+    expect(response.payment_method).toBe("cash_on_pickup");
   });
 });

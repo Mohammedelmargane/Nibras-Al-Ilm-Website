@@ -5893,6 +5893,11 @@
             ],
             "title": "Waybill Number"
           },
+          "is_rush": {
+            "type": "boolean",
+            "title": "Is Rush",
+            "default": false
+          },
           "subtotal": {
             "type": "integer",
             "title": "Subtotal"
@@ -6142,6 +6147,11 @@
             },
             "type": "array",
             "title": "Print Methods"
+          },
+          "is_rush": {
+            "type": "boolean",
+            "title": "Is Rush",
+            "default": false
           }
         },
         "type": "object",
@@ -6198,10 +6208,6 @@
             "type": "integer",
             "title": "Amount"
           },
-          "surcharge": {
-            "type": "integer",
-            "title": "Surcharge"
-          },
           "receipt_url": {
             "anyOf": [
               {
@@ -6252,11 +6258,10 @@
         "required": [
           "method",
           "status",
-          "amount",
-          "surcharge"
+          "amount"
         ],
         "title": "AdminPaymentOut",
-        "description": "The T6 ``Payment`` sidecar as the admin sees it (receipt URL, surcharge, verifier)."
+        "description": "The T6 ``Payment`` sidecar as the admin sees it (amount, receipt URL, verifier)."
       },
       "AdminPersonalizationOut": {
         "properties": {
@@ -7347,7 +7352,14 @@
             "default": "ar"
           },
           "shipping_address": {
-            "$ref": "#/components/schemas/CheckoutAddress"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CheckoutAddress"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "shipping_rate_id": {
             "type": "integer",
@@ -7367,7 +7379,6 @@
         "required": [
           "customer_name",
           "customer_phone",
-          "shipping_address",
           "shipping_rate_id",
           "payment_method",
           "expected_grand_total"
@@ -7413,10 +7424,6 @@
             "type": "integer",
             "title": "Grand Total"
           },
-          "cod_surcharge": {
-            "type": "integer",
-            "title": "Cod Surcharge"
-          },
           "amount_due": {
             "type": "integer",
             "title": "Amount Due"
@@ -7443,7 +7450,6 @@
           "tax",
           "shipping_total",
           "grand_total",
-          "cod_surcharge",
           "amount_due",
           "currency"
         ],
@@ -7711,10 +7717,6 @@
       },
       "CodInfoOut": {
         "properties": {
-          "surcharge": {
-            "type": "integer",
-            "title": "Surcharge"
-          },
           "max_total": {
             "anyOf": [
               {
@@ -7728,11 +7730,8 @@
           }
         },
         "type": "object",
-        "required": [
-          "surcharge"
-        ],
         "title": "CodInfoOut",
-        "description": "Cash-on-delivery terms for the resolved zone (per-zone value, else global default, §10/Q10).\n\n``surcharge`` is the fee added when COD is chosen; ``max_total`` is the order cap above which\nCOD is disallowed (``None`` = no cap). Enforcing the cap against the grand total is the\ncheckout/payment layer's job (T6/T8); this is informational for the UI."
+        "description": "Cash-on-delivery terms for the resolved zone (per-zone value, else global default, §10/Q10).\n\n``max_total`` is the order cap above which COD is disallowed (``None`` = no cap). Enforcing it\nagainst the grand total is the checkout/payment layer's job (T6/T8); this is informational for\nthe UI. There is no surcharge: paying on delivery costs the customer nothing extra (product\nowner, 2026-09-15 — see \"Deviations from spec\")."
       },
       "ConfiguratorConfigOut": {
         "properties": {
@@ -10912,29 +10911,55 @@
       },
       "ShippingOptionsRequest": {
         "properties": {
-          "city": {
+          "fulfilment": {
             "type": "string",
-            "minLength": 1,
+            "enum": [
+              "delivery",
+              "pickup"
+            ],
+            "title": "Fulfilment",
+            "default": "delivery"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "City"
           },
           "region": {
-            "type": "string",
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Region"
           }
         },
         "type": "object",
-        "required": [
-          "city",
-          "region"
-        ],
         "title": "ShippingOptionsRequest",
-        "description": "The delivery address fields the zone is resolved from (§10 — zone by city/region)."
+        "description": "The fulfilment asked about, and for a delivery the address its zone is resolved from."
       },
       "ShippingOptionsResponse": {
         "properties": {
           "zone": {
-            "$ref": "#/components/schemas/ZoneRefOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ZoneRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "options": {
             "items": {
@@ -10944,7 +10969,14 @@
             "title": "Options"
           },
           "cod": {
-            "$ref": "#/components/schemas/CodInfoOut"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CodInfoOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "subtotal": {
             "type": "integer",
@@ -10956,14 +10988,12 @@
         },
         "type": "object",
         "required": [
-          "zone",
           "options",
-          "cod",
           "subtotal",
           "currency"
         ],
         "title": "ShippingOptionsResponse",
-        "description": "The resolved zone, its priced options, COD terms and the money basis they were built on."
+        "description": "The priced options, the zone and COD terms behind them, and the money basis they used.\n\n``zone`` and ``cod`` are ``None`` for pickup: no zone is resolved for an order collected at the\ncounter, and cash on delivery is not offered for one."
       },
       "SiteMeta": {
         "properties": {

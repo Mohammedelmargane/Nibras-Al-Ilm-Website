@@ -13,17 +13,21 @@ export function ShippingOptions({
   onSelect,
   money,
   disabled,
+  emptyLabel,
 }: {
   options: ShippingOption[];
   selectedRateId: number | null;
   onSelect: (rateId: number) => void;
   money: (minor: number) => string;
   disabled: boolean;
+  // What to say when there is nothing to choose — "none for this address" and "no pickup today"
+  // are different answers.
+  emptyLabel: string;
 }) {
   const t = useTranslations("Checkout");
 
   if (options.length === 0) {
-    return <p>{t("shipping.none")}</p>;
+    return <p>{emptyLabel}</p>;
   }
 
   return (
