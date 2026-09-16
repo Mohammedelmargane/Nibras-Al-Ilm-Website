@@ -269,6 +269,67 @@ async def test_queue_filters_by_print_method_so_the_vinyl_operator_sees_only_vin
     assert resp.status_code == 422, resp.text
 
 
+# --- The designer's worklist (T44) --------------------------------------------------------------
+
+_GUIDED_BRIEF = {
+    "sides": [
+        {
+            "panel_index": 0,
+            "text": "خريج 2026",
+            "font_family": "Cairo",
+            "fill": "#ffffff",
+            "personalise": False,
+        }
+    ],
+    "note": "شعار الجامعة فوق الاسم",
+    "reference_asset_id": None,
+}
+
+
+async def test_the_needs_design_filter_returns_exactly_the_orders_the_queue_badges(
+    admin_client, seed, db_session
+):
+    """§11's queue, for the person who has to draw the thing (T44).
+
+    **This test is the only thing holding one rule's two spellings together.** The badge on a row is
+    computed in Python off loaded relationships; the filter has to run in SQL over rows nobody has
+    loaded. They can drift, silently, into a screen that badges four orders and filters to three —
+    so the assertion here is set equality against the badge, not a hand-written expected list.
+    """
+    guided = await _seed_configured_order(db_session, approved=False, brief=_GUIDED_BRIEF)
+    drawn = await _seed_configured_order(db_session, approved=False)
+    headers = await _guest(admin_client)
+    standard = await _place_order(admin_client, headers, seed)
+    admin = await _login_admin(db_session, admin_client)
+
+    resp = await admin_client.get("/admin/orders", headers=admin)
+    assert resp.status_code == 200, resp.text
+    rows = {o["order_number"]: o for o in resp.json()["orders"]}
+    assert {guided.order_number, drawn.order_number, standard} <= set(rows)
+
+    # The badge: only the order whose artwork the server generated and nobody has touched.
+    assert rows[guided.order_number]["needs_design"] is True
+    assert rows[drawn.order_number]["needs_design"] is False
+    assert rows[standard]["needs_design"] is False
+
+    badged = {number for number, row in rows.items() if row["needs_design"]}
+
+    resp = await admin_client.get("/admin/orders", params={"needs_design": "true"}, headers=admin)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert {o["order_number"] for o in body["orders"]} == badged
+    # The counts narrow with the list, as every other filter on this queue does.
+    assert body["counts_by_status"] == {"payment_confirmed": 1}
+
+    # `false` is the everything-else queue, not a synonym for "unfiltered".
+    resp = await admin_client.get("/admin/orders", params={"needs_design": "false"}, headers=admin)
+    unbadged = {o["order_number"] for o in resp.json()["orders"]}
+    assert unbadged == set(rows) - badged
+
+    # Omitting it means "don't care" — both halves come back.
+    assert badged | unbadged == set(rows)
+
+
 # --- §11's production-day view ------------------------------------------------------------------
 # "Order queue grouped by status, filterable by method …, **with a production-day view**." The day
 # is the one the job went onto the bench — the `in_production` transition — not the day the order

@@ -119,6 +119,10 @@ async def list_orders(
     # D30), on which an order went into production. Typed as a date, so a malformed value is a 422
     # rather than a silently unfiltered queue.
     production_day: date | None = Query(default=None),
+    # The designer's worklist (T44): orders still waiting on the shop to finish artwork it generated
+    # from a customer's guided answers. Tri-state on purpose — omitted is "don't care", and `false`
+    # is the everything-else queue rather than a synonym for it.
+    needs_design: bool | None = Query(default=None),
     db: AsyncSession = Depends(get_session),
 ) -> AdminOrderQueue:
     orders, counts = await service.list_orders(
@@ -127,6 +131,7 @@ async def list_orders(
         payment_method=payment_method,
         print_method=print_method,
         production_day=production_day,
+        needs_design=needs_design,
     )
     currency = await pricing.resolve_currency(db)
     return AdminOrderQueue(

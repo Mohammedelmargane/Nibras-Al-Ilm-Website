@@ -152,6 +152,28 @@ export function AdminOrderQueue() {
           </div>
           <span className="block text-xs text-gray-600">{t("filters.productionDayHint")}</span>
         </label>
+
+        {/* The designer's worklist (T44): the orders waiting on the shop to finish artwork it
+            generated from a customer's guided answers. §11 gives the vinyl operator a filter for
+            the same reason — a queue everyone shares is a queue nobody owns. */}
+        <label className="space-y-1">
+          <span className="block text-sm font-medium">{t("filters.needsDesign")}</span>
+          <span className="flex items-center gap-2 py-2">
+            <input
+              type="checkbox"
+              checked={filters.needsDesign === true}
+              onChange={(event) =>
+                setFilters((prev) => ({
+                  ...prev,
+                  needsDesign: event.target.checked ? true : undefined,
+                }))
+              }
+              className="h-4 w-4"
+            />
+            <span className="text-sm">{t("filters.needsDesignOnly")}</span>
+          </span>
+          <span className="block text-xs text-gray-600">{t("filters.needsDesignHint")}</span>
+        </label>
       </div>
 
       {isPending ? (
@@ -200,6 +222,14 @@ export function AdminOrderQueue() {
                       {order.is_rush && (
                         <span className="ms-2 whitespace-nowrap rounded-full border border-red-600 px-2 py-0.5 text-xs font-semibold text-red-700">
                           {t("rushFlag")}
+                        </span>
+                      )}
+                      {/* T44: this one's artwork was generated from the customer's answers and
+                          nobody has drawn it yet. Without it a guided order reads in this queue
+                          exactly like one whose customer designed their own. */}
+                      {order.needs_design && (
+                        <span className="ms-2 whitespace-nowrap rounded-full border border-sky-600 px-2 py-0.5 text-xs font-semibold text-sky-700">
+                          {t("needsDesignFlag")}
                         </span>
                       )}
                     </td>

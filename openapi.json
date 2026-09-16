@@ -3180,6 +3180,22 @@
               ],
               "title": "Production Day"
             }
+          },
+          {
+            "name": "needs_design",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Needs Design"
+            }
           }
         ],
         "responses": {
@@ -6006,6 +6022,76 @@
         "title": "AdminOrderArtworkOut",
         "description": "§9's uploaded artwork as the **shop** reads it (phase-7 T7).\n\nA subclass rather than a sibling, so a field added to the customer's §9 block reaches staff\ntoo — the same reasoning :class:`AdminOrderItemOut` already applies to the line it hangs on.\nWhat is added is the handle for the two artwork routes and the three things a press operator\nneeds that a customer does not.\n\n**Nothing here is withheld from ``production_staff``** (D7's pattern, applied rather than\nre-litigated): staff have to open the customer's file to print it, which is the whole job. The\nD7 redaction is about contact details no shop-floor task uses, and this is the opposite case.\n\n**Still absent, as on the customer's block:** the stored URL and the storage key. An artwork\nobject and its preview both live under the non-public ``artwork/`` prefix (§13.5), and the two\nroutes below read them back through the ``StorageBackend`` behind this router's role check —\nthe ``ProductionFileOut`` precedent, which returns an id and no address for the same reason."
       },
+      "AdminOrderBriefOut": {
+        "properties": {
+          "sides": {
+            "items": {
+              "$ref": "#/components/schemas/AdminOrderBriefSideOut"
+            },
+            "type": "array",
+            "title": "Sides"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "title": "AdminOrderBriefOut",
+        "description": "The customer's own answers on a guided line (T43), as the shop reads them (T44).\n\nRead off the **frozen** ``design_json[\"brief\"]``, never the live ``Design.brief`` — the customer\ncan go on editing their design row after checkout, and this has to say what was ordered.\n\nIt sits beside the artwork rather than instead of it, which is the whole reason T43 recorded it:\nstaff adjust the design, so *what was asked for* and *what the design now says* are two\nquestions, and only one of them is answerable from the canvas.\n\n**Not carried:** the brief's ``reference_asset_id``. ``POST /designs/from-brief`` accepts one\nbut no shipped UI sends one, so a field here would render an id nothing can open — owned by\n**T45**, which is the uploaded-artwork task."
+      },
+      "AdminOrderBriefSideOut": {
+        "properties": {
+          "panel_index": {
+            "type": "integer",
+            "title": "Panel Index"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "font_family": {
+            "type": "string",
+            "title": "Font Family"
+          },
+          "fill": {
+            "type": "string",
+            "title": "Fill"
+          },
+          "personalise": {
+            "type": "boolean",
+            "title": "Personalise",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "panel_index",
+          "text",
+          "font_family",
+          "fill"
+        ],
+        "title": "AdminOrderBriefSideOut",
+        "description": "What the customer asked for on one side of the stole (T43's brief, read by staff at T44).\n\n``role`` is the panel's place on the garment — ``LEFT``/``BACK``/… — resolved from the\n**frozen** panel list beside the brief, not from the live style (Rule 3): a style re-cut since\nthe sale must not relabel what the customer asked for. It is the same vocabulary the guided\nsteps showed them, so the shop reads the answer under the heading the customer answered.\n``None`` if the frozen snapshot has no panel at that index."
+      },
       "AdminOrderDesignOut": {
         "properties": {
           "item_id": {
@@ -6041,6 +6127,16 @@
               }
             ],
             "title": "Last Corrected At"
+          },
+          "brief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AdminOrderBriefOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -6230,6 +6326,11 @@
             "title": "Design Editable",
             "default": false
           },
+          "needs_design": {
+            "type": "boolean",
+            "title": "Needs Design",
+            "default": false
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -6398,6 +6499,11 @@
           "is_rush": {
             "type": "boolean",
             "title": "Is Rush",
+            "default": false
+          },
+          "needs_design": {
+            "type": "boolean",
+            "title": "Needs Design",
             "default": false
           }
         },

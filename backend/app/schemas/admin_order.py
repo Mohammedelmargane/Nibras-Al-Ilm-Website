@@ -46,6 +46,11 @@ class AdminOrderListItem(BaseModel):
     # §4's rush request, frozen at checkout. The customer was told rush moves the order to the front
     # of the queue, and the queue is the one place staff would see that it should.
     is_rush: bool = False
+    # Whether this order is waiting on the shop to finish artwork the *server* laid out from the
+    # customer's answers (T44 — ``admin_design.needs_design``). A guided order arrives with a real
+    # design nobody has looked at, and without this the queue shows it exactly like an order whose
+    # customer drew their own. Always ``False`` for a design made in the editor.
+    needs_design: bool = False
 
 
 class AdminOrderQueue(BaseModel):
@@ -137,6 +142,45 @@ class AdminOrderArtworkOut(OrderArtworkOut):
     preview_available: bool = False
 
 
+class AdminOrderBriefSideOut(BaseModel):
+    """What the customer asked for on one side of the stole (T43's brief, read by staff at T44).
+
+    ``role`` is the panel's place on the garment — ``LEFT``/``BACK``/… — resolved from the
+    **frozen** panel list beside the brief, not from the live style (Rule 3): a style re-cut since
+    the sale must not relabel what the customer asked for. It is the same vocabulary the guided
+    steps showed them, so the shop reads the answer under the heading the customer answered.
+    ``None`` if the frozen snapshot has no panel at that index.
+    """
+
+    panel_index: int
+    role: str | None = None
+    text: str
+    font_family: str
+    fill: str
+    #: This side carries the graduate's name, filled in per stole from the §7 class list.
+    personalise: bool = False
+
+
+class AdminOrderBriefOut(BaseModel):
+    """The customer's own answers on a guided line (T43), as the shop reads them (T44).
+
+    Read off the **frozen** ``design_json["brief"]``, never the live ``Design.brief`` — the customer
+    can go on editing their design row after checkout, and this has to say what was ordered.
+
+    It sits beside the artwork rather than instead of it, which is the whole reason T43 recorded it:
+    staff adjust the design, so *what was asked for* and *what the design now says* are two
+    questions, and only one of them is answerable from the canvas.
+
+    **Not carried:** the brief's ``reference_asset_id``. ``POST /designs/from-brief`` accepts one
+    but no shipped UI sends one, so a field here would render an id nothing can open — owned by
+    **T45**, which is the uploaded-artwork task.
+    """
+
+    sides: list[AdminOrderBriefSideOut] = Field(default_factory=list)
+    #: Anything the customer wanted the designer to know, free text, in their own words.
+    note: str | None = None
+
+
 class AdminOrderDesignOut(BaseModel):
     """The artwork on a configured line, as the staff editor loads it (T37).
 
@@ -161,6 +205,9 @@ class AdminOrderDesignOut(BaseModel):
     canvas_json: dict
     revision_count: int
     last_corrected_at: datetime | None = None
+    # The customer's answers, on a line that came from the guided steps (T44); ``None`` on a design
+    # drawn in the editor, where the canvas *is* what the customer asked for.
+    brief: AdminOrderBriefOut | None = None
 
 
 class AdminOrderItemOut(OrderItemOut):
@@ -283,6 +330,10 @@ class AdminOrderDetailOut(BaseModel):
     # document and material may be committed, so an edit there would break the promise the gate
     # exists to make. A rejection is the case this is for.
     design_editable: bool = False
+    # Whether the shop still owes this order artwork (T44). True while a guided line's generated
+    # draft has had no correction saved against it and the §8 gate has not closed. It is the queue
+    # badge's own field, served here too so the order detail says the same thing the row did.
+    needs_design: bool = False
 
     created_at: datetime
     items: list[AdminOrderItemOut] = Field(default_factory=list)

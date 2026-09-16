@@ -47,6 +47,8 @@ from app.models.order import (
 from app.models.user import UserRole
 from app.schemas.admin_order import (
     AdminOrderArtworkOut,
+    AdminOrderBriefOut,
+    AdminOrderBriefSideOut,
     AdminOrderDesignOut,
     AdminOrderDetailOut,
     AdminOrderItemOut,
@@ -238,6 +240,7 @@ async def list_orders(
     payment_method: PaymentMethod | None = None,
     print_method: PrintMethod | None = None,
     production_day: date | None = None,
+    needs_design: bool | None = None,
 ) -> tuple[Sequence[Order], dict[str, int]]:
     """Return the filtered queue plus per-status counts for the grouped view (§11).
 
@@ -250,6 +253,12 @@ async def list_orders(
     The day is a **calendar day in the shop's own timezone** (``reports.timezone``, D30), resolved
     to a half-open UTC range — a Libyan evening's work files under the day the shop worked it, not
     the UTC day that had already started.
+
+    ``needs_design`` is the designer's worklist (T44): the orders still waiting on the shop to
+    finish artwork it generated from a customer's answers. It narrows list and counts like the two
+    above, and composes with them — today's vinyl jobs that still need drawing is one query. The
+    predicate is ``admin_design.needs_design_clause``, the SQL twin of the badge's own rule; the two
+    must agree and ``test_admin_orders`` is what makes sure they do.
     """
     filters = []
     if payment_method is not None:
@@ -259,6 +268,9 @@ async def list_orders(
     if production_day is not None:
         zone, _ = await reports.shop_timezone(db)
         filters.append(_entered_production_on(*reports.day_bounds(production_day, zone)))
+    if needs_design is not None:
+        clause = admin_design.needs_design_clause()
+        filters.append(clause if needs_design else ~clause)
 
     counts_stmt = select(Order.status, func.count()).where(*filters).group_by(Order.status)
     counts_by_status = {s.value: n for s, n in (await db.execute(counts_stmt)).all()}
@@ -266,7 +278,13 @@ async def list_orders(
     list_stmt = (
         select(Order)
         .where(*filters)
-        .options(selectinload(Order.items), selectinload(Order.events))
+        .options(
+            # `design_revisions` rides along for the same reason `load_order` carries it: the queue
+            # row's `needs_design` reads that collection, and an unloaded relationship here would be
+            # IO in an async context — the `MissingGreenlet` this codebase has met twice (T38, T43).
+            selectinload(Order.items).selectinload(OrderItem.design_revisions),
+            selectinload(Order.events),
+        )
         .order_by(Order.created_at.desc())
     )
     if status is not None:
@@ -302,6 +320,7 @@ def _list_item(order: Order) -> AdminOrderListItem:
         created_at=order.created_at,
         print_methods=_print_methods(order),
         is_rush=order.is_rush,
+        needs_design=admin_design.needs_design(order),
     )
 
 
@@ -444,6 +463,41 @@ async def load_downloadable_artwork(
     return asset
 
 
+def _admin_brief(frozen: dict) -> AdminOrderBriefOut | None:
+    """The customer's answers on a guided line, or ``None`` on a design drawn in the editor (T44).
+
+    Every field comes from the one frozen snapshot: the answers from ``brief`` and each side's place
+    on the garment from the ``panels`` list ``stole_layout.freeze_style`` wrote beside them. Frozen
+    read against frozen — a style re-cut since the sale can move neither the ink nor the label over
+    it (Rule 3).
+    """
+    brief = frozen.get("brief")
+    if not isinstance(brief, dict):
+        return None
+    panels = frozen.get("panels")
+    roles = [
+        str(panel.get("role")) if isinstance(panel, dict) and panel.get("role") else None
+        for panel in (panels if isinstance(panels, list) else [])
+    ]
+    sides = []
+    for side in brief.get("sides") or []:
+        if not isinstance(side, dict):
+            continue
+        index = int(side.get("panel_index") or 0)
+        sides.append(
+            AdminOrderBriefSideOut(
+                panel_index=index,
+                role=roles[index] if 0 <= index < len(roles) else None,
+                text=str(side.get("text") or ""),
+                font_family=str(side.get("font_family") or ""),
+                fill=str(side.get("fill") or ""),
+                personalise=bool(side.get("personalise")),
+            )
+        )
+    note = brief.get("note")
+    return AdminOrderBriefOut(sides=sides, note=str(note) if note else None)
+
+
 def _admin_design(item: OrderItem) -> AdminOrderDesignOut | None:
     """The editable artwork on a configured line, or ``None`` if the line has none (T37).
 
@@ -467,6 +521,7 @@ def _admin_design(item: OrderItem) -> AdminOrderDesignOut | None:
         last_corrected_at=max(
             (revision.created_at for revision in item.design_revisions), default=None
         ),
+        brief=_admin_brief(frozen),
     )
 
 
@@ -588,6 +643,7 @@ def build_detail(
         allowed_transitions=sorted(target.value for target in _allowed_targets(order)),
         # Whether the artwork may still be corrected (T37) — false once the §8 gate has opened.
         design_editable=admin_design.is_editable(order),
+        needs_design=admin_design.needs_design(order),
         created_at=order.created_at,
         items=[
             _admin_item(item, locale=locale, scan_states=scan_states or {}) for item in order.items

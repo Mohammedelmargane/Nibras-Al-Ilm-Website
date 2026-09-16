@@ -37,6 +37,7 @@ import copy
 from dataclasses import dataclass
 from decimal import Decimal
 
+from sqlalchemy import ColumnElement, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.configurator import PrintMethod
@@ -102,6 +103,71 @@ def is_editable(order: Order) -> bool:
 def editable_items(order: Order) -> list[OrderItem]:
     """The configured lines a correction may touch — the ones with artwork to correct."""
     return [item for item in order.items if item.design_id is not None]
+
+
+# --- "Nobody has designed this yet" (T44) -----------------------------------
+#
+# **What the flag means.** A guided order (T43) arrives with artwork the *server* laid out from the
+# customer's answers — a real design, priced and manufacturable, but a draft no human has looked at.
+# Every other order arrives with artwork its customer drew. §11's queue showed them identically, so
+# the one kind that is waiting on the shop was invisible in it, and the customer's own words sat in
+# `design_json["brief"]` with no reader.
+#
+# **Why it is derived and not a column.** The fact the flag is about — *has a person touched this
+# artwork* — is already recorded, by the presence of an `OrderItemDesignRevision` row. A
+# `needs_design` column would be a second copy of that with nothing keeping the two in step, and a
+# staff button to clear it would be a third. This is the `_entered_production_on` argument again:
+# the log already records exactly this.
+#
+# **Where it ends.** :func:`is_editable` is the pre-gate half, unchanged and not re-derived — past
+# ``proof_approved`` the customer has signed off on a specific document, so whether anyone adjusted
+# it first is a settled question rather than an outstanding one. A customer who *rejects* an
+# untouched draft flips the flag back on, which is right: nobody has designed it yet, and now the
+# shop knows that is what the rejection is about.
+
+
+def _is_unworked_guided_item(item: OrderItem) -> bool:
+    """A line laid out from a brief that no correction has touched since (T44).
+
+    Reads the **frozen** ``design_json["brief"]`` rather than the live ``Design.brief`` (Rule 3):
+    the customer may go on editing their design row after checkout, and what this order is waiting
+    for is work on what it froze.
+    """
+    return bool((item.design_json or {}).get("brief")) and not item.design_revisions
+
+
+def needs_design(order: Order) -> bool:
+    """Whether this order is waiting on the shop to finish artwork it generated (T44).
+
+    The twin of :func:`needs_design_clause` — see the note there, because the two must agree.
+    """
+    return is_editable(order) and any(_is_unworked_guided_item(item) for item in order.items)
+
+
+def needs_design_clause() -> ColumnElement[bool]:
+    """:func:`needs_design` as SQL, for §11's queue filter.
+
+    **One rule with two spellings, and that is a cost worth naming.** The queue badge is computed in
+    Python off loaded rows and the filter has to run in the database over rows it has not loaded, so
+    the predicate exists twice. They are kept in one module, next to each other, and
+    ``test_admin_orders`` asserts the filtered set is exactly the badged set — that test is the only
+    thing holding them together, so it is not an optional one.
+
+    ``design_json["brief"]`` yields SQL ``NULL`` both for a line with no design at all and for a
+    design drawn in the editor, so ``IS NOT NULL`` is the same question ``.get("brief")`` asks. The
+    status and approval terms are :data:`EDITABLE_STATUSES` and ``proof_approved_at`` spelled out —
+    :func:`is_editable`'s third term (the order carries a design) is implied by having a brief.
+    """
+    return and_(
+        Order.status.in_(EDITABLE_STATUSES),
+        Order.proof_approved_at.is_(None),
+        Order.items.any(
+            and_(
+                OrderItem.design_json["brief"].is_not(None),
+                ~OrderItem.design_revisions.any(),
+            )
+        ),
+    )
 
 
 def _component(breakdown: dict, code: str) -> int:

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 
+import { BriefPanel } from "./BriefPanel";
 import {
   PROOF_SENT,
   canSendCorrectedProof,
@@ -147,6 +148,20 @@ export function DesignCorrectionPanel({
         <h2 className="text-lg font-semibold">{t("title")}</h2>
         <p className="max-w-prose text-sm text-gray-600">{t("intro")}</p>
       </div>
+
+      {/* Nobody has drawn this yet (T44). A guided order arrives carrying artwork the *server* laid
+          out from the customer's answers — real, priced and printable, but a draft. Said here as
+          well as badged in the queue, because this is the screen where the work gets done. */}
+      {order.needs_design && (
+        <div className="rounded border border-sky-300 bg-sky-50 p-3">
+          <p className="max-w-prose text-sm text-sky-900">{t("needsDesign")}</p>
+        </div>
+      )}
+
+      {/* What was asked for, beside what the design now says. Shown past the §8 gate too: the
+          editor goes away once the customer has approved, but the request is what a press operator
+          checks the finished stole against. */}
+      {design.brief && <BriefPanel brief={design.brief} />}
 
       {/* The rejection, said plainly — until the shop has corrected the design or sent a new proof.
           The §8 timeline records it as a move back to a pre-proof status, which reads as "payment

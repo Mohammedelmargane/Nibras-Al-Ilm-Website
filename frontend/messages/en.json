@@ -502,7 +502,10 @@
       "printMethod": "Print method",
       "productionDay": "Production day",
       "productionDayHint": "Shows the jobs that went into production on that day, in your local calendar. Orders not yet sent to production do not appear.",
-      "clearDay": "Clear"
+      "clearDay": "Clear",
+      "needsDesign": "Waiting on design",
+      "needsDesignOnly": "Only orders that need designing",
+      "needsDesignHint": "Orders placed through the guided steps whose artwork nobody has drawn yet. It clears as soon as you save a correction on one."
     },
     "columns": {
       "orderNumber": "Order number",
@@ -717,7 +720,16 @@
       "send": "Send the proof to the customer",
       "sending": "Sending…",
       "openAgain": "Change the design again",
-      "sent": "The corrected proof is ready with a new link. Send it to the customer from “Send on WhatsApp” above."
+      "sent": "The corrected proof is ready with a new link. Send it to the customer from “Send on WhatsApp” above.",
+      "needsDesign": "This customer answered the guided steps instead of designing. The artwork below was laid out by the system from their answers — nobody has drawn it yet. Read what they asked for, then correct the design and send them the proof."
+    },
+    "needsDesignFlag": "Needs design",
+    "brief": {
+      "title": "What the customer asked for",
+      "intro": "Their own answers from the guided steps, frozen when the order was placed. The artwork changes as you work on it; this does not.",
+      "sideIndex": "Side {index}",
+      "personalised": "A name on each stole",
+      "note": "Note for the designer"
     }
   },
   "AdminConfigurator": {

@@ -17,9 +17,9 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T43 and not inherited:** `make lint` clean · `make test`
-**1868** backend + **707** frontend green · `make build` green with the §14 bundle budget
-at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
+**The state of the gate, re-measured at T44 and not inherited:** `make lint` clean · `make test`
+**1877** backend + **707** frontend green · `make build` green with the §14 bundle budget
+at 103.0/115.0 kB shared and **172.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
 dump→restore→compare verified at head (32 tables, 111 rows), measured at T24 · `make loadcheck`
@@ -37,7 +37,20 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T43 (post-Phase-7) — ordering a stole without designing it**
+Last completed task: **T44 (post-Phase-7) — the shop's half of the guided order**
+(2026-09-17), the second half of T43's flow and what makes it usable end to end. A guided order
+arrives carrying artwork the **server** laid out from the customer's answers — real, priced,
+printable, and a draft nobody has looked at — and §11's queue showed it exactly like an order whose
+customer drew their own. **The queue now badges it and filters to it**, so the designer has a
+worklist the way the vinyl operator has one; **the customer's own answers are shown beside the
+editor**, read off the frozen `design_json["brief"]` so they keep saying what was ordered however
+much the artwork is then adjusted; and **the editor opening on these orders — which was already
+true — is now pinned by a test** rather than assumed. The flag is **derived, not stored**: an order
+needs design while it is pre-gate and carries a brief with no correction saved against it, so
+saving one clears it and nobody has a checkbox to forget. **Still owed:** artwork made in
+Canva/Photoshop/SkyCut, which needs a proof and production files staff upload (**T45**).
+
+Previous task: **T43 (post-Phase-7) — ordering a stole without designing it**
 (2026-09-16), the first half of a flow the product owner asked for: *"let's add a new workflow …
 easy steps where the customer goes into steps until they finish and order in the end"*. Plenty of
 customers want a personal stole and not a design tool. `/order-stole` asks six questions — the cut,
@@ -52,7 +65,7 @@ editor. **Not built yet, and owned:** the staff half — a "needs design" flag a
 opening on these orders (**T44**) — and artwork made in Canva/Photoshop/SkyCut, which needs a proof
 and production files staff upload (**T45**).
 
-Previous task: **T42 (post-Phase-7) — phones take digits only, a second phone, and a
+Before that: **T42 (post-Phase-7) — phones take digits only, a second phone, and a
 table of delivery cities** (2026-09-16), three requests from the product owner's seventh manual
 pass. **Every phone field accepts digits only** — anything else is dropped as it is typed, Arabic-Indic
 digits are converted rather than erased, and the server refuses a non-digit number on its own. **An
@@ -63,7 +76,7 @@ fee, plus "Other city" at a default fee. The fees are **placeholders** in one ma
 `DELIVERY_CITIES` in `backend/scripts/seed.py`, written by the new `make seed-shipping` (safe over
 orders), and editable live in the new **Admin → Shipping** table.
 
-Before that: **T41 (post-Phase-7) — rush changed nothing, pickup was asked for an
+And before that: **T41 (post-Phase-7) — rush changed nothing, pickup was asked for an
 address, and cash on pickup paid for a delivery** (2026-09-15), four findings from the product
 owner's seventh manual pass, each decided with them before any code. **Rush** had a fee seeded at 0
 and — the code half — no staff screen that read `order.is_rush`, so a rush order looked like any
@@ -75,7 +88,7 @@ pickup with a delivery (and cash on delivery with a pickup), so "cash on pickup"
 a shipping charge. **The COD surcharge is removed** at the owner's choice over a zero Setting — a
 recorded deviation from §10; the COD order cap stays.
 
-And before that: **T40 (post-Phase-7) — a template's print method stuck to the order**
+Earlier: **T40 (post-Phase-7) — a template's print method stuck to the order**
 (2026-09-14), found by the product owner on the sixth manual pass: *"if i choose the ready made
 designs it will automatically choose sublimation and it will stay on sublimation in the order even if
 i changed it vinyl"*. Loading a template writes the `Design` row the moment it loads, with the
@@ -86,7 +99,7 @@ same fault, and a colour changed after the first save was lost the same way. `PU
 carries `stole_base_id` and `method` and saves both; the editor sends them on every autosave, manual
 save and unload save.
 
-Earlier: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
+Earlier still: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
 (2026-09-14), two changes asked for by the product owner on the sixth manual pass: *"when i finish the
 edit design the message that says customer rejected this proof should not be still in there"*, and
 *"i should not have to go down again to click proof sent but it should show next to the save edit"*.
@@ -97,7 +110,7 @@ sent, a **Send the proof to the customer** button sits where the save button was
 from server fields (a new `last_corrected_at` on the design block, beside `proof_sent_at` and
 `allowed_transitions`), so a reload shows what the click showed.
 
-Earlier still: **T38 (post-Phase-7) — saving a design correction always showed an error**
+Earlier again: **T38 (post-Phase-7) — saving a design correction always showed an error**
 (2026-09-13), found by the product owner on the sixth manual pass: *"when a customer rejects the
 design and then i try to make it right and edit anything and click on save design i get an error"*.
 The correction **was saved** every time — the dev database held five revision rows for NB-2026-0005,
@@ -110,7 +123,7 @@ never succeed. Fixed by expiring and re-reading the graph through `load_order`, 
 `revision_count` current, and pinned by a route-level test that failed with the exact
 `MissingGreenlet` before the fix.
 
-Earlier again: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
+Earlier yet: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
 (2026-09-13), found by the product owner on the fifth manual pass: *"if a customer refuse and didn't
 aprove the design there's nothing on my end to do again"*. They were right, and it was worse than a
 missing button. Rejecting returns the order to a pre-proof state where §8 **does** offer "send the
@@ -126,7 +139,7 @@ happened), and `reject` hardcoded `payment_confirmed` — written when bank tran
 route there — so after T33 a rejected **cash** order was stamped paid while `payment_status` was
 still `pending`.
 
-Earlier yet: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
+Further back: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
 standing recommendation from the four manual passes, now built. One test per **placeable** payment
 method walks a real checkout all the way to production files — `POST /checkout`,
 `verify_payment` or nothing at all for cash, `transition_order(proof_sent)`, the customer's token,
@@ -135,7 +148,7 @@ Verified by reverting each fix in turn rather than asserted: with T33 backed out
 fail, with T34 backed out three fail. The suite had 1810 passing tests and not one of them asked
 *can the shop reach the gate at all*.
 
-Further back: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
+Before those: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
 the product owner as the version that needs no provider. §10 makes WhatsApp primary and
 `whatsapp._deliver` is a stub, so every notification the system composed reached nobody; the shop
 now opens a `wa.me` link with the message already written. **It closes the complaint that began this
@@ -147,7 +160,7 @@ full international digits and `customer_phone` is free text, so `core/whatsapp` 
 spelling a customer types (18 tests), yields **no link at all** when there are no usable digits, and
 takes the country code from a `Setting` rather than guessing a country.
 
-Before those: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+And earlier: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
 (2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
 and the production files rendered three. `_document_artefacts` renders one proof **per pressed
 panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
@@ -157,7 +170,7 @@ proof is now one PDF with a page per inked panel (`merge_pdfs`, the byte-level t
 only of the class path — an ordinary order's artefacts are a fully-materialised list that
 interleaves manufacturing *first*.
 
-And earlier: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
+Earlier again still: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
 undeliverable** (2026-09-12), found by the product owner on the third manual pass and **a larger
 blocker than T32's**. `payment_confirmed` is reachable only through `verify_payment`, which requires
 bank transfer's `awaiting_verification`; both cash methods sit at `pending`, so from
@@ -982,6 +995,59 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T44 (post-Phase-7) — the shop's half of the guided order** (2026-09-17). SPEC §11, §8,
+  §5 (extension), §7. Backend + admin UI. deps: T43, T37/T39.
+  - **What was missing.** T43 shipped the customer half and named the gap in its own entry: *"a
+    'needs design' flag and the store editor opening on these orders"*. A guided order arrived
+    carrying artwork the **server** laid out from six answers — a real design, priced and
+    manufacturable, but a draft no human had looked at — and §11's queue showed it exactly like an
+    order whose customer drew their own. The customer's own words, frozen at checkout into
+    `order_item.design_json["brief"]`, were written by checkout and **read by nothing**.
+  - **One of the three was already true, and is now pinned rather than assumed.** `is_editable`
+    asks for a `design_id` and a pre-gate status, and a guided design is an ordinary `Design`, so
+    the correction editor already opened on these orders. That is the half of the task that needed
+    no code, which makes it the half most able to break quietly later; it has its own test now.
+  - **The flag is derived, and that was the decision the task turned on** (taken with the product
+    owner before any code, over a stored column and a staff "artwork ready" button). An order
+    **needs design** while `is_editable(order)` **and** some line carries a frozen `brief` with no
+    `OrderItemDesignRevision` against it. The fact the flag is about — *has a person touched this
+    artwork* — is already recorded by the revision row, so a column would be a second copy with
+    nothing keeping the two in step and the button a third. It clears the moment a correction is
+    saved, ends when the customer approves, and **flips back on when a customer rejects an untouched
+    draft** — which is right, and is the case it is most worth having.
+  - **The cost of that choice, named:** the rule exists in two spellings, `needs_design` in Python
+    for the badge and `needs_design_clause` in SQL for the filter, because one runs over loaded
+    relationships and the other over rows nobody has loaded. They live next to each other in
+    `services/admin_design`, and `test_admin_orders` asserts the filtered set **is** the badged set
+    by set equality rather than a hand-written list. That test is the only thing holding them
+    together, and it is written to say so.
+  - **The brief is read frozen (Rule 3).** Staff see `design_json["brief"]`, never the live
+    `Design.brief` — the customer's design row stays theirs to edit after checkout, and a test
+    edits it and asserts the order does not notice. Each side's place on the garment is resolved
+    from the frozen `panels` list beside the answers, so a style re-cut since the sale can move
+    neither the ink nor the label over it, and it is labelled through `GuidedOrder.panelRole` —
+    the same words the customer answered under (Rule 4).
+  - **Shown past the §8 gate on purpose.** The correction editor disappears once the customer has
+    approved; the brief does not. *What did they ask for* is what a press operator checks a
+    finished stole against.
+  - **The UI.** A **Needs design** badge on the queue row beside the rush flag, a checkbox that
+    narrows the queue to those orders (list **and** counts, like every other filter on it), and on
+    the order detail the brief plus a line saying the artwork was laid out from the answers and
+    nobody has drawn it yet. All strings in both message files; logical properties only.
+  - **Tests.** `test_admin_design.py` (+8): the flag through its whole life — placed, corrected,
+    approved, rejected — the editor opening on a guided order and a correction saving, the brief
+    reaching staff frozen with roles resolved, and an editor-made order carrying neither.
+    `test_admin_orders.py` (+1): the filter/badge set equality, `needs_design=false` as the
+    complement, and the counts narrowing. One test drives the whole round trip over HTTP — the
+    queue lists the job, the correction route saves, the queue drops it.
+  - **Not built (owned, not deferred):** artwork made outside the system is **T45**. Both gaps this
+    leaves are entered under "Known gaps / deferred" in this same commit with owners.
+  - **Verified:** `make lint` clean; `make test` **1877** backend (+9) + **707** frontend green;
+    `make build` green — `/configure` **172.0**/180.0 kB and shared 103.0/115.0 kB, both inside the
+    §14 budgets, and the admin order detail 171 kB first load; `make openapi` regenerated
+    `openapi.json` and the Bruno collection (one new query parameter). No migration — the flag is
+    derived and the brief column already existed (T43, `f1b3d5c7e9a2`). `make test-e2e` not run:
+    the dev API holds :8000.
 - **T43 (post-Phase-7) — the guided order: a stole ordered by answering questions** (2026-09-16).
   SPEC §5 (extension), §7, §13.1. Backend + storefront. deps: Phase-3 T5/T6, Phase-6 T7.
   - **The ask.** *"the design ur own stole might not every customer like even tho they want it
@@ -10994,6 +11060,28 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > Each correction is written **into the entry** rather than appended as a note, so a later reader
 > meets the true state first and the history second.
 
+- **A guided customer can describe a logo but cannot attach one — carried with a named trigger**
+  (T43/T44, 2026-09-17; **owner: T45**). `POST /designs/from-brief` accepts a
+  `reference_asset_id` and the brief records it, but **no shipped UI ever sends one**:
+  `GuidedOrderView` collects the free-text note and nothing else. So a customer who wants their
+  university crest on the stole can say so in words and cannot hand over the file, and staff have
+  no route to open one if a client posted it anyway — `admin_orders.find_artwork_item` resolves
+  §9 uploads by `uploaded_asset_id`, which a brief's reference is not. **Not closed at T44 because
+  a reader for something nothing writes is dead code**, and the upload step, the §9 scan gate it
+  would have to pass and the staff download are one piece of work, not three. **The trigger:** T45,
+  which is the uploaded-artwork task and owns the whole of it. **The route out today** is the note
+  plus a WhatsApp message — the shop already has click-to-send on the order (T35).
+
+- **A correction edits only the first configured line of a multi-line order — carried with a named
+  trigger** (T37, 2026-09-13; re-measured at T44, 2026-09-17; **owner: the shop**).
+  `DesignCorrectionPanel` picks `items.find(item => item.design !== null)`, so an order carrying two
+  configured stoles exposes the editor for the first and no way to reach the second. The *route*
+  takes an `item_id` and would correct either, so this is a screen limitation and not a server one.
+  Unchanged by T44, which widened what the panel *shows* and not which line it edits, and recorded
+  here rather than left in the T37 write-up where no audit would find it. **The trigger:** a real
+  order arriving with two configured lines that both need correcting. **The route out today** is to
+  correct the first line, or cancel and re-take the order as two.
+
 - **The staff design editor cannot open a stole the shop has since retired — an accepted risk with a
   name against it** (T37, 2026-09-13; owner: the shop). A correction is re-validated live for
   everything but the panel geometry (Rule 3), so `validate_design` refuses `design.stole_inactive`
@@ -12121,8 +12209,10 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
   ordinary `Design` from the customer's answers, so §4, §7, §8 and §6 are untouched; the one new
   column is `design.brief`, which records the answers rather than modelling anything. **Cost, named:**
   the artwork a customer approves at the §8 gate is now usually the *shop's* work rather than their
-  own, which puts more weight on that gate than §5 assumed — and the staff half that makes the flow
-  usable end to end (T44/T45) is not built yet.
+  own, which puts more weight on that gate than §5 assumed. **The staff half landed at T44**
+  (2026-09-17): the queue badges and filters the orders waiting on a designer, and the customer's
+  own answers are shown beside the editor, read frozen. What remains of the original "not built yet"
+  is artwork made outside the system, **owned by T45** and carried under "Known gaps / deferred".
 - **Admin → Shipping — a delivery-city table beyond §11's list of admin surfaces** (T42, 2026-09-16
   — `api/admin/shipping.py`, `services/admin_shipping.py`; asked for by the product owner). §10 models
   delivery as `ShippingZone` × `ShippingRate`, and §11's admin surfaces do not include editing either,

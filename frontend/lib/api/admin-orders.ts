@@ -61,6 +61,10 @@ export const adminOrderListItemSchema = z.object({
   print_methods: z.array(z.string()),
   // §4's rush request, frozen at checkout — the customer was told it moves the order up the queue.
   is_rush: z.boolean(),
+  // Whether the shop still owes this order artwork (T44). True while a guided order's generated
+  // draft has had no correction saved against it. Server-derived, like `allowed_transitions`: the
+  // rule is business logic and a second copy of it here is a copy that drifts.
+  needs_design: z.boolean(),
 });
 
 export const adminOrderQueueSchema = z.object({
@@ -129,6 +133,31 @@ export const adminOrderArtworkSchema = orderArtworkSchema.extend({
   preview_available: z.boolean(),
 });
 
+// What the customer asked for on one side of the stole, and what they asked for overall (T43's
+// brief, read by staff at T44).
+//
+// The **frozen** brief, like the canvas beside it: the customer's own `Design` row stays theirs to
+// edit after checkout, and this has to keep saying what was ordered (Rule 3). It sits beside the
+// artwork rather than instead of it, because staff adjust the design — so *what was asked for* and
+// *what the design now says* are two questions and only one is answerable from the canvas.
+export const adminOrderBriefSideSchema = z.object({
+  panel_index: z.number().int(),
+  // The panel's place on the garment (LEFT/RIGHT/BACK/BAND), from the frozen panel list. Labelled
+  // through `GuidedOrder.panelRole` — the same words the customer answered under.
+  role: z.string().nullable(),
+  text: z.string(),
+  font_family: z.string(),
+  fill: z.string(),
+  // This side carries the graduate's name, filled in per stole from the §7 class list.
+  personalise: z.boolean(),
+});
+
+export const adminOrderBriefSchema = z.object({
+  sides: z.array(adminOrderBriefSideSchema),
+  // Anything the customer wanted the designer to know, in their own words.
+  note: z.string().nullable(),
+});
+
 // The editable artwork on a configured line (T37) — what the correction editor opens.
 //
 // The **frozen** `design_json["canvas_json"]`, not the live `Design` row: the customer may have
@@ -147,6 +176,9 @@ export const adminOrderDesignSchema = z.object({
   // When the latest correction was saved, null if there has been none (T39). Compared with the
   // rejection and with `proof_sent_at` in `lib/admin/proof-correction`.
   last_corrected_at: z.string().nullable(),
+  // The customer's answers, on a line that came from the guided steps (T44); null on a design drawn
+  // in the editor, where the canvas *is* what the customer asked for.
+  brief: adminOrderBriefSchema.nullable(),
 });
 
 // The customer's frozen line, with the roster and the artwork widened for staff. `.extend` rather
@@ -208,6 +240,9 @@ export const adminOrderDetailSchema = z.object({
   // be committed. Server-derived for the same reason `allowed_transitions` is: there is no second
   // copy of the rule here to drift from the one that is enforced.
   design_editable: z.boolean(),
+  // Whether the shop still owes this order artwork (T44) — the queue badge's own field, served here
+  // too so the detail says the same thing the row did.
+  needs_design: z.boolean(),
   created_at: z.string(),
   items: z.array(adminOrderItemSchema),
   events: z.array(orderEventSchema),
@@ -219,6 +254,8 @@ export type AdminPayment = z.infer<typeof adminPaymentSchema>;
 export type AdminUnit = z.infer<typeof adminUnitSchema>;
 export type AdminPersonalization = z.infer<typeof adminPersonalizationSchema>;
 export type AdminOrderArtwork = z.infer<typeof adminOrderArtworkSchema>;
+export type AdminOrderBriefSide = z.infer<typeof adminOrderBriefSideSchema>;
+export type AdminOrderBrief = z.infer<typeof adminOrderBriefSchema>;
 export type AdminOrderDesign = z.infer<typeof adminOrderDesignSchema>;
 export type AdminOrderItem = z.infer<typeof adminOrderItemSchema>;
 export type AdminOrderDetail = z.infer<typeof adminOrderDetailSchema>;
@@ -231,6 +268,10 @@ export type AdminOrderFilters = {
   // own timezone (`reports.timezone`). The day an order went **onto the bench** — its
   // `in_production` transition — not the day it was ordered.
   productionDay?: string;
+  // The designer's worklist (T44): only the orders still waiting on the shop to finish artwork it
+  // generated from a customer's answers. Undefined is "don't care"; `false` is the everything-else
+  // queue rather than a synonym for unfiltered.
+  needsDesign?: boolean;
 };
 
 // JSON mutation with the CSRF token replayed in the configured header (§13.7), mirroring admin.ts.
@@ -248,6 +289,7 @@ export function listAdminOrders(filters: AdminOrderFilters = {}): Promise<AdminO
     payment_method: filters.paymentMethod,
     print_method: filters.printMethod,
     production_day: filters.productionDay,
+    needs_design: filters.needsDesign === undefined ? undefined : String(filters.needsDesign),
   });
   return apiFetch(`/admin/orders${query}`, adminOrderQueueSchema);
 }

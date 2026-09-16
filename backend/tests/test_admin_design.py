@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import pytest
 from app.models.order import Order, OrderItemDesignRevision, OrderStatus, PaymentStatus
+from app.models.user import UserRole
 from app.services import admin_design, admin_orders
 from app.services import design_validation as validation
 from app.services import proof as proof_service
@@ -433,3 +434,299 @@ async def test_the_correction_route_saves_and_returns_the_corrected_order(
     assert design["last_corrected_at"] is not None
     assert body["order"]["design_editable"] is True
     assert body["order"]["events"][-1]["note"] == "fixed the year per WhatsApp"
+
+
+# --- "Nobody has designed this yet" (T44) ------------------------------------------------------
+#
+# A guided order (T43) arrives carrying artwork the **server** laid out from the customer's answers.
+# It is a real design — priced, validated, manufacturable — but a draft no human has looked at, and
+# until T44 §11's queue showed it exactly like an order whose customer drew their own. These tests
+# are about the one question the flag answers, at each point where the answer changes.
+
+
+def _guided_body(seed, *, note: str | None = "ضعوا شعار الجامعة فوق الاسم") -> dict:
+    """The six steps' answers, as `GuidedOrderView` posts them: text on both sides of the stole."""
+    body: dict = {
+        "stole_base_id": seed.stole_base_id,
+        "method": "sublimation",
+        "sides": [
+            {
+                "panel_index": 0,
+                "text": "خريج 2026",
+                "font_family": "Cairo",
+                "fill": "#ffffff",
+                "personalise": False,
+            },
+            {
+                "panel_index": 1,
+                "text": "Class of 2026",
+                "font_family": "Cairo",
+                "fill": "#ffffff",
+                "personalise": False,
+            },
+        ],
+    }
+    if note is not None:
+        body["note"] = note
+    return body
+
+
+async def _place_guided_order(
+    client: AsyncClient, headers: dict[str, str], seed, *, note: str | None = "شعار الجامعة"
+) -> str:
+    """A stole ordered by answering the steps — no editor, no canvas the customer ever touched.
+
+    The total is confirmed in two passes rather than hardcoded: the server lays the text out and
+    auto-fits it, so the printed area — and therefore §4's total — is the layout's output, not a
+    number this test is entitled to know in advance. The 409 carries the real one, which is exactly
+    what a customer's browser re-confirms when a price moves under them.
+    """
+    from tests.test_checkout import _add_design, _checkout_body
+
+    resp = await client.post(
+        "/designs/from-brief", json=_guided_body(seed, note=note), headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    await _add_design(client, headers, resp.json()["id"], qty=1)
+
+    body = _checkout_body(rate_id=seed.tripoli_flat_rate_id, grand_total=0)
+    resp = await client.post("/checkout", json=body, headers=headers)
+    assert resp.status_code == 409, resp.text
+    body["expected_grand_total"] = resp.json()["detail"]["grand_total"]
+
+    resp = await client.post("/checkout", json=body, headers=headers)
+    assert resp.status_code == 201, resp.text
+    return resp.json()["order_number"]
+
+
+async def _staff_load(db: AsyncSession, order_number: str) -> Order:
+    """The order as the admin routes see it, `design_revisions` included.
+
+    `needs_design` reads that collection, so it must be loaded — and the correction route's own
+    `expire_all()` + re-read is copied here for the same reason it exists there (T38): a revision
+    row written by FK is invisible to an item already in the identity map, so an order re-read
+    without expiring first still reports the count it had before the correction.
+    """
+    db.expire_all()
+    order = await admin_orders.load_order(db, order_number)
+    assert order is not None
+    return order
+
+
+async def test_a_guided_order_needs_design_until_the_shop_touches_it(
+    checkout_client: AsyncClient, db_session: AsyncSession, seed
+) -> None:
+    """The flag's whole job: this order is waiting on a designer, and then it is not."""
+    headers = await _guest(checkout_client)
+    number = await _place_guided_order(checkout_client, headers, seed)
+    order = await _staff_load(db_session, number)
+
+    assert admin_design.needs_design(order) is True
+
+    await admin_design.correct_design(
+        db_session,
+        order,
+        admin_design.editable_items(order)[0],
+        canvas_json=_corrected_canvas(),
+        actor="admin@nibras.test",
+        note="drew the university crest above the name",
+    )
+    await db_session.flush()
+    order = await _staff_load(db_session, number)
+
+    assert admin_design.needs_design(order) is False, (
+        "a correction is the shop saying it has done the work; the flag must not survive it"
+    )
+
+
+async def test_an_order_designed_in_the_editor_never_needs_design(
+    checkout_client: AsyncClient, db_session: AsyncSession, seed
+) -> None:
+    """The customer drew this one. There is no brief, and nothing is owed."""
+    headers = await _guest(checkout_client)
+    number = await _place_configured_order(checkout_client, headers, seed, method="bank_transfer")
+    order = await _staff_load(db_session, number)
+
+    assert order.items[0].design_json.get("brief") is None
+    assert admin_design.needs_design(order) is False
+
+
+async def test_the_gate_closing_ends_the_need_even_on_an_untouched_draft(
+    checkout_client: AsyncClient, db_session: AsyncSession, seed, media_root
+) -> None:
+    """A customer who approves the generated draft has settled it — nobody owes any more work.
+
+    The flag is about work outstanding *before* §8's gate. Past it the customer has signed off on a
+    specific document, so whether a designer adjusted it first is a closed question.
+    """
+    headers = await _guest(checkout_client)
+    number = await _place_guided_order(checkout_client, headers, seed)
+    order = await _staff_load(db_session, number)
+    await admin_orders.verify_payment(db_session, order, actor="admin")
+    await admin_orders.transition_order(
+        db_session, order, to_status=OrderStatus.proof_sent, actor="admin"
+    )
+
+    # Sent but unanswered: still nobody's work, and the shop should still see that.
+    assert admin_design.needs_design(order) is True
+
+    await proof_service.approve(db_session, order.proof_token)
+    assert admin_design.needs_design(order) is False
+
+
+async def test_a_rejected_untouched_draft_needs_design_again(
+    checkout_client: AsyncClient, db_session: AsyncSession, seed, media_root
+) -> None:
+    """The case the flag is most worth having: the customer refused a draft nobody drew.
+
+    The correction panel already says *a proof was rejected*; the flag says the more useful thing —
+    that no designer has ever been near this artwork, which is very likely what the rejection is
+    about.
+    """
+    headers = await _guest(checkout_client)
+    number = await _place_guided_order(checkout_client, headers, seed)
+    order = await _staff_load(db_session, number)
+    await admin_orders.verify_payment(db_session, order, actor="admin")
+    await admin_orders.transition_order(
+        db_session, order, to_status=OrderStatus.proof_sent, actor="admin"
+    )
+    await proof_service.reject(db_session, order.proof_token, note="the crest is missing")
+
+    assert admin_design.needs_design(order) is True
+
+
+async def test_the_correction_editor_opens_on_a_guided_order(
+    checkout_client: AsyncClient, db_session: AsyncSession, seed
+) -> None:
+    """Pinned rather than assumed: a guided design is an ordinary design, so the editor opens on it.
+
+    This was already true when T44 started — `is_editable` asks for a `design_id` and a pre-gate
+    status, and T43's flow produces both — and a test is the difference between *true* and *known
+    to be true*. It is the half of T44 that needed no code, so it is the half most able to break
+    quietly later.
+    """
+    headers = await _guest(checkout_client)
+    number = await _place_guided_order(checkout_client, headers, seed)
+    order = await _staff_load(db_session, number)
+
+    assert admin_design.is_editable(order) is True
+    assert len(admin_design.editable_items(order)) == 1
+
+    result = await admin_design.correct_design(
+        db_session,
+        order,
+        admin_design.editable_items(order)[0],
+        canvas_json=_corrected_canvas(),
+        actor="admin@nibras.test",
+        note="tidied the spacing",
+    )
+    assert result.item.design_json["canvas_json"]["objects"][0]["text"] == "خريج 2027"
+
+
+async def test_the_brief_reaches_staff_and_is_the_frozen_one(
+    checkout_client: AsyncClient, db_session: AsyncSession, seed
+) -> None:
+    """What was asked for, beside what the design now says — read off the frozen snapshot (Rule 3).
+
+    The customer's `Design` row stays theirs to edit after checkout. If the shop read *that*, the
+    brief would drift out from under a placed order, which is the one thing it exists not to do.
+    """
+    from app.models.design import Design
+    from app.services import pricing
+
+    headers = await _guest(checkout_client)
+    number = await _place_guided_order(checkout_client, headers, seed)
+    order = await _staff_load(db_session, number)
+
+    async def brief_as_staff_read_it():
+        detail = admin_orders.build_detail(
+            order,
+            locale="ar",
+            currency=await pricing.resolve_currency(db_session),
+            role=UserRole.admin,
+            scan_states={},
+        )
+        return detail.items[0].design.brief
+
+    brief = await brief_as_staff_read_it()
+    assert brief is not None
+    assert [side.text for side in brief.sides] == ["خريج 2026", "Class of 2026"]
+    assert brief.note == "شعار الجامعة"
+    # The side's place on the garment, resolved from the frozen panel list beside the answers — the
+    # same vocabulary the steps showed the customer, so staff read the answer under its own heading.
+    assert [side.role for side in brief.sides] == ["LEFT", "RIGHT"]
+
+    # Now the customer edits their own design row. The order must not notice.
+    design = await db_session.scalar(select(Design).where(Design.id == order.items[0].design_id))
+    assert design is not None
+    design.brief = {"sides": [], "note": "something else entirely"}
+    await db_session.flush()
+
+    assert (await brief_as_staff_read_it()).note == "شعار الجامعة"
+
+
+async def test_an_editor_design_carries_no_brief_block(
+    checkout_client: AsyncClient, db_session: AsyncSession, seed
+) -> None:
+    """`brief` is `None` on a drawn design — there, the canvas *is* what the customer asked for."""
+    from app.services import pricing
+
+    headers = await _guest(checkout_client)
+    number = await _place_configured_order(checkout_client, headers, seed, method="bank_transfer")
+    order = await _staff_load(db_session, number)
+
+    detail = admin_orders.build_detail(
+        order,
+        locale="ar",
+        currency=await pricing.resolve_currency(db_session),
+        role=UserRole.admin,
+        scan_states={},
+    )
+    assert detail.items[0].design is not None
+    assert detail.items[0].design.brief is None
+    assert detail.needs_design is False
+
+
+async def test_the_queue_drops_a_guided_order_once_the_shop_has_drawn_it(
+    checkout_client: AsyncClient, db_session: AsyncSession, seed
+) -> None:
+    """The designer's worklist, end to end over HTTP: it lists the job, then it does not.
+
+    Driven through the routes rather than the services because the round trip is the thing — a queue
+    that still lists an order the designer has just finished is the same failure as never listing
+    it, and neither service alone can show that.
+    """
+    from tests.test_admin_orders import _login_admin
+
+    headers = await _guest(checkout_client)
+    number = await _place_guided_order(checkout_client, headers, seed)
+    order = await _staff_load(db_session, number)
+    item_id = str(admin_design.editable_items(order)[0].id)
+    admin = await _login_admin(db_session, checkout_client)
+
+    resp = await checkout_client.get(
+        "/admin/orders", params={"needs_design": "true"}, headers=admin
+    )
+    assert resp.status_code == 200, resp.text
+    assert [o["order_number"] for o in resp.json()["orders"]] == [number]
+
+    resp = await checkout_client.post(
+        f"/admin/orders/{number}/design-correction",
+        json={
+            "item_id": item_id,
+            "canvas_json": _corrected_canvas(),
+            "note": "drew the crest and squared the baseline",
+        },
+        headers=admin,
+    )
+    assert resp.status_code == 200, resp.text
+    detail = resp.json()["order"]
+    assert detail["needs_design"] is False
+    # The brief survives the correction — that is the point of keeping it beside the artwork rather
+    # than reading the request back out of the canvas.
+    assert detail["items"][0]["design"]["brief"]["note"] == "شعار الجامعة"
+
+    resp = await checkout_client.get(
+        "/admin/orders", params={"needs_design": "true"}, headers=admin
+    )
+    assert resp.json()["orders"] == []

@@ -125,6 +125,7 @@ async def _seed_order(
     print_area: tuple[int, int] = (WIDTH_MM, HEIGHT_MM),
     panels: tuple[int, int] | None = None,
     style: StoleStyle | None = None,
+    brief: dict | None = None,
 ) -> Order:
     """A placed order carrying one configured-design line, frozen exactly as checkout freezes it."""
     if style is None:
@@ -186,6 +187,9 @@ async def _seed_order(
                 "stole_base_id": stole.id,
                 "method": method,
                 **stole_layout.freeze_style(style),
+                # The customer's own answers, on a line that came from the guided steps (T43).
+                # Checkout writes it the same way — only when there is one to write.
+                **({"brief": brief} if brief else {}),
             },
             price_breakdown={},
             quantity=3,
@@ -212,7 +216,12 @@ async def _seed_order(
     loaded = await db.scalar(
         select(Order)
         .where(Order.id == order.id)
-        .options(selectinload(Order.items), selectinload(Order.events))
+        .options(
+            # `design_revisions` rides along because callers ask whether the shop has corrected this
+            # order's artwork yet (T44's `needs_design`), and that is the collection it reads.
+            selectinload(Order.items).selectinload(OrderItem.design_revisions),
+            selectinload(Order.events),
+        )
     )
     assert loaded is not None
     return loaded
