@@ -1181,6 +1181,48 @@
         }
       }
     },
+    "/designs/from-brief": {
+      "post": {
+        "tags": [
+          "designs"
+        ],
+        "summary": "Create Design From Brief",
+        "description": "Build a design from the guided steps (T43) — the customer answers, the server lays it out.\n\nThe same rate limit and the same validation as any other design save: what comes back is an\nordinary design, which is what lets a guided order use the cart, the §4 pricing, the §8 proof\ngate and the §6 production pipeline unchanged. ``guided.*`` codes are what this flow alone can\nrefuse (a side the stole does not have, a brief with nothing on it); ``design.*`` codes are the\nshared validator's, and mean the same here as in the editor.",
+        "operationId": "create_design_from_brief_designs_from_brief_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuidedOrderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DesignOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/designs/from-template": {
       "post": {
         "tags": [
@@ -8440,6 +8482,100 @@
         ],
         "title": "GuestResponse",
         "description": "Returned when a guest session is established (no account)."
+      },
+      "GuidedOrderRequest": {
+        "properties": {
+          "stole_base_id": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Stole Base Id"
+          },
+          "method": {
+            "$ref": "#/components/schemas/PrintMethod"
+          },
+          "sides": {
+            "items": {
+              "$ref": "#/components/schemas/GuidedSideRequest"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Sides"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reference_asset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Asset Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stole_base_id",
+          "method",
+          "sides"
+        ],
+        "title": "GuidedOrderRequest",
+        "description": "A stole ordered by answering questions: the stole, the method, and each side's text."
+      },
+      "GuidedSideRequest": {
+        "properties": {
+          "panel_index": {
+            "type": "integer",
+            "maximum": 15.0,
+            "minimum": 0.0,
+            "title": "Panel Index"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Text"
+          },
+          "font_family": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Font Family"
+          },
+          "fill": {
+            "type": "string",
+            "pattern": "^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$",
+            "title": "Fill"
+          },
+          "personalise": {
+            "type": "boolean",
+            "title": "Personalise",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "panel_index",
+          "text",
+          "font_family",
+          "fill"
+        ],
+        "title": "GuidedSideRequest",
+        "description": "What the customer wants on one side of the stole.\n\n``panel_index`` is the side's position in the style's own panel list, as\n``GET /configurator/stoles`` returns it — the client names a side the shop defined rather than\ninventing one. ``fill`` is the ink colour: a vinyl swatch's hex, or the colour picked for\nsublimation; the validator holds it to the §5.1 palette rules either way (Rule 3)."
       },
       "HTTPValidationError": {
         "properties": {

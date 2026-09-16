@@ -125,6 +125,7 @@ async def create_design(
     method: PrintMethod,
     canvas_json: dict,
     thumbnail_url: str | None = None,
+    brief: dict | None = None,
 ) -> Design:
     """Validate (Rule 3) then persist a new design; return it with a fresh ``share_token``.
 
@@ -149,6 +150,11 @@ async def create_design(
         method=method,
         canvas_json=canvas_json,
         thumbnail_url=thumbnail_url,
+        # The guided flow's record of what the customer asked for (T43); ``None`` for a design drawn
+        # in the editor. Written **with** the row rather than set on it afterwards: a second UPDATE
+        # leaves the ``updated_at`` the trigger refreshes unloaded, and reading it back to serialise
+        # the response is then a lazy load in async code (T38's `MissingGreenlet`).
+        brief=brief,
         share_token=secrets.token_urlsafe(_SHARE_TOKEN_BYTES),
     )
     db.add(design)

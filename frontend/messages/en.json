@@ -1248,6 +1248,61 @@
       "personalization_master_has_no_fields": "Mark a text box as a personalised field before starting a class list."
     }
   },
+  "GuidedOrder": {
+    "title": "Order a custom stole",
+    "intro": "Answer a few questions and we design it for you. You'll see the finished design for approval before anything is printed.",
+    "steps": {
+      "style": "Stole",
+      "colour": "Colour",
+      "method": "Printing",
+      "sides": "What it says",
+      "quantity": "How many",
+      "review": "Review"
+    },
+    "sideCount": "{count} printable sides",
+    "methodHint": {
+      "sublimation": "Any colour, and photos or logos. Not available on dark fabric.",
+      "vinyl": "Cut vinyl letters. Each colour is pressed separately."
+    },
+    "noMethods": "No printing method is available for this colour. Choose another colour.",
+    "sidesHint": "Fill in the sides you want printed and leave the rest empty.",
+    "panelRole": {
+      "LEFT": "Left side",
+      "RIGHT": "Right side",
+      "BACK": "Back",
+      "BAND": "Band"
+    },
+    "sideText": "What should it say?",
+    "sideFont": "Font",
+    "chooseFont": "Choose a font",
+    "sideColour": "Text colour",
+    "chooseColour": "Choose a colour",
+    "colourCount": "Colours used: {count} of {max}.",
+    "note": "Anything else we should know? (optional)",
+    "sameText": "The same on every stole",
+    "sameTextHint": "One design, printed as many times as you need.",
+    "perGraduate": "A name on each stole",
+    "perGraduateHint": "For a graduating class — you enter the names on the next page.",
+    "nameSide": "Which side carries the name?",
+    "chooseSide": "Choose a side",
+    "quantity": "How many stoles",
+    "fromPrice": "Stole price, from",
+    "whatHappensNext": "We prepare the artwork and send it to you for approval. Nothing is printed until you approve it.",
+    "addToCart": "Add to cart",
+    "continueToNames": "Continue to the names",
+    "placing": "Just a moment…",
+    "back": "Back",
+    "next": "Next",
+    "errors": {
+      "generic": "Something went wrong. Please try again.",
+      "guided_panel_not_found": "That side isn't part of this stole. Go back and choose again.",
+      "guided_nothing_to_print": "Add text to at least one side.",
+      "guided_too_many_name_fields": "Only one side can carry the graduate's name.",
+      "guided_font_unavailable": "That font isn't available. Please choose another.",
+      "personalization_master_has_no_fields": "Choose which side carries the name first.",
+      "auth_csrf_invalid": "Your session expired. Please refresh and try again."
+    }
+  },
   "Personalization": {
     "title": "Class list",
     "intro": "One row per graduate. Each name is printed on its own stole.",

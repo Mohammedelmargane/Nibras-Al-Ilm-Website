@@ -398,6 +398,9 @@ async def place_order(
                         # Phase-4 T10). The snapshot is self-contained: every dimension, role and
                         # text behaviour the renderer needs, with no live row dereferenced.
                         **stole_layout.freeze_style(stole.style),
+                        # …the customer's own answers, on a guided order (T43), so the shop reads
+                        # what was asked for however much the artwork is adjusted afterwards.
+                        **({"brief": design.brief} if design.brief else {}),
                         # …and, on a class order, the N substituted canvases beside it (§7 item 4).
                         **(
                             {"personalization": personalization_snapshot}

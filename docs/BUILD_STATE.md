@@ -17,8 +17,8 @@ schedule something late, never a reason for a completeness claim to stop seeing 
 both.** The lesson is the ledger's, not the pricing engine's: an entry parked in a phase plan and
 never promoted to "Known gaps / deferred" is invisible to every audit that follows.
 
-**The state of the gate, re-measured at T42 and not inherited:** `make lint` clean · `make test`
-**1859** backend + **706** frontend green · `make build` (last measured at T40) green with the §14 bundle budget
+**The state of the gate, re-measured at T43 and not inherited:** `make lint` clean · `make test`
+**1868** backend + **707** frontend green · `make build` green with the §14 bundle budget
 at 103.0/115.0 kB shared and **170.0**/180.0 kB on `/configure` (+1.0 kB at T25 — `line_components`
 reaches that route through `lib/api/pricing.ts`; 10 kB of headroom remains) · `make test-e2e`
 **23/23** on both the desktop and mobile lanes, measured at T24 · `make backup`
@@ -37,7 +37,22 @@ has. **Fifteen of those sixteen rows are now the shop's own to enter** through A
 `make seed` overwrites them — Safari/iOS Arabic shaping (an accepted launch
 risk, D45) and §14's 3-second-on-a-phone claim. Each is recorded with an owner.
 
-Last completed task: **T42 (post-Phase-7) — phones take digits only, a second phone, and a
+Last completed task: **T43 (post-Phase-7) — ordering a stole without designing it**
+(2026-09-16), the first half of a flow the product owner asked for: *"let's add a new workflow …
+easy steps where the customer goes into steps until they finish and order in the end"*. Plenty of
+customers want a personal stole and not a design tool. `/order-stole` asks six questions — the cut,
+the colour, the print method, what goes on each side, how many (one design, or a name per graduate),
+then a review — and **the answers become a real design**: the server lays the text out on that
+stole's own panels (`POST /designs/from-brief`), so everything downstream is untouched, from §4
+pricing through the cart and the §7 class list to the §8 proof gate and the §6 production files. The
+customer's own words are kept beside the artwork (`design.brief`) and frozen onto the order, because
+staff adjust the design afterwards and *what was asked for* is a different question from *what does
+the design say now*. **Customisable Stoles** opens these steps; **Design your stole** still opens the
+editor. **Not built yet, and owned:** the staff half — a "needs design" flag and the store editor
+opening on these orders (**T44**) — and artwork made in Canva/Photoshop/SkyCut, which needs a proof
+and production files staff upload (**T45**).
+
+Previous task: **T42 (post-Phase-7) — phones take digits only, a second phone, and a
 table of delivery cities** (2026-09-16), three requests from the product owner's seventh manual
 pass. **Every phone field accepts digits only** — anything else is dropped as it is typed, Arabic-Indic
 digits are converted rather than erased, and the server refuses a non-digit number on its own. **An
@@ -48,7 +63,7 @@ fee, plus "Other city" at a default fee. The fees are **placeholders** in one ma
 `DELIVERY_CITIES` in `backend/scripts/seed.py`, written by the new `make seed-shipping` (safe over
 orders), and editable live in the new **Admin → Shipping** table.
 
-Previous task: **T41 (post-Phase-7) — rush changed nothing, pickup was asked for an
+Before that: **T41 (post-Phase-7) — rush changed nothing, pickup was asked for an
 address, and cash on pickup paid for a delivery** (2026-09-15), four findings from the product
 owner's seventh manual pass, each decided with them before any code. **Rush** had a fee seeded at 0
 and — the code half — no staff screen that read `order.is_rush`, so a rush order looked like any
@@ -60,7 +75,7 @@ pickup with a delivery (and cash on delivery with a pickup), so "cash on pickup"
 a shipping charge. **The COD surcharge is removed** at the owner's choice over a zero Setting — a
 recorded deviation from §10; the COD order cap stays.
 
-Before that: **T40 (post-Phase-7) — a template's print method stuck to the order**
+And before that: **T40 (post-Phase-7) — a template's print method stuck to the order**
 (2026-09-14), found by the product owner on the sixth manual pass: *"if i choose the ready made
 designs it will automatically choose sublimation and it will stay on sublimation in the order even if
 i changed it vinyl"*. Loading a template writes the `Design` row the moment it loads, with the
@@ -71,7 +86,7 @@ same fault, and a colour changed after the first save was lost the same way. `PU
 carries `stole_base_id` and `method` and saves both; the editor sends them on every autosave, manual
 save and unload save.
 
-And before that: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
+Earlier: **T39 (post-Phase-7) — the correction panel finishes the job it starts**
 (2026-09-14), two changes asked for by the product owner on the sixth manual pass: *"when i finish the
 edit design the message that says customer rejected this proof should not be still in there"*, and
 *"i should not have to go down again to click proof sent but it should show next to the save edit"*.
@@ -82,7 +97,7 @@ sent, a **Send the proof to the customer** button sits where the save button was
 from server fields (a new `last_corrected_at` on the design block, beside `proof_sent_at` and
 `allowed_transitions`), so a reload shows what the click showed.
 
-Earlier: **T38 (post-Phase-7) — saving a design correction always showed an error**
+Earlier still: **T38 (post-Phase-7) — saving a design correction always showed an error**
 (2026-09-13), found by the product owner on the sixth manual pass: *"when a customer rejects the
 design and then i try to make it right and edit anything and click on save design i get an error"*.
 The correction **was saved** every time — the dev database held five revision rows for NB-2026-0005,
@@ -95,7 +110,7 @@ never succeed. Fixed by expiring and re-reading the graph through `load_order`, 
 `revision_count` current, and pinned by a route-level test that failed with the exact
 `MissingGreenlet` before the fix.
 
-Earlier still: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
+Earlier again: **T37 (post-Phase-7) — a rejected proof was an unbreakable loop**
 (2026-09-13), found by the product owner on the fifth manual pass: *"if a customer refuse and didn't
 aprove the design there's nothing on my end to do again"*. They were right, and it was worse than a
 missing button. Rejecting returns the order to a pre-proof state where §8 **does** offer "send the
@@ -111,7 +126,7 @@ happened), and `reject` hardcoded `payment_confirmed` — written when bank tran
 route there — so after T33 a rejected **cash** order was stamped paid while `payment_status` was
 still `pending`.
 
-Earlier again: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
+Earlier yet: **T36 (post-Phase-7) — the end-to-end journey tests** (2026-09-12), the
 standing recommendation from the four manual passes, now built. One test per **placeable** payment
 method walks a real checkout all the way to production files — `POST /checkout`,
 `verify_payment` or nothing at all for cash, `transition_order(proof_sent)`, the customer's token,
@@ -120,7 +135,7 @@ Verified by reverting each fix in turn rather than asserted: with T33 backed out
 fail, with T34 backed out three fail. The suite had 1810 passing tests and not one of them asked
 *can the shop reach the gate at all*.
 
-Earlier yet: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
+Further back: **T35 (post-Phase-7) — click-to-send WhatsApp** (2026-09-12), decided with
 the product owner as the version that needs no provider. §10 makes WhatsApp primary and
 `whatsapp._deliver` is a stub, so every notification the system composed reached nobody; the shop
 now opens a `wa.me` link with the message already written. **It closes the complaint that began this
@@ -132,7 +147,7 @@ full international digits and `customer_phone` is free text, so `core/whatsapp` 
 spelling a customer types (18 tests), yields **no link at all** when there are no usable digits, and
 takes the country code from a `Setting` rather than guessing a country.
 
-Further back: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
+Before those: **T34 (post-Phase-7) — the proof showed one side of a multi-panel stole**
 (2026-09-12), found on the fourth manual pass from the asymmetry that the proof rendered one side
 and the production files rendered three. `_document_artefacts` renders one proof **per pressed
 panel** and `_render_and_store_proof` took the first and `break`ed — so **§8's gate turned on a
@@ -142,7 +157,7 @@ proof is now one PDF with a page per inked panel (`merge_pdfs`, the byte-level t
 only of the class path — an ordinary order's artefacts are a fully-materialised list that
 interleaves manufacturing *first*.
 
-Before those: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
+And earlier: **T33 (post-Phase-7) — every cash-on-delivery and cash-on-pickup order was
 undeliverable** (2026-09-12), found by the product owner on the third manual pass and **a larger
 blocker than T32's**. `payment_confirmed` is reachable only through `verify_payment`, which requires
 bank transfer's `awaiting_verification`; both cash methods sit at `pending`, so from
@@ -967,6 +982,64 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **T43 (post-Phase-7) — the guided order: a stole ordered by answering questions** (2026-09-16).
+  SPEC §5 (extension), §7, §13.1. Backend + storefront. deps: Phase-3 T5/T6, Phase-6 T7.
+  - **The ask.** *"the design ur own stole might not every customer like even tho they want it
+    customized to them but they dont want to go with that proccess … so they choose if its two sides
+    or 3 … and then they are promted to what they want to type in each side then the colors of the
+    vinyl and just like this till it's complete and then they just add it to cart"*. Five decisions
+    were taken with the product owner before any code: the price is **calculated from the choices**;
+    **both** print methods are offered; quantity works **like the class list**; the shop will
+    sometimes design outside the system, so uploads are needed (T45); and **Customisable Stoles**
+    opens the steps while **Design your stole** stays as it is.
+  - **The decision the task turns on: the answers become a design.** `services/guided` lays the
+    customer's text onto the stole's panels and hands the result to the existing
+    `design_service.create_design`. From that point a guided order **is** a configured-design order:
+    the same Rule-3 validation, §4 pricing, cart line, §7 roster, §8 proof gate and §6 artefacts. The
+    alternative — a second kind of order line, priced and proofed by a parallel path — would have
+    been far more code and a second place for every one of those rules to drift.
+  - **The layout mirrors the editor's, deliberately.** Text is turned along a side strip and left
+    horizontal on a back yoke (`ALONG_LENGTH_ANGLE_DEG`), starts at the editor's own 50 mm, shrinks
+    (never grows — phase-6 Q10) to the platen run through the same `core/textfit` helpers the class
+    flow measures names with, and is hugged by `fit_box_width`. It keeps `PANEL_INSET_MM` off every
+    edge, which is also the slack that absorbs this module's line-height estimate versus the
+    renderer's exact measurement. The two custom props the editor serialises (`autoFitWidth`,
+    `panelRole`) ride along, so what staff open looks drawn rather than generated.
+  - **What it refuses itself, and what it does not.** `guided.*` codes cover only what this module
+    alone can see: a side the stole does not have, a brief with nothing on it, two name fields, a
+    font with no resolvable binary (refused *before* measuring, because a size solved against the
+    wrong font is a wrong size). Everything else — the stole, the method, the palette, the §5.1
+    colour cap, the bounds — is the shared validator's, reached through `create_design`, and a
+    guided order fails it with the same `design.*` code the editor would show.
+  - **The class list is reused, not rebuilt.** "A name on each stole" marks that side's object with
+    §7's `personalizationField` (`name`), and the last step opens a roster against the design and
+    hands off to the existing `/configure/class/{setId}` page.
+  - **`design.brief`** (migration `f1b3d5c7e9a2`, nullable) holds the answers themselves, and
+    checkout freezes them into `order_item.design_json` beside the canvas and the panel geometry.
+  - **One write, not two — the `MissingGreenlet` lesson again (T38).** Setting `brief` on the row
+    *after* `create_design` left `updated_at` unloaded after the UPDATE, and serialising the response
+    then lazy-loaded in async code. It failed exactly that way on the first run; `create_design` now
+    takes the brief and writes the row once.
+  - **The UI.** Six steps, every choice a shop row (Rule 4): the cuts and the colours each is sold
+    in, which methods that colour allows, the in-stock vinyl palette with the colour cap, the shop's
+    fonts. Sublimation gets a colour picker, vinyl a swatch list. The stole's listed price is shown
+    as a hint (Rule 2) — the cart prices the design. `ProductCard` routes a `configurable` product
+    here rather than to a product page that had no way to buy it.
+  - **Tests.** `tests/test_guided.py` (9): text on each side placed on *its* panel, a long name
+    shrunk rather than refused, a short one left at the editor's size, the name field marked and
+    readable by the roster, and the four refusals. Frontend: the new fetcher is a contract call site
+    (110 → 111).
+  - **Not built (owned, not deferred):** the staff half is **T44** (a "needs design" flag, the
+    editor opening on these orders, the brief shown beside it) and uploaded artwork is **T45**
+    (a staff-uploaded proof and production files for designs made outside the system). No e2e spec
+    for the steps yet — the suite cannot run here while the dev API holds :8000.
+  - **Verified:** `make lint` clean; `make test` **1868** backend (+9) + **707** frontend (+1)
+    green; `make build` green — the new `/order-stole` route is **165 kB** first load and the §14
+    budgets are untouched (`/configure` 171.0/180.0 kB, shared 103.0/115.0 kB), because the steps
+    load none of the canvas; `make openapi` regenerated `openapi.json` and the Bruno collection (one
+    new request); migration `f1b3d5c7e9a2` applied to the dev database.
+  - **Not verified:** `make test-e2e` — the dev API was listening on :8000, which the target
+    refuses. That now stands for T41, T42 and T43 alike.
 - **T42 (post-Phase-7) — phone fields take digits only, an optional second phone, and a delivery
   fee per city** (2026-09-16). SPEC §3, §10, §11 (extension), §13.1. Backend + checkout + admin.
   deps: T41.
@@ -12040,6 +12113,16 @@ the customer's token sets it, mirroring how `payment_confirmed` is reachable onl
 > failed.
 
 ## Deviations from spec
+- **A second way to buy a configured stole — the guided steps — beyond §5's configurator** (T43,
+  2026-09-16 — `services/guided.py`, `api/designs.py`, `/order-stole`; asked for by the product
+  owner). §5 describes one path to a configured stole: the customer designs it in the editor.
+  **Reason:** the shop's own customers want a personalised stole without learning a design tool, and
+  were otherwise lost at the editor's door. **Shape:** no new domain concept — the steps build an
+  ordinary `Design` from the customer's answers, so §4, §7, §8 and §6 are untouched; the one new
+  column is `design.brief`, which records the answers rather than modelling anything. **Cost, named:**
+  the artwork a customer approves at the §8 gate is now usually the *shop's* work rather than their
+  own, which puts more weight on that gate than §5 assumed — and the staff half that makes the flow
+  usable end to end (T44/T45) is not built yet.
 - **Admin → Shipping — a delivery-city table beyond §11's list of admin surfaces** (T42, 2026-09-16
   — `api/admin/shipping.py`, `services/admin_shipping.py`; asked for by the product owner). §10 models
   delivery as `ShippingZone` × `ShippingRate`, and §11's admin surfaces do not include editing either,

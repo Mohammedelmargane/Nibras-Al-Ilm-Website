@@ -40,8 +40,9 @@ from app.schemas.design import (
     DesignOut,
     DesignUpdateRequest,
 )
+from app.schemas.guided import GuidedOrderRequest
 from app.services import design as design_service
-from app.services import design_validation
+from app.services import design_validation, guided
 from app.services.design import DesignOwner
 
 router = APIRouter(prefix="/designs", tags=["designs"], dependencies=[Depends(require_csrf)])
@@ -157,6 +158,59 @@ async def create_design(
             canvas_json=payload.canvas_json,
             thumbnail_url=thumbnail_url,
         )
+    except design_validation.DesignValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
+    await db.commit()
+    return await _to_out(db, design)
+
+
+@router.post("/from-brief", status_code=status.HTTP_201_CREATED)
+async def create_design_from_brief(
+    payload: GuidedOrderRequest,
+    request: Request,
+    owner: DesignOwner = Depends(get_design_owner),
+    db: AsyncSession = Depends(get_session),
+    redis: Redis = Depends(get_redis_client),
+) -> DesignOut:
+    """Build a design from the guided steps (T43) — the customer answers, the server lays it out.
+
+    The same rate limit and the same validation as any other design save: what comes back is an
+    ordinary design, which is what lets a guided order use the cart, the §4 pricing, the §8 proof
+    gate and the §6 production pipeline unchanged. ``guided.*`` codes are what this flow alone can
+    refuse (a side the stole does not have, a brief with nothing on it); ``design.*`` codes are the
+    shared validator's, and mean the same here as in the editor.
+    """
+    await _enforce_save_rate_limit(request, redis)
+    brief = guided.Brief(
+        sides=tuple(
+            guided.SideBrief(
+                panel_index=side.panel_index,
+                text=side.text,
+                font_family=side.font_family,
+                fill=side.fill,
+                personalise=side.personalise,
+            )
+            for side in payload.sides
+        ),
+        note=payload.note,
+        reference_asset_id=payload.reference_asset_id,
+    )
+    try:
+        design = await guided.create_guided_design(
+            db,
+            owner,
+            stole_base_id=payload.stole_base_id,
+            method=payload.method,
+            brief=brief,
+        )
+    except guided.GuidedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code},
+        ) from exc
     except design_validation.DesignValidationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

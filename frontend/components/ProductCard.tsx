@@ -11,9 +11,14 @@ export function ProductCard({ product, locale }: { product: ProductSummary; loca
     locale,
     numeralSystem: numeralSystemForLocale(locale),
   });
+  // A **configurable** stole is not bought from a product page — there is no variant to add and no
+  // file to upload, only artwork that does not exist yet. Its card opens the guided steps (T43),
+  // which is where that product is actually ordered; "Design your stole" in the header remains the
+  // way into the full editor. Every other type keeps its product page.
+  const href = product.type === "configurable" ? "/order-stole" : `/product/${product.slug}`;
 
   return (
-    <Link href={`/product/${product.slug}`} className="block rounded border p-4">
+    <Link href={href} className="block rounded border p-4">
       {/* Plain <img>: catalogue images are absolute storage URLs. This comment used to defer
           `next/image` to "Phase 7 (§14)" — wrong on both halves, and corrected at phase-7 T22
           rather than carried: §14 never asks for image optimisation, and Phase 7 is where this is

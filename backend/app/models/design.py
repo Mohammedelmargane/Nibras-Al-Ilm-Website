@@ -72,6 +72,12 @@ class Design(UUIDPKMixin, TimestampMixin, Base):
     )
     # canvas.toJSON() persisted for re-editing + re-pricing — NEVER a print file (Rule 1, §6).
     canvas_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # The customer's own answers, when this design was built from the guided steps rather than drawn
+    # (T43): what they asked for on each side, their note, and any reference image. Null for a
+    # design made in the editor. Kept beside the canvas — never instead of it — because staff
+    # adjust the artwork afterwards, and "what was actually asked for" is a different question
+    # from "what does the design say now". Frozen onto the order at checkout.
+    brief: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # A stored URL, never base64 (§13.3); nullable until a thumbnail is generated (T6).
     thumbnail_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     # The resume/share credential (generated app-side in T6); unique.
