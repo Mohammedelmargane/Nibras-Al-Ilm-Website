@@ -1,0 +1,43 @@
+meta {
+  name: Create Product
+  type: http
+  seq: 53
+}
+
+post {
+  url: {{baseUrl}}/admin/products
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "category_id": 0,
+    "slug": "",
+    "name_ar": "",
+    "name_en": "",
+    "description_ar": "",
+    "description_en": "",
+    "type": "standard",
+    "base_price": 0,
+    "is_active": true,
+    "meta_title_ar": "",
+    "meta_title_en": "",
+    "meta_description_ar": "",
+    "meta_description_en": ""
+  }
+}
+
+docs {
+  Create Product
+  
+  `POST /admin/products` — operationId `create_product_admin_products_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

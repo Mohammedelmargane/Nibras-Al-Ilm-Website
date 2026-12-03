@@ -1,0 +1,32 @@
+meta {
+  name: Deactivate Template
+  type: http
+  seq: 29
+}
+
+delete {
+  url: {{baseUrl}}/admin/configurator/templates/:template_id
+  body: none
+  auth: none
+}
+
+params:path {
+  template_id: {{template_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Deactivate Template
+  
+  Deactivate (soft-delete). Returns the updated row; never hard-deletes.
+  
+  `DELETE /admin/configurator/templates/{template_id}` — operationId `deactivate_template_admin_configurator_templates__template_id__delete`.
+  
+  Path variables (set them in the environment): {{template_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

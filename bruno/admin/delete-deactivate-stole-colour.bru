@@ -1,0 +1,32 @@
+meta {
+  name: Deactivate Stole Colour
+  type: http
+  seq: 13
+}
+
+delete {
+  url: {{baseUrl}}/admin/configurator/stole-colours/:colour_id
+  body: none
+  auth: none
+}
+
+params:path {
+  colour_id: {{colour_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Deactivate Stole Colour
+  
+  Deactivate (soft-delete). Every pair cut in this colour then leaves the public picker.
+  
+  `DELETE /admin/configurator/stole-colours/{colour_id}` — operationId `deactivate_stole_colour_admin_configurator_stole_colours__colour_id__delete`.
+  
+  Path variables (set them in the environment): {{colour_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

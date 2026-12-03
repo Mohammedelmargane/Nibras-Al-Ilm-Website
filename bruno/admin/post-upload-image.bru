@@ -1,0 +1,37 @@
+meta {
+  name: Upload Image
+  type: http
+  seq: 57
+}
+
+post {
+  url: {{baseUrl}}/admin/products/:product_id/images
+  body: multipartForm
+  auth: none
+}
+
+params:path {
+  product_id: {{product_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:multipart-form {
+  file: @file()
+  alt_ar: 
+  alt_en: 
+  sort_order: 
+}
+
+docs {
+  Upload Image
+  
+  `POST /admin/products/{product_id}/images` — operationId `upload_image_admin_products__product_id__images_post`.
+  
+  Path variables (set them in the environment): {{product_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

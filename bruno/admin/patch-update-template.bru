@@ -1,0 +1,41 @@
+meta {
+  name: Update Template
+  type: http
+  seq: 31
+}
+
+patch {
+  url: {{baseUrl}}/admin/configurator/templates/:template_id
+  body: json
+  auth: none
+}
+
+params:path {
+  template_id: {{template_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name_ar": "",
+    "name_en": "",
+    "category": "",
+    "sort_order": 0,
+    "is_active": false
+  }
+}
+
+docs {
+  Update Template
+  
+  `PATCH /admin/configurator/templates/{template_id}` — operationId `update_template_admin_configurator_templates__template_id__patch`.
+  
+  Path variables (set them in the environment): {{template_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

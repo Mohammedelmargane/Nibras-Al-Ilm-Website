@@ -1,0 +1,20 @@
+meta {
+  name: List Vinyl Colors
+  type: http
+  seq: 32
+}
+
+get {
+  url: {{baseUrl}}/admin/configurator/vinyl-colors
+  body: none
+  auth: none
+}
+
+docs {
+  List Vinyl Colors
+  
+  `GET /admin/configurator/vinyl-colors` — operationId `list_vinyl_colors_admin_configurator_vinyl_colors_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

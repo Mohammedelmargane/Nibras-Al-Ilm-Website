@@ -1,0 +1,45 @@
+# Nibras Al-Ilm — nightly database dump (SPEC §1, §16 `scripts/backup_db.sh`).
+#
+# One-shot: takes one dump, rotates the old ones and exits. Scheduling is the paired .timer unit —
+# the same shape as nibras-proof-reminder and nibras-asset-sweep, and for the same reason
+# (phase-4 Q8): no long-lived scheduler process and no extra dependency. §1 says the script is
+# "intended for a nightly cron entry"; a timer is the same nightly entry with journal capture, a
+# `Persistent=true` catch-up and `systemctl list-timers` to show an operator when it last ran.
+# The cron one-liner is in docs/RUNBOOK.md for a host that prefers it.
+#
+# Install alongside nibras-worker.service:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now nibras-backup.timer
+#   sudo install -d -o nibras -g nibras /var/backups/nibras
+#
+# **`--check` is on the ExecStart on purpose.** It restores the dump it just wrote into a throwaway
+# database, compares the row counts of the tables an order needs, and drops it again. A backup
+# nobody has restored is not a backup, and the one night that matters is not the night to find out
+# — so every night proves it. It roughly doubles the run (seconds on this dataset) and needs the
+# role to hold CREATEDB. Drop the flag if that is not acceptable, and then run the restore drill in
+# the runbook by hand on a schedule you have actually written down.
+
+[Unit]
+Description=Nibras Al-Ilm nightly database backup
+Documentation=https://github.com/Mohammedelmargane/nibras-al-ilm/blob/main/docs/RUNBOOK.md
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+User=nibras
+Group=nibras
+WorkingDirectory=/opt/nibras/backend
+EnvironmentFile=/opt/nibras/backend/.env
+Environment=BACKUP_DIR=/var/backups/nibras
+ExecStart=/opt/nibras/backend/scripts/backup_db.sh --check
+
+# --- Hardening (shared across every nibras unit; see nibras-worker.service) --------------------
+# ProtectSystem=full leaves /var writable, which is where the dumps go. A `strict` here would need
+# BACKUP_DIR named again as a ReadWritePaths= and would break the day it moves.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true

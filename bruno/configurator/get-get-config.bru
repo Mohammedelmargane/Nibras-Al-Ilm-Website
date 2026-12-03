@@ -1,0 +1,24 @@
+meta {
+  name: Get Config
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/configurator/config
+  body: none
+  auth: none
+}
+
+params:query {
+  ~locale: ar
+}
+
+docs {
+  Get Config
+  
+  `GET /configurator/config` — operationId `get_config_configurator_config_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

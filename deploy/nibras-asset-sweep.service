@@ -1,0 +1,37 @@
+# Nibras Al-Ilm — guest-asset retention sweep (SPEC §13.5/§16, phase-7 Q13/D22).
+#
+# One-shot: runs a single sweep and exits. Scheduling is the paired .timer unit — the same shape as
+# nibras-proof-reminder.service, and for the same reason (phase-4 Q8): no long-lived scheduler
+# process and no extra dependency. The sweep is idempotent — deleting a storage key that is already
+# gone is a no-op — so a missed or repeated tick is harmless.
+#
+# It DELETES customer uploads. Only guest-owned rows (user_id IS NULL) past
+# `assets.guest_retention_days` that no design, cart line or order references are touched; setting
+# that Setting row to 0 switches the sweep off without disabling the timer.
+#
+# Install alongside nibras-worker.service:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now nibras-asset-sweep.timer
+#
+# Adjust User/WorkingDirectory/paths to the deploy host (see nibras-worker.service).
+
+[Unit]
+Description=Nibras Al-Ilm guest-asset retention sweep
+After=network.target postgresql.service redis-server.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+User=nibras
+Group=nibras
+WorkingDirectory=/opt/nibras/backend
+EnvironmentFile=/opt/nibras/backend/.env
+ExecStart=/opt/nibras/backend/.venv/bin/python -m app.assetsweep
+
+# --- Hardening (shared across every nibras unit; see nibras-worker.service) --------------------
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true

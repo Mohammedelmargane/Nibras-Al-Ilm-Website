@@ -1,0 +1,46 @@
+meta {
+  name: Record Cash Payment
+  type: http
+  seq: 42
+}
+
+post {
+  url: {{baseUrl}}/admin/orders/:order_number/cash-payment
+  body: none
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+params:query {
+  ~locale: ar
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Record Cash Payment
+  
+  Record that the cash for a §10 cash order has arrived (T33).
+  
+  The counterpart to a cash order being allowed into production unpaid. It moves
+  ``payment_status`` and the `Payment` sidecar and **not** the §8 status, because by the time the
+  money arrives the order is already shipped or waiting at the counter, and pulling it back to
+  ``payment_confirmed`` would rewrite its history to claim the money came first.
+  
+  No body: there is nothing to supply. Unlike a bank transfer there is no reference to check — the
+  fact being recorded is that a person handed over cash.
+  
+  ``409`` for anything that is not a cash order still awaiting its money.
+  
+  `POST /admin/orders/{order_number}/cash-payment` — operationId `record_cash_payment_admin_orders__order_number__cash_payment_post`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

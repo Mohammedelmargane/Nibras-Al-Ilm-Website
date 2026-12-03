@@ -1,0 +1,27 @@
+{
+  "_why": [
+    "SPEC §14: 'Configurator interactive within 3 seconds on a mid-range Android device over 4G.",
+    "Lazy-load Fabric and the clip-art library.' There is no device lab in this environment and a",
+    "number measured on a desktop over localhost would be worth nothing, so phase-5 Q14 makes this",
+    "budget the machine-checkable half of that requirement: it cannot prove the 3 s, but it fails",
+    "the build the moment the thing that would break the 3 s happens. The other half is",
+    "`make lighthouse-configure`, run on demand, with the real-device measurement handed to the shop.",
+    "",
+    "The first-load ceiling is the one that does the work. Fabric alone is ~350 kB minified, and the",
+    "clip-art picker, the template picker and the image tool each carry their own chunk; all four are",
+    "`dynamic()` imports today, and any change that pulls one of them into the initial chunk clears",
+    "this ceiling by a wide margin rather than creeping past it. Raising a number here is therefore a",
+    "deliberate, reviewable decision about what a customer downloads before they can design — which",
+    "is exactly why `make build` exits non-zero instead of printing a warning.",
+    "",
+    "Measured at the T14 commit: /[locale]/configure 14.9 kB route, 165 kB first load; shared 103 kB.",
+    "The headroom is roughly one more control section, not one more library."
+  ],
+  "routes": {
+    "/[locale]/configure": {
+      "routeKb": 22,
+      "firstLoadKb": 180
+    }
+  },
+  "sharedKb": 115
+}

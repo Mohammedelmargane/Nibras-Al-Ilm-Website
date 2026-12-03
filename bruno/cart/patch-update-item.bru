@@ -1,0 +1,41 @@
+meta {
+  name: Update Item
+  type: http
+  seq: 6
+}
+
+patch {
+  url: {{baseUrl}}/cart/items/:item_id
+  body: json
+  auth: none
+}
+
+params:path {
+  item_id: {{item_id}}
+}
+
+params:query {
+  ~locale: ar
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "quantity": 0
+  }
+}
+
+docs {
+  Update Item
+  
+  `PATCH /cart/items/{item_id}` — operationId `update_item_cart_items__item_id__patch`.
+  
+  Path variables (set them in the environment): {{item_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

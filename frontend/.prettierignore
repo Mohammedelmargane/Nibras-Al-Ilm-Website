@@ -1,0 +1,9 @@
+# Build output and dependencies.
+.next/
+node_modules/
+
+# Playwright's own report and trace artefacts — vendored bundles, not this project's code. They are
+# gitignored, but `prettier --write .` walks the working tree, so without this a failed
+# `make test-e2e` leaves `npm run format` rewriting a minified trace viewer (found at T16).
+playwright-report/
+test-results/

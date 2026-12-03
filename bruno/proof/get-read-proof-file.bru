@@ -1,0 +1,43 @@
+meta {
+  name: Read Proof File
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/proof/:token/file
+  body: none
+  auth: none
+}
+
+params:path {
+  token: {{token}}
+}
+
+docs {
+  Read Proof File
+  
+  Stream the rendered proof PDF to the token holder (§8, §13.5).
+  
+  The customer has no account, so the token is the credential here exactly as it is for the three
+  routes above — and for the same reason: §8's link "requires no login". What changed is where the
+  bytes come from. The proof is a ``ProductionFile`` under the ``production/`` prefix, which §13.5
+  puts out of public reach, so it is read back through the storage backend and returned here
+  rather than linked to at its storage address.
+  
+  Same two protections as the rest of the router: rate limited per IP, and a **uniform 404** for
+  an unknown, superseded or cleared token — a distinct answer would make this an oracle. A valid
+  token whose proof is missing answers the same way, so the endpoint cannot report on an order it
+  has not been given the link to.
+  
+  Served ``inline``: the approval page embeds it, which is the whole point of the page. It is a
+  PDF this codebase rendered, not user-uploaded bytes, so §13.6's attachment rule is not the
+  control in play — ``nosniff`` is, pinning the browser to the type we declare.
+  
+  `GET /proof/{token}/file` — operationId `read_proof_file_proof__token__file_get`.
+  
+  Path variables (set them in the environment): {{token}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

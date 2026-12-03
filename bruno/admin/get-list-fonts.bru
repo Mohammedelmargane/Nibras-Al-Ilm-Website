@@ -1,0 +1,20 @@
+meta {
+  name: List Fonts
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/admin/configurator/fonts
+  body: none
+  auth: none
+}
+
+docs {
+  List Fonts
+  
+  `GET /admin/configurator/fonts` — operationId `list_fonts_admin_configurator_fonts_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

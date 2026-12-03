@@ -1,0 +1,38 @@
+meta {
+  name: Create Stole Colour
+  type: http
+  seq: 12
+}
+
+post {
+  url: {{baseUrl}}/admin/configurator/stole-colours
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name_ar": "",
+    "name_en": "",
+    "hex": "",
+    "fabric_type": "",
+    "allowed_methods": [
+      "sublimation"
+    ],
+    "is_active": true
+  }
+}
+
+docs {
+  Create Stole Colour
+  
+  `POST /admin/configurator/stole-colours` — operationId `create_stole_colour_admin_configurator_stole_colours_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

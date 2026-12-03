@@ -1,0 +1,58 @@
+{
+  "order_confirmation": {
+    "subject": "تأكيد الطلب {order_number}",
+    "body": "مرحباً {customer_name}، شكراً لطلبك من نبراس العلم. رقم طلبك هو {order_number}. سنُعلمك بأي تحديث على حالة الطلب."
+  },
+  "payment_confirmed": {
+    "subject": "تم تأكيد الدفع للطلب {order_number}",
+    "body": "تم استلام دفعتك للطلب {order_number} بنجاح، ويجري الآن تجهيز طلبك."
+  },
+  "order_ready_for_pickup": {
+    "subject": "طلبك {order_number} جاهز للاستلام",
+    "body": "أصبح طلبك {order_number} جاهزاً للاستلام من المتجر."
+  },
+  "order_shipped": {
+    "subject": "تم شحن طلبك {order_number}",
+    "body": "تم شحن طلبك {order_number}."
+  },
+  "order_shipped_with_waybill": {
+    "subject": "تم شحن طلبك {order_number}",
+    "body": "تم شحن طلبك {order_number}. رقم بوليصة الشحن: {waybill_number}."
+  },
+  "order_completed": {
+    "subject": "اكتمل طلبك {order_number}",
+    "body": "اكتمل طلبك {order_number}. نشكرك على تسوقك مع نبراس العلم."
+  },
+  "order_cancelled": {
+    "subject": "تم إلغاء طلبك {order_number}",
+    "body": "نأسف لإبلاغك بأن طلبك {order_number} قد أُلغي. السبب: {note}."
+  },
+  "order_refunded": {
+    "subject": "تم استرداد مبلغ طلبك {order_number}",
+    "body": "تمت معالجة استرداد المبلغ الخاص بطلبك {order_number}."
+  },
+  "proof_sent": {
+    "subject": "معاينة تصميم طلبك {order_number} جاهزة",
+    "body": "مرحباً {customer_name}، معاينة تصميم طلبك {order_number} جاهزة للمراجعة. افتح الرابط للموافقة أو طلب تعديل: {proof_url} — لا نبدأ التنفيذ قبل موافقتك."
+  },
+  "proof_approved": {
+    "subject": "تمت الموافقة على معاينة الطلب {order_number}",
+    "body": "شكراً {customer_name}، تم استلام موافقتك على معاينة الطلب {order_number}، وسنبدأ التجهيز الآن."
+  },
+  "proof_rejected": {
+    "subject": "طلب تعديل على معاينة الطلب {order_number}",
+    "body": "تم تسجيل ملاحظاتك على معاينة الطلب {order_number}. الملاحظة: {note}. سنراجع التصميم ونرسل لك معاينة جديدة."
+  },
+  "proof_reminder": {
+    "subject": "تذكير: معاينة الطلب {order_number} بانتظار موافقتك",
+    "body": "مرحباً {customer_name}، معاينة الطلب {order_number} ما زالت بانتظار موافقتك. للمراجعة: {proof_url} — لن نبدأ التنفيذ قبل ذلك."
+  },
+  "low_stock_stole": {
+    "subject": "مخزون منخفض: {style} {colour}",
+    "body": "تنبيه مخزون — لم يتبقَّ من وشاح {style} {colour} سوى {remaining}، وهو عند حد التنبيه {threshold} أو أقل. تم للتو إرسال الطلب {order_number} إلى التنفيذ."
+  },
+  "low_stock_vinyl": {
+    "subject": "لفة على وشك النفاد: فينيل {colour}",
+    "body": "تنبيه مخزون — لم يتبقَّ من لفة فينيل {colour} سوى {remaining} متر، وهو عند حد التنبيه {threshold} متر أو أقل. تم للتو إرسال الطلب {order_number} إلى التنفيذ."
+  }
+}

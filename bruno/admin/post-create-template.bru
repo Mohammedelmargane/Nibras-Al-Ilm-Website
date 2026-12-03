@@ -1,0 +1,42 @@
+meta {
+  name: Create Template
+  type: http
+  seq: 28
+}
+
+post {
+  url: {{baseUrl}}/admin/configurator/templates
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "design_id": "00000000-0000-0000-0000-000000000000",
+    "name_ar": "",
+    "name_en": "",
+    "category": "",
+    "sort_order": 0
+  }
+}
+
+docs {
+  Create Template
+  
+  Promote a saved design to a template (§5.7, §11) — the canvas is copied server-side.
+  
+  The payload names a **design id**, never a canvas, so no client-supplied geometry can enter
+  shop catalogue content (Rule 3). The source design is re-validated before the row is written;
+  a failure answers with the underlying ``design.*`` code, so the admin is told what to fix in
+  the editor rather than "invalid" (§13.1).
+  
+  `POST /admin/configurator/templates` — operationId `create_template_admin_configurator_templates_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

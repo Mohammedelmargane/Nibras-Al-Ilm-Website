@@ -1,0 +1,32 @@
+meta {
+  name: Deactivate Vinyl Color
+  type: http
+  seq: 34
+}
+
+delete {
+  url: {{baseUrl}}/admin/configurator/vinyl-colors/:color_id
+  body: none
+  auth: none
+}
+
+params:path {
+  color_id: {{color_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Deactivate Vinyl Color
+  
+  Deactivate (soft-delete). Returns the updated row; never hard-deletes.
+  
+  `DELETE /admin/configurator/vinyl-colors/{color_id}` — operationId `deactivate_vinyl_color_admin_configurator_vinyl_colors__color_id__delete`.
+  
+  Path variables (set them in the environment): {{color_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

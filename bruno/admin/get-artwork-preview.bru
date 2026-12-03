@@ -1,0 +1,41 @@
+meta {
+  name: Artwork Preview
+  type: http
+  seq: 41
+}
+
+get {
+  url: {{baseUrl}}/admin/orders/:order_number/artwork/:asset_id/preview
+  body: none
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+  asset_id: {{asset_id}}
+}
+
+docs {
+  Artwork Preview
+  
+  §9's *"raster preview thumbnail for the admin view"* — the picture the panel shows.
+  
+  **Not gated on the scan** (D18). §9's gate names *the file*, and this is not the file: it is a
+  PNG this server rendered with Pillow/cairosvg at upload, never the customer's bytes. Gating it
+  would leave the admin view blank in exactly the window §9 asked for a preview to fill, and on an
+  infected file the preview beside a quarantine notice is what lets an operator tell the customer
+  what they sent. It stays behind this router's ``admin | production_staff`` guard — a preview is
+  still the customer's artwork at a lower resolution, and it never becomes a public object.
+  
+  Read off the **frozen** snapshot (Rule 3), which is also what lets it keep answering after the
+  live asset row is swept. A format T3 has no rasteriser for — a PDF or an EPS (D11) — has no
+  preview at all, and that is a 404 rather than a placeholder image the panel would have to
+  interpret; ``preview_available`` on the response model says so ahead of the request.
+  
+  `GET /admin/orders/{order_number}/artwork/{asset_id}/preview` — operationId `artwork_preview_admin_orders__order_number__artwork__asset_id__preview_get`.
+  
+  Path variables (set them in the environment): {{order_number}}, {{asset_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

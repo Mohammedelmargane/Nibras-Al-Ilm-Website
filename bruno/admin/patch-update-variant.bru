@@ -1,0 +1,41 @@
+meta {
+  name: Update Variant
+  type: http
+  seq: 62
+}
+
+patch {
+  url: {{baseUrl}}/admin/products/:product_id/variants/:variant_id
+  body: json
+  auth: none
+}
+
+params:path {
+  product_id: {{product_id}}
+  variant_id: {{variant_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "sku": "",
+    "attributes": {},
+    "price_delta": 0,
+    "stock_qty": 0
+  }
+}
+
+docs {
+  Update Variant
+  
+  `PATCH /admin/products/{product_id}/variants/{variant_id}` — operationId `update_variant_admin_products__product_id__variants__variant_id__patch`.
+  
+  Path variables (set them in the environment): {{product_id}}, {{variant_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

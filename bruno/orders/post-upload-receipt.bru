@@ -1,0 +1,43 @@
+meta {
+  name: Upload Receipt
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/orders/:order_number/receipt
+  body: multipartForm
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:multipart-form {
+  file: @file()
+  phone: 
+}
+
+docs {
+  Upload Receipt
+  
+  Attach a bank-transfer proof-of-payment to an order (§10 receipt upload, §13.3/§13.6).
+  
+  Gated by **order number + phone** exactly like the guest lookup (§13.8) so a guest can upload
+  immediately after checkout without a prior session grant; a wrong phone or unknown order returns
+  the same generic ``404`` (no enumeration). Rate-limited by IP (the phone is a credential). Only
+  bank-transfer orders awaiting verification accept a receipt. The image is validated by magic
+  bytes and stored as a **URL only** — never base64.
+  
+  `POST /orders/{order_number}/receipt` — operationId `upload_receipt_orders__order_number__receipt_post`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

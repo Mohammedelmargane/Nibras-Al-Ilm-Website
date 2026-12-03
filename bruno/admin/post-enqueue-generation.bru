@@ -1,0 +1,32 @@
+meta {
+  name: Enqueue Generation
+  type: http
+  seq: 46
+}
+
+post {
+  url: {{baseUrl}}/admin/orders/:order_number/production-files
+  body: none
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Enqueue Generation
+  
+  Enqueue generation for an order (§6). **409 unless the proof is approved** (§8).
+  
+  `POST /admin/orders/{order_number}/production-files` — operationId `enqueue_generation_admin_orders__order_number__production_files_post`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,26 @@
+meta {
+  name: Get Design
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/designs/:design_id
+  body: none
+  auth: none
+}
+
+params:path {
+  design_id: {{design_id}}
+}
+
+docs {
+  Get Design
+  
+  `GET /designs/{design_id}` — operationId `get_design_designs__design_id__get`.
+  
+  Path variables (set them in the environment): {{design_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

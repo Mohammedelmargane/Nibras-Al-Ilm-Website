@@ -1,0 +1,43 @@
+meta {
+  name: Update Vinyl Color
+  type: http
+  seq: 36
+}
+
+patch {
+  url: {{baseUrl}}/admin/configurator/vinyl-colors/:color_id
+  body: json
+  auth: none
+}
+
+params:path {
+  color_id: {{color_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "name_ar": "",
+    "name_en": "",
+    "hex": "",
+    "finish": "standard",
+    "price_per_press": 0,
+    "stock_length_mm": 0,
+    "is_active": false
+  }
+}
+
+docs {
+  Update Vinyl Color
+  
+  `PATCH /admin/configurator/vinyl-colors/{color_id}` — operationId `update_vinyl_color_admin_configurator_vinyl_colors__color_id__patch`.
+  
+  Path variables (set them in the environment): {{color_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

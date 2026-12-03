@@ -1,0 +1,42 @@
+meta {
+  name: Add Item
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/cart/items
+  body: json
+  auth: none
+}
+
+params:query {
+  ~locale: ar
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "variant_id": 0,
+    "design_id": "00000000-0000-0000-0000-000000000000",
+    "personalization_set_id": "00000000-0000-0000-0000-000000000000",
+    "quantity": 1,
+    "uploaded_asset_id": "00000000-0000-0000-0000-000000000000",
+    "acknowledged_warnings": [
+      ""
+    ]
+  }
+}
+
+docs {
+  Add Item
+  
+  `POST /cart/items` — operationId `add_item_cart_items_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,40 @@
+meta {
+  name: Create Variant
+  type: http
+  seq: 60
+}
+
+post {
+  url: {{baseUrl}}/admin/products/:product_id/variants
+  body: json
+  auth: none
+}
+
+params:path {
+  product_id: {{product_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "sku": "",
+    "attributes": {},
+    "price_delta": 0,
+    "stock_qty": 0
+  }
+}
+
+docs {
+  Create Variant
+  
+  `POST /admin/products/{product_id}/variants` — operationId `create_variant_admin_products__product_id__variants_post`.
+  
+  Path variables (set them in the environment): {{product_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

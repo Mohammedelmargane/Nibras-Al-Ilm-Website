@@ -42,4 +42,9 @@ All user-facing strings in message files — no literals in components.
 - Never scaffold placeholder files for future phases.
 - If SPEC.md is silent or ambiguous on something you need, ask. Do not decide silently.
 - If you think the spec is wrong, say so before implementing it.
+- **A task that names both a backend surface and an admin/UI surface is not complete until both
+  exist.** Shipping the router and stopping is partial delivery, not completion. Record it as
+  **backend-complete / UI-deferred** with a pointer to the phase that closes it, and add the gap to
+  "Known gaps / deferred" in the same commit. "A later task can add it" is not a pointer — it names
+  no owner, and three entries closed that way sat unbuilt for five phases.
 - After completing a task, append to docs/BUILD_STATE.md and commit.

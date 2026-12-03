@@ -1,0 +1,22 @@
+meta {
+  name: List Cities
+  type: http
+  seq: 66
+}
+
+get {
+  url: {{baseUrl}}/admin/shipping/cities
+  body: none
+  auth: none
+}
+
+docs {
+  List Cities
+  
+  Every city with its fee, "any other city" last, and the currency the fees are in.
+  
+  `GET /admin/shipping/cities` — operationId `list_cities_admin_shipping_cities_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

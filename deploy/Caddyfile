@@ -1,0 +1,127 @@
+# Nibras Al-Ilm — Caddy reverse proxy (SPEC §1 "Deployment (no containers)", §13.6, §16).
+#
+# Install to /etc/caddy/Caddyfile, then:
+#   sudo caddy validate --config /etc/caddy/Caddyfile
+#   sudo systemctl reload caddy
+#
+# Caddy obtains and renews TLS certificates automatically; both hostnames must already resolve to
+# this VPS before the first reload, or the ACME challenge fails and the site serves nothing.
+#
+# **No hostname is written in this file** (Rule 4). The three `{$NIBRAS_*_HOST}` placeholders are
+# read from Caddy's own environment — put them in /etc/default/caddy or a systemd drop-in for
+# caddy.service. Validate locally with them exported:
+#   NIBRAS_WEB_HOST=nibras.ly NIBRAS_API_HOST=api.nibras.ly \
+#     caddy validate --adapter caddyfile --config deploy/Caddyfile
+#
+# **Two hostnames, and they must share a registrable domain.** The browser talks to the web host
+# for pages and to the API host for data — that is what `CORS_ALLOW_ORIGINS`,
+# `NEXT_PUBLIC_API_BASE_URL` and `PUBLIC_WEB_BASE_URL` describe, and `allow_credentials=True` in
+# `app/main.py` is what lets the §13.7 session cookie ride along. The cookie is set by the API host
+# with `SameSite=Lax` (`SESSION_COOKIE_SAMESITE`), and SameSite is judged on the **registrable
+# domain** — so `nibras.ly` and `api.nibras.ly` are same-site and the cookie is sent. Give the API
+# an unrelated domain and every authenticated request silently stops carrying it, because
+# `credentials: "include"` does not override SameSite. If the API must live elsewhere, the cookie
+# has to become `SameSite=None; Secure` first. See backend/.env.example.
+{
+	# ACME registration address — renewal warnings go here. Set NIBRAS_ACME_EMAIL in Caddy's
+	# environment; Caddy falls back to its internal CA if this is left empty, which serves a
+	# certificate no browser trusts.
+	email {$NIBRAS_ACME_EMAIL}
+
+	# Access logs to the journal, so `journalctl -u caddy` sits beside the application's own
+	# structured lines (docs/RUNBOOK.md "Production operations"). The app's request log is the
+	# authoritative one — it carries the X-Request-ID a customer's error message quotes.
+	log {
+		output stderr
+		format json
+	}
+}
+
+# --- Shared response headers ------------------------------------------------------------------
+#
+# Applied to both hosts. Deliberately **not** in here: `Cache-Control` and `Content-Disposition`.
+# Those are decided per storage prefix by `core.storage.PUBLIC_STORAGE_POLICY` (phase-7 D21) —
+# `assets` is immutable and an attachment, `receipts` is `no-store` and an attachment, `products`
+# is publicly cacheable — and an edge-wide value would flatten all five into one, which is how a
+# bank-transfer receipt ends up cached on a shared shop machine.
+(nibras_headers) {
+	header {
+		# HTTPS only, once the certificate is real. Remove `preload` unless you have actually
+		# submitted the domain — it is a commitment, not a hint.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "DENY"
+		# Caddy advertises itself otherwise; the version of the proxy is not the client's business.
+		-Server
+	}
+}
+
+# --- The customer site and admin (Next.js, `next start`) --------------------------------------
+
+{$NIBRAS_WEB_HOST} {
+	import nibras_headers
+	encode zstd gzip
+
+	# `next start` serves the build, including /_next/static with its own immutable cache headers.
+	# Nothing here is served from disk by Caddy: Next owns its asset URLs and their hashes.
+	reverse_proxy 127.0.0.1:3000
+}
+
+# --- The API (uvicorn) ------------------------------------------------------------------------
+
+{$NIBRAS_API_HOST} {
+	import nibras_headers
+	# JSON compresses well; the binaries this API serves (PDFs, cut SVGs, images) are proxied
+	# through the same directive and Caddy skips what is already compressed.
+	encode zstd gzip
+
+	# **Everything goes to the application, `/media/*` included, and that is the point.**
+	#
+	# It is tempting to put `file_server` here rooted at /opt/nibras/storage and save uvicorn the
+	# bytes. Do not. `app.main._mount_local_storage` serves those prefixes through
+	# `core.storage.SignedStaticFiles`, which is the *only* thing enforcing §13.5's expiring
+	# signature on `assets/` and `receipts/` and D21's per-prefix headers. A `file_server` at the
+	# edge does not know about any of it: it would publish every customer's uploaded photograph and
+	# every bank-transfer receipt to anyone holding or guessing a URL, forever — the exact hole
+	# phase-7 T10 was written to close, re-opened by a performance tweak that looks obviously
+	# correct. If these objects ever need to be served at the edge, move them to S3 and let the
+	# bucket presign them; that is the seam `core/storage` already documents.
+	#
+	# No `request_body { max_size }` either: the §9 upload ceiling is a `Setting` row the
+	# application reads (Rule 4) and answers with a localizable 413. A smaller limit here would
+	# refuse the request with Caddy's own HTML error page instead, in neither of the shop's
+	# languages.
+	reverse_proxy 127.0.0.1:8000
+}
+
+# --- §13.6's second half: a separate user-content host (OPTIONAL, off by default) --------------
+#
+# §13.6 offers "a separate domain **or** `Content-Disposition: attachment`". D21 takes the header,
+# which ships and is enforced today. This vhost is the other half, left ready rather than built:
+# the two measures are additive, not alternatives, so turning it on does not relax anything.
+#
+# To switch it on:
+#   1. point NIBRAS_MEDIA_HOST (e.g. media.nibras.ly) at this VPS and set it in Caddy's environment;
+#   2. uncomment the block below;
+#   3. set STORAGE_LOCAL_BASE_URL=https://media.nibras.ly/media in backend/.env and restart
+#      nibras-api — every stored URL the API emits is derived from that key, so nothing else
+#      changes in the application (`core.storage.LocalStorageBackend.url_for`);
+#   4. add the new origin to CORS_ALLOW_ORIGINS if the canvas must keep loading bitmaps
+#      `crossOrigin="anonymous"` — a tainted canvas cannot produce the design thumbnail.
+# The signature gate and the attachment header stay exactly as they are; what this buys is that a
+# served file can no longer execute in the application's own origin.
+#
+# {$NIBRAS_MEDIA_HOST} {
+# 	import nibras_headers
+# 	encode zstd gzip
+#
+# 	# Only the media mount. A request for anything else on this host is not a mistake worth
+# 	# proxying — it is someone probing the API through a name that is not meant to reach it.
+# 	handle /media/* {
+# 		reverse_proxy 127.0.0.1:8000
+# 	}
+# 	handle {
+# 		respond 404
+# 	}
+# }

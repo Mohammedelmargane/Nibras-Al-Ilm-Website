@@ -1,0 +1,26 @@
+meta {
+  name: Get Product
+  type: http
+  seq: 55
+}
+
+get {
+  url: {{baseUrl}}/admin/products/:product_id
+  body: none
+  auth: none
+}
+
+params:path {
+  product_id: {{product_id}}
+}
+
+docs {
+  Get Product
+  
+  `GET /admin/products/{product_id}` — operationId `get_product_admin_products__product_id__get`.
+  
+  Path variables (set them in the environment): {{product_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

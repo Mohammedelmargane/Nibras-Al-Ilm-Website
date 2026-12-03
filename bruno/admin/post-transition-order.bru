@@ -1,0 +1,43 @@
+meta {
+  name: Transition Order
+  type: http
+  seq: 50
+}
+
+post {
+  url: {{baseUrl}}/admin/orders/:order_number/transition
+  body: json
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+params:query {
+  ~locale: ar
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "to_status": "draft",
+    "note": "",
+    "waybill_number": ""
+  }
+}
+
+docs {
+  Transition Order
+  
+  `POST /admin/orders/{order_number}/transition` — operationId `transition_order_admin_orders__order_number__transition_post`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

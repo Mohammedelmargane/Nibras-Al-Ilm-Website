@@ -1,0 +1,32 @@
+# Nibras Al-Ilm — unapproved-proof reminder sweep (SPEC §8/§16, phase-4 Q8).
+#
+# One-shot: runs a single sweep and exits. Scheduling is the paired .timer unit — no long-lived
+# scheduler process and no extra dependency, and the sweep is idempotent
+# (Order.proof_reminder_sent_at), so a missed or repeated tick is harmless.
+#
+# Install alongside nibras-worker.service:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now nibras-proof-reminder.timer
+#
+# Adjust User/WorkingDirectory/paths to the deploy host (see nibras-worker.service).
+
+[Unit]
+Description=Nibras Al-Ilm unapproved-proof reminder sweep
+After=network.target postgresql.service redis-server.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+User=nibras
+Group=nibras
+WorkingDirectory=/opt/nibras/backend
+EnvironmentFile=/opt/nibras/backend/.env
+ExecStart=/opt/nibras/backend/.venv/bin/python -m app.reminders
+
+# --- Hardening (shared across every nibras unit; see nibras-worker.service) --------------------
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true

@@ -1,0 +1,27 @@
+meta {
+  name: Get Inventory
+  type: http
+  seq: 37
+}
+
+get {
+  url: {{baseUrl}}/admin/inventory
+  body: none
+  auth: none
+}
+
+docs {
+  Get Inventory
+  
+  Every active stole pair and vinyl colour with what is left of it, banded against §11's
+  thresholds.
+  
+  Feeds both the inventory screen and the dashboard's low-stock banner: the banner is derived
+  from these ``is_low`` flags rather than stored, so restocking clears it with nothing else to
+  update (Q16/D25).
+  
+  `GET /admin/inventory` — operationId `get_inventory_admin_inventory_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,39 @@
+meta {
+  name: Reject Proof
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/proof/:token/reject
+  body: json
+  auth: none
+}
+
+params:path {
+  token: {{token}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "note": ""
+  }
+}
+
+docs {
+  Reject Proof
+  
+  The customer asks for a change: the order goes back to pre-proof, and this link dies.
+  
+  `POST /proof/{token}/reject` — operationId `reject_proof_proof__token__reject_post`.
+  
+  Path variables (set them in the environment): {{token}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

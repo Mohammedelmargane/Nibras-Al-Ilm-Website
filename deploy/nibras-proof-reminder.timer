@@ -1,0 +1,17 @@
+# Hourly trigger for the §8 unapproved-proof reminder sweep.
+#
+# The threshold itself is data, not schedule: `notifications.proof_reminder_hours` (a Setting row,
+# default 24) decides when a proof counts as stale. This timer only decides how often we look.
+
+[Unit]
+Description=Run the Nibras Al-Ilm proof reminder sweep hourly
+Requires=nibras-proof-reminder.service
+
+[Timer]
+OnCalendar=hourly
+# Survive downtime: if the machine was off when a tick was due, run once on boot.
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,58 @@
+{
+  "order_confirmation": {
+    "subject": "Order confirmation {order_number}",
+    "body": "Hi {customer_name}, thank you for your order with Nibras Al-Ilm. Your order number is {order_number}. We will keep you posted on its status."
+  },
+  "payment_confirmed": {
+    "subject": "Payment confirmed for order {order_number}",
+    "body": "We have received your payment for order {order_number}. Your order is now being prepared."
+  },
+  "order_ready_for_pickup": {
+    "subject": "Your order {order_number} is ready for pickup",
+    "body": "Your order {order_number} is now ready for pickup from the store."
+  },
+  "order_shipped": {
+    "subject": "Your order {order_number} has shipped",
+    "body": "Your order {order_number} has shipped."
+  },
+  "order_shipped_with_waybill": {
+    "subject": "Your order {order_number} has shipped",
+    "body": "Your order {order_number} has shipped. Waybill number: {waybill_number}."
+  },
+  "order_completed": {
+    "subject": "Your order {order_number} is complete",
+    "body": "Your order {order_number} is complete. Thank you for shopping with Nibras Al-Ilm."
+  },
+  "order_cancelled": {
+    "subject": "Your order {order_number} was cancelled",
+    "body": "We are sorry to let you know that your order {order_number} has been cancelled. Reason: {note}."
+  },
+  "order_refunded": {
+    "subject": "Your order {order_number} has been refunded",
+    "body": "A refund for your order {order_number} has been processed."
+  },
+  "proof_sent": {
+    "subject": "Your design proof for order {order_number} is ready",
+    "body": "Hello {customer_name}, the design proof for order {order_number} is ready to review. Open the link to approve it or ask for a change: {proof_url} — we do not start production until you approve."
+  },
+  "proof_approved": {
+    "subject": "Proof approved for order {order_number}",
+    "body": "Thank you {customer_name}, your approval for order {order_number} has been recorded and we are starting production."
+  },
+  "proof_rejected": {
+    "subject": "Changes requested on the proof for order {order_number}",
+    "body": "Your feedback on the proof for order {order_number} has been recorded. Note: {note}. We will revise the design and send a new proof."
+  },
+  "proof_reminder": {
+    "subject": "Reminder: order {order_number} is waiting for your approval",
+    "body": "Hello {customer_name}, the proof for order {order_number} is still waiting for your approval. Review it here: {proof_url} — production does not start until then."
+  },
+  "low_stock_stole": {
+    "subject": "Low stock: {colour} {style}",
+    "body": "Stock alert — the {colour} {style} stole is down to {remaining} in stock, at or below the alert level of {threshold}. Order {order_number} has just been sent to production."
+  },
+  "low_stock_vinyl": {
+    "subject": "Low roll: {colour} vinyl",
+    "body": "Stock alert — the {colour} vinyl roll is down to {remaining} m, at or below the alert level of {threshold} m. Order {order_number} has just been sent to production."
+  }
+}

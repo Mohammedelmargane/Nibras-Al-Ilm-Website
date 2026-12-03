@@ -1,0 +1,30 @@
+meta {
+  name: List Templates
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/configurator/templates
+  body: none
+  auth: none
+}
+
+params:query {
+  ~locale: ar
+  ~category: 
+}
+
+docs {
+  List Templates
+  
+  The pre-built designs a customer can start from (§5.7).
+  
+  Cards only — no ``canvas_json``. The design arrives through ``POST /designs/from-template``,
+  which copies it server-side and re-validates it (Rule 3).
+  
+  `GET /configurator/templates` — operationId `list_templates_configurator_templates_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

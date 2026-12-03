@@ -1,0 +1,48 @@
+meta {
+  name: Replace Rows
+  type: http
+  seq: 8
+}
+
+put {
+  url: {{baseUrl}}/personalization-sets/:set_id/rows
+  body: json
+  auth: none
+}
+
+params:path {
+  set_id: {{set_id}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "source": "inline",
+    "rows": [
+      {
+        "values": {}
+      }
+    ]
+  }
+}
+
+docs {
+  Replace Rows
+  
+  Replace the whole table and answer with its verdicts (§7 items 2/3).
+  
+  Measured **after** the write and returned in the same response, because the representative's
+  next question is always "which of these are wrong" and a second round-trip to find out would
+  re-measure the same table anyway.
+  
+  `PUT /personalization-sets/{set_id}/rows` — operationId `replace_rows_personalization_sets__set_id__rows_put`.
+  
+  Path variables (set them in the environment): {{set_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,28 @@
+meta {
+  name: Remove Coupon
+  type: http
+  seq: 2
+}
+
+delete {
+  url: {{baseUrl}}/cart/coupon
+  body: none
+  auth: none
+}
+
+params:query {
+  ~locale: ar
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Remove Coupon
+  
+  `DELETE /cart/coupon` — operationId `remove_coupon_cart_coupon_delete`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

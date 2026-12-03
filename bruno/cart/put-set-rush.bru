@@ -1,0 +1,40 @@
+meta {
+  name: Set Rush
+  type: http
+  seq: 7
+}
+
+put {
+  url: {{baseUrl}}/cart/rush
+  body: json
+  auth: none
+}
+
+params:query {
+  ~locale: ar
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "rush": false
+  }
+}
+
+docs {
+  Set Rush
+  
+  §4's ``rush_fee(if requested)`` — set or clear the request, then re-price (Rule 2).
+  
+  Returns the whole re-priced cart like every other mutation here, so the customer sees the new
+  total in the same round trip that set the flag; nothing about the fee travels in the request.
+  
+  `PUT /cart/rush` — operationId `set_rush_cart_rush_put`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

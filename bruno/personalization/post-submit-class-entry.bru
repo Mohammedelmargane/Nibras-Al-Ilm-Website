@@ -1,0 +1,47 @@
+meta {
+  name: Submit Class Entry
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/class/:share_token/entries
+  body: json
+  auth: none
+}
+
+params:path {
+  share_token: {{share_token}}
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "values": {}
+  }
+}
+
+docs {
+  Submit Class Entry
+  
+  One graduate types their own name in, and it appends to the roster (§7 supporting).
+  
+  The response is **this person's row and nothing else** (Q12), and it is measured, not echoed:
+  the fit comes from shaping the name against the master's own panel geometry, so a name that
+  will be pressed smaller than the design draws it says so here — while the person still has
+  their one chance to shorten it (Q13).
+  
+  The master's design payload is never touched by this request. A classmate sends *values*; the
+  canvas is derived server-side at checkout (Rule 3, Q6).
+  
+  `POST /class/{share_token}/entries` — operationId `submit_class_entry_class__share_token__entries_post`.
+  
+  Path variables (set them in the environment): {{share_token}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

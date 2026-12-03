@@ -1,0 +1,61 @@
+# Nibras Al-Ilm — the FastAPI application server (SPEC §1 "Deployment (no containers)", §16).
+#
+# Install to /etc/systemd/system/nibras-api.service, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now nibras-api
+#
+# Adjust User/WorkingDirectory/paths to the deploy host. Assumes the app is checked out at
+# /opt/nibras with a virtualenv at backend/.venv and backend/.env populated from .env.example.
+#
+# **Bound to loopback on purpose.** Caddy is the only thing that may reach this process
+# (deploy/Caddyfile terminates TLS and reverse-proxies to 127.0.0.1:8000). Binding 0.0.0.0 would
+# publish the API on the VPS's public interface on plain HTTP, next to the HTTPS vhost that exists
+# to prevent exactly that — and every §13.7 session cookie would then have an unencrypted route to
+# travel. The host and port are read from .env (API_HOST / API_PORT, Rule 4) rather than written
+# here, so one file decides them for `make dev-api` and for production alike.
+#
+# **Workers.** uvicorn forks WEB_CONCURRENCY worker processes; the app is stateless between
+# requests (sessions live in Redis, §13.7), so any number is safe. Start at the host's core count.
+# Set it in backend/.env, not here.
+#
+# **Not the queue.** Production renders and notification dispatch run in nibras-worker.service, a
+# separate process for a separate reason: a render takes seconds to minutes and must never occupy
+# a request worker. The API only enqueues.
+
+[Unit]
+Description=Nibras Al-Ilm API (FastAPI/uvicorn)
+Documentation=https://github.com/Mohammedelmargane/nibras-al-ilm/blob/main/docs/RUNBOOK.md
+After=network.target postgresql.service redis-server.service
+Wants=postgresql.service redis-server.service
+
+[Service]
+Type=simple
+User=nibras
+Group=nibras
+WorkingDirectory=/opt/nibras/backend
+EnvironmentFile=/opt/nibras/backend/.env
+# API_HOST/API_PORT/WEB_CONCURRENCY come from the EnvironmentFile above; the fallbacks match
+# .env.example so a missing key degrades to the documented default rather than to an empty string
+# uvicorn would reject.
+Environment=API_HOST=127.0.0.1
+Environment=API_PORT=8000
+Environment=WEB_CONCURRENCY=2
+ExecStart=/opt/nibras/backend/.venv/bin/uvicorn app.main:app \
+    --host ${API_HOST} --port ${API_PORT} --workers ${WEB_CONCURRENCY} \
+    --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+# Let in-flight requests finish before SIGKILL. Shorter than the worker's 30 s: a request that has
+# not answered in 10 s has already lost its client.
+TimeoutStopSec=10
+
+# --- Hardening (shared across every nibras unit; see nibras-worker.service) --------------------
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

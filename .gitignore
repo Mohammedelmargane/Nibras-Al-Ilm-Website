@@ -3,11 +3,25 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+.coverage
+coverage/
 
 # Node
 node_modules/
 .next/
 out/
+next-env.d.ts
+*.tsbuildinfo
+
+# Playwright (browser harness output; the specs themselves are tracked)
+playwright-report/
+test-results/
+blob-report/
+.playwright/
 
 # Env & secrets
 .env
@@ -18,10 +32,18 @@ out/
 uploads/
 storage/
 production_files/
+# RENDER_FONT_CACHE_DIR — font binaries fetched back from storage, content-addressed and
+# re-verified on every read (phase-7 T12). Disposable; never the source of truth.
+backend/var/
+# scripts/backup_db.sh's default output when BACKUP_DIR is unset (phase-7 T21). Production puts
+# them in /var/backups/nibras; a dump taken from a checkout is a customer database on disk and
+# must never be committable.
+backups/
 
 # OS / editor
 .DS_Store
 .idea/
+*:Zone.Identifier
 
 # Claude Code local overrides
 .claude/settings.local.json

@@ -1,0 +1,26 @@
+meta {
+  name: Get Template
+  type: http
+  seq: 30
+}
+
+get {
+  url: {{baseUrl}}/admin/configurator/templates/:template_id
+  body: none
+  auth: none
+}
+
+params:path {
+  template_id: {{template_id}}
+}
+
+docs {
+  Get Template
+  
+  `GET /admin/configurator/templates/{template_id}` — operationId `get_template_admin_configurator_templates__template_id__get`.
+  
+  Path variables (set them in the environment): {{template_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

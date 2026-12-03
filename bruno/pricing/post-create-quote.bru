@@ -1,0 +1,35 @@
+meta {
+  name: Create Quote
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/pricing/quote
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "lines": [
+      {}
+    ],
+    "coupon_code": "",
+    "rush": false
+  }
+}
+
+docs {
+  Create Quote
+  
+  `POST /pricing/quote` — operationId `create_quote_pricing_quote_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

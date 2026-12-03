@@ -1,0 +1,33 @@
+meta {
+  name: Create Set
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/personalization-sets
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "master_design_id": "00000000-0000-0000-0000-000000000000"
+  }
+}
+
+docs {
+  Create Set
+  
+  Open a roster against a master design this session owns (§7 item 1).
+  
+  `POST /personalization-sets` — operationId `create_set_personalization_sets_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

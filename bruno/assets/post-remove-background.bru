@@ -1,0 +1,40 @@
+meta {
+  name: Remove Background
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/assets/:asset_id/remove-background
+  body: none
+  auth: none
+}
+
+params:path {
+  asset_id: {{asset_id}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Remove Background
+  
+  §5.7 background removal: return a **new** asset with the white field knocked out to alpha.
+  
+  The original is never touched — the customer keeps what they uploaded, and any design already
+  referencing it keeps rendering. The result is an ordinary asset, so it is owned, preflighted and
+  validated exactly like an upload.
+  
+  Rate-limited on the upload bucket (§13.4): this decodes and re-encodes an image, so it is the
+  most expensive thing a session can ask this router to do. ``409`` when the shop has not enabled
+  ``configurator.background_removal`` (Rule 4 — the capability is a row).
+  
+  `POST /assets/{asset_id}/remove-background` — operationId `remove_background_assets__asset_id__remove_background_post`.
+  
+  Path variables (set them in the environment): {{asset_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

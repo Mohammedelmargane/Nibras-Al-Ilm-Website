@@ -1,0 +1,38 @@
+meta {
+  name: Create Design From Template
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/designs/from-template
+  body: json
+  auth: none
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "template_id": 0
+  }
+}
+
+docs {
+  Create Design From Template
+  
+  Start a design from a shop template (§5.7) — the copy is made server-side.
+  
+  Declared **before** ``GET /designs/{design_id}`` for readability only; the two cannot collide
+  (different methods). Rate-limited on the same budget as any other design save, because it
+  writes a row (§13.4). A retired or unknown template answers one uniform 404 — shop content that
+  is no longer offered, with nothing to learn from the difference.
+  
+  `POST /designs/from-template` — operationId `create_design_from_template_designs_from_template_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

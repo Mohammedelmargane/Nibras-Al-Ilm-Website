@@ -1,0 +1,30 @@
+meta {
+  name: Product Detail
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/catalogue/products/:slug
+  body: none
+  auth: none
+}
+
+params:path {
+  slug: {{slug}}
+}
+
+params:query {
+  ~locale: ar
+}
+
+docs {
+  Product Detail
+  
+  `GET /catalogue/products/{slug}` — operationId `product_detail_catalogue_products__slug__get`.
+  
+  Path variables (set them in the environment): {{slug}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

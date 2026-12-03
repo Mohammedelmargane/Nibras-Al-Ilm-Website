@@ -1,0 +1,98 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nibras-api"
+version = "0.1.0"
+description = "Nibras Al-Ilm — Arabic-first e-commerce & web-to-print API"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy[asyncio]>=2.0.30",
+    "asyncpg>=0.29",
+    "alembic>=1.13",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "redis>=5.0",
+    "rq>=1.16",
+    "argon2-cffi>=23.1",
+    "python-multipart>=0.0.9",
+    "structlog>=24.1",
+    # --- Production render stack (SPEC §6, Phase 4; Python route per phase-4 Q1/Q2) ---
+    # harfbuzz shaping (T5), glyph-outline extraction + woff2->sfnt decompression (T4/T5;
+    # the [woff] extra pulls brotli, which fontTools needs to decode the shipped woff2),
+    # the SVG scene (T6) and the true-size vector/PDF artefacts (T7-T9).
+    "uharfbuzz>=0.39",
+    "fonttools[woff]>=4.50",
+    "svgwrite>=1.4",
+    "cairosvg>=2.7",
+    "reportlab>=4.0",
+    # Multi-page assembly (`render/document.render_pages`). `cairosvg.svg2pdf` emits exactly one
+    # page per SVG, and neither the §7 master index nor a class order's proof fits on one A4 —
+    # so each page is rendered on its own and merged here (Phase-6 T8). Pure Python.
+    "pypdf>=4.0",
+    # Raster image handling: intrinsic pixel dimensions for the §5.7 DPI report (T9) and the
+    # white-background threshold removal (T10). Already present transitively via cairosvg —
+    # declared explicitly because application code imports it directly.
+    "pillow>=10.0",
+    # --- §7 bulk personalisation (Phase 6; phase-6 Q7) ---
+    # Reads the XLSX half of the class-list import (`core/tabular`). Used in `read_only=True` +
+    # `data_only=True` only: the sheet is streamed rather than loaded, and a formula yields its
+    # cached value and is never evaluated. The CSV half needs nothing beyond the stdlib.
+    "openpyxl>=3.1",
+    # --- Error tracking (SPEC §14, Phase-7 T19 / Q20 D31) ---
+    # A hard *package* dependency whose *service* is optional: with no `SENTRY_DSN` set (the
+    # shipped default, and what the shop runs today) `core.observability.init_sentry` never calls
+    # `sentry_sdk.init` and the client stays inert. Declared rather than made an extra so
+    # `import sentry_sdk` needs no `try/except ImportError` branch — a second code path that only
+    # ever runs on a machine nobody tests.
+    "sentry-sdk>=2.20",
+    # --- Outbound HTTP (SPEC §14, Phase-7 T22) ---
+    # The §14 cache-invalidation webhook (`services/revalidation`) is the application's **only**
+    # live outbound HTTP call, and it runs on the worker rather than the request path. httpx was
+    # already here as a dev dependency (the pytest ASGI transport); it is declared at runtime now
+    # because application code imports it, which a dev-only extra would make a production
+    # ImportError nobody sees until the first admin save on a configured host.
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.5",
+    "pytest>=8.2",
+    "pytest-asyncio>=0.23",
+    "httpx>=0.27",
+    "mypy>=1.10",
+    # In-memory Redis for the session-store tests — keeps a live Redis out of `make test`.
+    "fakeredis>=2.21",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["app", "scripts", "tests"]
+# Alembic writes the version files; their column definitions exceed the line length and
+# are regenerated on every autogenerate, so linting them is noise. env.py and the template
+# are hand-maintained and stay linted.
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency-injection idiom puts callables (Depends/Query/...) in argument
+# defaults by design; these are not the mutable-default footgun B008 targets.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path", "fastapi.Header"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+markers = [
+    "db: test requires the live nibras_test database (skipped by `make test-fast`).",
+]

@@ -1,0 +1,32 @@
+meta {
+  name: Approve Proof
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/proof/:token/approve
+  body: none
+  auth: none
+}
+
+params:path {
+  token: {{token}}
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Approve Proof
+  
+  The customer approves — the only path that opens the §8 production gate.
+  
+  `POST /proof/{token}/approve` — operationId `approve_proof_proof__token__approve_post`.
+  
+  Path variables (set them in the environment): {{token}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

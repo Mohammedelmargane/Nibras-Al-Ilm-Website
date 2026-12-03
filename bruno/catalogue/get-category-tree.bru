@@ -1,0 +1,24 @@
+meta {
+  name: Category Tree
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/catalogue/categories
+  body: none
+  auth: none
+}
+
+params:query {
+  ~locale: ar
+}
+
+docs {
+  Category Tree
+  
+  `GET /catalogue/categories` — operationId `category_tree_catalogue_categories_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

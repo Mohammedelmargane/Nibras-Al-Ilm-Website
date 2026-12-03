@@ -1,0 +1,32 @@
+meta {
+  name: Create Font
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/admin/configurator/fonts
+  body: multipartForm
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:multipart-form {
+  file: @file()
+  family_name: 
+  supports_arabic: 
+  google_font_name: 
+  licensing_fee: 
+}
+
+docs {
+  Create Font
+  
+  `POST /admin/configurator/fonts` — operationId `create_font_admin_configurator_fonts_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -104,9 +104,22 @@ If any browser fails the first criterion, escalate to `HarfbuzzShaper` in the ed
 
 ## Open items
 
-- [ ] **Cross-browser verification — 2 of 4 engines done (2026-08-13). Still blocks Phase 3 acceptance.** Chromium and Firefox both pass; Safari desktop and Safari on iOS remain untested. Results below.
-- [ ] Confirm with the shop whether customers actually request curved Arabic text on stoles, or whether rotated flat text covers real demand. If curved Arabic turns out to be a genuine requirement rather than a nice-to-have, this ADR is revisited before Phase 5, not after.
-- [ ] Choose the server shaping stack in Phase 4: harfbuzzjs in a small Node renderer, or `uharfbuzz` + `fontTools` in Python alongside the existing worker. Prefer whichever keeps the pipeline in one language.
+> **Still open at the Phase-7 review (2026-09-04).** Not accepted, not closed, and no substitute test was written — a third HarfBuzz engine on Linux answers a different question than CoreText does. It is now the oldest unmet criterion in the project. The **owner and target date** fields for running it are in `docs/decisions/phase-7-decisions.md` **D6**, left blank for the product owner to fill in.
+
+- [ ] **Cross-browser verification — 2 of 4 engines done; Safari desktop + iOS still open (updated 2026-08-23, Phase-3 T11).** Chromium 151.0.7922.34 (Linux) and Firefox 153.0 (Linux) both pass 5/5 and reproduce all four §5.8 breakages; Safari desktop and Safari on iOS remain untested — no Apple hardware available, and WebKit on Linux is not a substitute (it shapes with HarfBuzz, not CoreText). Results below. **This blocks Phase 3 acceptance only.**
+  - **Phase-3 T11 status:** the editor is now built (T7–T10) and enforces the §5.8 guardrails in the shipped code — in the UI, on the Fabric canvas, **and** in the server-side T5 validator (which returns a specific `design.arabic_*` code for each of per-char styles / `charSpacing` / justify / a path; verified live). The two-tier shaping decision is unchanged. The build environment has **no browser binary and no Apple device**, so T11 could not run the Safari/iOS leg. Per SPEC §15 + this ADR (Q2), that leg is a hard acceptance criterion, so — decided explicitly with the product owner at T11 — **Phase 3 is declared code-complete and verified on Chromium/Firefox, with the Safari desktop + Safari on iOS gate handed to the shop to run on real Apple devices before production launch.** Run the self-contained `spike/arabic-canvas.html` (embeds Fabric 6.9.1 + a Cairo subset; needs no server) **and** the shipped `/configure` editor on those devices; the four spike strings must render with correct joining, ligatures and word order, and a `measureArabicText()`-centred design must visually match centre. **If either Safari engine fails, escalate to `HarfbuzzShaper` in the editor before launch** — the `TextShaper` seam (`frontend/lib/shaper/`, `NativeShaper` the only current impl) exists precisely for this drop-in. Until then this item stays **open for Safari/iOS**.
+  - **Phase-5 T15 status (2026-08-29): still open, and the stakes are now higher.** Phase 5 is
+    complete and its §15 acceptance — a complete stole designed, ordered and manufactured from a
+    phone-sized touch viewport — was run live and passes, but **on Chromium 151 only** (Chrome for
+    Testing, Linux, driven by touch and by two-finger `Input.dispatchTouchEvent`). No Apple hardware
+    became available during the phase, so the T14 opportunity §15 named went unused. This item was a
+    background risk at Phase 3; it is a launch gate now, because §15's own acceptance is *designing
+    on a phone* and on iOS every browser engine is WebKit. Unchanged in substance: run
+    `spike/arabic-canvas.html` **and** the shipped `/configure` editor on a Mac and on a real iPhone
+    before launch, and if either fails, drop `HarfbuzzShaper` in at the `TextShaper` seam.
+
+- [x] **Curved Arabic demand — ANSWERED 2026-08-24 (product owner): not demanded.** Rotated flat text covers real demand on stoles, so this ADR is **not** revisited and Decision 4 (curve/arc disabled for Arabic) stands as written. Phase 5 ships the curve control for Latin text only, with the bilingual disabled explanation §15 requires; there is no conditional branch to maintain. Should demand appear later, curved Arabic is a phase-sized piece of work in its own right — `HarfbuzzShaper` in the editor plus shaped-run-along-path on both tiers — not a flag.
+- [x] **Server shaping stack — RESOLVED at Phase-4 Q1 (2026-08-23): Python.** `uharfbuzz` + `fontTools` inside the existing RQ worker, no Node service, keeping the pipeline in one language as this item asked. Built in Phase-4 T4/T5 (`backend/app/services/render/shaping.py`). The accepted trade-off — the editor and the server are different shapers and can disagree — is what the proof gate catches.
 
 ### Cross-browser results — 2026-08-13
 

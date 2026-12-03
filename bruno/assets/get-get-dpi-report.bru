@@ -1,0 +1,33 @@
+meta {
+  name: Get Dpi Report
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/assets/:asset_id/dpi-report
+  body: none
+  auth: none
+}
+
+params:path {
+  asset_id: {{asset_id}}
+}
+
+params:query {
+  width_mm: 0
+  height_mm: 0
+}
+
+docs {
+  Get Dpi Report
+  
+  The §5.7 verdict for this asset at a placed size: ``ok`` / ``warn`` / ``fail``.
+  
+  `GET /assets/{asset_id}/dpi-report` — operationId `get_dpi_report_assets__asset_id__dpi_report_get`.
+  
+  Path variables (set them in the environment): {{asset_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,29 @@
+meta {
+  name: Logout
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/auth/logout
+  body: none
+  auth: none
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+docs {
+  Logout
+  
+  Destroy the current session (CSRF-protected). Idempotent from the client's view.
+  
+  ``require_csrf`` has already proven a valid session + CSRF token; delete it server-side
+  by its cookie id and clear the cookie.
+  
+  `POST /auth/logout` — operationId `logout_auth_logout_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

@@ -1,0 +1,26 @@
+meta {
+  name: Get Stole Style
+  type: http
+  seq: 19
+}
+
+get {
+  url: {{baseUrl}}/admin/configurator/stole-styles/:style_id
+  body: none
+  auth: none
+}
+
+params:path {
+  style_id: {{style_id}}
+}
+
+docs {
+  Get Stole Style
+  
+  `GET /admin/configurator/stole-styles/{style_id}` — operationId `get_stole_style_admin_configurator_stole_styles__style_id__get`.
+  
+  Path variables (set them in the environment): {{style_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

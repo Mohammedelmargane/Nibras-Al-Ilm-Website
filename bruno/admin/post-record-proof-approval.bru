@@ -1,0 +1,57 @@
+meta {
+  name: Record Proof Approval
+  type: http
+  seq: 49
+}
+
+post {
+  url: {{baseUrl}}/admin/orders/:order_number/proof-approval
+  body: json
+  auth: none
+}
+
+params:path {
+  order_number: {{order_number}}
+}
+
+params:query {
+  ~locale: ar
+}
+
+headers {
+  Content-Type: application/json
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:json {
+  {
+    "note": ""
+  }
+}
+
+docs {
+  Record Proof Approval
+  
+  Record an approval the customer gave out of band — WhatsApp, phone, or at the counter (T32).
+  
+  **Why the §8 gate needed a second door.** The customer's tokenised click was the only way
+  ``proof_approved_at`` could ever be set, which made the gate unforgeable — and left an order
+  whose customer would not click a link with **no path to production at all**. §10 makes WhatsApp
+  the shop's primary channel, so "yes, print it" in a chat is the ordinary case, not an exception.
+  
+  **The customer's own click stays the better approval and the default.** ``proof_url`` is on the
+  order detail so the shop can send the link itself; this route is for when that is not going to
+  happen. The two are told apart permanently in the §8 audit log: the token path records
+  ``actor="customer"``, this one records the staff member's id **and a mandatory note saying how
+  the customer approved**. A gate anyone may open is weaker; a gate with a signature on it is not.
+  
+  Refuses ``409`` unless the order is sitting at ``proof_sent`` — the same precondition the
+  customer's path has, so this cannot skip the proof being sent in the first place.
+  
+  `POST /admin/orders/{order_number}/proof-approval` — operationId `record_proof_approval_admin_orders__order_number__proof_approval_post`.
+  
+  Path variables (set them in the environment): {{order_number}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

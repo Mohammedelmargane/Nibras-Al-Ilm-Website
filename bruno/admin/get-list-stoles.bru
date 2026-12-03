@@ -1,0 +1,20 @@
+meta {
+  name: List Stoles
+  type: http
+  seq: 22
+}
+
+get {
+  url: {{baseUrl}}/admin/configurator/stoles
+  body: none
+  auth: none
+}
+
+docs {
+  List Stoles
+  
+  `GET /admin/configurator/stoles` — operationId `list_stoles_admin_configurator_stoles_get`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

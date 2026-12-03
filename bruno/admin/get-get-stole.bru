@@ -1,0 +1,26 @@
+meta {
+  name: Get Stole
+  type: http
+  seq: 25
+}
+
+get {
+  url: {{baseUrl}}/admin/configurator/stoles/:stole_id
+  body: none
+  auth: none
+}
+
+params:path {
+  stole_id: {{stole_id}}
+}
+
+docs {
+  Get Stole
+  
+  `GET /admin/configurator/stoles/{stole_id}` — operationId `get_stole_admin_configurator_stoles__stole_id__get`.
+  
+  Path variables (set them in the environment): {{stole_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}
