@@ -2,6 +2,40 @@
 
 Nibras Al-Ilm runs natively, **no Docker** (SPEC §1). This is a from-zero install on a
 clean Linux/macOS machine. Windows users should use WSL2.
+## 0. Moving from another machine
+
+Everything versioned lives in the GitHub repo, so `git clone` plus the steps below rebuilds a
+working machine. Four things are deliberately gitignored and do **not** come with the clone:
+
+| Path | What it is | If you no longer have it |
+| --- | --- | --- |
+| `backend/.env` | Local secrets and DB/Redis URLs | Rebuild from `.env.example` (§3) |
+| `backend/storage/fonts/` | Font binaries uploaded through admin | Re-upload each font in admin |
+| `backend/storage/artwork/` | Artwork-library SVGs | Re-upload each item in admin |
+| `backups/*.dump` | Local Postgres dumps | Regenerate with `make seed` |
+
+Only the first is hard to reconstruct. Carry all four over as one archive, made on the **old**
+machine from the repo root:
+
+```bash
+tar -czf ~/nibras-unversioned-$(date +%Y%m%d).tar.gz \
+  backend/.env backend/storage/fonts backend/storage/artwork \
+  backend/storage/products backend/storage/assets backups \
+  .claude/settings.local.json
+```
+
+Copy that archive to external media or cloud storage. **Never commit or push it:** it holds live
+credentials, and on a production host the sibling `storage/receipts/` and `storage/designs/` trees
+hold customer data. Unpack it on the new machine after cloning:
+
+```bash
+cd Nibras-Al-Ilm-Website
+tar -xzf /path/to/nibras-unversioned-YYYYMMDD.tar.gz
+```
+
+Then continue from §1. Do not copy `node_modules/`, `.venv/`, `.next/` or `backend/var/` between
+machines — `make install` rebuilds them, and `backend/var/` is a disposable font cache that is
+re-fetched from storage and re-verified on every read.
 
 ## 1. Prerequisites
 
