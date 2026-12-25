@@ -154,7 +154,8 @@ make install
 ```
 
 This creates the backend virtualenv at `backend/.venv` and installs the Python
-dependencies, then runs `npm install` in `frontend/`.
+dependencies at the versions pinned in `backend/requirements.lock`, then runs `npm install` in
+`frontend/`. The lock file's header says how to refresh it.
 
 ## 5. Database migrations and seed data
 

@@ -51,10 +51,12 @@ help: ## Show this help
 
 install: install-api install-web ## Install backend + frontend dependencies
 
-install-api: ## Create the backend venv and install Python deps
+# `requirements.lock` pins every version (pyproject.toml only sets lower bounds). Its header says how
+# to refresh it.
+install-api: ## Create the backend venv and install the locked Python deps
 	python3 -m venv $(VENV)
 	$(PIP) install --upgrade pip
-	cd $(BACKEND_DIR) && .venv/bin/pip install -e ".[dev]"
+	cd $(BACKEND_DIR) && .venv/bin/pip install -c requirements.lock -e ".[dev]"
 
 install-web: ## Install frontend Node deps
 	cd $(FRONTEND_DIR) && npm install
