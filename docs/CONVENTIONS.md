@@ -198,9 +198,12 @@ Rule 6 governs the live canvas. There is no longer any rule you can ignore as "n
     Cairo and differ by −15 % for Amiri, where a browser shows ~+8.7 % (ADR-001). So use it to test
     layout **mechanism** (does a narrow box wrap, does `dynamicMinWidth` push it back), never to
     predict how wide Arabic will render. Shaping fidelity remains an ADR-001 browser-spike question.
-  - To register the real design faces in a test, convert them (node-canvas takes sfnt, not woff2) and
-    point `NIBRAS_TEST_FONT_DIR` at the output; the layout tests fall back to the default face
-    without it.
+  - **A test that asserts on ink or advance pins its face; it never uses `sans-serif`,** which is a
+    different font on every machine. `shaped-textbox.test.ts` is the model: it registers
+    `lib/canvas/__fixtures__/cairo.ttf` (node-canvas takes sfnt, not woff2) **in the `canvas` copy
+    Fabric resolves**, because Fabric nests its own `canvas@2` beside our `canvas@3` and a font
+    registered in one is unknown to the other. `textbox-wrap.test.ts` tests wrapping mechanics only,
+    so it may use the default face; `NIBRAS_TEST_FONT_DIR` points it at converted faces.
 
 ---
 

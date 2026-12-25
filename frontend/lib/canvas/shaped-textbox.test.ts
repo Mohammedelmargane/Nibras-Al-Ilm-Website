@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -23,10 +26,19 @@ type FabricModule = typeof import("fabric/node");
 let fabric: FabricModule;
 let ShapedTextbox: ReturnType<typeof createShapedTextbox<FabricModule["Textbox"]>>;
 
-// The same pinned binaries the editor ships (§5.8-6), converted woff2 -> ttf because node-canvas
-// registers sfnt only. Absent, the tests fall back to the default face; the mechanics under test do
-// not depend on which face is used, only that it shapes Arabic.
-const FONT_DIR = process.env.NIBRAS_TEST_FONT_DIR;
+// The Cairo the editor ships (§5.8-6), converted woff2 -> ttf because node-canvas registers sfnt
+// only (see `__fixtures__/README.md`). Pinned rather than left to `sans-serif`: the ink assertions
+// depend on the face's side bearings, so on the system default they pass or fail by machine.
+const FACE = "NibrasTestCairo";
+const FACE_FILE = fileURLToPath(new URL("./__fixtures__/cairo.ttf", import.meta.url));
+
+// Fabric depends on `canvas@^2` and gets its own nested copy beside our `canvas@^3`, and a font
+// registered in one is unknown to the other. Resolve the copy Fabric paints with, so the face is
+// registered there and measuring and painting go through the same engine.
+const requireHere = createRequire(import.meta.url);
+const { createCanvas, registerFont } = createRequire(requireHere.resolve("fabric/node"))(
+  "canvas",
+) as typeof import("canvas");
 
 // The reported string — "information technology" — plus the three further characters the report
 // says tipped it onto a second line.
@@ -36,20 +48,7 @@ const ARABIC_PLUS_3 = `${ARABIC} علم`;
 const FONT_SIZES = [8, 20, 50, 120, 400];
 
 beforeAll(async () => {
-  const { createCanvas, registerFont } = await import("canvas");
-  if (FONT_DIR) {
-    for (const [file, family] of [
-      ["cairo.ttf", "Cairo"],
-      ["amiri.ttf", "Amiri"],
-      ["roboto.ttf", "Roboto"],
-    ] as const) {
-      try {
-        registerFont(`${FONT_DIR}/${file}`, { family });
-      } catch {
-        // Missing face: fall through to the default sans.
-      }
-    }
-  }
+  registerFont(FACE_FILE, { family: FACE });
   fabric = await import("fabric/node");
   ShapedTextbox = createShapedTextbox(fabric.Textbox);
   // Production reads `document`, which vitest's node environment does not have. The subclass takes
@@ -67,7 +66,6 @@ beforeEach(() => {
 
 // A standalone 2D context for reference measurements, independent of the one the subclass uses.
 async function referenceContext() {
-  const { createCanvas } = await import("canvas");
   return createCanvas(1, 1).getContext("2d");
 }
 
@@ -124,14 +122,14 @@ describe("the bug is real in this environment", () => {
     // Not an assertion about the *size* of the error (engine-specific, and this is Pango), only
     // that per-character summing — what stock Fabric does — reports too wide. Were this to stop
     // holding, every test below would be measuring nothing.
-    const summed = await isolatedGlyphSum(ARABIC, "sans-serif", 400);
-    const shaped = await wholeRunAdvance(ARABIC, "sans-serif", 400);
+    const summed = await isolatedGlyphSum(ARABIC, FACE, 400);
+    const shaped = await wholeRunAdvance(ARABIC, FACE, 400);
     expect(summed).toBeGreaterThan(shaped * 1.02);
   });
 
   it("ShapedTextbox reports the shaped advance exactly, where stock Fabric only approximates it", async () => {
-    const shaped = await wholeRunAdvance(ARABIC, "sans-serif", 400);
-    const options = { fontFamily: "sans-serif", fontSize: 400, width: 9000 };
+    const shaped = await wholeRunAdvance(ARABIC, FACE, 400);
+    const options = { fontFamily: FACE, fontSize: 400, width: 9000 };
     const stock = new fabric.Textbox(ARABIC, options);
     const fixed = new ShapedTextbox(ARABIC, options);
 
@@ -155,7 +153,7 @@ describe("measured width vs rendered ink", () => {
   // off the last glyph), while the pixel scan measures the **ink**. They differ by the bearings.
   it.each(FONT_SIZES)("matches the painted ink at fontSize %i", (fontSize) => {
     const box = new ShapedTextbox(ARABIC, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize,
       width: 3500,
       textAlign: "left",
@@ -184,9 +182,9 @@ describe("the reported wrap", () => {
     async (fontSize) => {
       // A box sized to exactly the run's own painted advance, plus the caret slack the editor adds.
       // Nothing about this box requires a second line — the text is precisely what fits in it.
-      const advance = await wholeRunAdvance(ARABIC_PLUS_3, "sans-serif", fontSize);
+      const advance = await wholeRunAdvance(ARABIC_PLUS_3, FACE, fontSize);
       const box = new ShapedTextbox(ARABIC_PLUS_3, {
-        fontFamily: "sans-serif",
+        fontFamily: FACE,
         fontSize,
         width: advance + 2,
         direction: "rtl",
@@ -200,9 +198,9 @@ describe("the reported wrap", () => {
 
   it("still wraps when the text genuinely does not fit", async () => {
     // The fix must not become "never wrap". Half the run's own width has to break.
-    const advance = await wholeRunAdvance(ARABIC_PLUS_3, "sans-serif", 100);
+    const advance = await wholeRunAdvance(ARABIC_PLUS_3, FACE, 100);
     const box = new ShapedTextbox(ARABIC_PLUS_3, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 100,
       width: advance / 2,
       direction: "rtl",
@@ -219,7 +217,7 @@ describe("the reported wrap", () => {
 
   it("still splits on an explicit newline, which is not soft wrapping", () => {
     const box = new ShapedTextbox(`${ARABIC}\n${ARABIC}`, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 50,
       width: 4000,
       direction: "rtl",
@@ -235,7 +233,7 @@ describe("Latin is untouched", () => {
   // The strongest form of "unchanged": the subclass and stock Fabric must agree exactly, not
   // approximately. Anything the shaped path touched would show up here as a diff.
   const latinOptions = {
-    fontFamily: "sans-serif",
+    fontFamily: FACE,
     fontSize: 60,
     width: 420,
     textAlign: "left" as const,
@@ -282,7 +280,7 @@ describe("caret and selection offsets", () => {
   // mirrors production rather than working around it.
   const box = () => {
     const object = new ShapedTextbox(ARABIC, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 100,
       width: 3000,
       direction: "rtl",
@@ -325,7 +323,7 @@ describe("mixed Arabic, Latin and digits", () => {
 
   it("measures the run as a whole, not per script", async () => {
     const box = new ShapedTextbox(MIXED, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 100,
       width: 3000,
       direction: "rtl",
@@ -334,16 +332,16 @@ describe("mixed Arabic, Latin and digits", () => {
     });
     const ctx = await referenceContext();
     ctx.direction = "rtl";
-    ctx.font = 'normal normal 400px "sans-serif"';
+    ctx.font = `normal normal 400px "${FACE}"`;
     // Measured at the cache size and scaled, exactly as the subclass does.
     const expected = (ctx.measureText(MIXED).width * 100) / 400;
     expect(box.getLineWidth(0)).toBeCloseTo(expected, 6);
   });
 
   it("fits on one line in a box sized to its own advance", async () => {
-    const advance = await wholeRunAdvance(MIXED, "sans-serif", 100);
+    const advance = await wholeRunAdvance(MIXED, FACE, 100);
     const box = new ShapedTextbox(MIXED, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 100,
       width: advance + 2,
       direction: "rtl",
@@ -353,16 +351,22 @@ describe("mixed Arabic, Latin and digits", () => {
     expect(box.textLines).toHaveLength(1);
   });
 
-  it("matches its painted ink", () => {
+  it("matches its painted ink", async () => {
     const box = new ShapedTextbox(MIXED, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 100,
       width: 3000,
       direction: "ltr",
       textAlign: "left",
     });
-    const measured = box.getLineWidth(0);
-    expect(Math.abs(measured - renderedInkWidth(box))).toBeLessThanOrEqual(measured * 0.02 + 1);
+    // Advance and ink differ by the outer side bearings, which are read off the face here rather
+    // than allowed for as a percentage: this run ends in Latin, whose bearings are not the Arabic's.
+    // (node-canvas reports `actualBoundingBoxLeft` with the opposite sign to the DOM, hence `-`.)
+    const ctx = await referenceContext();
+    ctx.font = `normal normal 100px "${FACE}"`;
+    const run = ctx.measureText(MIXED);
+    const bearings = run.width - (run.actualBoundingBoxRight - run.actualBoundingBoxLeft);
+    expect(Math.abs(box.getLineWidth(0) - bearings - renderedInkWidth(box))).toBeLessThanOrEqual(2);
   });
 });
 
@@ -373,13 +377,13 @@ describe("the §5.8 constraints are a precondition, and are enforced", () => {
   // renderer will not draw as one.
   it("falls back to per-character measurement when charSpacing is set", () => {
     const spaced = new ShapedTextbox(ARABIC, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 400,
       width: 9000,
       charSpacing: 200,
     });
     const stock = new fabric.Textbox(ARABIC, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 400,
       width: 9000,
       charSpacing: 200,
@@ -389,13 +393,13 @@ describe("the §5.8 constraints are a precondition, and are enforced", () => {
 
   it("falls back when per-character styles are present", () => {
     const styled = new ShapedTextbox(ARABIC, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 400,
       width: 9000,
       styles: { 0: { 0: { fill: "#ff0000" } } },
     });
     const stock = new fabric.Textbox(ARABIC, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 400,
       width: 9000,
       styles: { 0: { 0: { fill: "#ff0000" } } },
@@ -408,8 +412,8 @@ describe("the run memo", () => {
   it("does not leak a measurement across a font change", () => {
     // The cache key carries the whole font shorthand, so two sizes of the same string cannot
     // collide — the failure that would make a resized box keep its old width.
-    const small = new ShapedTextbox(ARABIC, { fontFamily: "sans-serif", fontSize: 50, width: 9000 });
-    const large = new ShapedTextbox(ARABIC, { fontFamily: "sans-serif", fontSize: 200, width: 9000 });
+    const small = new ShapedTextbox(ARABIC, { fontFamily: FACE, fontSize: 50, width: 9000 });
+    const large = new ShapedTextbox(ARABIC, { fontFamily: FACE, fontSize: 200, width: 9000 });
     expect(large.getLineWidth(0)).toBeCloseTo(small.getLineWidth(0) * 4, 6);
   });
 
@@ -417,7 +421,7 @@ describe("the run memo", () => {
     // Step 7 of the report: a field going Arabic -> Latin must not lay out on the cached Arabic
     // width. `initDimensions` clears `__lineWidths`, which is what makes the switch re-measure.
     const box = new ShapedTextbox(ARABIC, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 100,
       width: 3000,
       direction: "rtl",
@@ -430,7 +434,7 @@ describe("the run memo", () => {
     expect(box.getLineWidth(0)).not.toBeCloseTo(arabicWidth, 3);
     // And it now agrees with stock Fabric, since the content is no longer Arabic.
     const stock = new fabric.Textbox("Class of 2026", {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize: 100,
       width: 3000,
       direction: "ltr",
@@ -449,7 +453,7 @@ describe("the fit, composed as StoleCanvas composes it", () => {
 
   function fittedBox(text: string, fontSize: number, angleDeg: number) {
     const box = new ShapedTextbox(text, {
-      fontFamily: "sans-serif",
+      fontFamily: FACE,
       fontSize,
       width: 20,
       angle: angleDeg,
@@ -461,10 +465,7 @@ describe("the fit, composed as StoleCanvas composes it", () => {
     box.set("width", runLength);
     box.initDimensions();
     const lineWidth = Math.max(...box.textLines.map((_, i) => box.getLineWidth(i)));
-    box.set(
-      "width",
-      fitBoxWidth({ lineWidth, maxWidth: runLength, minWidth: 20, slack: 2 }),
-    );
+    box.set("width", fitBoxWidth({ lineWidth, maxWidth: runLength, minWidth: 20, slack: 2 }));
     box.initDimensions();
     return box;
   }
@@ -486,7 +487,7 @@ describe("the fit, composed as StoleCanvas composes it", () => {
       // wrapping is the correct answer. So the assertion is conditional on the run actually
       // fitting — and where it does not, every line it produced must still fit the box.
       const box = fittedBox(ARABIC_PLUS_3, fontSize, 90);
-      const advance = await wholeRunAdvance(ARABIC_PLUS_3, "sans-serif", fontSize);
+      const advance = await wholeRunAdvance(ARABIC_PLUS_3, FACE, fontSize);
 
       if (advance + 2 <= PLATEN_H) {
         expect(box.textLines).toHaveLength(1);

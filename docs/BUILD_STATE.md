@@ -995,6 +995,18 @@ item 5 stood on them: **§4's `apply_quantity_tier` had never existed for a conf
 gate is closed as of T11** (2026-09-02) and carries the §15 acceptance itself as of T16.
 
 ## Completed tasks
+- **Reproducible setup (post-Phase-7, tooling only)** (2026-12-25). Moving to a new PC showed that a
+  fresh clone did not pass `make test`, for three reasons, each closed here. No application code
+  changed.
+  - **`bruno/uploads/` had never been committed.** The `uploads/` storage rule in `.gitignore`
+    matched it, so both Bruno collection tests failed on any clone. Now excepted and tracked.
+  - **Python dependencies were only lower-bounded.** Newer releases changed the generated OpenAPI
+    schema and removed a Sentry option (`send_default_pii`) that `init_sentry` passes.
+    `backend/requirements.lock` now pins every version, and `make install-api` applies it.
+    Upgrading past the lock means dealing with both of those.
+  - **`shaped-textbox.test.ts` measured the machine's default font.** It now registers a fixture
+    copy of Cairo, in the `canvas` copy Fabric itself paints with. The mixed-script ink assertion
+    reads the side bearings off the face instead of allowing 2 % for them.
 - **T44 (post-Phase-7) — the shop's half of the guided order** (2026-09-17). SPEC §11, §8,
   §5 (extension), §7. Backend + admin UI. deps: T43, T37/T39.
   - **What was missing.** T43 shipped the customer half and named the gap in its own entry: *"a
