@@ -1,0 +1,38 @@
+meta {
+  name: Upload Artwork
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{baseUrl}}/uploads/artwork
+  body: multipartForm
+  auth: none
+}
+
+params:query {
+  ~variant_id: 0
+}
+
+headers {
+  X-CSRF-Token: {{csrfToken}}
+}
+
+body:multipart-form {
+  file: @file()
+}
+
+docs {
+  Upload Artwork
+  
+  Accept one §9 artwork file and return its preflight report.
+  
+  ``variant_id`` is the size the customer has chosen, if they have chosen one — §9's DPI check is
+  stated *"at the ordered size"* (D12). Without it the DPI finding says ``not_checked`` and why,
+  and cart-add recomputes every finding against the variant actually ordered.
+  
+  `POST /uploads/artwork` — operationId `upload_artwork_uploads_artwork_post`.
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

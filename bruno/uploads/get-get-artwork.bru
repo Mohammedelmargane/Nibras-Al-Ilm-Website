@@ -1,0 +1,37 @@
+meta {
+  name: Get Artwork
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/uploads/artwork/:asset_id
+  body: none
+  auth: none
+}
+
+params:path {
+  asset_id: {{asset_id}}
+}
+
+params:query {
+  ~variant_id: 0
+}
+
+docs {
+  Get Artwork
+  
+  Re-read one artwork file's report, optionally at a different ordered size.
+  
+  The §5.7 ``dpi-report`` precedent (``api/assets``), for the same reason: the verdict was never
+  the file's property, it is the pairing of the file with a size, so a customer switching from A4
+  to A3 must be able to re-ask without re-uploading. Read-only, and **not** the enforcing copy —
+  cart-add and checkout recompute these findings whatever this route was asked.
+  
+  `GET /uploads/artwork/{asset_id}` — operationId `get_artwork_uploads_artwork__asset_id__get`.
+  
+  Path variables (set them in the environment): {{asset_id}}
+  
+  Generated from openapi.json by backend/scripts/gen_bruno.py. Do not hand-edit: `make
+  openapi` overwrites it, and tests/test_bruno_collection.py fails if it has drifted.
+}

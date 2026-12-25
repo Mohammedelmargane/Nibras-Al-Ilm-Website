@@ -30,6 +30,8 @@ blob-report/
 
 # Storage & build artefacts
 uploads/
+# ...but not the generated API collection's folder for the `uploads` tag, which is source.
+!bruno/uploads/
 storage/
 production_files/
 # RENDER_FONT_CACHE_DIR — font binaries fetched back from storage, content-addressed and
